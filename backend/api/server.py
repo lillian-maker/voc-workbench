@@ -25,6 +25,13 @@ from ..core.auth_rbac import (
     verify_expert_grant,
     write_audit_log,
 )
+from ..connectors.workspace_connections import (
+    disconnect_connection,
+    import_upload,
+    list_connections,
+    list_uploads,
+    withdraw_upload,
+)
 from ..core.db import Database
 from ..core.pii import redact_pii
 from ..core.publish_gates import PublishGateError
@@ -817,6 +824,29 @@ class VocApiRouter:
             if res.get("report_id") is None:
                 return 404, {"error": "not_found", "message": f"Report '{report_id}' not found"}
             return 200, res
+
+        if m == "GET" and clean_path == "/api/v1/workbench/connections":
+            return 200, list_connections(self.db, tenant_id, workspace_id)
+
+        if m == "POST" and clean_path.startswith("/api/v1/workbench/connections/") and clean_path.endswith(
+            "/disconnect"
+        ):
+            connection_id = clean_path[len("/api/v1/workbench/connections/") : -len("/disconnect")]
+            return disconnect_connection(
+                self.db, tenant_id, workspace_id, user_id, role, connection_id, params.get("delete_data")
+            )
+
+        if m == "GET" and clean_path == "/api/v1/workbench/uploads":
+            return 200, list_uploads(self.db, tenant_id, workspace_id)
+
+        if m == "POST" and clean_path == "/api/v1/workbench/uploads":
+            return import_upload(self.db, tenant_id, workspace_id, user_id, role, params)
+
+        if m == "POST" and clean_path.startswith("/api/v1/workbench/uploads/") and clean_path.endswith(
+            "/withdraw"
+        ):
+            upload_id = clean_path[len("/api/v1/workbench/uploads/") : -len("/withdraw")]
+            return withdraw_upload(self.db, tenant_id, workspace_id, user_id, role, upload_id)
 
         if m == "GET" and clean_path == "/api/v1/workbench/products":
             return 200, build_products_view(*self._product_tables(tenant_id, workspace_id))

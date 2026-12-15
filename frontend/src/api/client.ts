@@ -328,3 +328,79 @@ export const getProducts = () => getJson<ProductsView>('/api/v1/workbench/produc
 
 export const getProduct = (productId: string) =>
   getJson<ProductDetail>(`/api/v1/workbench/products/${encodeURIComponent(productId)}`);
+
+export interface PlatformConnection {
+  platform: string;
+  name_cn: string;
+  category: string;
+  mode: 'approval' | 'oauth' | 'planned' | 'public';
+  note_cn: string;
+  unlocks_cn: string[];
+  state_cn: string;
+  owned_records: number;
+  public_reviews: number;
+  connection: {
+    connection_id: string;
+    status: string;
+    status_cn: string;
+    account_masked: string;
+    scopes: string[];
+    last_refreshed_at: string | null;
+    disconnected_at: string | null;
+    disconnect_policy: string;
+  } | null;
+}
+
+export interface UploadDataset {
+  dataset_code: string;
+  name_cn: string;
+  group: 'amazon' | 'seller';
+  required_columns: string[];
+}
+
+export interface UploadRecord {
+  upload_id: string;
+  dataset_code: string;
+  name_cn: string;
+  filename: string;
+  accepted_rows: number;
+  rejected_rows: number;
+  stripped_columns: string[];
+  status: 'imported' | 'withdrawn';
+  created_at: string;
+  withdrawn_at: string | null;
+}
+
+export interface UploadResult {
+  upload_id?: string;
+  accepted_rows?: number;
+  rejected_rows?: number;
+  row_errors?: { row: number; column: string; code: string; message_cn: string }[];
+  stripped_columns?: string[];
+  error?: string;
+  missing_columns?: string[];
+}
+
+export const getConnections = () => getJson<{ platforms: PlatformConnection[] }>('/api/v1/workbench/connections');
+
+export const postDisconnect = (connectionId: string, deleteData: boolean) =>
+  postJson<{ purged_records?: number; status_cn?: string; error?: string }>(
+    `/api/v1/workbench/connections/${encodeURIComponent(connectionId)}/disconnect`,
+    { delete_data: deleteData }
+  );
+
+export const getUploads = () =>
+  getJson<{ datasets: UploadDataset[]; uploads: UploadRecord[] }>('/api/v1/workbench/uploads');
+
+export const postUpload = (datasetCode: string, filename: string, csvText: string) =>
+  postJson<UploadResult>('/api/v1/workbench/uploads', {
+    dataset_code: datasetCode,
+    filename,
+    csv_text: csvText,
+  });
+
+export const postWithdrawUpload = (uploadId: string) =>
+  postJson<{ removed_rows?: number; error?: string }>(
+    `/api/v1/workbench/uploads/${encodeURIComponent(uploadId)}/withdraw`,
+    {}
+  );

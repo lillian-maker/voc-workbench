@@ -1,0 +1,485 @@
+"""Workspace data-source connections, disconnect cascade, and seller CSV uploads."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from ..core.auth_rbac import write_audit_log
+from ..core.db import Database
+from ..core.pii import redact_pii
+from .adapters import AmazonCsvTransitionAdapter, SellerUploadAdapter, VoiceRecord
+from .oauth_runtime import DisconnectManager
+
+MAX_UPLOAD_BYTES = 2 * 1024 * 1024
+WRITE_ROLES = frozenset({"admin", "owner"})
+
+CONNECTION_STATUS_CN = {
+    "connected": "已连接",
+    "expired": "授权已过期",
+    "revoked": "已撤销",
+    "pending_review": "审批中",
+    "disconnected": "已断开",
+}
+
+# Seller-facing platform catalogue. `domains` lists the voice domains a connection owns,
+# which is what a "delete all data" disconnect removes.
+PLATFORM_CATALOG: Tuple[Dict[str, Any], ...] = (
+    {
+        "platform": "amazon",
+        "name_cn": "Amazon 卖家中心",
+        "category": "核心电商平台",
+        "mode": "approval",
+        "domains": ("order", "return", "buyer_message"),
+        "note_cn": "公开评论已同步；订单与退货接口审批中，期间可上传后台导出的 CSV。",
+        "unlocks_cn": (
+            "按入仓批次定位问题，锁定受影响批次而非全线排查",
+            "评论与实际退货率交叉验证，区分高声量吐槽与真实损失",
+            "每日自动同步退货原因，替代手动上传",
+        ),
+    },
+    {
+        "platform": "shopify",
+        "name_cn": "Shopify 独立站",
+        "category": "品牌独立站",
+        "mode": "oauth",
+        "domains": ("order", "return", "review"),
+        "note_cn": "只读订单、退货与履约，不读取买家联系方式。",
+        "unlocks_cn": ("首购与复购人群口碑差异", "独立站退货原因与评论交叉验证"),
+    },
+    {
+        "platform": "zendesk",
+        "name_cn": "Zendesk 客服工单",
+        "category": "客服与售后",
+        "mode": "oauth",
+        "domains": ("service_ticket",),
+        "note_cn": "工单进入前先脱敏，只保留问题描述与时间。",
+        "unlocks_cn": ("安全隐患在公开差评爆发前提前预警", "客服话术拦截退货的实际效果"),
+    },
+    {
+        "platform": "walmart",
+        "name_cn": "Walmart Marketplace",
+        "category": "核心电商平台",
+        "mode": "planned",
+        "domains": ("order", "return"),
+        "note_cn": "接入方案确认中，确认后开放连接。",
+        "unlocks_cn": ("北美商超渠道的口碑对照",),
+    },
+    {
+        "platform": "tiktok",
+        "name_cn": "TikTok Shop",
+        "category": "内容电商",
+        "mode": "planned",
+        "domains": ("review",),
+        "note_cn": "接入方案确认中，确认后开放连接。",
+        "unlocks_cn": ("不同卖点脚本带来的退货预期差",),
+    },
+    {
+        "platform": "reddit",
+        "name_cn": "Reddit 与社媒公开讨论",
+        "category": "社区与公开讨论",
+        "mode": "public",
+        "domains": (),
+        "note_cn": "公开讨论采集接入中，无需授权。",
+        "unlocks_cn": ("购买前顾虑与竞品口碑的社区声量",),
+    },
+)
+
+DATASETS: Dict[str, Dict[str, Any]] = {
+    "D09": {"name_cn": "Amazon 订单报告", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
+    "D10": {"name_cn": "Amazon 退货报告", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
+    "D16": {"name_cn": "Amazon 卖家反馈", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
+    "D27": {"name_cn": "生产批次表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D14": {"name_cn": "问卷推荐分表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D23": {"name_cn": "商品能力标签表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D24": {"name_cn": "成本表", "group": "seller", "adapter": SellerUploadAdapter},
+}
+
+_RECORD_DOMAIN = {"order": "order", "return": "return", "feedback": "buyer_message"}
+
+ROW_ERROR_CN = {
+    "REQUIRED_FIELD_EMPTY": "必填列为空",
+    "INVALID_RATING": "评分需在 1–5 之间",
+    "INVALID_INTEGER": "数量需为正整数",
+    "INVALID_NPS": "推荐分需为 0–10 的整数",
+    "INVALID_COST": "成本需为非负数字",
+    "SKU_NOT_MONITORED": "SKU 不在监测商品中",
+}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _mask_account(account: str) -> str:
+    head, sep, tail = account.partition(".")
+    return f"{head[:3]}***{sep}{tail}" if sep else f"{account[:3]}***"
+
+
+def _owned_voice_ids(db: Database, tenant_id: str, workspace_id: str, platform: str) -> List[str]:
+    domains = next((p["domains"] for p in PLATFORM_CATALOG if p["platform"] == platform), ())
+    if not domains:
+        return []
+    marks = ",".join("?" for _ in domains)
+    rows = db.tenant_select(
+        "voices",
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        where=f"platform = ? AND source_domain IN ({marks})",
+        params=(platform, *domains),
+    )
+    return [r["voice_id"] for r in rows]
+
+
+def _purge_voices(conn: Any, tenant_id: str, workspace_id: str, voice_ids: Sequence[str]) -> int:
+    removed = 0
+    for i in range(0, len(voice_ids), 400):
+        chunk = list(voice_ids[i : i + 400])
+        marks = ",".join("?" for _ in chunk)
+        scope = (tenant_id, workspace_id, *chunk)
+        for table in ("evidences", "label_results"):
+            conn.execute(
+                f"DELETE FROM {table} WHERE tenant_id = ? AND workspace_id = ? AND voice_id IN ({marks})", scope
+            )
+        cur = conn.execute(
+            f"DELETE FROM voices WHERE tenant_id = ? AND workspace_id = ? AND voice_id IN ({marks})", scope
+        )
+        removed += cur.rowcount
+    return removed
+
+
+def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
+    conns = db.tenant_select(
+        "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
+    )
+    latest: Dict[str, Mapping[str, Any]] = {}
+    for c in conns:
+        latest.setdefault(str(c["platform"]), c)
+    voices = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+
+    platforms = []
+    for p in PLATFORM_CATALOG:
+        c = latest.get(p["platform"])
+        owned = sum(1 for v in voices if v["platform"] == p["platform"] and v["source_domain"] in p["domains"])
+        public = sum(1 for v in voices if v["platform"] == p["platform"] and v["source_domain"] == "review" and "review" not in p["domains"])
+        connection = None
+        if c is not None:
+            connection = {
+                "connection_id": c["connection_id"],
+                "status": c["status"],
+                "status_cn": CONNECTION_STATUS_CN.get(str(c["status"]), str(c["status"])),
+                "account_masked": _mask_account(str(c["shop_account_id"])),
+                "scopes": json.loads(c["scopes_json"] or "[]"),
+                "last_refreshed_at": c["last_refreshed_at"],
+                "disconnected_at": c["disconnected_at"],
+                "disconnect_policy": c["disconnect_policy"],
+            }
+        if connection and connection["status"] == "connected":
+            state_cn = "已连接"
+        elif p["mode"] == "approval":
+            state_cn = "审批过渡期"
+        elif p["mode"] == "planned":
+            state_cn = "即将开放"
+        elif p["mode"] == "public":
+            state_cn = "接入中"
+        elif connection:
+            state_cn = connection["status_cn"]
+        else:
+            state_cn = "未连接"
+        platforms.append(
+            {
+                "platform": p["platform"],
+                "name_cn": p["name_cn"],
+                "category": p["category"],
+                "mode": p["mode"],
+                "note_cn": p["note_cn"],
+                "unlocks_cn": list(p["unlocks_cn"]),
+                "state_cn": state_cn,
+                "owned_records": owned,
+                "public_reviews": public,
+                "connection": connection,
+            }
+        )
+    return {"platforms": platforms}
+
+
+class _DbPurger:
+    def __init__(self, db: Database, conn: Any, workspace_id: str, platform: str) -> None:
+        self.db, self.conn, self.workspace_id, self.platform = db, conn, workspace_id, platform
+
+    def purge_connection_data(self, tenant_id: str, connection_id: str) -> int:
+        ids = _owned_voice_ids(self.db, tenant_id, self.workspace_id, self.platform)
+        return _purge_voices(self.conn, tenant_id, self.workspace_id, ids)
+
+
+class _DbRevoker:
+    def __init__(self, conn: Any) -> None:
+        self.conn = conn
+
+    def revoke_tokens(self, tenant_id: str, connection_id: str) -> bool:
+        cur = self.conn.execute(
+            "UPDATE oauth_connections SET kms_token_ref = 'revoked', refresh_lock_token = NULL "
+            "WHERE tenant_id = ? AND connection_id = ?",
+            (tenant_id, connection_id),
+        )
+        return cur.rowcount == 1
+
+
+class _NoScheduledJobs:
+    def stop_jobs(self, tenant_id: str, connection_id: str) -> Sequence[str]:
+        return ()
+
+
+def disconnect_connection(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    user_id: str,
+    role: str,
+    connection_id: str,
+    delete_data: Any,
+) -> Tuple[int, Dict[str, Any]]:
+    if role not in WRITE_ROLES:
+        return 403, {"error": "forbidden", "message": "Only workspace admins can disconnect data sources"}
+    if not isinstance(delete_data, bool):
+        return 400, {"error": "bad_request", "message": "delete_data must be true or false"}
+    rows = db.tenant_select(
+        "oauth_connections",
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        where="connection_id = ?",
+        params=(connection_id,),
+    )
+    if not rows:
+        return 404, {"error": "not_found", "message": f"Connection '{connection_id}' not found"}
+    row = rows[0]
+    if row["status"] in ("disconnected", "revoked"):
+        return 409, {"error": "already_disconnected", "message": "Connection is already disconnected"}
+
+    with db.transaction() as conn:
+        manager = DisconnectManager(_NoScheduledJobs(), _DbRevoker(conn), _DbPurger(db, conn, workspace_id, str(row["platform"])))
+        manager.register_active(connection_id)
+        result = manager.disconnect(connection_id, tenant_id, delete_data=delete_data)
+        conn.execute(
+            "UPDATE oauth_connections SET status = 'disconnected', disconnect_policy = ?, "
+            "disconnected_at = ?, updated_at = ? WHERE tenant_id = ? AND connection_id = ?",
+            ("purge_all" if delete_data else "retain_redacted", _now(), _now(), tenant_id, connection_id),
+        )
+    write_audit_log(
+        db,
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        actor_type="user",
+        action="connection.disconnect",
+        resource_type="oauth_connection",
+        resource_id=connection_id,
+        status="allowed",
+        details={
+            "platform": row["platform"],
+            "delete_data": delete_data,
+            "purged_records": result.purged_record_count,
+            "tokens_revoked": result.tokens_revoked,
+            "final_state": result.final_state.value,
+        },
+    )
+    return 200, {
+        "connection_id": connection_id,
+        "status": "disconnected",
+        "status_cn": CONNECTION_STATUS_CN["disconnected"],
+        "data_deleted": delete_data,
+        "purged_records": result.purged_record_count,
+        "tokens_revoked": result.tokens_revoked,
+    }
+
+
+def _dataset_view(code: str) -> Dict[str, Any]:
+    meta = DATASETS[code]
+    return {
+        "dataset_code": code,
+        "name_cn": meta["name_cn"],
+        "group": meta["group"],
+        "required_columns": list(meta["adapter"].REQUIRED_COLUMNS[code]),
+    }
+
+
+def list_uploads(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
+    rows = db.tenant_select(
+        "seller_uploads", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
+    )
+    return {
+        "datasets": [_dataset_view(code) for code in DATASETS],
+        "uploads": [
+            {
+                "upload_id": r["upload_id"],
+                "dataset_code": r["dataset_code"],
+                "name_cn": DATASETS.get(r["dataset_code"], {}).get("name_cn", r["dataset_code"]),
+                "filename": r["filename_redacted"],
+                "accepted_rows": int(r["accepted_rows"]),
+                "rejected_rows": int(r["rejected_rows"]),
+                "stripped_columns": json.loads(r["stripped_columns_json"] or "[]"),
+                "status": r["status"],
+                "created_at": r["created_at"],
+                "withdrawn_at": r["withdrawn_at"],
+            }
+            for r in rows
+        ],
+    }
+
+
+def _row_error(row: int, column: str, code: str) -> Dict[str, Any]:
+    return {"row": row, "column": column, "code": code, "message_cn": ROW_ERROR_CN.get(code, "格式不正确")}
+
+
+def import_upload(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    user_id: str,
+    role: str,
+    params: Mapping[str, Any],
+) -> Tuple[int, Dict[str, Any]]:
+    if role not in WRITE_ROLES:
+        return 403, {"error": "forbidden", "message": "Only workspace admins can upload data"}
+    code = str(params.get("dataset_code") or "").strip().upper()
+    if code not in DATASETS:
+        return 400, {"error": "bad_request", "message": "Unsupported dataset_code"}
+    csv_text = params.get("csv_text")
+    if not isinstance(csv_text, str) or not csv_text.strip():
+        return 400, {"error": "bad_request", "message": "csv_text is required"}
+    if len(csv_text.encode("utf-8")) > MAX_UPLOAD_BYTES:
+        return 413, {"error": "too_large", "message": "Upload exceeds 2 MB"}
+    filename, _ = redact_pii(str(params.get("filename") or "upload.csv")[:120])
+
+    adapter = DATASETS[code]["adapter"]
+    parsed = adapter.parse_csv(tenant_id, code, csv_text)
+    stripped = list(getattr(parsed, "stripped_pii_columns", ()))
+    if parsed.missing_required_columns:
+        return 400, {
+            "error": "missing_columns",
+            "message": "Required columns are missing",
+            "missing_columns": list(parsed.missing_required_columns),
+            "required_columns": list(adapter.REQUIRED_COLUMNS[code]),
+        }
+
+    products = db.tenant_select("monitored_products", tenant_id=tenant_id, workspace_id=workspace_id)
+    by_sku = {str(p["external_sku_or_asin"]).strip().upper(): p for p in products}
+    own = [p for p in products if int(p["is_own_product"]) == 1]
+
+    errors = [_row_error(e.row_number, e.column, e.error_code) for e in parsed.row_errors]
+    upload_id = f"up_{uuid.uuid4().hex[:10]}"
+    accepted = 0
+    now = _now()
+    with db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO seller_uploads(upload_id, tenant_id, workspace_id, dataset_code, filename_redacted, "
+            "stripped_columns_json, uploaded_by) VALUES (?,?,?,?,?,?,?)",
+            (upload_id, tenant_id, workspace_id, code, filename, json.dumps(stripped), user_id),
+        )
+        for n, rec in enumerate(parsed.valid_records, start=1):
+            sku = (rec.sku if isinstance(rec, VoiceRecord) else rec.get("sku")) or ""
+            product = by_sku.get(sku.strip().upper()) or (own[0] if not sku and len(own) == 1 else None)
+            is_voice = isinstance(rec, VoiceRecord) and rec.record_type in _RECORD_DOMAIN
+            if is_voice and product is None:
+                errors.append(_row_error(n + 1, "sku", "SKU_NOT_MONITORED"))
+                continue
+            if is_voice:
+                text_redacted, findings = redact_pii(rec.text)
+                voice_id = f"{upload_id}_{n:05d}"
+                conn.execute(
+                    """INSERT INTO voices(
+                        voice_id, tenant_id, workspace_id, product_id, source_domain,
+                        platform, site, country_code, source_lang, locale,
+                        occurred_at, rating, is_own_product, is_vine,
+                        content_redacted, translated_zh, translated_en,
+                        pii_redacted_at, pii_findings_count, dedup_hash
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        voice_id, tenant_id, workspace_id, product["product_id"], _RECORD_DOMAIN[rec.record_type],
+                        "amazon", product["site"], product["country_code"], "en", "en-US",
+                        rec.created_at, rec.rating, int(product["is_own_product"]), 0,
+                        text_redacted, None, text_redacted,
+                        now, findings, hashlib.sha256(f"{code}:{rec.external_id}:{text_redacted}".encode()).hexdigest()[:32],
+                    ),
+                )
+            else:
+                payload = dict(rec.metadata, comment=redact_pii(rec.text)[0], created_at=rec.created_at) if isinstance(rec, VoiceRecord) else dict(rec)
+                payload.pop("tenant_id", None)
+                conn.execute(
+                    "INSERT INTO seller_table_rows(row_id, tenant_id, workspace_id, upload_id, dataset_code, sku, payload_json) "
+                    "VALUES (?,?,?,?,?,?,?)",
+                    (f"{upload_id}_{n:05d}", tenant_id, workspace_id, upload_id, code, sku or None, json.dumps(payload, ensure_ascii=False)),
+                )
+            accepted += 1
+        conn.execute(
+            "UPDATE seller_uploads SET accepted_rows = ?, rejected_rows = ? WHERE upload_id = ?",
+            (accepted, len(errors), upload_id),
+        )
+    write_audit_log(
+        db,
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        actor_type="user",
+        action="upload.import",
+        resource_type="seller_upload",
+        resource_id=upload_id,
+        status="allowed",
+        details={"dataset_code": code, "accepted": accepted, "rejected": len(errors), "stripped_columns": stripped},
+    )
+    return 201, {
+        "upload_id": upload_id,
+        "dataset_code": code,
+        "accepted_rows": accepted,
+        "rejected_rows": len(errors),
+        "row_errors": errors[:50],
+        "stripped_columns": stripped,
+    }
+
+
+def withdraw_upload(
+    db: Database, tenant_id: str, workspace_id: str, user_id: str, role: str, upload_id: str
+) -> Tuple[int, Dict[str, Any]]:
+    if role not in WRITE_ROLES:
+        return 403, {"error": "forbidden", "message": "Only workspace admins can withdraw uploads"}
+    rows = db.tenant_select(
+        "seller_uploads", tenant_id=tenant_id, workspace_id=workspace_id, where="upload_id = ?", params=(upload_id,)
+    )
+    if not rows:
+        return 404, {"error": "not_found", "message": f"Upload '{upload_id}' not found"}
+    if rows[0]["status"] == "withdrawn":
+        return 409, {"error": "already_withdrawn", "message": "Upload was already withdrawn"}
+    voice_ids = [
+        r["voice_id"]
+        for r in db.tenant_select(
+            "voices", tenant_id=tenant_id, workspace_id=workspace_id, where="voice_id LIKE ?", params=(f"{upload_id}%",)
+        )
+        if str(r["voice_id"]).startswith(f"{upload_id}_")
+    ]
+    with db.transaction() as conn:
+        removed = _purge_voices(conn, tenant_id, workspace_id, voice_ids)
+        cur = conn.execute(
+            "DELETE FROM seller_table_rows WHERE tenant_id = ? AND workspace_id = ? AND upload_id = ?",
+            (tenant_id, workspace_id, upload_id),
+        )
+        removed += cur.rowcount
+        conn.execute(
+            "UPDATE seller_uploads SET status = 'withdrawn', withdrawn_at = ? WHERE tenant_id = ? AND upload_id = ?",
+            (_now(), tenant_id, upload_id),
+        )
+    write_audit_log(
+        db,
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        actor_id=user_id,
+        actor_type="user",
+        action="upload.withdraw",
+        resource_type="seller_upload",
+        resource_id=upload_id,
+        status="allowed",
+        details={"removed_rows": removed},
+    )
+    return 200, {"upload_id": upload_id, "status": "withdrawn", "removed_rows": removed}

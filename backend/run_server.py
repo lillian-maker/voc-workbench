@@ -157,6 +157,50 @@ def _insert_synthetic_voices(conn, themes: list) -> int:
     return len(rows)
 
 
+def _seed_connections(conn) -> None:
+    """Two connected stores with a few redacted owned records, so disconnect flows have real data."""
+    for cid, platform, account, scopes in (
+        ("conn_shopify", "shopify", "warmsprout.myshopify.com", ["read_orders", "read_returns", "read_fulfillments"]),
+        ("conn_zendesk", "zendesk", "warmsprout.zendesk.com", ["tickets:read"]),
+    ):
+        conn.execute(
+            """INSERT INTO oauth_connections(
+                connection_id, tenant_id, workspace_id, platform, shop_account_id,
+                kms_token_ref, scopes_json, status, last_refreshed_at
+            ) VALUES (?,?,?,?,?,?,?,?,?)""",
+            (cid, "tenant_ws", "ws_main", platform, account, f"kms://local-dev/{cid}", json.dumps(scopes), "connected", "2026-12-10T08:00:00Z"),
+        )
+    owned = [
+        ("v_shop_01", "shopify", "return", "Returned: adapter ring does not fit our glass bottles.", "退货：转接环不适配玻璃奶瓶。"),
+        ("v_shop_02", "shopify", "return", "Returned: lid leaked after two weeks.", "退货：两周后盖子漏水。"),
+        ("v_shop_03", "shopify", "order", "Gift order, asked for a gift receipt.", "礼品订单，要求附礼品小票。"),
+        ("v_shop_04", "shopify", "return", "Returned: heating too slow for night feeds.", "退货：夜奶加热太慢。"),
+        ("v_zd_01", "zendesk", "service_ticket", "Customer reports the charging port gets hot.", "客户反映充电口发烫。"),
+        ("v_zd_02", "zendesk", "service_ticket", "Asked how to clean the seal ring.", "咨询密封圈如何清洗。"),
+        ("v_zd_03", "zendesk", "service_ticket", "Display shows 37C but milk is cold.", "屏幕显示 37 度但奶是凉的。"),
+        ("v_zd_04", "zendesk", "service_ticket", "Requested replacement adapter for wide-neck bottles.", "申请更换宽口奶瓶转接环。"),
+    ]
+    for vid, platform, domain, raw, zh in owned:
+        redacted, findings = redact_pii(raw)
+        assert_zero_pii(redacted)
+        conn.execute(
+            """INSERT INTO voices(
+                voice_id, tenant_id, workspace_id, product_id, source_domain,
+                platform, site, country_code, source_lang, locale,
+                occurred_at, rating, is_own_product, is_vine,
+                content_redacted, translated_zh, translated_en,
+                pii_redacted_at, pii_findings_count, dedup_hash
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                vid, "tenant_ws", "ws_main", "prod_ws_01", domain,
+                platform, "warmsprout.com", "US", "en", "en-US",
+                "2026-12-08T10:00:00Z", None, 1, 0,
+                redacted, zh, redacted,
+                "2026-12-08T10:01:00Z", findings, f"hash_{vid}",
+            ),
+        )
+
+
 def seed_demo_database(db: Database) -> dict:
     """Idempotently seed virtualized WarmSprout (暖芽母婴) data with zero PII."""
     db.apply_migrations()
@@ -298,6 +342,7 @@ def seed_demo_database(db: Database) -> dict:
             )
 
         _insert_synthetic_voices(conn, themes)
+        _seed_connections(conn)
 
         # Seed expert grants L1..L4
         for lvl, exp_id in [(1, "exp_l1"), (2, "exp_l2"), (3, "exp_l3"), (4, "exp_voc")]:

@@ -39,6 +39,8 @@ TENANT_SCOPED_TABLES: FrozenSet[str] = frozenset(
         "cost_ledger",
         "query_quota_daily",
         "scheduled_builds",
+        "seller_uploads",
+        "seller_table_rows",
     }
 )
 
