@@ -482,14 +482,16 @@ class TestEffectReviewN9(unittest.TestCase):
             )
 
         synced_p0 = sync_app_task_status(
-            self.db, "act_p0", "launched", launched_at="2026-04-01T00:00:00Z"
+            self.db, "act_p0", "launched", launched_at="2026-04-01T00:00:00Z",
+            tenant_id="t_demo", workspace_id="ws_demo",
         )
         self.assertEqual(synced_p0["status"], "launched_waiting")
         self.assertEqual(synced_p0["retest_schedule_parsed"]["label"], "+7/+30d")
         self.assertEqual(synced_p0["retest_schedule_parsed"]["offsets_days"], [7, 30])
 
         synced_p2 = sync_app_task_status(
-            self.db, "act_p2", "launched", launched_at="2026-04-01T00:00:00Z"
+            self.db, "act_p2", "launched", launched_at="2026-04-01T00:00:00Z",
+            tenant_id="t_demo", workspace_id="ws_demo",
         )
         self.assertEqual(synced_p2["retest_schedule_parsed"]["label"], "+30/+90d")
 
@@ -523,7 +525,9 @@ class TestReportsV21AndApiV29(unittest.TestCase):
             "tok_exp_l3": {"tenant_id": "t_demo", "user_id": "exp_l3", "role": "expert"},
             "tok_exp_rev": {"tenant_id": "t_demo", "user_id": "exp_rev", "role": "expert"},
         }
-        self.router = VocApiRouter(self.db, self.token_store, default_workspace_id="ws_demo")
+        self.router = VocApiRouter(
+            self.db, self.token_store, default_workspace_id="ws_demo", trust_client_quota_date=True
+        )
 
     def tearDown(self) -> None:
         self.db.close()

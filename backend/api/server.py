@@ -77,24 +77,43 @@ class VocApiRouter:
         token_store: Mapping[str, Dict[str, Any]],
         *,
         default_workspace_id: str = "ws_default",
+        trust_client_quota_date: bool = False,
     ) -> None:
         self.db = db
         self.token_store = token_store
         self.default_workspace_id = default_workspace_id
+        # Only test harnesses may pin the quota day; otherwise a client could reset its daily limit.
+        self.trust_client_quota_date = trust_client_quota_date
 
     def _resolve_workspace(
         self,
         tenant_id: str,
         params: Mapping[str, Any],
+        headers: Optional[Mapping[str, str]] = None,
     ) -> str:
-        ws = params.get("workspace_id")
-        if ws:
-            return str(ws)
-        row = self.db.fetch_one(
-            "SELECT workspace_id FROM tenants WHERE tenant_id = ?",
-            (tenant_id,),
-        )
-        return str(row["workspace_id"]) if row else self.default_workspace_id
+        """Return the caller's own workspace; a client-supplied workspace_id may only restate it."""
+        allowed: Optional[str] = None
+        session = self._session_for(headers or {})
+        if session and session.get("workspace_id"):
+            allowed = str(session["workspace_id"])
+        else:
+            row = self.db.fetch_one(
+                "SELECT workspace_id FROM tenants WHERE tenant_id = ?",
+                (tenant_id,),
+            )
+            allowed = str(row["workspace_id"]) if row else self.default_workspace_id
+        requested = params.get("workspace_id")
+        if requested and str(requested) != allowed:
+            raise ForbiddenError("workspace_id does not belong to the authenticated principal")
+        return allowed
+
+    def _session_for(self, headers: Mapping[str, str]) -> Optional[Mapping[str, Any]]:
+        for key, value in headers.items():
+            if key.lower() == "authorization" and isinstance(value, str):
+                parts = value.strip().split(" ", 1)
+                if len(parts) == 2:
+                    return self.token_store.get(parts[1].strip())
+        return None
 
     # ------------------------------------------------------------------
     # Internal data builders for the 9 voc.* capabilities
@@ -281,7 +300,7 @@ class VocApiRouter:
             self.db,
             tenant_id=tenant_id,
             workspace_id=workspace_id,
-            quota_date=params.get("quota_date"),
+            quota_date=params.get("quota_date") if self.trust_client_quota_date else None,
         )
         where_parts: List[str] = []
         bind_params: List[Any] = []
@@ -461,7 +480,10 @@ class VocApiRouter:
         if capability_name not in VOC_CAPABILITIES:
             return 404, {"error": "not_found", "message": f"Unknown capability '{capability_name}'"}
 
-        workspace_id = self._resolve_workspace(tenant_id, req_params)
+        try:
+            workspace_id = self._resolve_workspace(tenant_id, req_params, headers)
+        except ForbiddenError as exc:
+            return 403, {"error": "forbidden", "message": str(exc)}
 
         # Resolve expert_grants when caller is an expert or supplies expert_id
         expert_id = req_params.get("expert_id") or (user_id if role == "expert" else None)
@@ -760,7 +782,10 @@ class VocApiRouter:
             params.update(query_params)
         if body:
             params.update(body)
-        workspace_id = self._resolve_workspace(tenant_id, params)
+        try:
+            workspace_id = self._resolve_workspace(tenant_id, params, hdrs)
+        except ForbiddenError as exc:
+            return 403, {"error": "forbidden", "message": str(exc)}
 
         # 2. voc.* capability endpoint: POST /api/v1/capabilities/<name>
         if m == "POST" and clean_path.startswith("/api/v1/capabilities/"):
@@ -916,6 +941,15 @@ class VocApiRouter:
                     "error": "bad_request",
                     "message": "severity must be P0-P3 and item_type one of risk/improve/logistics/action",
                 }
+            owned = self.db.tenant_select(
+                "monitored_products",
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                where="product_id = ?",
+                params=(product_id,),
+            )
+            if not owned:
+                return 404, {"error": "not_found", "message": f"Product '{product_id}' not found"}
             theme_id = params.get("theme_id")
             safe_title, _ = redact_pii(title)
 

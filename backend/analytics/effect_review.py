@@ -122,21 +122,18 @@ def sync_app_task_status(
     app_status: str,
     launched_at: Optional[Union[str, datetime]] = None,
     *,
-    tenant_id: Optional[str] = None,
-    workspace_id: Optional[str] = None,
+    tenant_id: str,
+    workspace_id: str,
 ) -> Dict[str, Any]:
     """Read-only status sync from Sage App; auto-schedules N9 retests on launch."""
-    if tenant_id is not None:
-        rows = db.tenant_select(
-            "action_items",
-            tenant_id=tenant_id,
-            workspace_id=workspace_id,
-            where="action_id = ?",
-            params=(action_id,),
-        )
-        row = rows[0] if rows else None
-    else:
-        row = db.fetch_one("SELECT * FROM action_items WHERE action_id = ?", (action_id,))
+    rows = db.tenant_select(
+        "action_items",
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        where="action_id = ?",
+        params=(action_id,),
+    )
+    row = rows[0] if rows else None
 
     if row is None:
         raise KeyError(f"action_item '{action_id}' not found")
@@ -180,9 +177,9 @@ def sync_app_task_status(
                 launched_at = ?,
                 retest_schedule = ?,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE action_id = ?
+            WHERE action_id = ? AND tenant_id = ? AND workspace_id = ?
             """,
-            (mapped_status, launch_iso, retest_schedule_json, action_id),
+            (mapped_status, launch_iso, retest_schedule_json, action_id, tenant_id, workspace_id),
         )
 
     result = dict(row)
@@ -305,6 +302,8 @@ def run_n9_retest(
     item["retest_baseline_rate"] = round(base_f, 6)
 
     if db is not None and item.get("action_id"):
+        if not item.get("tenant_id") or not item.get("workspace_id"):
+            raise ValueError("action_item must carry tenant_id and workspace_id to be persisted")
         with db.transaction():
             db.execute(
                 """
@@ -313,9 +312,12 @@ def run_n9_retest(
                     reopen_count = ?,
                     status = ?,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE action_id = ?
+                WHERE action_id = ? AND tenant_id = ? AND workspace_id = ?
                 """,
-                (1 if is_relapsed else 0, reopen_count, new_status, item["action_id"]),
+                (
+                    1 if is_relapsed else 0, reopen_count, new_status,
+                    item["action_id"], item["tenant_id"], item["workspace_id"],
+                ),
             )
 
     return item

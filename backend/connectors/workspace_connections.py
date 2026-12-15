@@ -415,8 +415,8 @@ def import_upload(
                 )
             accepted += 1
         conn.execute(
-            "UPDATE seller_uploads SET accepted_rows = ?, rejected_rows = ? WHERE upload_id = ?",
-            (accepted, len(errors), upload_id),
+            "UPDATE seller_uploads SET accepted_rows = ?, rejected_rows = ? WHERE tenant_id = ? AND upload_id = ?",
+            (accepted, len(errors), tenant_id, upload_id),
         )
     write_audit_log(
         db,
