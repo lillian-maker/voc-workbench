@@ -761,3 +761,109 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+/* Report reader */
+.report-section-title {
+  margin: 0 0 8px;
+  font-size: var(--text-base);
+  color: var(--chart-blue-6);
+}
+.report-subtitle {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--ink-secondary);
+  margin-bottom: 6px;
+}
+.report-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--ink-secondary);
+}
+.report-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--text-xs);
+  color: var(--ink-primary);
+}
+.report-list li {
+  margin-bottom: 4px;
+}
+.report-action {
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.report-action:last-child {
+  border-bottom: none;
+}
+.report-list-item {
+  display: block;
+  width: 100%;
+  padding: 14px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
+@media print {
+  .top-nav,
+  .no-print,
+  .toast,
+  [aria-label='报告列表'],
+  [aria-label='报告分组'] {
+    display: none !important;
+  }
+  .overview-grid {
+    display: block !important;
+  }
+}
+
+/* Live handoff list */
+.live-actions-state {
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  padding: 10px 12px;
+  border: 1px dashed var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+.live-actions-summary {
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  margin-bottom: 8px;
+}
+.live-actions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.live-action {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  background: var(--bg-canvas);
+}
+.live-action-relapsed {
+  border-color: var(--status-danger-border);
+}
+.live-action-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  margin-top: 6px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+.live-action-meta,
+.live-action-time {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.live-action-meta {
+  margin-top: 4px;
+}
+.sample-note {
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+}

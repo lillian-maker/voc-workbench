@@ -132,6 +132,18 @@ class WorkbenchReportsTest(unittest.TestCase):
             st, _ = self.router.handle_request(method, path, headers={})
             self.assertEqual(st, 401, path)
 
+    def test_seed_tops_up_older_database(self) -> None:
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM label_results WHERE voice_id LIKE 'v_syn_%'")
+            conn.execute("DELETE FROM voices WHERE voice_id LIKE 'v_syn_%'")
+        info = seed_demo_database(self.db)
+        self.assertFalse(info["seeded"])
+        self.assertEqual(info["voices_added"], 56)
+        again = seed_demo_database(self.db)
+        self.assertEqual(again["voices_added"], 0)
+        count = self.db.fetch_one("SELECT COUNT(*) AS n FROM voices")
+        self.assertEqual(count["n"], 60)
+
 
 if __name__ == "__main__":
     unittest.main()

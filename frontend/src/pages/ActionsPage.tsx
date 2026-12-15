@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { BeforeAfterEffectChart } from '../components/Charts';
 import { EFFECT_REVIEW_ITEMS, FindingItem, OVERVIEW_FINDINGS } from '../data/mockData';
+import { LiveActionList } from '../components/LiveActionList';
 
 interface Props {
   onSelectFinding: (finding: FindingItem) => void;
@@ -28,6 +29,20 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
           </p>
         </div>
         <span className="badge badge-neutral">只读同步 · 不在工作台审批或发文</span>
+      </div>
+
+      {/* Live handoffs from this workspace */}
+      <section className="card stack-sm" aria-label="已交给 Sage App 专家的动作">
+        <div className="row-between">
+          <h2 className="section-title">已交给 Sage App 专家的动作</h2>
+          <span className="badge badge-neutral">实时同步</span>
+        </div>
+        <LiveActionList />
+      </section>
+
+      <div className="row-between">
+        <h2 className="section-title">归因效果回看</h2>
+        <span className="sample-note">示例数据：接入 Sage App 执行回传后替换为真实结果</span>
       </div>
 
       {/* Summary Strip */}

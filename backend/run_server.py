@@ -64,15 +64,61 @@ def _synthetic_voices(product_ids: list) -> list:
     return rows
 
 
+def _insert_synthetic_voices(conn, themes: list) -> int:
+    product_ids = ["prod_ws_01"] + [f"prod_comp_{s:02d}" for s in range(1, 11)]
+    rows = _synthetic_voices(product_ids)
+    for row in rows:
+        redacted, findings_cnt = redact_pii(row["raw"])
+        assert_zero_pii(redacted)
+        is_own = 1 if row["product_id"] == "prod_ws_01" else 0
+        occurred = f"2026-11-{row['day']:02d}T09:00:00Z"
+        conn.execute(
+            """INSERT INTO voices(
+                voice_id, tenant_id, workspace_id, product_id, source_domain,
+                platform, site, country_code, source_lang, locale,
+                occurred_at, rating, is_own_product, is_vine,
+                content_redacted, translated_zh, translated_en,
+                pii_redacted_at, pii_findings_count, dedup_hash
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                row["voice_id"], "tenant_ws", "ws_main", row["product_id"], "review",
+                "amazon", "amazon.com", "US", row["lang"], f"{row['lang']}-US",
+                occurred, row["rating"], is_own, 0,
+                redacted, row["zh"], redacted if row["lang"] == "en" else row["zh"],
+                occurred, findings_cnt, f"hash_{row['voice_id']}",
+            ),
+        )
+        conn.execute(
+            """INSERT INTO label_results(
+                label_id, tenant_id, workspace_id, voice_id, theme_id,
+                sentiment, intensity, intent, persona, confidence,
+                label_method, is_countable, model_version, api_route
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                f"lbl_{row['voice_id']}", "tenant_ws", "ws_main", row["voice_id"],
+                themes[row["theme_index"]]["theme_id"], row["sentiment"],
+                4 if row["sentiment"] == "negative" else 3,
+                "defect" if row["sentiment"] == "negative" else "praise", "parent", 0.9,
+                "model", 1, "v7.5.1", "API1",
+            ),
+        )
+    return len(rows)
+
+
 def seed_demo_database(db: Database) -> dict:
     """Idempotently seed virtualized WarmSprout (暖芽母婴) data with zero PII."""
     db.apply_migrations()
     existing = db.fetch_one("SELECT tenant_id FROM tenants WHERE tenant_id = ?", ("tenant_ws",))
-    if existing:
-        return {"tenant_id": "tenant_ws", "workspace_id": "ws_main", "seeded": False}
-
     themes_raw = json.loads(THEMES_PATH.read_text(encoding="utf-8"))
     themes = themes_raw["themes"] if isinstance(themes_raw, dict) else themes_raw
+    if existing:
+        # Older local databases predate the synthetic sample; top them up so reports can publish.
+        has_sample = db.fetch_one("SELECT voice_id FROM voices WHERE voice_id = ?", ("v_syn_001",))
+        added = 0
+        if not has_sample:
+            with db.transaction() as conn:
+                added = _insert_synthetic_voices(conn, themes)
+        return {"tenant_id": "tenant_ws", "workspace_id": "ws_main", "seeded": False, "voices_added": added}
 
     with db.transaction() as conn:
         conn.execute(
@@ -199,42 +245,7 @@ def seed_demo_database(db: Database) -> dict:
                 ),
             )
 
-        product_ids = ["prod_ws_01"] + [f"prod_comp_{s:02d}" for s in range(1, 11)]
-        for row in _synthetic_voices(product_ids):
-            redacted, findings_cnt = redact_pii(row["raw"])
-            assert_zero_pii(redacted)
-            is_own = 1 if row["product_id"] == "prod_ws_01" else 0
-            occurred = f"2026-11-{row['day']:02d}T09:00:00Z"
-            conn.execute(
-                """INSERT INTO voices(
-                    voice_id, tenant_id, workspace_id, product_id, source_domain,
-                    platform, site, country_code, source_lang, locale,
-                    occurred_at, rating, is_own_product, is_vine,
-                    content_redacted, translated_zh, translated_en,
-                    pii_redacted_at, pii_findings_count, dedup_hash
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    row["voice_id"], "tenant_ws", "ws_main", row["product_id"], "review",
-                    "amazon", "amazon.com", "US", row["lang"], f"{row['lang']}-US",
-                    occurred, row["rating"], is_own, 0,
-                    redacted, row["zh"], redacted if row["lang"] == "en" else row["zh"],
-                    occurred, findings_cnt, f"hash_{row['voice_id']}",
-                ),
-            )
-            conn.execute(
-                """INSERT INTO label_results(
-                    label_id, tenant_id, workspace_id, voice_id, theme_id,
-                    sentiment, intensity, intent, persona, confidence,
-                    label_method, is_countable, model_version, api_route
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    f"lbl_{row['voice_id']}", "tenant_ws", "ws_main", row["voice_id"],
-                    themes[row["theme_index"]]["theme_id"], row["sentiment"],
-                    4 if row["sentiment"] == "negative" else 3,
-                    "defect" if row["sentiment"] == "negative" else "praise", "parent", 0.9,
-                    "model", 1, "v7.5.1", "API1",
-                ),
-            )
+        _insert_synthetic_voices(conn, themes)
 
         # Seed expert grants L1..L4
         for lvl, exp_id in [(1, "exp_l1"), (2, "exp_l2"), (3, "exp_l3"), (4, "exp_voc")]:

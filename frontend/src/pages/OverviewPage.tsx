@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   EFFECT_REVIEW_ITEMS,
   FindingItem,
@@ -8,7 +8,8 @@ import {
   RolePerspective,
   ROLES,
 } from '../data/mockData';
-import { postActionHandoff, PRIMARY_PRODUCT_ID } from '../api/client';
+import { getOverview, OverviewStats, postActionHandoff, PRIMARY_PRODUCT_ID } from '../api/client';
+import { LiveActionList } from '../components/LiveActionList';
 
 interface Props {
   onSelectFinding: (finding: FindingItem) => void;
@@ -21,6 +22,18 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
   const [query, setQuery] = useState('');
   const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
   const [otherExpanded, setOtherExpanded] = useState(false);
+  const [stats, setStats] = useState<OverviewStats | null>(null);
+  const [handoffCount, setHandoffCount] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    getOverview().then((res) => {
+      if (!cancelled && res.live && res.data) setStats(res.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [handoffCount]);
 
   const urgentItems = useMemo(() => {
     return [...OVERVIEW_FINDINGS.filter((f) => f.layer === 'urgent')].sort((a, b) => {
@@ -55,7 +68,10 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
         <div>
           <h1 className="page-title">暖芽母婴 · 客户声音总览</h1>
           <p className="page-subtitle">
-            覆盖美 / 德 / 日三站 5,540 条近期评论与脱敏工单 · 视角切换仅调整排序与解读重点，不隐藏任何数据，安全项始终置顶。
+            {stats
+              ? `监测 ${stats.monitored_products_count} 个商品（含竞品 ${stats.competitor_products_count} 个）· 已收集 ${stats.total_voices.toLocaleString()} 条评论与脱敏工单，其中差评 ${stats.negative_voices} 条 · `
+              : '覆盖美 / 德 / 日三站近期评论与脱敏工单 · '}
+            视角切换仅调整排序与解读重点，不隐藏任何数据，安全项始终置顶。
           </p>
         </div>
         <div className="row">
@@ -152,6 +168,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                     severity: 'P2',
                     item_type: 'action',
                   });
+                  if (result.live && result.data) setHandoffCount((n) => n + 1);
                   onToast(
                     result.live && result.data
                       ? `已将相关原话与指标交给 Sage App 专家，当前状态：${result.data.status_cn}。请在 Sage App 中继续起草。`
@@ -394,6 +411,23 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
             >
               全部 →
             </button>
+          </div>
+
+          <div className="stack-sm">
+            <div className="row-between">
+              <strong style={{ fontSize: 'var(--text-sm)' }}>最新交接</strong>
+              {stats && (
+                <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  进行中 {stats.open_action_items} 项
+                </span>
+              )}
+            </div>
+            <LiveActionList compact limit={3} refreshKey={handoffCount} />
+          </div>
+
+          <div className="row-between">
+            <strong style={{ fontSize: 'var(--text-sm)' }}>21 天口碑变化</strong>
+            <span className="sample-note">示例数据</span>
           </div>
 
           <div className="stack-sm">

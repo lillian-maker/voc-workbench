@@ -1,7 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { postActionHandoff, postSmartQuery, PRIMARY_PRODUCT_ID, QueryQuote } from '../api/client';
+import {
+  getReportTemplates,
+  postActionHandoff,
+  postGenerateReport,
+  postSmartQuery,
+  PRIMARY_PRODUCT_ID,
+  QueryQuote,
+  ReportTier,
+  TemplateTierInfo,
+} from '../api/client';
 import { HorizontalBarChart } from '../components/Charts';
-import { EIGHT_REPORTS, isExecutionCommand, SAMPLE_QUOTES } from '../data/mockData';
+import { isExecutionCommand, SAMPLE_QUOTES } from '../data/mockData';
+import { catalogItem, REPORT_CATALOG } from '../data/reportCatalog';
 
 interface Props {
   initialQuery?: string;
@@ -9,41 +19,41 @@ interface Props {
   onNavigate: (path: string) => void;
 }
 
-type BudgetTier = 'light' | 'standard' | 'full';
-
 const BUDGET_TIERS: {
-  id: BudgetTier;
-  name: string;
+  id: ReportTier;
   sampleScope: string;
   eta: string;
   desc: string;
-  costHint: string;
+  quoteCap: string;
 }[] = [
   {
-    id: 'light',
-    name: '轻享速览',
-    sampleScope: '近 30 天抽样 800 条',
-    eta: '约 2 分钟',
-    desc: '快速验证单品或单站点核心趋势，适合周会前速查。',
-    costHint: '低开销 · 每日免费可用',
+    id: '标准',
+    sampleScope: '近 30 天本品与竞品全部声音',
+    eta: '约 3 分钟',
+    desc: '适合周会与月度例行查看，附分子分母、区间与原话抽样。',
+    quoteCap: '最多引用 15 条原话',
   },
   {
-    id: 'standard',
-    name: '标准深挖',
-    sampleScope: '近 90 天全量 5,540 条',
-    eta: '约 6 分钟',
-    desc: '附完整五元组指标、三语原话抽样与 1+10 竞品参照。',
-    costHint: '推荐档位 · 纳入月度标准分析包',
+    id: '深度',
+    sampleScope: '近 90 天，加深 1+10 竞品对照',
+    eta: '约 8 分钟',
+    desc: '主题细分到子问题，竞品逐个对照。',
+    quoteCap: '最多引用 40 条原话',
   },
   {
-    id: 'full',
-    name: '全量专项',
-    sampleScope: '近 180 天跨平台 + 卖家表交叉',
+    id: '全量',
+    sampleScope: '近 180 天跨平台，联合退货表与工单表',
     eta: '约 15 分钟',
-    desc: '联合退货表 (D27) 与工单表 (D24) 做根因归因与批次排查。',
-    costHint: '高算力专项 · 需确认预算闸门后启动',
+    desc: '做根因归因与批次排查。',
+    quoteCap: '最多引用 100 条原话',
   },
 ];
+
+function initialTemplateCode(): number {
+  const q = window.location.hash.split('?')[1];
+  const code = q ? Number(new URLSearchParams(q).get('template')) : NaN;
+  return REPORT_CATALOG.some((c) => c.code === code) ? code : 1;
+}
 
 export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavigate }) => {
   const [query, setQuery] = useState(initialQuery || '对比暖芽 Pro 与星护宝续航评价');
@@ -57,7 +67,6 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
     const result = await postSmartQuery(text);
     if (!result.live) {
       setLiveQuotes(null);
-      setRemainingToday((n) => Math.max(0, n - 1));
       onToast(`服务暂不可用，先展示示例结果：「${text}」`);
       return;
     }
@@ -73,9 +82,40 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
   };
   const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
   const [activeQueryTitle, setActiveQueryTitle] = useState('对比暖芽 Pro 与星护宝续航评价');
-  const [selectedTemplateId, setSelectedTemplateId] = useState(EIGHT_REPORTS[0].id);
-  const [budgetTier, setBudgetTier] = useState<BudgetTier>('standard');
-  const [planApproved, setPlanApproved] = useState(false);
+  const [selectedCode, setSelectedCode] = useState<number>(initialTemplateCode);
+  const [budgetTier, setBudgetTier] = useState<ReportTier>('标准');
+  const [tierInfo, setTierInfo] = useState<TemplateTierInfo[] | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [generatedId, setGeneratedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getReportTemplates().then((res) => setTierInfo(res.data?.templates ?? null));
+  }, []);
+
+  const tierAvailable = (code: number, tier: ReportTier): boolean => {
+    const info = tierInfo?.find((t) => t.template_code === code);
+    return info ? info.tiers.some((t) => t.tier === tier && t.available) : true;
+  };
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    const res = await postGenerateReport(selectedCode, budgetTier);
+    setGenerating(false);
+    if (res.status === 200 && res.data) {
+      setGeneratedId(res.data.report_id);
+      onToast(`《${res.data.template_name_cn}》已生成并发布。`);
+      return;
+    }
+    if (res.status === 402) {
+      onToast('该档位超出本报告的预算上限，已取消，不扣费。请换低一档。');
+      return;
+    }
+    if (res.status === 422) {
+      onToast('数据自检未通过，报告未发布。请补充数据后重试。');
+      return;
+    }
+    onToast(res.live ? '报告生成失败，请稍后重试。' : '服务暂不可用，报告未生成。');
+  };
 
   useEffect(() => {
     if (initialQuery) {
@@ -93,9 +133,8 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery]);
 
-  const selectedTemplate =
-    EIGHT_REPORTS.find((r) => r.id === selectedTemplateId) ?? EIGHT_REPORTS[0];
-  const selectedBudget = BUDGET_TIERS.find((b) => b.id === budgetTier) ?? BUDGET_TIERS[1];
+  const selectedTemplate = catalogItem(selectedCode);
+  const selectedBudget = BUDGET_TIERS.find((b) => b.id === budgetTier) ?? BUDGET_TIERS[0];
 
   const handleRunQuery = (e: React.FormEvent) => {
     e.preventDefault();
@@ -281,9 +320,9 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
             第 1 关 · 选择标准报告模板（8 选 1）
           </div>
           <div className="grid-4">
-            {EIGHT_REPORTS.map((rep) => (
+            {REPORT_CATALOG.map((rep) => (
               <button
-                key={rep.id}
+                key={rep.code}
                 type="button"
                 className="btn btn-secondary btn-sm"
                 style={{
@@ -291,17 +330,18 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
                   textAlign: 'left',
                   whiteSpace: 'normal',
                   padding: '8px 10px',
-                  borderColor: selectedTemplateId === rep.id ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
-                  background: selectedTemplateId === rep.id ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
-                  color: selectedTemplateId === rep.id ? 'var(--chart-blue-6)' : 'var(--ink-primary)',
+                  borderColor: selectedCode === rep.code ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
+                  background: selectedCode === rep.code ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                  color: selectedCode === rep.code ? 'var(--chart-blue-6)' : 'var(--ink-primary)',
                 }}
                 onClick={() => {
-                  setSelectedTemplateId(rep.id);
-                  setPlanApproved(false);
+                  setSelectedCode(rep.code);
+                  setGeneratedId(null);
+                  if (!tierAvailable(rep.code, budgetTier)) setBudgetTier('标准');
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{rep.category}</div>
+                  <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{rep.group}</div>
                   <div style={{ fontWeight: 600 }}>{rep.title}</div>
                 </div>
               </button>
@@ -343,30 +383,34 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
         {/* Gate 4: 3-Tier Budget Gate */}
         <div className="card-subtle stack-sm">
           <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--chart-blue-6)' }}>
-            第 4 关 · 三档预算与算力闸门
+            第 4 关 · 选择档位（标准 / 深度 / 全量）
           </div>
           <div className="grid-3">
             {BUDGET_TIERS.map((tier) => {
               const active = budgetTier === tier.id;
+              const available = tierAvailable(selectedCode, tier.id);
               return (
                 <button
                   key={tier.id}
                   type="button"
                   className="card"
+                  disabled={!available}
+                  aria-pressed={active}
                   style={{
                     textAlign: 'left',
-                    cursor: 'pointer',
+                    cursor: available ? 'pointer' : 'not-allowed',
+                    opacity: available ? 1 : 0.55,
                     padding: 14,
                     borderColor: active ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
                     background: active ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
                   }}
                   onClick={() => {
                     setBudgetTier(tier.id);
-                    setPlanApproved(false);
+                    setGeneratedId(null);
                   }}
                 >
                   <div className="row-between" style={{ marginBottom: 4 }}>
-                    <strong>{tier.name}</strong>
+                    <strong>{tier.id}</strong>
                     <span className="badge badge-neutral">{tier.eta}</span>
                   </div>
                   <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--chart-blue-1)', marginBottom: 4 }}>
@@ -375,7 +419,9 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginBottom: 6 }}>
                     {tier.desc}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{tier.costHint}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    {available ? tier.quoteCap : '本报告不提供此档位'}
+                  </div>
                 </button>
               );
             })}
@@ -384,23 +430,25 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
 
         <div className="row-between">
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-            当前规划：<strong>{selectedTemplate.title}</strong> · 档位：<strong>{selectedBudget.name}</strong>（{selectedBudget.eta}）
+            当前规划：<strong>{selectedTemplate.title}</strong> · 档位：<strong>{selectedBudget.id}</strong>（{selectedBudget.eta}）
           </div>
           <div className="row">
-            {planApproved && (
-              <button type="button" className="btn btn-secondary" onClick={() => onNavigate('/reports')}>
-                前往报告中心查看 →
+            {generatedId && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => onNavigate(`/reports?id=${generatedId}`)}
+              >
+                查看报告 →
               </button>
             )}
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => {
-                setPlanApproved(true);
-                onToast(`已确认 5 关规划与「${selectedBudget.name}」闸门，报告《${selectedTemplate.title}》正在生成。`);
-              }}
+              disabled={generating || !tierAvailable(selectedCode, budgetTier)}
+              onClick={() => void handleGenerate()}
             >
-              确认规划并启动深度分析
+              {generating ? '生成中…' : '确认规划并生成报告'}
             </button>
           </div>
         </div>

@@ -113,7 +113,7 @@ export const App: React.FC = () => {
       return <ActionsPage onSelectFinding={setSelectedFinding} />;
     }
     if (currentPath === '/reports') {
-      return <ReportsPage onToast={showToast} />;
+      return <ReportsPage onToast={showToast} onNavigate={navigate} />;
     }
     if (currentPath === '/connectors') {
       return <ConnectorsPage onToast={showToast} />;
