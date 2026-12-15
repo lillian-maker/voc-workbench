@@ -41,6 +41,8 @@ TENANT_SCOPED_TABLES: FrozenSet[str] = frozenset(
         "scheduled_builds",
         "seller_uploads",
         "seller_table_rows",
+        "product_events",
+        "auth_sessions",
     }
 )
 

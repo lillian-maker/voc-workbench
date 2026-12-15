@@ -3,20 +3,28 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from ..analytics.applications import (
-    compute_calibrated_nps,
-    compute_product_health,
-    evaluate_risk_alerts,
+from ..analytics.applications import evaluate_risk_alerts
+from ..analytics.effect_review import (
+    STATUS_CN_MAP,
+    InvalidStateTransitionError,
+    run_n9_retest,
+    sync_app_task_status,
 )
-from ..analytics.effect_review import STATUS_CN_MAP
 from ..analytics.sound_base import dual_sort_themes
-from ..analytics.workspace_views import build_product_detail, build_products_view
+from ..analytics.workspace_views import (
+    build_product_detail,
+    build_products_view,
+    product_health,
+    product_nps,
+    product_nps_inputs,
+)
 from ..core.auth_rbac import (
     ForbiddenError,
     UnauthorizedError,
@@ -26,6 +34,7 @@ from ..core.auth_rbac import (
     write_audit_log,
 )
 from ..connectors.workspace_connections import (
+    build_data_freshness,
     disconnect_connection,
     import_upload,
     list_connections,
@@ -33,6 +42,8 @@ from ..connectors.workspace_connections import (
     withdraw_upload,
 )
 from ..core.db import Database
+from ..core.sso import SsoConfig, exchange_ticket
+from ..core.events import TIER_KEYS, internal_metrics, record_client_event, record_event
 from ..core.pii import redact_pii
 from ..core.publish_gates import PublishGateError
 from ..reports.engine import (
@@ -60,6 +71,29 @@ VOC_CAPABILITIES: Tuple[str, ...] = (
 
 _APPEAL_WINDOW_HOURS = 72
 
+_AMAZON_DATASETS = frozenset({"D09", "D10", "D16"})
+
+# PRD 3.2 role matrix. "owner" is accepted as an alias of admin for older sessions.
+_ADMIN_ROLES = frozenset({"admin", "owner"})
+_OPERATOR_ROLES = _ADMIN_ROLES | {"operator"}
+_ROLE_CN = {"admin": "管理员", "owner": "管理员", "operator": "运营者", "viewer": "访客", "expert": "专家"}
+
+
+def _required_roles(method: str, path: str) -> Optional[frozenset]:
+    """Roles allowed to call a mutating workbench route; None means any authenticated role."""
+    if method != "POST":
+        return None
+    wb = "/api/v1/workbench/"
+    if path in (wb + "reports/generate", wb + "actions/handoff") or (
+        path.startswith(wb + "reports/") and path.endswith("/appeal")
+    ):
+        return _OPERATOR_ROLES
+    if path.startswith(wb + "connections/") or path == wb + "uploads" or path.startswith(wb + "uploads/"):
+        return _ADMIN_ROLES
+    if path.startswith(wb + "actions/") and path.endswith(("/status", "/retest")):
+        return _ADMIN_ROLES | {"expert"}
+    return None
+
 _SLA_HOURS_BY_SEVERITY: Dict[str, int] = {
     "P0": 2,
     "P1": 24,
@@ -78,7 +112,9 @@ class VocApiRouter:
         *,
         default_workspace_id: str = "ws_default",
         trust_client_quota_date: bool = False,
+        sso_config: Optional[SsoConfig] = None,
     ) -> None:
+        self.sso_config = sso_config
         self.db = db
         self.token_store = token_store
         self.default_workspace_id = default_workspace_id
@@ -214,44 +250,21 @@ class VocApiRouter:
             )
             product_id = prods[0]["product_id"] if prods else "prod_default"
 
-        voices = self.db.tenant_select(
-            "voices",
-            tenant_id=tenant_id,
-            workspace_id=workspace_id,
-            where="product_id = ?",
-            params=(product_id,),
-        )
-        ratings = [float(v["rating"]) for v in voices if v.get("rating") is not None]
-        avg_rating = sum(ratings) / len(ratings) if ratings else 4.0
-        pos_cnt = sum(1 for r in ratings if r >= 4.0)
-        neg_cnt = sum(1 for r in ratings if r <= 2.0)
-        one_star_cnt = sum(1 for r in ratings if r <= 1.0)
-        actions = self.db.tenant_select(
-            "action_items",
-            tenant_id=tenant_id,
-            workspace_id=workspace_id,
-            where="product_id = ? AND status <> 'closed'",
-            params=(product_id,),
-        )
-        p0_cnt = sum(1 for a in actions if a["severity"] == "P0")
-        p1_cnt = sum(1 for a in actions if a["severity"] == "P1")
-
-        health = compute_product_health(
-            {
+        products, voices, labels, themes, actions = self._product_tables(tenant_id, workspace_id)
+        health = product_health(product_id, products, voices, labels, themes, actions)
+        if health is None:
+            return {
+                "capability": "voc.get_product_health",
                 "product_id": product_id,
-                "total_reviews": len(voices),
-                "positive_reviews": pos_cnt,
-                "negative_reviews": neg_cnt,
-                "one_star_reviews": one_star_cnt,
-                "avg_rating": avg_rating,
-                "p0_alerts": p0_cnt,
-                "p1_alerts": p1_cnt,
+                "health_score": None,
+                "message": "样本不足，暂无法评估",
+                "quotes": [],
             }
-        )
+        product_voices = [v for v in voices if str(v.get("product_id")) == product_id]
         health["capability"] = "voc.get_product_health"
         health["quotes"] = [
             {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
-            for v in voices[:5]
+            for v in product_voices[:5]
         ]
         return health
 
@@ -348,30 +361,24 @@ class VocApiRouter:
     def _cap_get_nps_report(
         self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
     ) -> Dict[str, Any]:
-        voices = self.db.tenant_select(
-            "voices", tenant_id=tenant_id, workspace_id=workspace_id
-        )
-        star_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-        sent_counts = {"positive": 0, "neutral": 0, "negative": 0}
-        for v in voices:
-            r = v.get("rating")
-            if r is not None:
-                star = max(1, min(5, int(round(float(r)))))
-                star_counts[star] += 1
-                if star >= 4:
-                    sent_counts["positive"] += 1
-                elif star == 3:
-                    sent_counts["neutral"] += 1
-                else:
-                    sent_counts["negative"] += 1
-
-        nps = compute_calibrated_nps(
-            star_counts=star_counts,
-            sentiment_counts=sent_counts,
+        products, voices, labels, _themes, _actions = self._product_tables(tenant_id, workspace_id)
+        own_ids = sorted(p["product_id"] for p in products if int(p["is_own_product"]) == 1)
+        product_id = str(params.get("product_id") or (own_ids[0] if own_ids else ""))
+        nps = product_nps(
+            product_id,
+            voices,
+            labels,
             survey_anchor=params.get("survey_anchor"),
             prev_nps=params.get("prev_nps"),
             prev_n=params.get("prev_n"),
         )
+        if nps is None:
+            return {
+                "capability": "voc.get_nps_report",
+                "object_id": product_id,
+                "calibrated_nps": None,
+                "message": "样本不足，暂无法估算",
+            }
         nps["capability"] = "voc.get_nps_report"
         return nps
 
@@ -644,17 +651,11 @@ class VocApiRouter:
             }
 
         if template_code == 3:
-            if "star_counts" not in payload:
-                stars = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
-                for v in rated:
-                    stars[max(1, min(5, int(round(float(v["rating"])))))] += 1
-                payload["star_counts"] = stars
-            if "sentiment_counts" not in payload:
-                sents = {"positive": 0, "neutral": 0, "negative": 0}
-                for lb in countable:
-                    if lb.get("sentiment") in sents:
-                        sents[str(lb["sentiment"])] += 1
-                payload["sentiment_counts"] = sents
+            # NPS is a per-product metric; it must match the product page for the same object_id.
+            object_voices = [v for v in voices if str(v.get("product_id")) == str(payload["object_id"])]
+            stars, sents = product_nps_inputs(object_voices, labels)
+            payload.setdefault("star_counts", stars)
+            payload.setdefault("sentiment_counts", sents)
         elif template_code in (2, 4, 6):
             payload.setdefault(
                 "numerator", sum(1 for v in rated if float(v["rating"]) <= 2.0)
@@ -771,7 +772,13 @@ class VocApiRouter:
         m = method.upper().strip()
         clean_path = path.split("?", 1)[0].rstrip("/")
 
-        # 1. Authenticate ALL endpoints (A16)
+        # The launch-ticket exchange is the only route reachable without a session.
+        if m == "POST" and clean_path == "/api/v1/auth/exchange":
+            if self.sso_config is None:
+                return 503, {"error": "sso_not_configured", "message": "登录服务暂未开放"}
+            return exchange_ticket(self.db, self.sso_config, str((body or {}).get("ticket") or ""))
+
+        # 1. Authenticate ALL other endpoints (A16)
         try:
             tenant_id, user_id, role = authenticate_request(hdrs, self.token_store)
         except UnauthorizedError as exc:
@@ -787,6 +794,108 @@ class VocApiRouter:
         except ForbiddenError as exc:
             return 403, {"error": "forbidden", "message": str(exc)}
 
+        allowed_roles = _required_roles(m, clean_path)
+        if allowed_roles is not None and role not in allowed_roles:
+            return 403, {"error": "forbidden", "message": "当前角色无权执行此操作，请联系管理员"}
+
+        started = time.monotonic()
+        status, res = self._route(m, clean_path, params, hdrs, tenant_id, workspace_id, user_id, role)
+        self._emit_events(
+            m, clean_path, params, status, res, tenant_id, workspace_id, user_id, role,
+            latency_ms=int((time.monotonic() - started) * 1000),
+        )
+        return status, res
+
+    def _emit_events(
+        self,
+        m: str,
+        path: str,
+        params: Mapping[str, Any],
+        status: int,
+        res: Mapping[str, Any],
+        tenant_id: str,
+        workspace_id: str,
+        user_id: str,
+        role: str,
+        *,
+        latency_ms: int,
+    ) -> None:
+        """Server-truth events (PRD 11.2) derived from the request outcome; never alters the response."""
+        events: List[Tuple[str, Dict[str, Any]]] = []
+        wb = "/api/v1/workbench/"
+        if m == "POST" and path == wb + "query" and status in (200, 429):
+            used = res.get("query_count") if status == 429 else (res.get("quota") or {}).get("query_count")
+            events.append(("wb_query_execute", {
+                "query_type": "data", "latency_ms": latency_ms,
+                "daily_quota_used": used, "hit_quota_limit": status == 429,
+            }))
+        elif m == "POST" and path == wb + "reports/generate" and status != 400:
+            budget = res.get("budget") or {}
+            events.append(("wb_report_plan_confirm", {
+                "template_code": params.get("template_code", 1),
+                "tier": TIER_KEYS.get(str(params.get("tier") or "标准")),
+                "est_credits": budget.get("credits_charged"),
+                "is_first_free": budget.get("is_first_free"),
+            }))
+            if status == 200:
+                events.append(("wb_report_delivered", {
+                    "report_id": res.get("report_id"),
+                    "template_code": res.get("template_code"),
+                    "qa_passed": (res.get("self_check") or {}).get("status") == "PASS",
+                    "actual_cost_usd": budget.get("cost_usd"),
+                }))
+        elif m == "POST" and path.startswith(wb + "reports/") and path.endswith("/appeal") and status == 201:
+            events.append(("wb_report_appeal", {
+                "report_id": res.get("report_id"), "appeal_result": res.get("status") or "submitted",
+            }))
+        elif m == "POST" and path == wb + "actions/handoff" and status == 201:
+            events.append(("wb_handoff_to_app", {
+                "discovery_type": params.get("item_type") or "improve",
+                "item_count": 1,
+                "target_experts": params.get("target_experts") or [],
+                "has_confirmed_cause": bool(params.get("has_confirmed_cause")),
+            }))
+        elif m == "POST" and path.startswith(wb + "connections/") and path.endswith("/disconnect") and status == 200:
+            events.append(("wb_connector_oauth", {"platform": res.get("platform"), "action": "disconnect"}))
+        elif m == "POST" and path == wb + "uploads" and status == 201:
+            code = str(res.get("dataset_code") or "")
+            events.append(("wb_connector_oauth", {
+                "platform": "amazon" if code in _AMAZON_DATASETS else "seller_table", "action": "csv_fallback",
+            }))
+        elif m == "POST" and path.startswith(wb + "actions/") and path.endswith("/retest") and status == 200:
+            events.append(("wb_retest_result", {
+                "action_id": res.get("action_id"), "eval_method": res.get("eval_method"),
+                "verdict": res.get("status"), "is_relapsed": res.get("is_relapsed"),
+            }))
+        elif m == "POST" and path.startswith("/api/v1/capabilities/") and (role == "expert" or params.get("expert_id")):
+            expert_id = str(params.get("expert_id") or user_id)
+            grants = self.db.tenant_select(
+                "expert_grants", tenant_id=tenant_id, workspace_id=workspace_id,
+                where="expert_id = ?", params=(expert_id,),
+            )
+            events.append(("wb_expert_api_call", {
+                "expert_id": expert_id,
+                "capability": path.rsplit("/", 1)[1],
+                "grant_level": max((int(g["level"]) for g in grants), default=None),
+                "status_code": status,
+            }))
+        for name, props in events:
+            record_event(
+                self.db, tenant_id=tenant_id, workspace_id=workspace_id, user_id=user_id,
+                user_role=role, event_name=name, props=props,
+            )
+
+    def _route(
+        self,
+        m: str,
+        clean_path: str,
+        params: Dict[str, Any],
+        hdrs: Dict[str, str],
+        tenant_id: str,
+        workspace_id: str,
+        user_id: str,
+        role: str,
+    ) -> Tuple[int, Dict[str, Any]]:
         # 2. voc.* capability endpoint: POST /api/v1/capabilities/<name>
         if m == "POST" and clean_path.startswith("/api/v1/capabilities/"):
             cap_name = clean_path.split("/api/v1/capabilities/", 1)[1]
@@ -796,6 +905,7 @@ class VocApiRouter:
         if m == "GET" and clean_path == "/api/v1/workbench/overview":
             overview = self._cap_get_overview(tenant_id, workspace_id, params)
             overview["price_catalog"] = get_price_catalog(self.db)
+            overview["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
             return 200, overview
 
         if m == "POST" and clean_path == "/api/v1/workbench/query":
@@ -874,7 +984,9 @@ class VocApiRouter:
             return withdraw_upload(self.db, tenant_id, workspace_id, user_id, role, upload_id)
 
         if m == "GET" and clean_path == "/api/v1/workbench/products":
-            return 200, build_products_view(*self._product_tables(tenant_id, workspace_id))
+            view = build_products_view(*self._product_tables(tenant_id, workspace_id))
+            view["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
+            return 200, view
 
         if m == "GET" and clean_path.startswith("/api/v1/workbench/products/"):
             product_id = clean_path.rsplit("/", 1)[1]
@@ -1013,7 +1125,87 @@ class VocApiRouter:
                 },
             }
 
+        if m == "GET" and clean_path == "/api/v1/auth/me":
+            return 200, {
+                "user_id": user_id,
+                "role": role,
+                "role_cn": _ROLE_CN.get(role, role),
+                "workspace_id": workspace_id,
+                "permissions": {
+                    "run_reports": role in _OPERATOR_ROLES,
+                    "handoff": role in _OPERATOR_ROLES,
+                    "manage_connections": role in _ADMIN_ROLES,
+                },
+            }
+
+        if m == "POST" and clean_path == "/api/v1/auth/logout":
+            session = self._session_for(hdrs)
+            revoke = getattr(self.token_store, "revoke", None)
+            token = (hdrs.get("Authorization") or hdrs.get("authorization") or "").split(" ", 1)[-1].strip()
+            revoked = bool(session and callable(revoke) and revoke(token))
+            return 200, {"logged_out": True, "session_revoked": revoked}
+
+        if m == "POST" and clean_path == "/api/v1/workbench/events":
+            return record_client_event(
+                self.db, tenant_id=tenant_id, workspace_id=workspace_id, user_id=user_id,
+                user_role=role, params=params,
+            )
+
+        if m == "GET" and clean_path == "/api/v1/internal/metrics":
+            if role != "internal_ops":
+                return 403, {"error": "forbidden", "message": "Internal metrics are limited to Sage operations"}
+            return 200, internal_metrics(self.db)
+
+        if m == "POST" and clean_path.startswith("/api/v1/workbench/actions/") and clean_path.endswith(
+            ("/status", "/retest")
+        ):
+            return self._action_callback(clean_path, params, tenant_id, workspace_id, user_id, role)
+
         return 404, {"error": "not_found", "message": f"No route for {m} {clean_path}"}
+
+    def _action_callback(
+        self,
+        clean_path: str,
+        params: Mapping[str, Any],
+        tenant_id: str,
+        workspace_id: str,
+        user_id: str,
+        role: str,
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Sage App reports execution status and retest readings back for effect review."""
+        action_id, _, kind = clean_path[len("/api/v1/workbench/actions/") :].rpartition("/")
+        rows = self.db.tenant_select(
+            "action_items", tenant_id=tenant_id, workspace_id=workspace_id,
+            where="action_id = ?", params=(action_id,),
+        )
+        if not rows:
+            return 404, {"error": "not_found", "message": f"Action '{action_id}' not found"}
+        try:
+            if kind == "status":
+                app_status = str(params.get("app_status") or "").strip()
+                if not app_status:
+                    return 400, {"error": "bad_request", "message": "app_status is required"}
+                result = sync_app_task_status(
+                    self.db, action_id, app_status, params.get("launched_at"),
+                    tenant_id=tenant_id, workspace_id=workspace_id,
+                )
+            else:
+                current, baseline = float(params["current_rate"]), float(params["baseline_rate"])
+                if not (0.0 <= current <= 1.0 and 0.0 <= baseline <= 1.0):
+                    raise ValueError("rates must be between 0 and 1")
+                result = run_n9_retest(rows[0], current, baseline, db=self.db)
+                result["eval_method"] = str(params.get("eval_method") or "prepost")
+        except InvalidStateTransitionError as exc:
+            return 409, {"error": "conflict", "message": str(exc)}
+        except (KeyError, TypeError, ValueError) as exc:
+            return 400, {"error": "bad_request", "message": str(exc)}
+        write_audit_log(
+            self.db, tenant_id=tenant_id, workspace_id=workspace_id, actor_id=user_id,
+            actor_type="user", action=f"workbench_action_{kind}", resource_type="action_items",
+            resource_id=action_id, status="allowed",
+        )
+        result.pop("retest_schedule", None)
+        return 200, result
 
 
 def create_http_server(

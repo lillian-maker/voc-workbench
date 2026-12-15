@@ -151,6 +151,67 @@ def _purge_voices(conn: Any, tenant_id: str, workspace_id: str, voice_ids: Seque
     return removed
 
 
+STALE_AFTER_HOURS = 48
+
+
+def _parse_ts(value: Any) -> Optional[datetime]:
+    if not value:
+        return None
+    text = str(value).strip().replace("Z", "+00:00")
+    if len(text) > 10 and text[10] == " ":
+        text = f"{text[:10]}T{text[11:]}"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    # SQLite CURRENT_TIMESTAMP values carry no offset but are UTC.
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _age_hours(ts: Optional[datetime], now: datetime) -> Optional[float]:
+    return None if ts is None else round(max((now - ts).total_seconds(), 0.0) / 3600, 1)
+
+
+def build_data_freshness(
+    db: Database, tenant_id: str, workspace_id: str, now: Optional[datetime] = None
+) -> Dict[str, Any]:
+    """When workspace data last arrived, and which connected sources have gone more than 48 hours without a sync."""
+    now = now or datetime.now(timezone.utc)
+    voices = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+    stamps = [ts for ts in (_parse_ts(v.get("created_at")) for v in voices) if ts is not None]
+    updated = max(stamps) if stamps else None
+    updated_age = _age_hours(updated, now)
+
+    conns = db.tenant_select(
+        "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
+    )
+    latest: Dict[str, Mapping[str, Any]] = {}
+    for c in conns:
+        latest.setdefault(str(c["platform"]), c)
+    names = {p["platform"]: p["name_cn"] for p in PLATFORM_CATALOG}
+    stale_sources = []
+    for platform, c in latest.items():
+        if c["status"] != "connected":
+            continue
+        age = _age_hours(_parse_ts(c["last_refreshed_at"]), now)
+        if age is None or age > STALE_AFTER_HOURS:
+            stale_sources.append(
+                {
+                    "platform": platform,
+                    "name_cn": names.get(platform, platform),
+                    "last_refreshed_at": c["last_refreshed_at"],
+                    "age_hours": age,
+                }
+            )
+    return {
+        "updated_at": updated.strftime("%Y-%m-%dT%H:%M:%SZ") if updated else None,
+        "age_hours": updated_age,
+        "stale_after_hours": STALE_AFTER_HOURS,
+        "is_stale": bool(stale_sources) or (updated_age is not None and updated_age > STALE_AFTER_HOURS),
+        "stale_sources": stale_sources,
+    }
+
+
 def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
     conns = db.tenant_select(
         "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
@@ -288,6 +349,7 @@ def disconnect_connection(
     )
     return 200, {
         "connection_id": connection_id,
+        "platform": row["platform"],
         "status": "disconnected",
         "status_cn": CONNECTION_STATUS_CN["disconnected"],
         "data_deleted": delete_data,

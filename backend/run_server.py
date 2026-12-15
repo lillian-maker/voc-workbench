@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 from backend.api.server import VocApiRouter, create_http_server
 from backend.core.db import Database
 from backend.core.pii import assert_zero_pii, redact_pii
+from backend.core.sso import SessionTokenStore, SsoConfig
 
 THEMES_PATH = Path(__file__).resolve().parent / "nlp" / "themes_60_core.json"
 
@@ -283,7 +284,7 @@ def seed_demo_database(db: Database) -> dict:
                 themes[4]["theme_id"], "negative", 0.91,
             ),
             (
-                "v_03", "ev_03", "prod_ws_01", "service_ticket", "en",
+                "v_03", "ev_03", "prod_ws_01", "buyer_message", "en",
                 "Bottle adapter leaks slightly with wide-neck glass bottles when tilted.",
                 "搭配宽口玻璃奶瓶倾斜时转接环有轻微漏水。",
                 themes[9]["theme_id"], "negative", 0.88,
@@ -364,15 +365,16 @@ def main() -> None:
 
     db = Database(db_path)
     info = seed_demo_database(db)
-    token_store = {
-        "sage_internal_dev_token": {
+    static_tokens = {}
+    # The fixed dev token must never exist in production; real users arrive via Sage sign-on.
+    if os.environ.get("VOC_ENV", "development") != "production":
+        static_tokens["sage_internal_dev_token"] = {
             "tenant_id": "tenant_ws",
             "workspace_id": "ws_main",
             "user_id": "user_owner",
             "role": "admin",
         }
-    }
-    router = VocApiRouter(db, token_store)
+    router = VocApiRouter(db, SessionTokenStore(db, static_tokens), sso_config=SsoConfig.from_env())
     srv = create_http_server(router, host=host, port=port)
     print(f"Sage Customer Voice Workbench API listening on http://{host}:{port} | seed={info}", flush=True)
     try:

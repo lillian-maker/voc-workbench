@@ -22,6 +22,36 @@ def countable_labels(labels: Iterable[Mapping[str, Any]]) -> List[Mapping[str, A
     ]
 
 
+def product_nps_inputs(
+    voices: Iterable[Mapping[str, Any]], labels: Iterable[Mapping[str, Any]]
+) -> tuple:
+    """Star and sentiment counts for one product; every page and report must use this same rule."""
+    own_voices = list(voices)
+    ids = {v["voice_id"] for v in own_voices}
+    stars = {k: 0 for k in range(1, 6)}
+    for v in own_voices:
+        if v.get("rating") is not None:
+            stars[max(1, min(5, int(round(float(v["rating"])))))] += 1
+    sents = {"positive": 0, "neutral": 0, "negative": 0}
+    for lb in countable_labels(labels):
+        if lb["voice_id"] in ids and lb.get("sentiment") in sents:
+            sents[str(lb["sentiment"])] += 1
+    return stars, sents
+
+
+def product_nps(
+    product_id: str,
+    voices: Iterable[Mapping[str, Any]],
+    labels: Iterable[Mapping[str, Any]],
+    **kwargs: Any,
+) -> Optional[Dict[str, Any]]:
+    scoped = [v for v in voices if str(v.get("product_id")) == product_id]
+    stars, sents = product_nps_inputs(scoped, labels)
+    if not sum(stars.values()):
+        return None
+    return compute_calibrated_nps(stars, sents, object_id=product_id, **kwargs)
+
+
 def _pct(value: float) -> float:
     return round(value * 100.0, 2)
 
@@ -121,13 +151,7 @@ class _Index:
         neg_rate, neg_lo, neg_hi = wilson_ci(negative, n)
         themes = self.theme_stats(pid)
 
-        stars = {k: 0 for k in range(1, 6)}
-        for r in rated:
-            stars[max(1, min(5, int(round(r))))] += 1
-        sents = {"positive": 0, "neutral": 0, "negative": 0}
-        for lb in self.labels_by_product.get(pid, []):
-            if lb.get("sentiment") in sents:
-                sents[str(lb["sentiment"])] += 1
+        stars, sents = product_nps_inputs(voices, self.labels_by_product.get(pid, []))
 
         health = None
         nps = None
@@ -187,6 +211,22 @@ def _public(summary: Mapping[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in summary.items() if not k.startswith("_")}
 
 
+def product_health(
+    product_id: str,
+    products: Sequence[Mapping[str, Any]],
+    voices: Sequence[Mapping[str, Any]],
+    labels: Sequence[Mapping[str, Any]],
+    themes: Sequence[Mapping[str, Any]],
+    actions: Sequence[Mapping[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """The product page's health result, so capabilities and pages never disagree."""
+    idx = _Index(products, voices, labels, themes, actions)
+    product = next((p for p in idx.products if str(p["product_id"]) == product_id), None)
+    if product is None:
+        return None
+    return idx.summary(product)["_health"]
+
+
 def build_products_view(
     products: Sequence[Mapping[str, Any]],
     voices: Sequence[Mapping[str, Any]],
@@ -219,7 +259,14 @@ def build_products_view(
                 cells[d["theme_id"]] = {"samples": 0, "empty_reason": "暂无相关评论"}
                 continue
             if n < MATRIX_MIN_SAMPLES:
-                cells[d["theme_id"]] = {"samples": n, "empty_reason": f"样本不足（{n} 条）"}
+                # Too few to compute a rate, but the raw quotes are still shown so the seller can judge them directly.
+                few = _sort_quotes([idx.voice_by_id[lb["voice_id"]] for lb in lbs])
+                cells[d["theme_id"]] = {
+                    "samples": n,
+                    "empty_reason": f"样本不足（{n} 条）",
+                    "insufficient": True,
+                    "quotes": [_quote(v, d["name"]) for v in few],
+                }
                 continue
             neg = sum(1 for lb in lbs if lb.get("sentiment") == "negative")
             rate, lo, hi = wilson_ci(neg, n)
