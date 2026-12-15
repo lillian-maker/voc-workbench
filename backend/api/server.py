@@ -1,0 +1,988 @@
+"""VOC HTTP API Router & stdlib HTTPServer: 9 voc.* capabilities (CR-13) + Workbench REST endpoints."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import parse_qs, urlparse
+
+from ..analytics.applications import (
+    compute_calibrated_nps,
+    compute_product_health,
+    evaluate_risk_alerts,
+)
+from ..analytics.effect_review import STATUS_CN_MAP
+from ..analytics.sound_base import dual_sort_themes
+from ..core.auth_rbac import (
+    ForbiddenError,
+    UnauthorizedError,
+    authenticate_request,
+    serialize_for_expert,
+    verify_expert_grant,
+    write_audit_log,
+)
+from ..core.db import Database
+from ..core.pii import redact_pii
+from ..core.publish_gates import PublishGateError
+from ..reports.engine import (
+    BudgetCircuitBreakerError,
+    QuotaExceededError,
+    check_and_consume_daily_quota,
+    BUDGET_TIERS,
+    REPORT_TEMPLATES,
+    generate_and_publish_report,
+    get_price_catalog,
+)
+
+
+VOC_CAPABILITIES: Tuple[str, ...] = (
+    "voc.get_overview",
+    "voc.list_findings",
+    "voc.get_product_health",
+    "voc.compare_competitors",
+    "voc.query_voices",
+    "voc.get_nps_report",
+    "voc.get_risk_alerts",
+    "voc.get_effect_review",
+    "voc.get_report",
+)
+
+_APPEAL_WINDOW_HOURS = 72
+
+_SLA_HOURS_BY_SEVERITY: Dict[str, int] = {
+    "P0": 2,
+    "P1": 24,
+    "P2": 72,
+    "P3": 168,
+}
+
+
+class VocApiRouter:
+    """Testable HTTP router implementing A16 401 auth, 9 voc.* CR-13 capabilities, and Workbench REST."""
+
+    def __init__(
+        self,
+        db: Database,
+        token_store: Mapping[str, Dict[str, Any]],
+        *,
+        default_workspace_id: str = "ws_default",
+    ) -> None:
+        self.db = db
+        self.token_store = token_store
+        self.default_workspace_id = default_workspace_id
+
+    def _resolve_workspace(
+        self,
+        tenant_id: str,
+        params: Mapping[str, Any],
+    ) -> str:
+        ws = params.get("workspace_id")
+        if ws:
+            return str(ws)
+        row = self.db.fetch_one(
+            "SELECT workspace_id FROM tenants WHERE tenant_id = ?",
+            (tenant_id,),
+        )
+        return str(row["workspace_id"]) if row else self.default_workspace_id
+
+    # ------------------------------------------------------------------
+    # Internal data builders for the 9 voc.* capabilities
+    # ------------------------------------------------------------------
+
+    def _cap_get_overview(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        products = self.db.tenant_select(
+            "monitored_products", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        voices = self.db.tenant_select(
+            "voices", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        actions = self.db.tenant_select(
+            "action_items", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        reports = self.db.tenant_select(
+            "reports", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        neg_voices = [v for v in voices if v.get("rating") is not None and float(v["rating"]) <= 2.0]
+        return {
+            "capability": "voc.get_overview",
+            "tenant_id": tenant_id,
+            "workspace_id": workspace_id,
+            "monitored_products_count": len(products),
+            "own_products_count": sum(1 for p in products if int(p["is_own_product"]) == 1),
+            "competitor_products_count": sum(1 for p in products if int(p["is_own_product"]) == 0),
+            "total_voices": len(voices),
+            "negative_voices": len(neg_voices),
+            "open_action_items": sum(1 for a in actions if a["status"] != "closed"),
+            "published_reports": sum(1 for r in reports if r["publish_status"] == "published"),
+            "quotes": [
+                {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
+                for v in neg_voices[:5]
+            ],
+        }
+
+    def _cap_list_findings(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        labels = self.db.tenant_select(
+            "label_results",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="is_countable = 1",
+        )
+        voices = self.db.tenant_select(
+            "voices", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        voice_by_id = {v["voice_id"]: v for v in voices}
+
+        theme_stats: Dict[str, Dict[str, Any]] = {}
+        for lbl in labels:
+            tid = str(lbl["theme_id"])
+            st = theme_stats.setdefault(
+                tid, {"theme_id": tid, "volume": 0, "negative_count": 0, "quotes": []}
+            )
+            st["volume"] += 1
+            if lbl["sentiment"] == "negative":
+                st["negative_count"] += 1
+                v = voice_by_id.get(lbl["voice_id"])
+                if v and len(st["quotes"]) < 3:
+                    st["quotes"].append(
+                        {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
+                    )
+
+        total = max(len(labels), 1)
+        rows = [
+            {
+                "theme_id": s["theme_id"],
+                "volume": s["volume"],
+                "negative_count": s["negative_count"],
+                "denominator": total,
+                "quotes": s["quotes"],
+            }
+            for s in theme_stats.values()
+        ]
+        ranked = dual_sort_themes(rows)
+        return {
+            "capability": "voc.list_findings",
+            "total_countable_labels": len(labels),
+            "findings_by_volume": ranked["by_volume"],
+            "findings_by_severity_rate": ranked["by_severity_rate"],
+        }
+
+    def _cap_get_product_health(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        product_id = str(params.get("product_id") or "")
+        if not product_id:
+            prods = self.db.tenant_select(
+                "monitored_products",
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                where="is_own_product = 1",
+                limit=1,
+            )
+            product_id = prods[0]["product_id"] if prods else "prod_default"
+
+        voices = self.db.tenant_select(
+            "voices",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="product_id = ?",
+            params=(product_id,),
+        )
+        ratings = [float(v["rating"]) for v in voices if v.get("rating") is not None]
+        avg_rating = sum(ratings) / len(ratings) if ratings else 4.0
+        pos_cnt = sum(1 for r in ratings if r >= 4.0)
+        neg_cnt = sum(1 for r in ratings if r <= 2.0)
+        one_star_cnt = sum(1 for r in ratings if r <= 1.0)
+        actions = self.db.tenant_select(
+            "action_items",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="product_id = ? AND status <> 'closed'",
+            params=(product_id,),
+        )
+        p0_cnt = sum(1 for a in actions if a["severity"] == "P0")
+        p1_cnt = sum(1 for a in actions if a["severity"] == "P1")
+
+        health = compute_product_health(
+            {
+                "product_id": product_id,
+                "total_reviews": len(voices),
+                "positive_reviews": pos_cnt,
+                "negative_reviews": neg_cnt,
+                "one_star_reviews": one_star_cnt,
+                "avg_rating": avg_rating,
+                "p0_alerts": p0_cnt,
+                "p1_alerts": p1_cnt,
+            }
+        )
+        health["capability"] = "voc.get_product_health"
+        health["quotes"] = [
+            {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
+            for v in voices[:5]
+        ]
+        return health
+
+    def _cap_compare_competitors(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        products = self.db.tenant_select(
+            "monitored_products", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        comparison: List[Dict[str, Any]] = []
+        for p in products:
+            voices = self.db.tenant_select(
+                "voices",
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                where="product_id = ?",
+                params=(p["product_id"],),
+            )
+            ratings = [float(v["rating"]) for v in voices if v.get("rating") is not None]
+            avg_r = round(sum(ratings) / len(ratings), 3) if ratings else 0.0
+            neg_r = round(sum(1 for r in ratings if r <= 2.0) / len(ratings), 4) if ratings else 0.0
+            comparison.append(
+                {
+                    "product_id": p["product_id"],
+                    "title": p["title"],
+                    "is_own_product": bool(p["is_own_product"]),
+                    "voice_count": len(voices),
+                    "avg_rating": avg_r,
+                    "negative_rate": neg_r,
+                    "evidences": [
+                        {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
+                        for v in voices[:2]
+                    ],
+                }
+            )
+        return {
+            "capability": "voc.compare_competitors",
+            "products": comparison,
+        }
+
+    def _cap_query_voices(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        # Enforce P5 daily 100-query quota!
+        quota_info = check_and_consume_daily_quota(
+            self.db,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            quota_date=params.get("quota_date"),
+        )
+        where_parts: List[str] = []
+        bind_params: List[Any] = []
+        if params.get("product_id"):
+            where_parts.append("product_id = ?")
+            bind_params.append(str(params["product_id"]))
+        if params.get("source_domain"):
+            where_parts.append("source_domain = ?")
+            bind_params.append(str(params["source_domain"]))
+
+        limit = int(params.get("limit", 20))
+        voices = self.db.tenant_select(
+            "voices",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where=" AND ".join(where_parts) if where_parts else None,
+            params=bind_params,
+            order_by="occurred_at DESC",
+            limit=limit,
+        )
+        keyword = str(params.get("keyword") or "").strip().lower()
+        if keyword:
+            voices = [
+                v for v in voices if keyword in str(v.get("content_redacted") or "").lower()
+            ]
+
+        return {
+            "capability": "voc.query_voices",
+            "product_id": params.get("product_id"),
+            "quota": quota_info,
+            "total_returned": len(voices),
+            "voices_count": len(voices),
+            "quotes": [
+                {
+                    "voice_id": v["voice_id"],
+                    "product_id": v["product_id"],
+                    "source_domain": v["source_domain"],
+                    "rating": v["rating"],
+                    "content_redacted": v["content_redacted"],
+                }
+                for v in voices
+            ],
+        }
+
+    def _cap_get_nps_report(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        voices = self.db.tenant_select(
+            "voices", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        star_counts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+        sent_counts = {"positive": 0, "neutral": 0, "negative": 0}
+        for v in voices:
+            r = v.get("rating")
+            if r is not None:
+                star = max(1, min(5, int(round(float(r)))))
+                star_counts[star] += 1
+                if star >= 4:
+                    sent_counts["positive"] += 1
+                elif star == 3:
+                    sent_counts["neutral"] += 1
+                else:
+                    sent_counts["negative"] += 1
+
+        nps = compute_calibrated_nps(
+            star_counts=star_counts,
+            sentiment_counts=sent_counts,
+            survey_anchor=params.get("survey_anchor"),
+            prev_nps=params.get("prev_nps"),
+            prev_n=params.get("prev_n"),
+        )
+        nps["capability"] = "voc.get_nps_report"
+        return nps
+
+    def _cap_get_risk_alerts(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        voices = self.db.tenant_select(
+            "voices", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        events = [
+            {
+                "voice_id": v["voice_id"],
+                "product_id": v["product_id"],
+                "theme_id": "safety_or_quality",
+                "occurred_at": v["occurred_at"],
+                "content_redacted": v["content_redacted"],
+                "count": 1,
+                "rate": 0.0,
+                "baseline_rate": 0.0,
+            }
+            for v in voices
+        ]
+        res = evaluate_risk_alerts(events)
+        res["capability"] = "voc.get_risk_alerts"
+        res["quotes"] = [
+            {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
+            for v in voices[:3]
+        ]
+        return res
+
+    def _cap_get_effect_review(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        actions = self.db.tenant_select(
+            "action_items",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            order_by="created_at DESC",
+        )
+        enriched = []
+        for a in actions:
+            item = dict(a)
+            item["status_cn"] = STATUS_CN_MAP.get(str(a["status"]), str(a["status"]))
+            enriched.append(item)
+        return {
+            "capability": "voc.get_effect_review",
+            "total_actions": len(enriched),
+            "relapsed_count": sum(1 for a in enriched if int(a.get("is_relapsed") or 0) == 1),
+            "actions": enriched,
+        }
+
+    def _cap_get_report(
+        self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        report_id = params.get("report_id")
+        if report_id:
+            rows = self.db.tenant_select(
+                "reports",
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                where="report_id = ?",
+                params=(str(report_id),),
+            )
+        else:
+            rows = self.db.tenant_select(
+                "reports",
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                order_by="created_at DESC",
+                limit=1,
+            )
+        if not rows:
+            return {"capability": "voc.get_report", "report": None}
+        r = dict(rows[0])
+        r["body"] = json.loads(r.get("body_json") or "{}")
+        r["claim_ids"] = json.loads(r.get("claim_ids_json") or "[]")
+        return {
+            "capability": "voc.get_report",
+            "report_id": r["report_id"],
+            "template_code": r["template_code"],
+            "publish_status": r["publish_status"],
+            "app_artifact_pointer_id": r["app_artifact_pointer_id"],
+            "nps_estimate_disclaimer": r["nps_estimate_disclaimer"],
+            "claim_ids": r["claim_ids"],
+            "body": r["body"],
+        }
+
+    # ------------------------------------------------------------------
+    # Capability dispatcher with CR-13 expert_grants 4-level hard RBAC
+    # ------------------------------------------------------------------
+
+    def invoke_capability(
+        self,
+        capability_name: str,
+        *,
+        headers: Mapping[str, str],
+        params: Optional[Mapping[str, Any]] = None,
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Invoke one of the 9 voc.* capabilities with A16 401 auth + CR-13 4-level RBAC."""
+        req_params = dict(params or {})
+        try:
+            tenant_id, user_id, role = authenticate_request(headers, self.token_store)
+        except UnauthorizedError as exc:
+            return 401, {"error": "unauthorized", "message": str(exc)}
+
+        if capability_name not in VOC_CAPABILITIES:
+            return 404, {"error": "not_found", "message": f"Unknown capability '{capability_name}'"}
+
+        workspace_id = self._resolve_workspace(tenant_id, req_params)
+
+        # Resolve expert_grants when caller is an expert or supplies expert_id
+        expert_id = req_params.get("expert_id") or (user_id if role == "expert" else None)
+        grant_id = req_params.get("grant_id")
+        grant: Optional[Dict[str, Any]] = None
+        if expert_id is not None:
+            try:
+                grant = verify_expert_grant(
+                    self.db,
+                    tenant_id=tenant_id,
+                    workspace_id=workspace_id,
+                    expert_id=str(expert_id),
+                    grant_id=str(grant_id) if grant_id else None,
+                )
+            except ForbiddenError as exc:
+                return 403, {"error": "forbidden", "message": str(exc)}
+
+        dispatch = {
+            "voc.get_overview": self._cap_get_overview,
+            "voc.list_findings": self._cap_list_findings,
+            "voc.get_product_health": self._cap_get_product_health,
+            "voc.compare_competitors": self._cap_compare_competitors,
+            "voc.query_voices": self._cap_query_voices,
+            "voc.get_nps_report": self._cap_get_nps_report,
+            "voc.get_risk_alerts": self._cap_get_risk_alerts,
+            "voc.get_effect_review": self._cap_get_effect_review,
+            "voc.get_report": self._cap_get_report,
+        }
+
+        try:
+            payload = dispatch[capability_name](tenant_id, workspace_id, req_params)
+        except QuotaExceededError as exc:
+            return 429, {
+                "error": "quota_exceeded",
+                "message": str(exc),
+                "query_count": exc.query_count,
+                "daily_limit": exc.daily_limit,
+            }
+
+        if grant is not None:
+            scope = dict(grant)
+            if req_params.get("requested_scope_ref_id"):
+                scope["requested_scope_ref_id"] = req_params["requested_scope_ref_id"]
+            elif req_params.get("product_id"):
+                scope["requested_scope_ref_id"] = req_params["product_id"]
+            elif req_params.get("theme_id"):
+                scope["requested_scope_ref_id"] = req_params["theme_id"]
+            try:
+                payload = serialize_for_expert(
+                    payload,
+                    grant_level=int(grant["level"]),
+                    scope=scope,
+                    db=self.db,
+                )
+            except ForbiddenError as exc:
+                return 403, {"error": "forbidden", "message": str(exc)}
+        else:
+            write_audit_log(
+                self.db,
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                actor_id=user_id,
+                actor_type="user",
+                action=capability_name,
+                resource_type="voc_capability",
+                status="allowed",
+            )
+
+        return 200, payload
+
+    # ------------------------------------------------------------------
+    # Workbench report helpers
+    # ------------------------------------------------------------------
+
+    def _report_payload_from_workspace(
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        template_code: int,
+        base: Mapping[str, Any],
+    ) -> Dict[str, Any]:
+        """Fill report inputs the caller did not supply from the workspace's own data."""
+        payload: Dict[str, Any] = dict(base)
+        voices = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+        labels = self.db.tenant_select(
+            "label_results", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        products = self.db.tenant_select(
+            "monitored_products", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        themes = self.db.tenant_select("theme_trees", tenant_id=tenant_id, workspace_id=workspace_id)
+        theme_names = {str(t["theme_id"]): t["name_cn"] for t in themes}
+        own_ids = {p["product_id"] for p in products if int(p["is_own_product"]) == 1}
+        own_pid = next(iter(sorted(own_ids)), "workspace_overall")
+
+        payload.setdefault("object_id", own_pid)
+
+        hashes = [v.get("dedup_hash") for v in voices if v.get("dedup_hash")]
+        dup_rate = (1 - len(set(hashes)) / len(hashes)) if hashes else 0.0
+        payload.setdefault(
+            "dataset_stats",
+            {
+                "sample_size": len(voices),
+                "duplicate_rate": round(dup_rate, 4),
+                "max_time_gap_days": 1.0,
+                "rule_counted_labels": sum(
+                    1
+                    for lb in labels
+                    if lb.get("label_method") == "rule" and int(lb.get("is_countable") or 0) == 1
+                ),
+                "denominator_mismatch": False,
+            },
+        )
+
+        rated = [v for v in voices if v.get("rating") is not None]
+        if "quotes" not in payload:
+            ordered = sorted(rated, key=lambda v: float(v["rating"]))
+            payload["quotes"] = [
+                {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
+                for v in ordered[:40]
+            ]
+
+        countable = [lb for lb in labels if int(lb.get("is_countable") or 0) == 1]
+        if "themes" not in payload and countable:
+            stats: Dict[str, Dict[str, Any]] = {}
+            for lb in countable:
+                tid = str(lb["theme_id"])
+                st = stats.setdefault(
+                    tid,
+                    {
+                        "theme_id": tid,
+                        "name_cn": theme_names.get(tid, tid),
+                        "volume": 0,
+                        "negative_count": 0,
+                        "denominator": len(countable),
+                    },
+                )
+                st["volume"] += 1
+                if lb.get("sentiment") == "negative":
+                    st["negative_count"] += 1
+            payload["themes"] = list(stats.values())
+
+        if "competitor_benchmark" not in payload:
+            own_r = [float(v["rating"]) for v in rated if v["product_id"] in own_ids]
+            cmp_r = [float(v["rating"]) for v in rated if v["product_id"] not in own_ids]
+            payload["competitor_benchmark"] = {
+                "本品平均星级": round(sum(own_r) / len(own_r), 2) if own_r else None,
+                "竞品平均星级": round(sum(cmp_r) / len(cmp_r), 2) if cmp_r else None,
+                "本品样本数": len(own_r),
+                "竞品样本数": len(cmp_r),
+                "监测竞品数": sum(1 for p in products if int(p["is_own_product"]) == 0),
+            }
+
+        if template_code == 3:
+            if "star_counts" not in payload:
+                stars = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+                for v in rated:
+                    stars[max(1, min(5, int(round(float(v["rating"])))))] += 1
+                payload["star_counts"] = stars
+            if "sentiment_counts" not in payload:
+                sents = {"positive": 0, "neutral": 0, "negative": 0}
+                for lb in countable:
+                    if lb.get("sentiment") in sents:
+                        sents[str(lb["sentiment"])] += 1
+                payload["sentiment_counts"] = sents
+        elif template_code in (2, 4, 6):
+            payload.setdefault(
+                "numerator", sum(1 for v in rated if float(v["rating"]) <= 2.0)
+            )
+            payload.setdefault("denominator", max(1, len(rated)))
+        return payload
+
+    def _submit_report_appeal(
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        user_id: str,
+        report_id: str,
+        params: Mapping[str, Any],
+    ) -> Tuple[int, Dict[str, Any]]:
+        rows = self.db.tenant_select(
+            "reports",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="report_id = ?",
+            params=(report_id,),
+        )
+        if not rows:
+            return 404, {"error": "not_found", "message": f"Report '{report_id}' not found"}
+        reason = str(params.get("reason") or "").strip()
+        if not reason:
+            return 400, {"error": "bad_request", "message": "reason is required"}
+        report = rows[0]
+        if report["publish_status"] != "published" or not report["published_at"]:
+            return 409, {"error": "not_published", "message": "Only published reports accept appeals"}
+        published_at = datetime.fromisoformat(
+            str(report["published_at"]).replace("Z", "+00:00").replace(" ", "T")
+        )
+        if published_at.tzinfo is None:
+            published_at = published_at.replace(tzinfo=timezone.utc)
+        deadline = published_at + timedelta(hours=_APPEAL_WINDOW_HOURS)
+        if datetime.now(timezone.utc) > deadline:
+            return 409, {
+                "error": "appeal_window_closed",
+                "message": f"Appeals close {_APPEAL_WINDOW_HOURS} hours after publication",
+                "deadline": deadline.isoformat(),
+            }
+
+        safe_reason, _ = redact_pii(reason)
+        appeal_id = f"apl_{uuid.uuid4().hex[:12]}"
+        with self.db.transaction():
+            self.db.execute(
+                """
+                INSERT INTO report_appeals (
+                    appeal_id, tenant_id, workspace_id, report_id, reason_redacted, submitted_by
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (appeal_id, tenant_id, workspace_id, report_id, safe_reason, user_id),
+            )
+        write_audit_log(
+            self.db,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            actor_id=user_id,
+            actor_type="user",
+            action="workbench_report_appeal",
+            resource_type="report_appeals",
+            resource_id=appeal_id,
+            status="allowed",
+            details={"report_id": report_id},
+        )
+        return 201, {
+            "appeal_id": appeal_id,
+            "report_id": report_id,
+            "status": "submitted",
+            "status_cn": "已受理，1 个工作日内反馈复核结果",
+            "deadline": deadline.isoformat(),
+        }
+
+    def _list_reports(self, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
+        rows = self.db.tenant_select(
+            "reports",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            order_by="created_at DESC",
+        )
+        return {
+            "reports": [
+                {
+                    "report_id": r["report_id"],
+                    "template_code": int(r["template_code"]),
+                    "template_name_cn": REPORT_TEMPLATES[int(r["template_code"])]["name_cn"],
+                    "title": r["title"],
+                    "version": int(r["version"]),
+                    "publish_status": r["publish_status"],
+                    "created_at": r["created_at"],
+                    "published_at": r["published_at"],
+                }
+                for r in rows
+            ]
+        }
+
+    # ------------------------------------------------------------------
+    # Unified HTTP Request Handler (Workbench REST + voc.* capabilities)
+    # ------------------------------------------------------------------
+
+    def handle_request(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: Optional[Mapping[str, str]] = None,
+        query_params: Optional[Mapping[str, Any]] = None,
+        body: Optional[Mapping[str, Any]] = None,
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Route HTTP requests with mandatory A16 401 authentication on all endpoints."""
+        hdrs = dict(headers or {})
+        m = method.upper().strip()
+        clean_path = path.split("?", 1)[0].rstrip("/")
+
+        # 1. Authenticate ALL endpoints (A16)
+        try:
+            tenant_id, user_id, role = authenticate_request(hdrs, self.token_store)
+        except UnauthorizedError as exc:
+            return 401, {"error": "unauthorized", "message": str(exc)}
+
+        params: Dict[str, Any] = {}
+        if query_params:
+            params.update(query_params)
+        if body:
+            params.update(body)
+        workspace_id = self._resolve_workspace(tenant_id, params)
+
+        # 2. voc.* capability endpoint: POST /api/v1/capabilities/<name>
+        if m == "POST" and clean_path.startswith("/api/v1/capabilities/"):
+            cap_name = clean_path.split("/api/v1/capabilities/", 1)[1]
+            return self.invoke_capability(cap_name, headers=hdrs, params=params)
+
+        # 3. Workbench REST endpoints
+        if m == "GET" and clean_path == "/api/v1/workbench/overview":
+            overview = self._cap_get_overview(tenant_id, workspace_id, params)
+            overview["price_catalog"] = get_price_catalog(self.db)
+            return 200, overview
+
+        if m == "POST" and clean_path == "/api/v1/workbench/query":
+            try:
+                res = self._cap_query_voices(tenant_id, workspace_id, params)
+                return 200, res
+            except QuotaExceededError as exc:
+                return 429, {
+                    "error": "quota_exceeded",
+                    "message": str(exc),
+                    "query_count": exc.query_count,
+                    "daily_limit": exc.daily_limit,
+                }
+
+        if m == "GET" and clean_path == "/api/v1/workbench/reports":
+            return 200, self._list_reports(tenant_id, workspace_id)
+
+        if m == "POST" and clean_path.startswith("/api/v1/workbench/reports/") and clean_path.endswith(
+            "/appeal"
+        ):
+            report_id = clean_path[len("/api/v1/workbench/reports/") : -len("/appeal")]
+            return self._submit_report_appeal(tenant_id, workspace_id, user_id, report_id, params)
+
+        if m == "GET" and clean_path == "/api/v1/workbench/reports/templates":
+            caps = {
+                row["sku_code"]: float(row["usd_cost_cap"]) for row in get_price_catalog(self.db)
+            }
+            tiers = [("标准", "标准"), ("深度", "深度"), ("全量", "全量")]
+            return 200, {
+                "templates": [
+                    {
+                        "template_code": code,
+                        "name_cn": tpl["name_cn"],
+                        "tiers": [
+                            {
+                                "tier": key,
+                                "label_cn": label,
+                                "available": float(BUDGET_TIERS[key]["estimated_usd"])
+                                < caps.get(tpl["sku_code"], 5.0),
+                            }
+                            for key, label in tiers
+                        ],
+                    }
+                    for code, tpl in sorted(REPORT_TEMPLATES.items())
+                ]
+            }
+
+        if m == "GET" and clean_path.startswith("/api/v1/workbench/reports/"):
+            report_id = clean_path.rsplit("/", 1)[1]
+            res = self._cap_get_report(tenant_id, workspace_id, {"report_id": report_id})
+            if res.get("report_id") is None:
+                return 404, {"error": "not_found", "message": f"Report '{report_id}' not found"}
+            return 200, res
+
+        if m == "GET" and clean_path == "/api/v1/workbench/actions":
+            return 200, self._cap_get_effect_review(tenant_id, workspace_id, params)
+
+        if m == "POST" and clean_path == "/api/v1/workbench/reports/generate":
+            try:
+                template_code = int(params.get("template_code", 1))
+            except (TypeError, ValueError):
+                return 400, {"error": "bad_request", "message": "template_code must be 1..8"}
+            if template_code not in REPORT_TEMPLATES:
+                return 400, {"error": "bad_request", "message": "template_code must be 1..8"}
+            payload = self._report_payload_from_workspace(
+                tenant_id, workspace_id, template_code, params.get("payload") or params
+            )
+            try:
+                published = generate_and_publish_report(
+                    self.db,
+                    tenant_id=tenant_id,
+                    workspace_id=workspace_id,
+                    template_code=template_code,
+                    payload=payload,
+                    tier=str(params.get("tier") or "标准"),
+                    estimated_cost_usd=params.get("estimated_cost_usd"),
+                    budget_limit_usd=params.get("budget_limit_usd"),
+                    param_version=params.get("param_version"),
+                )
+                return 200, published
+            except BudgetCircuitBreakerError as exc:
+                return 402, {
+                    "error": "budget_circuit_breaker",
+                    "message": str(exc),
+                    "cost_usd": exc.cost_usd,
+                    "budget_limit_usd": exc.budget_limit_usd,
+                }
+            except PublishGateError as exc:
+                return 422, {"error": "publish_gate_failed", "message": str(exc)}
+            except ValueError as exc:
+                return 400, {"error": "bad_request", "message": str(exc)}
+
+        if m == "POST" and clean_path == "/api/v1/workbench/actions/handoff":
+            product_id = str(params.get("product_id") or "")
+            title = str(params.get("title") or "").strip()
+            if not product_id or not title:
+                return 400, {
+                    "error": "bad_request",
+                    "message": "product_id and title are required for Sage App handoff",
+                }
+            severity = str(params.get("severity") or "P2").upper()
+            item_type = str(params.get("item_type") or "improve")
+            if severity not in {"P0", "P1", "P2", "P3"} or item_type not in {
+                "risk",
+                "improve",
+                "logistics",
+                "action",
+            }:
+                return 400, {
+                    "error": "bad_request",
+                    "message": "severity must be P0-P3 and item_type one of risk/improve/logistics/action",
+                }
+            theme_id = params.get("theme_id")
+            safe_title, _ = redact_pii(title)
+
+            action_id = f"act_{uuid.uuid4().hex[:12]}"
+            app_task_id = f"app_tsk_{uuid.uuid4().hex[:10]}"
+            sla_hours = _SLA_HOURS_BY_SEVERITY.get(severity, 72)
+            sla_due_at = (datetime.now(timezone.utc) + timedelta(hours=sla_hours)).isoformat()
+
+            with self.db.transaction():
+                self.db.execute(
+                    """
+                    INSERT INTO action_items (
+                        action_id, tenant_id, workspace_id, item_type, severity,
+                        product_id, theme_id, app_task_id, title, sla_due_at, status
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_handoff')
+                    """,
+                    (
+                        action_id,
+                        tenant_id,
+                        workspace_id,
+                        item_type,
+                        severity,
+                        product_id,
+                        theme_id,
+                        app_task_id,
+                        safe_title,
+                        sla_due_at,
+                    ),
+                )
+
+            write_audit_log(
+                self.db,
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                actor_id=user_id,
+                actor_type="user",
+                action="workbench_action_handoff",
+                resource_type="action_items",
+                resource_id=action_id,
+                status="allowed",
+                details={"app_task_id": app_task_id, "severity": severity},
+            )
+
+            return 201, {
+                "action_id": action_id,
+                "app_task_id": app_task_id,
+                "status": "pending_handoff",
+                "status_cn": STATUS_CN_MAP["pending_handoff"],
+                "severity": severity,
+                "sla_due_at": sla_due_at,
+                "sage_app_handoff_package": {
+                    "source": "voc_workbench",
+                    "action_id": action_id,
+                    "app_task_id": app_task_id,
+                    "product_id": product_id,
+                    "theme_id": theme_id,
+                    "title": safe_title,
+                    "severity": severity,
+                    "sla_due_at": sla_due_at,
+                },
+            }
+
+        return 404, {"error": "not_found", "message": f"No route for {m} {clean_path}"}
+
+
+def create_http_server(
+    router: VocApiRouter,
+    host: str = "127.0.0.1",
+    port: int = 0,
+) -> ThreadingHTTPServer:
+    """Create a stdlib ThreadingHTTPServer bound to a VocApiRouter instance."""
+
+    class _VocRequestHandler(BaseHTTPRequestHandler):
+        def _dispatch(self, method: str) -> None:
+            parsed = urlparse(self.path)
+            qs = {k: v[0] if len(v) == 1 else v for k, v in parse_qs(parsed.query).items()}
+            length = int(self.headers.get("Content-Length", "0") or "0")
+            body_obj: Optional[Dict[str, Any]] = None
+            if length > 0:
+                raw = self.rfile.read(length).decode("utf-8")
+                body_obj = json.loads(raw) if raw.strip() else {}
+
+            status, payload = router.handle_request(
+                method,
+                parsed.path,
+                headers=dict(self.headers.items()),
+                query_params=qs,
+                body=body_obj,
+            )
+            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def do_OPTIONS(self) -> None:
+            self.send_response(204)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            self._dispatch("GET")
+
+        def do_POST(self) -> None:
+            self._dispatch("POST")
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return
+
+    return ThreadingHTTPServer((host, port), _VocRequestHandler)

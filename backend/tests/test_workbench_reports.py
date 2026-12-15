@@ -1,0 +1,137 @@
+"""Workbench report catalogue, generation from workspace data, and report reading endpoints."""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from backend.api.server import VocApiRouter
+from backend.core.db import Database
+from backend.run_server import seed_demo_database
+
+_SELLER_FORBIDDEN = ("CR-", "X1-X6", "SSOT", "DIH", "N10", "N11", "N1 ", "MCP", "AGT-", "置信度", "证据", "VOC")
+
+
+class WorkbenchReportsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.db = Database(":memory:")
+        seed_demo_database(self.db)
+        self.router = VocApiRouter(
+            self.db,
+            {
+                "tok": {
+                    "tenant_id": "tenant_ws",
+                    "workspace_id": "ws_main",
+                    "user_id": "user_owner",
+                    "role": "admin",
+                }
+            },
+        )
+        self.h = {"Authorization": "Bearer tok"}
+
+    def _req(self, method: str, path: str, body=None):
+        return self.router.handle_request(method, path, headers=self.h, body=body)
+
+    def test_catalogue_tiers_match_generation_outcome(self) -> None:
+        st, cat = self._req("GET", "/api/v1/workbench/reports/templates")
+        self.assertEqual(st, 200)
+        self.assertEqual([t["template_code"] for t in cat["templates"]], list(range(1, 9)))
+        for tpl in cat["templates"]:
+            for tier in tpl["tiers"]:
+                st_gen, _ = self._req(
+                    "POST",
+                    "/api/v1/workbench/reports/generate",
+                    {"template_code": tpl["template_code"], "tier": tier["tier"]},
+                )
+                self.assertEqual(st_gen == 200, tier["available"], (tpl["template_code"], tier))
+
+    def test_generation_uses_real_workspace_sample(self) -> None:
+        st, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 3})
+        self.assertEqual(st, 200)
+        self.assertEqual(res["self_check"]["status"], "PASS")
+        bench = res["body"]["sections"]["竞品与市场对照"]
+        voices = self.db.fetch_one("SELECT COUNT(*) AS c FROM voices")["c"]
+        self.assertEqual(bench["本品样本数"] + bench["竞品样本数"], voices)
+        themes = res["body"]["sections"]["重点主题与原话"]["themes_by_volume"]
+        self.assertTrue(themes and all("name_cn" in t for t in themes))
+
+    def test_seller_facing_sections_have_no_internal_codes(self) -> None:
+        for code in range(1, 9):
+            st, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": code})
+            self.assertEqual(st, 200)
+            sections = dict(res["body"]["sections"])
+            sections["口径与局限声明"] = sections["口径与局限声明"]["disclaimers"]
+            text = json.dumps(sections, ensure_ascii=False)
+            for word in _SELLER_FORBIDDEN:
+                self.assertNotIn(word, text, (code, word))
+
+    def test_missing_source_is_stated_not_hidden(self) -> None:
+        for code in (1, 7, 8):
+            _, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": code})
+            self.assertIn("数据源尚未接入", res["body"]["sections"]["结论摘要"]["summary"])
+
+    def test_list_detail_and_errors(self) -> None:
+        self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 2})
+        st, lst = self._req("GET", "/api/v1/workbench/reports")
+        self.assertEqual(st, 200)
+        self.assertEqual(lst["reports"][0]["template_name_cn"], "站点进入与品类扩张报告")
+        st, one = self._req("GET", f"/api/v1/workbench/reports/{lst['reports'][0]['report_id']}")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(one["body"]["sections"]), 6)
+        self.assertEqual(self._req("GET", "/api/v1/workbench/reports/missing")[0], 404)
+        self.assertEqual(
+            self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 9})[0], 400
+        )
+        self.assertEqual(
+            self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": "x"})[0], 400
+        )
+
+    def test_actions_list_reflects_handoff(self) -> None:
+        st, ho = self._req(
+            "POST",
+            "/api/v1/workbench/actions/handoff",
+            {"product_id": "prod_ws_01", "title": "密封圈改良", "severity": "P1", "item_type": "improve"},
+        )
+        self.assertEqual(st, 201)
+        st, acts = self._req("GET", "/api/v1/workbench/actions")
+        self.assertEqual(st, 200)
+        self.assertIn(ho["action_id"], [a["action_id"] for a in acts["actions"]])
+
+    def test_report_appeal_window_and_validation(self) -> None:
+        _, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 3})
+        rid = res["report_id"]
+        st, ap = self._req(
+            "POST", f"/api/v1/workbench/reports/{rid}/appeal", {"reason": "德国站旧批次应剔除，联系 a@b.com"}
+        )
+        self.assertEqual(st, 201)
+        stored = self.db.fetch_one(
+            "SELECT reason_redacted FROM report_appeals WHERE appeal_id = ?", (ap["appeal_id"],)
+        )
+        self.assertNotIn("a@b.com", stored["reason_redacted"])
+        self.assertEqual(self._req("POST", f"/api/v1/workbench/reports/{rid}/appeal", {"reason": " "})[0], 400)
+        self.assertEqual(self._req("POST", "/api/v1/workbench/reports/missing/appeal", {"reason": "x"})[0], 404)
+        self.db.execute(
+            "UPDATE reports SET published_at = datetime('now', '-73 hours') WHERE report_id = ?", (rid,)
+        )
+        st, closed = self._req("POST", f"/api/v1/workbench/reports/{rid}/appeal", {"reason": "late"})
+        self.assertEqual(st, 409)
+        self.assertEqual(closed["error"], "appeal_window_closed")
+
+    def test_new_endpoints_require_auth(self) -> None:
+        for method, path in (
+            ("GET", "/api/v1/workbench/reports"),
+            ("GET", "/api/v1/workbench/reports/templates"),
+            ("GET", "/api/v1/workbench/actions"),
+        ):
+            st, _ = self.router.handle_request(method, path, headers={})
+            self.assertEqual(st, 401, path)
+
+
+if __name__ == "__main__":
+    unittest.main()

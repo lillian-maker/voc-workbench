@@ -1,0 +1,155 @@
+import React, { useState } from 'react';
+import { FindingItem } from '../data/mockData';
+
+interface Props {
+  finding: FindingItem | null;
+  onClose: () => void;
+  onHandoff: (finding: FindingItem) => void;
+}
+
+export const FindingDrawer: React.FC<Props> = ({ finding, onClose, onHandoff }) => {
+  const [langFilter, setLangFilter] = useState<'ALL' | 'EN' | 'DE' | 'JA'>('ALL');
+  const [showTranslation, setShowTranslation] = useState(true);
+
+  if (!finding) return null;
+
+  const filteredQuotes =
+    langFilter === 'ALL' ? finding.quotes : finding.quotes.filter((q) => q.lang === langFilter);
+
+  return (
+    <div className="overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label="发现详情抽屉">
+      <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+        <div className="drawer-header">
+          <div style={{ flex: 1 }}>
+            <div className="row" style={{ gap: 8, marginBottom: 8 }}>
+              {finding.isSafety && <span className="badge badge-danger">安全置顶 · P0</span>}
+              {!finding.isSafety && (
+                <span className={`badge ${finding.layer === 'urgent' ? 'badge-warning' : 'badge-info'}`}>
+                  {finding.priority} · {finding.category}
+                </span>
+              )}
+              <span className="badge badge-neutral">{finding.sku}</span>
+            </div>
+            <h2 style={{ margin: 0, fontSize: 'var(--text-lg)', lineHeight: 1.4 }}>{finding.title}</h2>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+
+        <div className="drawer-body stack-md">
+          <div>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
+              洞察结论摘要
+            </div>
+            <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
+              {finding.summary}
+            </p>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
+              核心指标拆解（分子 / 分母 / 95% 稳定区间 / 变化 / 基线）
+            </div>
+            <div className="tuple-strip">
+              <div className="tuple-item">
+                <span className="tuple-label">{finding.metric.rateLabel}</span>
+                <span className="tuple-value" style={{ color: 'var(--chart-blue-1)', fontSize: 'var(--text-md)' }}>
+                  {finding.metric.rate}
+                </span>
+              </div>
+              <div className="tuple-item">
+                <span className="tuple-label">分子 / 分母</span>
+                <span className="tuple-value">
+                  {finding.metric.numerator} / {finding.metric.denominator}
+                </span>
+              </div>
+              <div className="tuple-item">
+                <span className="tuple-label">95% 稳定区间</span>
+                <span className="tuple-value">{finding.metric.range95}</span>
+              </div>
+              <div className="tuple-item">
+                <span className="tuple-label">变化幅度</span>
+                <span className="tuple-value">{finding.metric.delta}</span>
+              </div>
+              <div className="tuple-item">
+                <span className="tuple-label">对照基线</span>
+                <span className="tuple-value" style={{ fontFamily: 'var(--font-sans)', fontWeight: 600 }}>
+                  {finding.metric.baseline}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div className="row-between" style={{ marginBottom: 10 }}>
+              <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)' }}>
+                多语种原始评论抽样（已匿名脱敏）
+              </span>
+              <div className="row" style={{ gap: 8 }}>
+                <div className="segmented">
+                  {(['ALL', 'EN', 'DE', 'JA'] as const).map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      className={`segmented-btn ${langFilter === code ? 'active' : ''}`}
+                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      onClick={() => setLangFilter(code)}
+                    >
+                      {code === 'ALL' ? '全部' : code}
+                    </button>
+                  ))}
+                </div>
+                <label style={{ fontSize: 11, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={showTranslation}
+                    onChange={(e) => setShowTranslation(e.target.checked)}
+                    style={{ accentColor: 'var(--chart-blue-1)' }}
+                  />
+                  中文对照
+                </label>
+              </div>
+            </div>
+
+            <div className="stack-sm">
+              {filteredQuotes.map((q) => (
+                <div key={q.id} className="quote-card">
+                  <div className="quote-meta">
+                    <span>
+                      <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
+                    </span>
+                    <span>
+                      {'★'.repeat(q.rating)}
+                      {'☆'.repeat(5 - q.rating)} · {q.date}
+                    </span>
+                  </div>
+                  <p className="quote-original">{q.original}</p>
+                  {showTranslation && <p className="quote-zh">{q.zh}</p>}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="card-subtle" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+            <strong>边界说明：</strong>
+            打包操作会将上述脱敏原话与指标包推送至 Sage App 的「{finding.handoffTarget}」，由专家在 App 内完成方案起草与审批；本工作台不生成草稿，也不直接执行对外操作。
+          </div>
+        </div>
+
+        <div className="drawer-footer">
+          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+            推荐接收方：{finding.handoffTarget}
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onHandoff(finding)}
+          >
+            打包交给 Sage App 的专家
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>客户声音工作台 · 低保真 v0.7</title>
+<style>
+:root{
+  --bg:#F7F7F5; --p:#FFFFFF; --p2:#FAFAF8; --p3:#F1F1EE; --line:#ECECE8; --line2:#DEDED9;
+  --ink:#111114; --ink2:#3C3D44; --mute:#7A7C86; --faint:#A8AAB2;
+  --acc:#4F46E5; --acc-s:#EEF0FF;
+  --risk:#E0491B; --risk-s:#FFF1EB; --opp:#0E9384; --opp-s:#E8F7F4; --win:#2563EB; --win-s:#EDF3FF; --warn:#B7791F; --warn-s:#FFF7E6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:var(--bg)}
+body{color:var(--ink);font-family:"PingFang SC","Helvetica Neue",Arial,sans-serif;font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
+.num{font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.wf{background:#111114;color:#9A9CA5;font-size:12px;padding:6px 32px;display:flex;justify-content:space-between}
+.top{height:60px;display:flex;align-items:center;padding:0 32px;background:rgba(255,255,255,.85);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px;width:360px}
+.mark{width:22px;height:22px;border-radius:7px;background:conic-gradient(from 200deg,var(--acc),#22B8A6,var(--acc));position:relative}
+.mark:after{content:"";position:absolute;inset:7px;border-radius:50%;background:#fff}
+.tabs{display:flex;gap:2px;flex:1;justify-content:center}
+.tabs a{padding:6px 14px;border-radius:8px;color:var(--mute);font-size:13.5px}
+.tabs a.on{color:var(--ink);background:var(--p3)}
+.tabs .dot{display:inline-block;min-width:17px;height:17px;line-height:17px;border-radius:9px;background:var(--acc);color:#fff;font-size:10.5px;text-align:center;margin-left:6px;padding:0 4px}
+.tright{display:flex;align-items:center;gap:8px;width:360px;justify-content:flex-end;white-space:nowrap}
+.pill{border:1px solid var(--line2);border-radius:8px;padding:5px 10px;font-size:12.5px;color:var(--ink2);background:#fff}
+.pill.link{border-color:#C9C6F7;color:var(--acc);background:var(--acc-s);font-weight:500}
+.ava{width:30px;height:30px;border-radius:50%;background:#E4E4E0;flex:none}
+.wrap{max-width:1300px;margin:0 auto;padding:0 32px}
+.btn{border:1px solid var(--line2);background:#fff;border-radius:9px;padding:6px 12px;font-size:12.5px;color:var(--ink);white-space:nowrap;display:inline-block}
+.btn.pri{background:var(--ink);color:#fff;border-color:var(--ink);font-weight:500}
+.btn.acc{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:500}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--mute);padding:6px 4px}
+.tag{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;display:inline-block;white-space:nowrap}
+.t-risk{color:var(--risk);background:var(--risk-s)} .t-opp{color:var(--opp);background:var(--opp-s)} .t-win{color:var(--win);background:var(--win-s)} .t-warn{color:var(--warn);background:var(--warn-s)} .t-mute{color:var(--mute);background:var(--p3)}
+.cap{font-size:12px;color:var(--mute)}
+.card{background:var(--p);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px rgba(17,17,20,.03)}
+.h{font-size:12.5px;color:var(--mute);display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.h b{color:var(--ink);font-weight:600;font-size:14px}
+mark{background:#FFE3D6;color:#B3330D;border-radius:3px;padding:0 2px}
+mark.g{background:#D5F3EE;color:#0B6E63}
+.q{font-size:12.5px;color:var(--ink2);border-left:2px solid var(--line2);padding:1px 0 1px 10px}
+.q i{font-style:normal;color:var(--faint);font-size:11px;margin-left:6px}
+.sec{display:flex;justify-content:space-between;align-items:baseline;margin:26px 0 10px}
+.sec h2{font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+.sec h2 .n{font-size:12px;color:var(--mute);font-weight:400}
+.sec span{font-size:12px;color:var(--mute)}
+.ic{width:24px;height:24px;border-radius:7px;background:var(--p3);display:inline-grid;place-items:center;font-size:11.5px;color:var(--ink2);flex:none}
+/* hero */
+.hero{display:grid;grid-template-columns:1fr 600px;gap:28px;align-items:center;padding:26px 0 18px}
+.ledger.mini{margin-top:0}.ledger.mini>div{padding:10px 14px}.ledger.mini .v{font-size:19px}
+.hello{font-size:12.5px;color:var(--mute);display:flex;gap:12px;align-items:center}
+.live{display:inline-flex;align-items:center;gap:6px}.live:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--opp);box-shadow:0 0 0 4px rgba(14,147,132,.14)}
+h1{font-size:30px;line-height:1.3;font-weight:600;letter-spacing:-.015em;margin:8px 0 4px}
+.sub{font-size:14.5px;color:var(--ink2)}
+.lens{display:flex;gap:2px;background:var(--p3);border-radius:10px;padding:3px}
+.lens span{font-size:12px;padding:3px 9px;border-radius:8px;color:var(--mute)}
+.lens span.on{background:#fff;color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.ask{display:flex;align-items:center;gap:10px;background:#fff;border:1px solid var(--line2);border-radius:14px;padding:7px 7px 7px 16px;box-shadow:0 6px 24px -14px rgba(79,70,229,.35)}
+.ask .sp{width:18px;height:18px;border-radius:6px;background:conic-gradient(from 200deg,var(--acc),#22B8A6,var(--acc));flex:none}
+.ask .ph{flex:1;color:var(--faint);font-size:13.5px}
+.ask .k{font-size:11px;color:var(--faint);border:1px solid var(--line2);border-radius:5px;padding:1px 6px}
+.ledger{display:flex;gap:0;margin-top:14px;border:1px solid var(--line);border-radius:14px;background:#fff;overflow:hidden}
+.ledger>div{flex:1;padding:12px 18px;border-left:1px solid var(--line)}
+.ledger>div:first-child{border-left:0}
+.ledger .k{font-size:12px;color:var(--mute);display:flex;align-items:center;gap:6px}
+.ledger .k i{width:6px;height:6px;border-radius:2px;display:inline-block}
+.ledger .v{font-size:22px;font-weight:600;margin-top:2px}
+.ledger .v small{font-size:12px;color:var(--mute);font-weight:400;margin-left:4px}
+/* layout */
+.grid{display:grid;grid-template-columns:1fr 360px;gap:20px;padding-bottom:60px}
+/* focus cards */
+.focus{padding:20px 22px;position:relative;overflow:hidden}
+.focus.r{border-color:#F6C9B7}
+.focus.r:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--risk)}
+.fh{display:flex;align-items:center;gap:10px}
+.fh .sc{font-size:12.5px;color:var(--ink2);font-weight:500}
+.fh .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+.focus h3{font-size:19px;line-height:1.4;font-weight:600;margin:10px 0 12px;letter-spacing:-.01em}
+.fb{display:grid;grid-template-columns:220px 1fr;gap:22px;align-items:start}
+.big{font-size:26px;font-weight:600;line-height:1.15}
+.big small{font-size:12px;color:var(--mute);font-weight:400;margin-left:4px}
+.ff{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{font-size:11.5px;color:var(--ink2);background:var(--p3);border-radius:999px;padding:2px 9px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mid{padding:16px 18px;display:flex;flex-direction:column}
+.mid h4{font-size:15px;line-height:1.45;font-weight:600;margin:8px 0 8px}
+/* quiet list */
+.quiet .row{display:grid;grid-template-columns:200px 1fr 110px 74px 18px;gap:14px;align-items:center;padding:11px 18px;border-top:1px solid var(--line);font-size:13px}
+.quiet .row:first-child{border-top:0}
+.quiet .row .nm{display:flex;align-items:center;gap:10px;font-weight:500}
+.quiet .row .st{color:var(--ink2)}
+.quiet .row .go{color:var(--faint)}
+/* right */
+.side .blk{padding:16px 18px;border-top:1px solid var(--line)}
+.side .blk:first-child{border-top:0}
+.pipe{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin:12px 0 4px}
+.pipe div{background:var(--p3);border-radius:8px;padding:7px 6px}
+.pipe div b{display:block;font-size:17px;font-weight:600}
+.pipe div span{font-size:10.5px;color:var(--mute)}
+.pipe div.on{background:var(--acc-s)} .pipe div.on b{color:var(--acc)}
+.it{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px dashed var(--line)}
+.it:first-of-type{border-top:0}
+.it .t{font-size:13px}.it .s{font-size:11.5px;color:var(--mute)}
+.chk{width:16px;height:16px;border-radius:5px;background:var(--acc-s);color:var(--acc);display:inline-grid;place-items:center;font-size:10px;flex:none}
+.srcs{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin-top:10px;font-size:12px;color:var(--ink2)}
+.srcs div{display:flex;justify-content:space-between}
+.srcs div span:last-child{color:var(--mute)}
+/* drawer */
+.scrim{position:fixed;inset:0;background:rgba(17,17,20,.28)}
+.case{position:fixed;top:14px;right:14px;bottom:14px;width:1060px;background:#fff;border:1px solid var(--line2);border-radius:18px;display:flex;flex-direction:column;overflow:hidden;box-shadow:-30px 0 80px -30px rgba(17,17,20,.35)}
+.case .hd{padding:18px 26px 14px;border-bottom:1px solid var(--line)}
+.stepper{display:flex;margin-top:16px}
+.stepper div{flex:1;font-size:12px;color:var(--faint);padding-top:7px;border-top:2px solid var(--line2);margin-right:6px}
+.stepper div.on{color:var(--ink);border-top-color:var(--risk)}
+.stepper div.done{color:var(--mute);border-top-color:var(--ink2)}
+.case .bd{flex:1;display:grid;grid-template-columns:1fr 470px;overflow:hidden}
+.case .l{padding:2px 26px;overflow:hidden}
+.case .r{border-left:1px solid var(--line);padding:16px 22px;background:var(--p2);overflow:hidden}
+.blk2{padding:14px 0;border-bottom:1px solid var(--line)}
+.blk2:last-child{border-bottom:0}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg span{font-size:11.5px;color:var(--ink2);border:1px solid var(--line2);border-radius:999px;padding:3px 10px;background:#fff}
+.seg span.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.cause{display:grid;grid-template-columns:1fr 120px auto;gap:12px;align-items:center;padding:7px 0}
+.cause .t{font-size:13px;font-weight:500}.cause .s{font-size:11.5px;color:var(--mute)}
+.barw{height:6px;border-radius:3px;background:var(--p3);overflow:hidden}.barw i{display:block;height:100%;background:var(--risk)}
+.route{display:grid;grid-template-columns:28px 1fr 100px;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin-top:8px;background:#fff}
+.route .t{font-size:13px;font-weight:500}.route .s{font-size:12px;color:var(--ink2);margin-top:1px}
+.route .who{font-size:11.5px;color:var(--mute);text-align:right}
+.route .who b{display:block;font-weight:500;color:var(--acc)}
+.cb{width:16px;height:16px;border-radius:4px;background:var(--acc);display:inline-grid;place-items:center;font-size:10px;color:#fff;margin-right:6px;vertical-align:-3px}
+.cb.off{background:#fff;border:1px solid var(--line2)}
+.case .ft{padding:12px 26px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;background:var(--p2)}
+.sig4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.sig4>div{background:var(--p2);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+/* onboarding */
+.ob{max-width:980px;margin:0 auto;padding:40px 32px 0;text-align:center}
+.ob h1{font-size:34px}
+.paste{margin:22px auto 0;max-width:820px;display:flex;align-items:center;gap:14px;background:#fff;border:1px solid var(--line2);border-radius:16px;padding:10px 10px 10px 12px;text-align:left;box-shadow:0 0 0 4px var(--acc-s)}
+.pimg{width:46px;height:46px;border-radius:10px;background:var(--p3);flex:none}
+.goals{margin-top:14px;display:flex;gap:8px;justify-content:center;align-items:center;font-size:13px;color:var(--mute)}
+.goals span.g{border:1px solid var(--line2);border-radius:999px;padding:4px 12px;color:var(--ink2);background:#fff}
+.goals span.g.on{border-color:var(--acc);color:var(--acc);background:var(--acc-s)}
+.stage{max-width:1240px;margin:26px auto 0;padding:0 32px 60px;display:grid;grid-template-columns:1fr 320px;gap:16px}
+.lights{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.lights span{font-size:12px;border-radius:999px;padding:4px 11px;border:1px solid var(--line2);background:#fff;color:var(--ink2);display:inline-flex;gap:6px;align-items:center}
+.lights span i{width:7px;height:7px;border-radius:50%;display:inline-block}
+.lights span.lock{border-style:dashed;color:var(--faint)}
+.steps .st{display:flex;gap:10px;padding:8px 0;font-size:13px;border-top:1px solid var(--line)}
+.steps .st:first-of-type{border-top:0}
+.steps .s{font-size:11.5px;color:var(--mute)}
+.c{width:18px;height:18px;border-radius:50%;flex:none;display:grid;place-items:center;font-size:10px}
+.c.done{background:var(--ink);color:#fff}.c.run{border:2px solid var(--acc);border-right-color:transparent}.c.wait{border:1.5px dashed var(--line2)}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const S=new URLSearchParams(location.search).get('s')||'home';
+const spark=(pts,color,w=150,h=36,th)=>{const mx=Math.max(...pts,th??-1e9),mn=Math.min(...pts);const Y=v=>h-4-((v-mn)/(mx-mn||1))*(h-10);
+ const xy=pts.map((v,i)=>[i*(w/(pts.length-1)),Y(v)]);const id='g'+Math.random().toString(36).slice(2,7);
+ return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".18"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>${th!==undefined?`<line x1="0" x2="${w}" y1="${Y(th)}" y2="${Y(th)}" stroke="#A8AAB2" stroke-dasharray="3 3"/>`:''}<polygon points="0,${h} ${xy.map(p=>p.join(',')).join(' ')} ${w},${h}" fill="url(#${id})"/><polyline points="${xy.map(p=>p.join(',')).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/><circle cx="${xy.at(-1)[0]}" cy="${xy.at(-1)[1]}" r="3" fill="${color}"/></svg>`;};
+const wf=l=>`<div class="wf"><span>客户声音工作台 · 低保真 v0.7 · 全部为示例数据 · 金额为估算</span><span>${l}</span></div>`;
+const topbar=lite=>`<div class="top"><div class="brand"><div class="mark"></div>Sage 客户声音工作台</div>
+${lite?'<div class="tabs"></div>':`<nav class="tabs"><a class="on">总览</a><a>商品</a><a>查数</a><a>效果回看<span class="dot">3</span></a><a>报告</a></nav>`}
+<div class="tright">${lite?'':'<span class="pill">美国站 · 4 商品 ▾</span><span class="pill link">连接专家</span>'}<span class="ava"></span></div></div>`;
+
+const home=()=>`${topbar()}
+<div class="wrap">
+ <section class="hero">
+  <div>
+   <div class="hello"><span class="live">数据更新于 2 小时前</span><span>这 7 天听了 18,240 条买家声音 · 8 个来源</span></div>
+   <h1>2 件事要你处理，2 个机会值得抓。</h1>
+   <div class="sub">其余 7 个场景没有大问题，放在下面，有变化会自动升上来。</div>
+  </div>
+  <div><div class="ledger mini">
+  <div><div class="k"><i style="background:var(--risk)"></i>正在流失</div><div class="v num">US$6.1k<small>/ 月</small></div></div>
+  <div><div class="k"><i style="background:var(--opp)"></i>可以争取</div><div class="v num">US$14k<small>/ 月</small></div></div>
+  <div><div class="k"><i style="background:var(--win)"></i>已经挽回</div><div class="v num">US$3.4k<small>/ 月</small></div></div>
+  <div><div class="k"><i style="background:var(--acc)"></i>买家推荐度</div><div class="v num">+32<small>竞品 +41</small></div></div>
+  </div>
+  <div class="cap" style="text-align:right;margin-top:6px">金额为估算，按退货与差评对转化的影响和你的客单价计算 · <u>怎么算的</u></div></div>
+ </section>
+ <div class="ask"><span class="sp"></span><span class="ph">智能查数：筛数据、找原话、拉对比表（如：德国买家和美国买家槽点差在哪？）</span><span class="k">⌘ K</span><span class="btn pri">查数</span></div>
+ <div class="grid">
+  <main>
+   <div class="sec"><h2><span style="color:var(--risk)">●</span>要你处理<span class="n">2</span></h2><span style="display:flex;align-items:center;gap:8px"><span title="只改变排序，不隐藏内容；安全问题始终排第一">按紧急度和金额排序 · 换视角只改顺序</span><span class="lens"><span class="on">老板</span><span>产品</span><span>品牌</span><span>运营</span><span>客服</span></span></span></div>
+   <article class="card focus r">
+    <div class="fh"><span class="ic">!</span><span class="sc">品质与安全</span><span class="tag t-risk">24 小时内处理 · 剩 21 小时</span><span class="right"><span class="cap">保温水壶 1L · 新一批货</span></span></div>
+    <h3>2 条评论说“倒水时盖子弹开，烫到手”</h3>
+    <div class="fb">
+     <div><div class="big num" style="color:var(--risk)">2<small>条 · 都在 48 小时内</small></div><div class="cap" style="margin-top:6px">安全类说法，只要出现就提醒</div></div>
+     <div style="display:flex;flex-direction:column;gap:8px"><div class="q">“倒水时盖子弹开，<mark>烫到手</mark>。”<i>★ · 评论</i></div><div class="q">“盖子卡扣松了，热水<mark>溅出来</mark>。”<i>退货原因</i></div></div>
+    </div>
+    <div class="ff"><span class="cap">建议先暂停这批货发货并查卡扣；可带原话交给 Sage App 专家处理。</span><span style="display:flex;gap:8px"><span class="btn">看原话</span><span class="btn pri">交给专家</span></span></div>
+   </article>
+   <article class="card focus" style="margin-top:12px">
+    <div class="fh"><span class="ic">◎</span><span class="sc">商品口碑与改良</span><span class="tag t-risk">在变严重</span><span class="right"><span class="cap">便携榨汁杯 · 黑色</span></span></div>
+    <h3>“杯盖漏水”3 周涨到近 3 倍，已经影响 4 个场景</h3>
+    <div class="fb">
+     <div><div class="big num" style="color:var(--risk)">−US$4,300<small>/ 月 · 估算</small></div><div style="margin-top:6px">${spark([4,4,3.6,4.2,4.4,5.8,8.1,11],'#E0491B',200,38,8)}</div><div class="cap">差评提及 4% → 11%</div></div>
+     <div>
+      <div class="q" style="margin-bottom:10px">“放包里两次都<mark>漏了</mark>，杯盖一拧就松。”<i>★★ · 评论</i></div>
+      <div class="cap" style="margin-bottom:6px">同一个问题也出现在：</div>
+      <div class="chips"><span class="chip">退货原因 ↑3.1×</span><span class="chip">买家消息 ↑2.4×</span><span class="chip">推荐度 −6</span><span class="chip">广告“防漏”转化 −35%</span></div>
+     </div>
+    </div>
+    <div class="ff"><span class="cap">依据 109 条 · 可信度高 · 可打包原话与指标交给 Sage App 专家</span><span style="display:flex;gap:8px"><span class="btn ghost">不相关</span><span class="btn pri">查原因，交给专家</span></span></div>
+   </article>
+
+   <div class="sec"><h2><span style="color:var(--opp)">●</span>值得抓住<span class="n">2</span></h2><span>按可争取金额排序</span></div>
+   <div class="two">
+    <article class="card mid">
+     <div class="fh"><span class="ic">✦</span><span class="sc">新品机会</span><span class="right"><span class="tag t-opp">+US$9,800/月 · 估算</span></span></div>
+     <h4>买家反复要“能放进车载杯架”，同类前 10 名都没做到</h4>
+     <div class="q">“唯一的缺点：<mark class="g">车上杯架放不进去</mark>。”<i>竞品评论</i></div>
+     <div class="ff" style="margin-top:auto"><span class="cap">412 条竞品评论 · 机会分 86</span><span class="btn">看机会卡</span></div>
+    </article>
+    <article class="card mid">
+     <div class="fh"><span class="ic">⌕</span><span class="sc">AI 搜索可见性</span><span class="right"><span class="tag t-opp">差距 24 个百分点</span></span></div>
+     <h4>买家问 AI 助手推荐榨汁杯时，你只被提到 18%，竞品 A 是 42%</h4>
+     <div class="cap" style="color:var(--ink2)">AI 引用的是竞品的问答和测评。补 5 条问答可提升。</div>
+     <div class="ff" style="margin-top:auto"><span class="cap">120 个常问问题 · 4 个 AI 助手</span><span class="btn">看要补什么</span></div>
+    </article>
+   </div>
+
+   <div class="sec"><h2><span style="color:var(--faint)">●</span>其他场景<span class="n">7</span></h2><span>“有变化”还没到要你处理的程度；变严重会自动升到上面</span></div>
+   <div class="card quiet">
+    ${[['♥','买家推荐度','+32，比上月 −4，主要被漏水拉低',[38,37,36,36,35,34,33,32],'#7A7C86','有变化','t-warn'],
+       ['✎','Listing 与广告','“能洗碗机洗吗”被问 146 次，五点没写',[20,22,25,27,30,33,35,38],'#7A7C86','有变化','t-warn'],
+       ['☏','客服与售后','没有新问题；12 条待回差评可转给 App 客服专家',[10,11,10,12,11,12,12,12],'#7A7C86','平稳','t-mute'],
+       ['⇄','供应链与物流','“包装压坏”在西部仓订单略增',[1,1.1,1,1.2,1.3,1.4,1.5,1.6],'#7A7C86','有变化','t-warn'],
+       ['◐','竞品动态','竞品 A 降价 15%，口碑变差，不建议跟价',[5,5,5,6,6,7,8,9],'#7A7C86','平稳','t-mute'],
+       ['#','品牌与站外声量','TikTok 上提及 +38%，买家用“小巧”形容你',[300,320,310,360,420,520,640,820],'#0E9384','向好','t-opp'],
+       ['+','更多场景','新站点、季节、组合连带、假货与跟卖，均无异常','',null,'平稳','t-mute']].map(([i,n,s,p,c,t,tc])=>`<div class="row"><span class="nm"><span class="ic">${i}</span>${n}</span><span class="st">${s}</span><span>${p?spark(p,c,100,24):''}</span><span><span class="tag ${tc}">${t}</span></span><span class="go">›</span></div>`).join('')}
+   </div>
+  </main>
+
+  <aside>
+   <div class="sec"><h2>口碑效果回看</h2><span>已挽回 US$3.4k/月</span></div>
+   <div class="card side">
+    <div class="blk">
+     <div class="pipe"><div class="on"><b>3</b><span>待交给 App</span></div><div><b>5</b><span>App 处理中</span></div><div><b>4</b><span>上线等回看</span></div><div><b>7</b><span>口碑已改善</span></div></div>
+    </div>
+    <div class="blk"><div class="h"><b>在 Sage App 处理中</b><span>状态同步</span></div>
+     ${[['给工厂的密封圈改进单','商品专家 · Sage App 执行中'],['五点描述第 2 条改写','Listing 专家 · Sage App 执行中'],['12 条差评回复','客服专家 · Sage App 待你确认']].map(([t,s])=>`<div class="it"><div style="flex:1"><div class="t">${t}</div><div class="s">${s}</div></div><span class="btn">去 App</span></div>`).join('')}
+    </div>
+    <div class="blk"><div class="h"><b>最近口碑改善</b><span>21 天自动回看</span></div>
+     <div class="it"><div style="flex:1"><div class="t">水壶主图第 3 张</div><div class="s" style="color:var(--win)">“和描述不符”退货 −41% · +US$1,900/月</div></div></div>
+     <div class="it"><div style="flex:1"><div class="t">充电口加固</div><div class="s" style="color:var(--win)">相关差评 −60%</div></div></div>
+    </div>
+   </div>
+   <div class="card side" style="margin-top:12px">
+    <div class="blk"><div class="h"><b>7×24 自动监测记录</b><span>7 天</span></div>
+     ${['读完竞品 B 新款的 61 条评论','发现“烫伤”，触发安全预警并通知你','为 Sage App 专家提供 18 次原话与指标查询','完成水壶主图改动的 21 天口碑回看'].map(t=>`<div class="it"><span class="chk">✓</span><span class="t">${t}</span></div>`).join('')}
+    </div>
+    <div class="blk"><div class="h"><b>数据来源</b><span>8 个已连接</span></div>
+     <div class="srcs">${[['Amazon 评论','12,406'],['竞品评论','9,842'],['买家消息','2,310'],['问答','1,120'],['退货原因','860'],['Reddit · TikTok','820'],['AI 助手回答','120 问'],['客服工单','未连接']].map(([a,b])=>`<div><span>${a}</span><span>${b}</span></div>`).join('')}</div>
+    </div>
+   </div>
+  </aside>
+ </div>
+</div>`;
+
+const detail=()=>`${home()}<div class="scrim"></div>
+<div class="case">
+ <div class="hd">
+  <div style="display:flex;justify-content:space-between;align-items:center"><span><span class="tag t-risk">商品口碑与改良 · 在变严重</span><span class="cap" style="margin-left:10px">便携榨汁杯 · 黑色</span></span><span class="pill">✕</span></div>
+  <div style="display:flex;justify-content:space-between;align-items:flex-end;margin-top:8px">
+   <h2 style="font-size:21px;line-height:1.35;font-weight:600">“杯盖漏水”3 周涨到近 3 倍，集中在新一批货</h2>
+   <div style="text-align:right"><div class="num" style="font-size:22px;font-weight:600;color:var(--risk)">−US$4,300 / 月</div><div class="cap">38 单退货 + 推荐度 −6 · 估算</div></div>
+  </div>
+  <div class="stepper"><div class="done">① 发现</div><div class="on">② 确认原因</div><div>③ 交给 Sage App</div><div>④ 口碑回看</div></div>
+ </div>
+ <div class="bd">
+  <div class="l">
+   <div class="blk2"><div class="h" style="margin-bottom:18px"><b>发生了什么</b><span>近 12 周 · 差评中提到漏水的比例</span></div>
+    <div style="position:relative">${spark([3.8,4.1,3.9,4,4.3,4,3.6,4.2,4.4,5.8,8.1,11],'#E0491B',520,70,8)}<span style="position:absolute;right:-2px;top:-16px;font-size:12px;font-weight:600;color:var(--risk)">11%</span><span style="position:absolute;left:0;top:18px;font-size:11px;color:var(--faint)">提醒线 8%</span></div>
+    <div class="seg" style="margin-top:8px"><span class="on">按颜色：黑 11% · 白 3%</span><span>按批次：新 14% · 老 4%</span><span>按来源</span></div></div>
+   <div class="blk2"><div class="h"><b>可能的原因</b><span>AI 根据原话推测，请你确认</span></div>
+    <div class="cause"><div><div class="t">1 · 密封圈变薄</div><div class="s">34 条提到“密封圈”，全部来自新批次</div></div><div class="barw"><i style="width:78%"></i></div><span class="btn pri">✓ 已确认</span></div>
+    <div class="cause"><div><div class="t">2 · 螺纹拧不到底</div><div class="s">19 条提到“拧不紧”</div></div><div class="barw"><i style="width:44%"></i></div><span class="btn">是这个</span></div>
+    <div class="cause"><div><div class="t">3 · 买家没拧紧</div><div class="s">6 条，多为第一次使用</div></div><div class="barw"><i style="width:14%;background:#A8AAB2"></i></div><span class="btn">也算</span></div><div class="cap" style="margin-top:4px">都不对？<u>告诉我你的判断</u>，工作台会按它重筛原话与指标。</div></div>
+   <div class="blk2"><div class="h" style="margin-bottom:8px"><b>买家原话</b><span>109 条 · 评论 72 · 退货 23 · 消息 14</span></div>
+    ${[['放包里两次都<mark>漏了</mark>，杯盖一拧就松。','★★ · 评论'],['<mark>密封圈</mark>好像比上一个薄，用一周就漏。','退货原因'],['怎么拧才不会<mark>漏</mark>？说明书没写。','买家消息']].map(([t,m])=>`<div class="q" style="margin-bottom:8px">“${t}”<i>${m}</i></div>`).join('')}</div>
+   <div class="blk2"><div class="h" style="margin-bottom:10px"><b>同一个问题，在其他场景的信号</b><span>交叉验证</span></div>
+    <div class="sig4">${[['退货原因','“漏水”占 27%','↑ 3.1×'],['买家消息','“怎么拧紧”','↑ 2.4×'],['推荐度','拉低 6 分','↓'],['广告','“防漏”词转化','↓ 35%']].map(([a,b,c])=>`<div><div class="cap">${a}</div><div style="font-size:12.5px;margin-top:2px">${b}</div><div style="font-size:13px;font-weight:600;color:var(--risk);margin-top:2px">${c}</div></div>`).join('')}</div></div>
+   <div class="blk2"><div class="h"><b>竞品怎么做</b><span>同价位</span></div><div class="cap" style="color:var(--ink2);margin-top:6px">竞品 A 双层密封圈，漏水抱怨 0.8%；竞品 B 双层 + 卡扣，0.4%。</div></div>
+  </div>
+  <div class="r">
+   <div class="h"><b>打包交给 Sage App 的专家</b><span>带原话与指标</span></div>
+   <div class="cap" style="margin:6px 0 4px">勾选后送进 Sage App，由专家出稿与执行；上线后回到工作台看口碑变化。</div>
+   ${[['◎','商品改良','起草给工厂的密封圈改进单（恢复厚度或双层）','商品专家','带 34 条原话',1],['⇄','供应链','制定新批次到仓抽检方案（50 只倒置测漏）','供应链专家','带批次对比',1],['✎','Listing','五点描述补充“拧到咔哒声即密封”','Listing 专家','带高频原话',1],['☏','客服','起草 12 条差评回复与包装图示卡','客服专家','带 12 条差评',1],['$','广告','问题解决前暂停“防漏”相关关键词','广告专家','带转化数据',0]].map(([i,n,t,w,s,c])=>`<div class="route"><span class="ic">${i}</span><div><div class="t"><span class="cb ${c?'':'off'}">${c?'✓':''}</span>${n}<span class="cap" style="margin-left:8px">${s}</span></div><div class="s">${t}</div></div><div class="who"><b>${w}</b>Sage App 执行</div></div>`).join('')}
+   <div style="margin-top:12px;padding:12px 14px;border-radius:12px;background:#fff;border:1px solid var(--line)">
+    <div class="h"><b style="font-size:13px">工作台怎么验效</b><span>上线后自动回看</span></div>
+    <div class="cap" style="color:var(--ink2);margin-top:6px;line-height:1.7">漏水差评回到 <b style="color:var(--ink)">4%</b> 以下，退货每月少约 <b style="color:var(--ink)">30 单</b>。新货上架 21 天后自动给出口碑对比，没达标会再提醒。</div>
+   </div>
+  </div>
+ </div>
+ <div class="ft"><span class="cap">跟踪这条：超过 <b style="color:var(--ink)">8%</b> 或回落到 <b style="color:var(--ink)">5%</b> 时提醒我 · <u>改</u></span><span style="display:flex;gap:10px;align-items:center"><span class="btn">分享给团队</span><span class="btn">生成事件报告 · 20 点</span><span class="btn pri">打包 4 项，在 Sage App 处理</span></span></div>
+</div>`;
+
+const onboard=()=>`${topbar(true)}
+<section class="ob">
+ <div class="cap">第一次使用 · 首份完整分析免费</div>
+ <h1 style="margin-top:8px">贴一个链接，先看最要紧的事。</h1>
+ <div class="sub" style="margin-top:6px">工作台会持续读完评论、问答和竞品，把要你处理的事排在最前面。</div>
+ <div class="paste"><span class="pimg"></span><div style="flex:1"><div style="font-size:14px;font-weight:500">便携榨汁杯 · 黑色</div><div class="cap">已识别 · 4.1★ · 1,936 条评论 · 214 条问答 · 美国站 · 已自动选 3 个竞品</div></div><span class="btn">换竞品</span><span class="btn pri" style="opacity:.55">分析中…</span></div>
+ <div class="goals">你最想先解决：<span class="g on">减少退货</span><span class="g">提高转化</span><span class="g">规划下一代产品</span><span class="g">都看看</span></div>
+</section>
+<section class="stage">
+ <div>
+  <div class="sec" style="margin-top:0"><h2>已经能看的</h2><span>按“减少退货”排序 · 发现安全问题会自动置顶</span></div>
+  <article class="card focus r">
+   <div class="fh"><span class="ic">◎</span><span class="sc">商品口碑与改良</span><span class="tag t-risk">最大槽点 · 占差评 31%</span></div>
+   <h3>杯盖密封不好，放包里容易漏</h3>
+   <div class="q">“放包里两次都<mark>漏了</mark>，杯盖一拧就松。”<i>★★</i></div>
+   <div class="ff"><span class="cap">连接店铺后可算出每月损失多少钱</span><span class="btn">看原话</span></div>
+  </article>
+  <div class="two" style="margin-top:12px">
+   <article class="card mid"><div class="fh"><span class="ic">✎</span><span class="sc">Listing 与广告</span></div><h4>“能不能洗碗机洗”被问了 146 次，页面没写</h4><div class="cap">补一句，减少因误会产生的退货</div></article>
+   <article class="card mid"><div class="fh"><span class="ic">◐</span><span class="sc">竞品动态</span></div><h4>竞品 A 被夸最多的是“密封好”，正是你的短板</h4><div class="cap">3 个竞品 · 3,944 条评论</div></article>
+  </div>
+  <div class="card" style="margin-top:12px;padding:14px 18px">
+   <div class="h"><b>其他场景</b><span>就绪 3 · 分析中 2 · 待解锁 4</span></div>
+   <div class="lights">
+    ${[['新品机会','#0E9384',''],['AI 搜索可见性','#0E9384',''],['品牌与站外声量','#0E9384',''],['品质与安全 · 分析中','#4F46E5',''],['更多场景 · 分析中','#4F46E5',''],['客服与售后 · 需买家消息','','lock'],['供应链与物流 · 需退货与订单','','lock'],['买家推荐度 · 需订单','','lock'],['口碑效果回看 · 完成首次改动后','','lock']].map(([n,c,l])=>`<span class="${l}">${c?`<i style="background:${c}"></i>`:'<span style="font-size:10px">🔒</span>'} ${n}</span>`).join('')}
+   </div>
+  </div>
+ </div>
+ <div>
+  <div class="card steps" style="padding:16px 18px">
+   <div class="h" style="margin-bottom:4px"><b>进度</b><span>约 5 分钟</span></div>
+   <div class="st"><span class="c done">✓</span><div>读取评论、问答和竞品<div class="s">5,880 条</div></div></div>
+   <div class="st"><span class="c done">✓</span><div>找出买家关心的点<div class="s">14 个</div></div></div>
+   <div class="st"><span class="c run"></span><div>筛查安全相关说法</div></div>
+   <div class="st"><span class="c wait"></span><div>按你的目标排序</div></div>
+   <div class="st"><span class="c wait"></span><div>生成你的第一份总览<div class="s">完成后自动进入总览，以后每周更新</div></div></div>
+   <div class="cap" style="margin-top:8px;line-height:1.7">可以关掉页面，好了邮件通知你。这次不消耗点数。</div>
+  </div>
+  <div class="card" style="margin-top:12px;padding:16px 18px;border-color:#C9C6F7;background:linear-gradient(180deg,var(--acc-s),#fff)">
+   <div style="font-size:13.5px;font-weight:600">连接店铺，再解锁 3 个场景</div>
+   <div class="cap" style="margin:6px 0 10px;color:var(--ink2);line-height:1.6">读取退货原因、买家消息和订单，算出推荐度和真实损失。只读，不会改动店铺。</div>
+   <span class="btn acc">连接 Amazon 店铺</span> <span class="btn ghost">以后再说</span>
+  </div>
+ </div>
+</section>`;
+
+const V={home:[home,'状态 1/3 · 总览'],detail:[detail,'状态 2/3 · 一条发现交给 Sage App'],onboard:[onboard,'状态 3/3 · 第一次使用']};
+document.getElementById('app').innerHTML=wf(V[S][1])+V[S][0]();
+</script>
+</body>
+</html>

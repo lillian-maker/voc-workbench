@@ -1,0 +1,86 @@
+:root {
+  /* Surface & Canvas */
+  --bg-canvas: #FFFFFF;
+  --bg-surface: #F8FAFC;
+  --bg-surface-hover: #F1F5F9;
+  --bg-subtle-blue: #EFF6FF;
+  --bg-overlay: rgba(15, 23, 42, 0.36);
+
+  /* Borders & Hairlines */
+  --border-hairline: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --border-focus: #2563EB;
+
+  /* Ink & Typography Colors */
+  --ink-primary: #0F172A;
+  --ink-secondary: #334155;
+  --ink-muted: #64748B;
+  --ink-subtle: #94A3B8;
+  --ink-inverse: #FFFFFF;
+
+  /* Business-Blue Chart & Brand Palette */
+  --chart-blue-1: #1D4ED8;
+  --chart-blue-2: #2563EB;
+  --chart-blue-3: #3B82F6;
+  --chart-blue-4: #60A5FA;
+  --chart-blue-5: #93C5FD;
+  --chart-blue-6: #0F3A8A;
+  --brand-primary: var(--chart-blue-1);
+  --brand-primary-hover: var(--chart-blue-6);
+  --brand-accent: var(--chart-blue-2);
+  --brand-soft: #DBEAFE;
+
+  /* Semantic Status Colors */
+  --status-danger: #DC2626;
+  --status-danger-bg: #FEF2F2;
+  --status-danger-border: #FECACA;
+  --status-warning: #D97706;
+  --status-warning-bg: #FFFBEB;
+  --status-warning-border: #FDE68A;
+  --status-success: #059669;
+  --status-success-bg: #ECFDF5;
+  --status-success-border: #A7F3D0;
+  --status-info: #1D4ED8;
+  --status-info-bg: #EFF6FF;
+  --status-info-border: #BFDBFE;
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-md: 15px;
+  --text-lg: 18px;
+  --text-xl: 22px;
+  --text-2xl: 28px;
+
+  /* Spacing */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 9999px;
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --shadow-drawer: -8px 0 32px rgba(15, 23, 42, 0.12);
+
+  /* Layout */
+  --nav-height: 58px;
+  --max-width: 1360px;
+  --z-nav: 30;
+  --z-drawer: 50;
+  --z-modal: 60;
+  --z-toast: 80;
+}

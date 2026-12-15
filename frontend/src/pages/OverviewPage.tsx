@@ -1,0 +1,463 @@
+import React, { useMemo, useState } from 'react';
+import {
+  EFFECT_REVIEW_ITEMS,
+  FindingItem,
+  isExecutionCommand,
+  OTHER_SCENARIO_TILES,
+  OVERVIEW_FINDINGS,
+  RolePerspective,
+  ROLES,
+} from '../data/mockData';
+import { postActionHandoff, PRIMARY_PRODUCT_ID } from '../api/client';
+
+interface Props {
+  onSelectFinding: (finding: FindingItem) => void;
+  onNavigate: (path: string, query?: string) => void;
+  onToast: (msg: string) => void;
+}
+
+export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onToast }) => {
+  const [role, setRole] = useState<RolePerspective>('老板');
+  const [query, setQuery] = useState('');
+  const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
+  const [otherExpanded, setOtherExpanded] = useState(false);
+
+  const urgentItems = useMemo(() => {
+    return [...OVERVIEW_FINDINGS.filter((f) => f.layer === 'urgent')].sort((a, b) => {
+      if (a.isSafety && !b.isSafety) return -1;
+      if (!a.isSafety && b.isSafety) return 1;
+      return a.roleOrder[role] - b.roleOrder[role];
+    });
+  }, [role]);
+
+  const opportunityItems = useMemo(() => {
+    return [...OVERVIEW_FINDINGS.filter((f) => f.layer === 'opportunity')].sort(
+      (a, b) => a.roleOrder[role] - b.roleOrder[role]
+    );
+  }, [role]);
+
+  const handleQuerySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    if (isExecutionCommand(trimmed)) {
+      setHandoffPrompt(trimmed);
+      return;
+    }
+    setHandoffPrompt(null);
+    onNavigate('/workbench/new', trimmed);
+  };
+
+  return (
+    <div className="stack-lg">
+      {/* Header & Role Switcher */}
+      <div className="page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h1 className="page-title">暖芽母婴 · 客户声音总览</h1>
+          <p className="page-subtitle">
+            覆盖美 / 德 / 日三站 5,540 条近期评论与脱敏工单 · 视角切换仅调整排序与解读重点，不隐藏任何数据，安全项始终置顶。
+          </p>
+        </div>
+        <div className="row">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => onNavigate('/onboarding')}
+          >
+            查看冷启动引导预览
+          </button>
+          <div className="segmented" role="tablist" aria-label="角色视角切换">
+            {ROLES.map((r) => (
+              <button
+                key={r}
+                type="button"
+                role="tab"
+                aria-selected={role === r}
+                className={`segmented-btn ${role === r ? 'active' : ''}`}
+                onClick={() => setRole(r)}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Smart Query Bar */}
+      <div className="stack-sm">
+        <form className="query-bar" onSubmit={handleQuerySubmit}>
+          <span className="badge badge-info">智能查数</span>
+          <input
+            type="text"
+            className="query-input"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              if (handoffPrompt) setHandoffPrompt(null);
+            }}
+            placeholder="输入数据问题，例如：暖芽 Pro 德国站渗漏原话有哪些？或对比星护宝续航口碑（写作/发邮件请交给 Sage App 专家）"
+          />
+          <button type="submit" className="btn btn-primary btn-sm">
+            查数据与原话
+          </button>
+        </form>
+
+        <div className="row" style={{ gap: 8, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+          <span>快捷查数：</span>
+          {[
+            '对比暖芽 Pro 与星护宝续航评价',
+            '暖芽 Mini 转接环退货相关原话',
+            '帮我写一封德国站致歉邮件',
+          ].map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ border: '1px solid var(--border-hairline)', fontWeight: 500 }}
+              onClick={() => {
+                setQuery(preset);
+                if (isExecutionCommand(preset)) {
+                  setHandoffPrompt(preset);
+                } else {
+                  setHandoffPrompt(null);
+                  onNavigate('/workbench/new', preset);
+                }
+              }}
+            >
+              {preset}
+            </button>
+          ))}
+        </div>
+
+        {handoffPrompt && (
+          <div className="handoff-notice">
+            <div>
+              <div style={{ fontWeight: 700, color: 'var(--chart-blue-6)', marginBottom: 4 }}>
+                检测到执行/撰写需求：「{handoffPrompt}」
+              </div>
+              <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
+                客户声音工作台专注查数、原话核验与效果回看，不直接起草文案或对外发送。你可以将当前相关原话与指标一键打包交给 <strong>Sage App 的专家</strong> 完成撰写与审批。
+              </p>
+            </div>
+            <div className="row" style={{ flexShrink: 0 }}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={async () => {
+                  const prompt = handoffPrompt;
+                  setHandoffPrompt(null);
+                  const result = await postActionHandoff({
+                    product_id: PRIMARY_PRODUCT_ID,
+                    title: prompt,
+                    severity: 'P2',
+                    item_type: 'action',
+                  });
+                  onToast(
+                    result.live && result.data
+                      ? `已将相关原话与指标交给 Sage App 专家，当前状态：${result.data.status_cn}。请在 Sage App 中继续起草。`
+                      : '服务暂不可用，请稍后重新交给 Sage App 专家。'
+                  );
+                }}
+              >
+                去 Sage App 交给专家
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setHandoffPrompt(null)}
+              >
+                收起
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Main 2-Column Layout: 3-Layer Focus + Right-Rail Effect Review */}
+      <div className="overview-grid">
+        <div className="stack-lg">
+          {/* Layer 1: 现在要你处理 */}
+          <section>
+            <div className="section-heading">
+              <h2 className="section-title">
+                <span>1. 现在要你处理</span>
+                <span className="badge badge-danger">{urgentItems.length} 项紧急</span>
+              </h2>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                安全风险始终置顶 · 点击卡片查看完整原话并打包交接
+              </span>
+            </div>
+
+            <div className="stack-md">
+              {urgentItems.map((item) => (
+                <article
+                  key={item.id}
+                  className="card card-clickable"
+                  style={{
+                    borderLeft: item.isSafety
+                      ? '4px solid var(--status-danger)'
+                      : '4px solid var(--status-warning)',
+                  }}
+                  onClick={() => onSelectFinding(item)}
+                >
+                  <div className="row-between" style={{ marginBottom: 8 }}>
+                    <div className="row" style={{ gap: 8 }}>
+                      {item.isSafety ? (
+                        <span className="badge badge-danger">安全置顶 · P0</span>
+                      ) : (
+                        <span className="badge badge-warning">{item.priority} · {item.category}</span>
+                      )}
+                      <span className="badge badge-neutral">{item.sku}</span>
+                    </div>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--brand-primary)', fontWeight: 600 }}>
+                      查看原话与打包交接 →
+                    </span>
+                  </div>
+
+                  <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-md)', fontWeight: 700 }}>
+                    {item.title}
+                  </h3>
+                  <p style={{ margin: '0 0 12px', fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
+                    {item.summary}
+                  </p>
+
+                  <div className="tuple-strip" style={{ marginBottom: 10 }}>
+                    <div className="tuple-item">
+                      <span className="tuple-label">{item.metric.rateLabel}</span>
+                      <span className="tuple-value" style={{ color: item.isSafety ? 'var(--status-danger)' : 'var(--chart-blue-1)' }}>
+                        {item.metric.rate}
+                      </span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">分子 / 分母</span>
+                      <span className="tuple-value">
+                        {item.metric.numerator} / {item.metric.denominator}
+                      </span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">95% 稳定区间</span>
+                      <span className="tuple-value">{item.metric.range95}</span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">环比变化</span>
+                      <span className="tuple-value">{item.metric.delta}</span>
+                    </div>
+                  </div>
+
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)', fontWeight: 500 }}>
+                    [{role}视角关注] {item.roleNote[role]}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          {/* Layer 2: 值得抓住的机会 */}
+          <section>
+            <div className="section-heading">
+              <h2 className="section-title">
+                <span>2. 值得抓住的机会</span>
+                <span className="badge badge-info">{opportunityItems.length} 项高价值</span>
+              </h2>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                按「{role}」视角排序
+              </span>
+            </div>
+
+            <div className="grid-2">
+              {opportunityItems.map((item) => (
+                <article
+                  key={item.id}
+                  className="card card-clickable"
+                  style={{ borderTop: '3px solid var(--chart-blue-2)' }}
+                  onClick={() => onSelectFinding(item)}
+                >
+                  <div className="row-between" style={{ marginBottom: 8 }}>
+                    <span className="badge badge-info">{item.category}</span>
+                    <span className="badge badge-neutral">{item.sku}</span>
+                  </div>
+                  <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-base)', fontWeight: 700, lineHeight: 1.45 }}>
+                    {item.title}
+                  </h3>
+                  <p style={{ margin: '0 0 12px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    {item.summary}
+                  </p>
+                  <div className="tuple-strip" style={{ marginBottom: 10 }}>
+                    <div className="tuple-item">
+                      <span className="tuple-label">{item.metric.rateLabel}</span>
+                      <span className="tuple-value" style={{ color: 'var(--chart-blue-1)' }}>
+                        {item.metric.rate}
+                      </span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">样本</span>
+                      <span className="tuple-value">
+                        {item.metric.numerator}/{item.metric.denominator}
+                      </span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">95% 区间</span>
+                      <span className="tuple-value">{item.metric.range95}</span>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                    [{role}关注] {item.roleNote[role]}
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          {/* Layer 3: 其他经营场景 */}
+          <section className="card-subtle">
+            <div className="row-between" style={{ marginBottom: otherExpanded ? 14 : 0 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <h2 className="section-title">3. 其他经营场景</h2>
+                <span className="badge badge-neutral">NPS · 物流 · 问答 · AI 可见度</span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setOtherExpanded((v) => !v)}
+              >
+                {otherExpanded ? '收起摘要' : '展开全部 4 项'}
+              </button>
+            </div>
+
+            {!otherExpanded ? (
+              <div className="row" style={{ marginTop: 10, gap: 10 }}>
+                {OTHER_SCENARIO_TILES.map((tile) => (
+                  <button
+                    key={tile.id}
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ fontWeight: 500 }}
+                    onClick={() => onNavigate(tile.targetRoute)}
+                  >
+                    <span>{tile.name}</span>
+                    <strong style={{ color: 'var(--chart-blue-1)' }}>{tile.headline}</strong>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="grid-2">
+                {OTHER_SCENARIO_TILES.map((tile) => (
+                  <div
+                    key={tile.id}
+                    className="card card-clickable"
+                    style={{ padding: 14 }}
+                    onClick={() => onNavigate(tile.targetRoute)}
+                  >
+                    <div className="row-between" style={{ marginBottom: 4 }}>
+                      <strong style={{ fontSize: 'var(--text-sm)' }}>{tile.name}</strong>
+                      <span
+                        className={`badge ${
+                          tile.status === '关注'
+                            ? 'badge-warning'
+                            : tile.status === '机会'
+                              ? 'badge-info'
+                              : 'badge-success'
+                        }`}
+                      >
+                        {tile.status}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--chart-blue-1)', marginBottom: 4 }}>
+                      {tile.headline}
+                    </div>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 6 }}>
+                      {tile.metricText}
+                    </div>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                      {tile.detail}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Right Rail: 口碑效果回看 (Read-only synced from Sage App) */}
+        <aside className="card stack-md" aria-label="口碑效果回看">
+          <div className="row-between">
+            <div>
+              <h2 className="section-title">口碑效果回看</h2>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
+                只读同步自 Sage App 专家执行进度
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => onNavigate('/actions')}
+            >
+              全部 →
+            </button>
+          </div>
+
+          <div className="stack-sm">
+            {EFFECT_REVIEW_ITEMS.map((item) => (
+              <div
+                key={item.id}
+                className="card-subtle card-clickable"
+                style={{
+                  padding: 12,
+                  borderColor: item.isRelapsed ? 'var(--status-danger-border)' : 'var(--border-hairline)',
+                }}
+                onClick={() => onNavigate('/actions')}
+              >
+                <div className="row-between" style={{ marginBottom: 6 }}>
+                  <span
+                    className={`badge ${
+                      item.isRelapsed
+                        ? 'badge-danger'
+                        : item.appStatus === '已达标待复检'
+                          ? 'badge-success'
+                          : 'badge-info'
+                    }`}
+                  >
+                    {item.appStatus}
+                  </span>
+                  <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{item.syncedAt}</span>
+                </div>
+
+                <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: 4, lineHeight: 1.4 }}>
+                  {item.title}
+                </div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 8 }}>
+                  执行专家：{item.expertName}
+                </div>
+
+                <div className="row-between" style={{ fontSize: 'var(--text-xs)' }}>
+                  <span
+                    style={{
+                      fontWeight: 700,
+                      color: item.isRelapsed ? 'var(--status-danger)' : 'var(--status-success)',
+                    }}
+                  >
+                    21天：{item.sentimentDelta21d}
+                  </span>
+                  <span className="mono" style={{ color: 'var(--ink-secondary)' }}>
+                    {item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div
+            style={{
+              fontSize: 'var(--text-xs)',
+              color: 'var(--ink-muted)',
+              borderTop: '1px solid var(--border-hairline)',
+              paddingTop: 10,
+            }}
+          >
+            提示：如需调整执行方案或审批对外内容，请前往 Sage App 与专家协作，本栏自动回传状态与 21 天口碑变化。
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+};
