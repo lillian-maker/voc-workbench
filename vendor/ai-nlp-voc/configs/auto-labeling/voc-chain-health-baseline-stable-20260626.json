@@ -1,0 +1,182 @@
+{
+  "schema_version": "voc-chain-health-baseline.v1",
+  "input_manifest": [
+    {
+      "key": "dict_v62",
+      "path": "system_data/main_dim/output/dictionaries/dim_tag_v6.2_final.csv",
+      "sha256": "22303d351ea8b9091521001ad92a8a9fb40119214d493ca7fd13379c9cf84365",
+      "required_in_clean_checkout": false
+    },
+    {
+      "key": "prod_stable",
+      "path": "configs/tag-dictionaries/production-dim-tag-v6-manifest-stable-20260601.csv",
+      "sha256": "5b7d18d896f13967f5bb2ff457bb92b309a91dd4ac73cb16eb5f8750368fbd9f",
+      "required_in_clean_checkout": true
+    },
+    {
+      "key": "prod_complete",
+      "path": "configs/tag-dictionaries/production-dim-tag-v6-manifest-20260609-complete.csv",
+      "sha256": "a903d26430a9c04363de7bec5560a7daeb004b0e26509d259a1c12634e7a698a",
+      "required_in_clean_checkout": true
+    },
+    {
+      "key": "registry",
+      "path": "configs/auto-labeling/voc-indicator-registry-stable.csv",
+      "sha256": "7a8b0fef91f9668ab9457b1ee22e4b1289d84772aabd214feb4243bb12734bac",
+      "required_in_clean_checkout": true
+    },
+    {
+      "key": "ind_tag_map",
+      "path": "system_data/main_dim/output/reports/indicator_tag_mapping.csv",
+      "sha256": "ebb6ee922e7fc190484d23808566c8a68241d493631ec7e16cb5d7d3f09a9270",
+      "required_in_clean_checkout": false
+    },
+    {
+      "key": "storyline_matrix",
+      "path": "configs/auto-labeling/voc-indicator-storyline-matrix-normalized-stable.csv",
+      "sha256": "c017e7f3e4c7ace7c10cb65890078a32e02b944fe5417167a5f1cef23d33eac5",
+      "required_in_clean_checkout": true
+    }
+  ],
+  "results": [
+    {
+      "level": "WARN",
+      "code": "NAMING_SPLIT",
+      "message": "生产闭集存在 817 个非现代命名 tag（brand_legacy=18, tag_legacy=799, other=0）—— 未迁移到 L0/L1/L2/L2S 体系"
+    },
+    {
+      "level": "WARN",
+      "code": "PROD_ONLY_NO_CHAIN",
+      "message": "817 个 tag 仅在生产闭集、不在 v6.2 —— 它们缺少 sat_indicator/business_impact/story_lines/strategy_package 链路元数据"
+    },
+    {
+      "level": "WARN",
+      "code": "V62_ONLY_NOT_IN_PROD",
+      "message": "17 个 tag 仅在 v6.2、不在生产 stable manifest（例: L0-GEN-205, L2-WARM-014, L2-WIPE-001, L2-WIPE-002, L2-WIPE-003）—— 进生产前需使用证据 + orphan 校验"
+    },
+    {
+      "level": "WARN",
+      "code": "KPI_FREETEXT",
+      "message": "business_impact 为自由文本多值串（52 个去重组合，1955 行含分隔符）—— 建议拆为受控 KPI 枚举 + 桥接表，便于按 KPI 聚合"
+    },
+    {
+      "level": "WARN",
+      "code": "REGISTRY_NOT_DEPLOYED",
+      "message": "仅 4/43 指标在 registry 标注了 superset_dataset —— 离线设计与生产 Superset(51 datasets) 实为两套，registry 未作为生产事实源"
+    },
+    {
+      "level": "WARN",
+      "code": "SAT_UNREGISTERED",
+      "message": "字典 28 个 sat_indicator_code 无一在 registry 显式注册（registry 仅有 SAT-* 通配行） —— 原子指标层无法被指标体系逐项引用/校验"
+    },
+    {
+      "level": "WARN",
+      "code": "THIN_INDICATOR",
+      "message": "3 个指标标签覆盖过薄(<5): SL-2_PAI=3, SC-3_PCR=4, PD-10_GAP=4"
+    },
+    {
+      "level": "WARN",
+      "code": "STRANDED_INDICATOR",
+      "message": "17 个 registry 指标没有 tag_mapping_code（多为需外部数据/用户级追踪的 review 指标）—— 在当前数据下不可计算，应显式降级为 manual/blocked"
+    },
+    {
+      "level": "WARN",
+      "code": "STORYLINE_VOCAB_SPLIT",
+      "message": "字典 story_lines 列是问题簇文本（25 个，如'核心体验问题'），并非故事线矩阵的 S01-S37 编码 —— 两套故事线词表未桥接，标签无法直达 S-code 故事线"
+    },
+    {
+      "level": "WARN",
+      "code": "STORYLINE_ORPHAN_TAGS",
+      "message": "296 个标签(12.6%) 落在无任何故事线覆盖的簇里（9 个孤儿簇）—— 这些标签被打标却无叙事消费"
+    },
+    {
+      "level": "WARN",
+      "code": "STORYLINE_OVER_CONCENTRATED",
+      "message": "故事线簇过度集中：'核心体验问题' 单簇吸收 1354 标签(57.7%)，远超 30% —— 半数以上标签无法被故事线区分，原子指标层失去分辨率"
+    },
+    {
+      "level": "WARN",
+      "code": "DIST_PRIORITY",
+      "message": "default_priority=P0 占 0.6%（13 个），目标 3%-5%；P1 占 85.5% —— TUI 优先级维度区分度过低"
+    },
+    {
+      "level": "WARN",
+      "code": "DIST_RISK",
+      "message": "高/极高风险占 0.3%，目标 5%-8%；中风险占 90.3% —— risk 维度近乎常数，TUI≈情感加权"
+    },
+    {
+      "level": "WARN",
+      "code": "DIST_AIPL",
+      "message": "aipl_node=L1 占 89.2% —— A/I/P1/P2 节点标签不足，ATI/ITI/SCI 等节点指标分母过小"
+    },
+    {
+      "level": "INFO",
+      "code": "DICT_SIZE",
+      "message": "v6.2=2346 tags / 28 cols ; prod_stable=3146 tags / 21 cols"
+    },
+    {
+      "level": "INFO",
+      "code": "COMPLETE_DELTA",
+      "message": "complete(20260609) 比 stable(20260601) 多 17 个 tag —— 按 CLAUDE.md 约定默认二次打标闭集不得使用 complete manifest"
+    },
+    {
+      "level": "INFO",
+      "code": "CHAIN_COVERAGE",
+      "message": "sat_indicator_code: 2346/2346 (100.0%) 非空"
+    },
+    {
+      "level": "INFO",
+      "code": "CHAIN_COVERAGE",
+      "message": "business_impact: 2346/2346 (100.0%) 非空"
+    },
+    {
+      "level": "INFO",
+      "code": "CHAIN_COVERAGE",
+      "message": "story_lines: 2346/2346 (100.0%) 非空"
+    },
+    {
+      "level": "INFO",
+      "code": "CHAIN_COVERAGE",
+      "message": "strategy_package: 2346/2346 (100.0%) 非空"
+    },
+    {
+      "level": "INFO",
+      "code": "CHAIN_COVERAGE",
+      "message": "biz_action: 2346/2346 (100.0%) 非空"
+    },
+    {
+      "level": "INFO",
+      "code": "CHAIN_COVERAGE",
+      "message": "proxy_nps_role: 2346/2346 (100.0%) 非空"
+    },
+    {
+      "level": "INFO",
+      "code": "REGISTRY",
+      "message": "指标 registry: 43 指标；stable=29 review=14；需外部数据=12；wired_to_superset=4"
+    },
+    {
+      "level": "INFO",
+      "code": "STORYLINE_MATRIX",
+      "message": "故事线矩阵编码 37 个触发故事线（S-code），文档声称 37 条全集 —— 矩阵仅覆盖阈值触发子集"
+    }
+  ],
+  "metrics": {
+    "legacy_naming_count": 817,
+    "prod_only_no_chain": 817,
+    "v62_only_count": 17,
+    "kpi_freetext_combos": 52,
+    "registry_unwired": 39,
+    "sat_unregistered": 28,
+    "thin_indicators": 3,
+    "stranded_indicators": 17,
+    "storyline_orphan_tags": 296,
+    "storyline_mega_cluster_tags": 1354,
+    "storyline_clusters_total": 25,
+    "storyline_orphan_clusters": 9,
+    "priority_p0_pct": 0.55,
+    "risk_high_pct": 0.34,
+    "aipl_l1_pct": 89.22,
+    "error_count": 0,
+    "warn_count": 14
+  }
+}

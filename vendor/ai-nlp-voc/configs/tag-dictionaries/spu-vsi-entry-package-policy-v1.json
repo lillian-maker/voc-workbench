@@ -1,0 +1,67 @@
+{
+  "approval_status": "provisional_not_production_approved",
+  "boundaries": {
+    "automatic_parameter_candidate_allowed": false,
+    "automatic_production_approval_allowed": false,
+    "database_connection_allowed": false,
+    "network_access_allowed": false,
+    "provider_call_allowed": false,
+    "raw_voc_text_allowed": false,
+    "sql_execution_allowed": false
+  },
+  "entry_package_policy": {
+    "database_connection_allowed": false,
+    "global_token_bucket_count": 64,
+    "hmac_pseudonym_required_for_real_export": true,
+    "max_file_size_bytes": 1073741824,
+    "max_identifier_length": 128,
+    "max_partitions": 64,
+    "max_rows_per_partition": 1500000,
+    "max_total_rows": 10000000,
+    "max_validation_issues": 100,
+    "network_access_allowed": false,
+    "policy_id": "SPU-VSI-ENTRY-PACKAGE-v1",
+    "provider_call_allowed": false,
+    "raw_voc_text_allowed": false,
+    "record_level_output_allowed": false,
+    "reject_symbolic_links": true,
+    "require_canonical_header_order": true,
+    "require_canonical_sort_order": true,
+    "required_suffix": ".csv",
+    "sql_execution_allowed": false
+  },
+  "partitioned_replay_policy": {
+    "checkpoint_write_mode": "atomic_replace_new_only",
+    "database_connection_allowed": false,
+    "global_token_bucket_count": 64,
+    "max_partitions": 64,
+    "max_total_rows": 10000000,
+    "network_access_allowed": false,
+    "policy_id": "SPU-VSI-PARTITIONED-REPLAY-v1",
+    "provider_call_allowed": false,
+    "ranking_group_split_action": "block",
+    "record_level_output_allowed": false,
+    "sql_execution_allowed": false,
+    "stale_checkpoint_action": "block"
+  },
+  "replay_preflight_policy": {
+    "approval_status": "provisional_not_production_approved",
+    "max_snapshot_age_hours": 72,
+    "max_template_duplicate_rate": 0.1,
+    "min_complete_text_rate": 0.95,
+    "min_distinct_spus": 30,
+    "min_eligible_signal_rate": 0.8,
+    "min_measurement_windows": 2,
+    "min_reference_channel_coverage": 1.0,
+    "min_spus_per_category": 5,
+    "min_total_records": 1000,
+    "min_unique_attribution_rate": 0.95,
+    "policy_id": "SPU-VSI-READONLY-REPLAY-PREFLIGHT-V1",
+    "reference_channel_ids": [
+      "reviews",
+      "support",
+      "social"
+    ]
+  },
+  "schema_version": "spu_vsi_entry_package_policy_bundle_v1"
+}

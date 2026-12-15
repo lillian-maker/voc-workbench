@@ -1,0 +1,108 @@
+{
+  "entries": [
+    {
+      "filename": "voc-v7.6-rc-iteration2-gate.json",
+      "sha256": "41fb368c8dd4423e3c483ef2aaf60244429e00c89288ee4b7d9ab98eb91611e9",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-iteration2-gate.json"
+    },
+    {
+      "filename": "voc-v7.6-rc-build-summary.json",
+      "sha256": "b62ba2713d552a6b37cffe581e01c4f3e8265681c311307fc918cc79918af94b",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-build-summary.json"
+    },
+    {
+      "filename": "voc-v7.6-rc-structure-check.json",
+      "sha256": "4501c648bff7410f5323a462f8e7c822cc8c64bab09b1d5ba9bd44cece025cd3",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-structure-check.json"
+    },
+    {
+      "filename": "voc-v7.6-rc-mapping-summary.json",
+      "sha256": "04c081f083817abf6021d7992ab4a0aa70a7f5d8859d35fc328bf72638c0fe35",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-mapping-summary.json"
+    },
+    {
+      "filename": "voc-v7.6-rc-caps-scan.json",
+      "sha256": "f134233bf74999fc4ebaa04b904b9e3909785a92454022c7ec3f920074ef399d",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-caps-scan.json"
+    },
+    {
+      "filename": "voc-v7.6-merge-projection.json",
+      "sha256": "755f521f750c2d263c9810ba4a8c869986b714c6ff16898e1f7bae9a2829b103",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-merge-projection.json"
+    },
+    {
+      "filename": "voc-v7.6-rc-hit-set.json",
+      "sha256": "7bed20ca4fe1e4d79ef13cca7b7487185ee2e7c1c2a902b859c903ea8cf0aaef",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-hit-set.json"
+    },
+    {
+      "filename": "voc-v7.6-rc-declared-retirements.json",
+      "sha256": "3a9a7c0a7488ce437af9cd5a616a219d46d502174e0f34794458b3648904ee10",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-declared-retirements.json"
+    },
+    {
+      "filename": "voc-v7.6-rc-gold-alias-composed.csv",
+      "sha256": "b3bce869be6b3b08600265ff00a8e0c22cc3484cd9fba8655c13e8b84b298c36",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-gold-alias-composed.csv"
+    },
+    {
+      "filename": "voc-v7.6-rc-merge-map-candidate.csv",
+      "sha256": "37ca0e2af8b404ce7fdd7bfb4b59ffd54e55d0718d4b22106b23b9923fed410b",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-merge-map-candidate.csv"
+    },
+    {
+      "filename": "voc-v7.6-rc-scope-decisions.csv",
+      "sha256": "a2379c2bc860904adb0269dd6aa8241ed9656969e8c18f296918327d2a935814",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-scope-decisions.csv"
+    },
+    {
+      "filename": "voc-v7.6-merge-groups-master.csv",
+      "sha256": "d4a6889314cb613c11c30fc09e3e2cf4883a10ea97d5faa0791d606812aa8010",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-merge-groups-master.csv"
+    },
+    {
+      "filename": "voc-v7.6-merge-groups-needs-review.csv",
+      "sha256": "694dfdf63d207fd1c77cf7d3b92ec13f9f79bfa2a70d9e03cca8aac6a8fcb50e",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-merge-groups-needs-review.csv"
+    },
+    {
+      "filename": "survivor-name-canonicalisation-v1.csv",
+      "sha256": "4c2211305d3a223332d3b8f656a8ea8190b28ff4146886931d2e6b263043466c",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/survivor-name-canonicalisation-v1.csv"
+    },
+    {
+      "filename": "voc-v7.6-merge-sample-conformance.json",
+      "sha256": "929e6a779ad6231b85758ead63bf0f1a3dfe7b6f29eb93a203b5ac38098b9cbd",
+      "source_path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-merge-sample-conformance.json"
+    },
+    {
+      "filename": "provider-canary-receipt.json",
+      "sha256": "381552aba502f38807c5e6d7f553cafc50746b7733b0eb9ff6b6a81dbcf8f647",
+      "source_path": "configs/tag-dictionaries/releases/voc-v7.6-final/evidence/provider-canary-receipt.json"
+    },
+    {
+      "filename": "provider-canary-receipt-v7.5.1.json",
+      "sha256": "279b64d2f000207ca455097adddbd8024a54de47af1a4b32f0294bf5af78d5f6",
+      "source_path": "configs/tag-dictionaries/releases/voc-v7.5.1-final/evidence/provider-canary-receipt.json"
+    },
+    {
+      "filename": "voc-v7.5.1-declared-consumer-deltas.json",
+      "sha256": "76b1f91d49450ae43f55b87300eec85340a4545cef7c564b717b22fc7d885c0d",
+      "source_path": "configs/tag-dictionaries/mappings/voc-v7.5.1-declared-consumer-deltas.json"
+    },
+    {
+      "filename": "canary-acceptable-tag-declarations.csv",
+      "sha256": "d6b59978c5eeb9c2a043cc78d9f763e3c3cce1b31ab6686e7db2ca2f9868d92d",
+      "source_path": "configs/tag-dictionaries/mappings/canary-acceptable-tag-declarations.csv"
+    }
+  ],
+  "files": 19,
+  "note": "回执随附在 release 内（而不是仅引用 gitignored tmp/），以免再次出现 v7.4.1 / v7.5 证据链随 tmp/ 清理而丢失的情况。entries 按 release 定制：v7.6 release 携带 v7.6 的 canary 回执，v7.5.1 的回执以带版本号的文件名随附，避免被误读成本 release 的证据。",
+  "reproduce": [
+    "PYTHONPATH=.:src python3 scripts/run_voc_v76_iteration2_gate.py --prepare",
+    "PYTHONPATH=.:src python3 scripts/run_voc_v76_iteration2_gate.py --check",
+    "PYTHONPATH=.:src python3 scripts/generate_voc_v75_1_api1_evaluation_source.py --version v7.6-rc --build",
+    "PYTHONPATH=.:src python3 scripts/generate_voc_v75_1_api1_evaluation_source.py --version v7.6 --build",
+    "PYTHONPATH=.:src python3 scripts/build_voc_v76_release_set.py --build"
+  ]
+}

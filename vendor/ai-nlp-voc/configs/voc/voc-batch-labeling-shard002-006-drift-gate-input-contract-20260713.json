@@ -1,0 +1,95 @@
+{
+  "run_id": "VOC-BATCH-LABELING-SHARD002-006-DRIFT-PACKET-20260713-001",
+  "judge_run_id": "VOC-BATCH-LABELING-SHARD002-006-DRIFT-JUDGE-GATE-20260713-001",
+  "source_precision_gate_summary": "tmp/outputs/voc_unlabeled_raw_fact_only_010_candidate_repair_precision_gate_summary_20260706_001.json",
+  "dictionary": {
+    "base_dictionary": "drafts/analysis/voc-chain-optimization-20260626/dim_tag_v6.4_consolidated-20260626.csv",
+    "base_sha256": "501c87562ccb51ceb2780e170b4738631bd2aa9bee6d847ec57b61dd15bef857",
+    "overlay_dictionary": "drafts/analysis/voc-chain-optimization-20260626/dim_tag_v6.4.1_business_supplement_draft-20260703.csv",
+    "overlay_sha256": "68b5b37c62a427a25c0a03f9cda0138ecae06c93226d89973a0f1f233d24d54c"
+  },
+  "sampling": {
+    "sample_rows": 200,
+    "per_shard_rows": 40,
+    "seed": "voc-drift-shard002-006-20260713-v1",
+    "eligible_row_status": "labeled"
+  },
+  "acceptance": {
+    "precision_threshold": 0.85,
+    "invalid_tag_threshold": 0,
+    "orphan_tag_threshold": 0
+  },
+  "shards": [
+    {
+      "shard_id": "SHARD-002",
+      "expected_rows": 50000,
+      "candidate_pack": "tmp/outputs/voc_unlabeled_batch_shard-002_candidate_pack_20260707_002.csv",
+      "base_staging_copy": "tmp/outputs/voc_unlabeled_batch_shard-002_staging_copy_20260707_002.csv",
+      "retry_staging_copies": [
+        "tmp/outputs/voc_unlabeled_batch_shard-002_provider_error_retry_staging_copy_20260708_001.csv",
+        "tmp/outputs/voc_unlabeled_batch_shard-002_provider_residual_retry_staging_copy_20260708_001.csv"
+      ],
+      "provider_contract_jsonl": "tmp/outputs/voc_unlabeled_batch_shard-002_provider_contract_20260707_002.jsonl",
+      "final_residual_summary": "tmp/outputs/voc_unlabeled_batch_shard-002_provider_residual_retry_summary_20260708_001.json",
+      "postrun_quality_summary": null,
+      "postrun_readonly_result": null
+    },
+    {
+      "shard_id": "SHARD-003",
+      "expected_rows": 50000,
+      "candidate_pack": "tmp/outputs/voc_unlabeled_batch_shard-003_candidate_pack_20260708_003.csv",
+      "base_staging_copy": "tmp/outputs/voc_unlabeled_batch_shard-003_staging_copy_20260708_003.csv",
+      "retry_staging_copies": [
+        "tmp/outputs/voc_unlabeled_batch_shard-003_provider_error_retry_staging_copy_20260710_001.csv",
+        "tmp/outputs/voc_unlabeled_batch_shard-003_provider_residual_retry_staging_copy_20260710_001.csv"
+      ],
+      "provider_contract_jsonl": "tmp/outputs/voc_unlabeled_batch_shard-003_provider_contract_20260708_003.jsonl",
+      "final_residual_summary": "tmp/outputs/voc_unlabeled_batch_shard-003_provider_residual_retry_summary_20260710_001.json",
+      "postrun_quality_summary": "tmp/outputs/voc_unlabeled_batch_shard-003_postrun_quality_gate_20260710.json",
+      "postrun_readonly_result": null
+    },
+    {
+      "shard_id": "SHARD-004",
+      "expected_rows": 50000,
+      "candidate_pack": "tmp/outputs/voc_unlabeled_batch_shard-004_candidate_pack_20260710_004.csv",
+      "base_staging_copy": "tmp/outputs/voc_unlabeled_batch_shard-004_staging_copy_20260710_004.csv",
+      "retry_staging_copies": [
+        "tmp/outputs/voc_unlabeled_batch_shard-004_provider_error_retry_staging_copy_20260710_001.csv",
+        "tmp/outputs/voc_unlabeled_batch_shard-004_provider_residual_retry_staging_copy_20260710_001.csv"
+      ],
+      "provider_contract_jsonl": "tmp/outputs/voc_unlabeled_batch_shard-004_provider_contract_20260710_004.jsonl",
+      "final_residual_summary": "tmp/outputs/voc_unlabeled_batch_shard-004_provider_residual_retry_summary_20260710_001.json",
+      "postrun_quality_summary": "tmp/outputs/voc_unlabeled_batch_shard-004_postrun_quality_gate_20260710.json",
+      "postrun_readonly_result": null
+    },
+    {
+      "shard_id": "SHARD-005",
+      "expected_rows": 22385,
+      "candidate_pack": "tmp/outputs/voc_unlabeled_batch_shard-005_candidate_pack_20260710_005.csv",
+      "base_staging_copy": "tmp/outputs/voc_unlabeled_batch_shard-005_staging_copy_20260710_005.csv",
+      "retry_staging_copies": [
+        "tmp/outputs/voc_unlabeled_batch_shard-005_provider_error_retry_staging_copy_20260710_001.csv",
+        "tmp/outputs/voc_unlabeled_batch_shard-005_provider_residual_retry_staging_copy_20260710_001.csv"
+      ],
+      "provider_contract_jsonl": "tmp/outputs/voc_unlabeled_batch_shard-005_provider_contract_20260710_005.jsonl",
+      "final_residual_summary": "tmp/outputs/voc_unlabeled_batch_shard-005_provider_residual_retry_summary_20260710_001.json",
+      "postrun_quality_summary": "tmp/outputs/voc_unlabeled_batch_shard-005_postrun_quality_gate_20260712.json",
+      "postrun_readonly_result": "tmp/outputs/voc_unlabeled_batch_shard-005_postrun_readonly_preflight_20260712_001.json"
+    },
+    {
+      "shard_id": "SHARD-006",
+      "expected_rows": 22385,
+      "candidate_pack": "tmp/outputs/voc_unlabeled_batch_shard-006_candidate_pack_20260710_006.csv",
+      "base_staging_copy": "tmp/outputs/voc_unlabeled_batch_shard-006_staging_copy_20260710_006.csv",
+      "retry_staging_copies": [
+        "tmp/outputs/voc_unlabeled_batch_shard-006_provider_error_retry_staging_copy_20260710_001.csv",
+        "tmp/outputs/voc_unlabeled_batch_shard-006_provider_residual_retry_staging_copy_20260710_001.csv",
+        "tmp/outputs/voc_unlabeled_batch_shard-006_provider_residual_retry_staging_copy_20260710_002.csv"
+      ],
+      "provider_contract_jsonl": "tmp/outputs/voc_unlabeled_batch_shard-006_provider_contract_20260710_006.jsonl",
+      "final_residual_summary": "tmp/outputs/voc_unlabeled_batch_shard-006_provider_residual_retry_summary_20260710_002.json",
+      "postrun_quality_summary": "tmp/outputs/voc_unlabeled_batch_shard-006_postrun_quality_gate_20260713.json",
+      "postrun_readonly_result": "tmp/outputs/voc_unlabeled_batch_shard-006_postrun_readonly_preflight_20260713_001.json"
+    }
+  ]
+}

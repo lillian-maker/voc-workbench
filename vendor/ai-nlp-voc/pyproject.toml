@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "voc-nlp"
+version = "6.2.0"
+description = "VOC (Voice of Customer) auto-labeling system"
+requires-python = ">=3.10"
+dependencies = [
+    "openai>=1.0.0",
+    "pydantic>=2.0.0",
+    "requests>=2.31.0",
+    "pandas>=1.5.0",
+    "pyarrow>=8.0.0",
+    "openpyxl>=3.0.0",
+    "numpy>=1.21.0",
+    "psycopg2-binary>=2.9.0",
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+    "boto3==1.43.48",
+]
+
+[project.scripts]
+voc-labeling-api = "voc_labeling_service.runtime.process:api_main"
+voc-labeling-worker = "voc_labeling_service.runtime.process:worker_main"
+voc-nps-api = "voc_nps_service.__main__:main"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "playwright>=1.40.0",
+    "httpx2>=2.5.0",
+    "ruff==0.12.9",
+]
+
+[tool.setuptools]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = [
+    "prompt_enhancer*",
+    "voc_dictionary*",
+    "voc_labeling_service*",
+    "voc_nps_service*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [
+    "src",
+    "research/02-脚本工具/01-标签进化",
+    "research/02-脚本工具/07-LLM引擎",
+    "research/02-脚本工具/04-数据处理",
+    "scripts",
+]
+markers = [
+    "local_only: local deterministic tests with no external side effects",
+    "read_only: tests that may inspect an explicitly authorized external system without mutation",
+    "live: tests that require an external runtime or network service",
+    "side_effect: tests that may mutate staging, production, metadata, publish, or send",
+    "unclassified: tests not yet reviewed for an evidence lane; excluded from safe CI",
+]

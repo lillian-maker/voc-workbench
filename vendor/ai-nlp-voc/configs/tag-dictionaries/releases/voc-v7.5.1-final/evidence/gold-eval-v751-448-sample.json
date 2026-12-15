@@ -1,0 +1,38 @@
+{
+  "schema_version": "voc.yewu-gold-eval.v1",
+  "gold_path": "yewu-gold-v3-final-sample-resolved.json",
+  "gold_status": "ready",
+  "dry_run": false,
+  "evidence_grade": "L2-local-confirmed-gold",
+  "dictionary": "dim_tag_v7.5.1_final.csv",
+  "k_values": [
+    10,
+    40,
+    80,
+    120
+  ],
+  "problem_rows": 267,
+  "problem_evaluable": 153,
+  "inactive_expected_tag_rows": 114,
+  "praise_rows": 1,
+  "praise_excluded": 1,
+  "praise_exclusion_rate": 1.0,
+  "praise_nps_deferred_to_provider": 1,
+  "fallback_rows": 180,
+  "fallback_correct": 180,
+  "fallback_merge_accuracy": 1.0,
+  "recall_at_k": {
+    "10": 1.0,
+    "40": 1.0,
+    "80": 1.0,
+    "120": 1.0
+  },
+  "nps_rule_accuracy_problem_rows": 0.8431,
+  "nps_rule_accuracy_note": "merged rename rows use the survivor tag's intensity, which can differ from the dropped row's analyzed intensity; Owner-confirmed rows should align expected_nps with the survivor tag.",
+  "boundary": {
+    "provider_call": false,
+    "database_read": false,
+    "network": false,
+    "contains_customer_raw_text": false
+  }
+}

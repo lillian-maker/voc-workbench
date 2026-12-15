@@ -1,0 +1,71 @@
+{
+  "schema_version": "spu_vsi_offline_replay_policy_package_v1",
+  "approval_status": "synthetic_validation_only_not_production_approved",
+  "replay_preflight_policy": {
+    "policy_id": "SPU-VSI-READONLY-REPLAY-PREFLIGHT-V1",
+    "approval_status": "provisional_not_production_approved",
+    "reference_channel_ids": [
+      "reviews",
+      "support",
+      "social"
+    ],
+    "max_snapshot_age_hours": 72,
+    "min_total_records": 1000,
+    "min_measurement_windows": 2,
+    "min_distinct_spus": 30,
+    "min_spus_per_category": 5,
+    "min_eligible_signal_rate": 0.8,
+    "min_complete_text_rate": 0.95,
+    "min_unique_attribution_rate": 0.95,
+    "max_template_duplicate_rate": 0.1,
+    "min_reference_channel_coverage": 1.0
+  },
+  "aggregation_policy": {
+    "schema_version": "spu_vsi_aggregation_policy_v1",
+    "policy_id": "SYNTHETIC-OFFLINE-AGGREGATION-NOT-PRODUCTION",
+    "reference_channels": [
+      {
+        "channel_id": "reviews",
+        "weight": 0.5
+      },
+      {
+        "channel_id": "support",
+        "weight": 0.3
+      },
+      {
+        "channel_id": "social",
+        "weight": 0.2
+      }
+    ],
+    "min_total_records_for_ranking": 9,
+    "min_records_per_reference_channel": 3,
+    "category_prior_strength": 20.0,
+    "min_rankable_spus_per_category": 5,
+    "confidence_z": 1.96,
+    "missing_reference_channel_action": "no_composite",
+    "template_duplicate_action": "observe_only",
+    "product_action_priority_included": false
+  },
+  "offline_execution_policy": {
+    "policy_id": "SPU-VSI-OFFLINE-REPLAY-v1",
+    "allowed_suffix": ".csv",
+    "max_file_size_bytes": 536870912,
+    "max_rows": 250000,
+    "max_validation_issues": 100,
+    "require_canonical_header_order": true,
+    "require_snapshot_sha256": true,
+    "reject_symbolic_links": true,
+    "record_level_output_allowed": false,
+    "database_connection_allowed": false,
+    "sql_execution_allowed": false,
+    "network_access_allowed": false,
+    "provider_call_allowed": false
+  },
+  "boundaries": {
+    "database_connection_allowed": false,
+    "sql_execution_allowed": false,
+    "network_access_allowed": false,
+    "provider_call_allowed": false,
+    "record_level_output_allowed": false
+  }
+}

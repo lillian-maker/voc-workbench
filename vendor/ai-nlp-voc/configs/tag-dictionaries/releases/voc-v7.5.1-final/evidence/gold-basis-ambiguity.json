@@ -1,0 +1,1843 @@
+{
+  "schema_version": "voc.gold-basis-ambiguity.v1",
+  "problem_rows": 267,
+  "rows_with_plural_expectation": 0,
+  "set_membership_recall_by_k": {
+    "10": 0.9588,
+    "40": 0.9963,
+    "80": 1.0,
+    "120": 1.0
+  },
+  "expected_is_rank1": 186,
+  "expected_outranked": 81,
+  "outranked_detail": [
+    {
+      "expected": "L0-AIPL-P2-032",
+      "expected_name": "支付便捷",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】payment was super easy，paying was very convenient，th"
+    },
+    {
+      "expected": "L0-GEN-095",
+      "expected_name": "服务满意",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-107",
+      "rank1_name": "售后解决满意",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】I am very satisfied with the service I received，The "
+    },
+    {
+      "expected": "L2-LLM-9049",
+      "expected_name": "产品便携易用",
+      "rank": 6,
+      "rank1_tag": "L0-GEN-005",
+      "rank1_name": "便携",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到用户表达产品便携、轻巧、易于使用，如 'portable', 'lightweight', 'e"
+    },
+    {
+      "expected": "L0-GEN-081",
+      "expected_name": "面料材质不适",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-284",
+      "rank1_name": "舒适度",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到uncomfortable，用户提到itchy，用户提到scratchy"
+    },
+    {
+      "expected": "L2-NASL-004",
+      "expected_name": "鼻吸器电池耐用",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-003",
+      "rank1_name": "电池续航好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】battery lasts long，good battery life，holds charge"
+    },
+    {
+      "expected": "L2C-MeggO配件-001",
+      "expected_name": "充气便捷",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】easy to inflate，quick to pump up，no effort needed"
+    },
+    {
+      "expected": "L2C-乳房按摩仪配件-019",
+      "expected_name": "充电便捷",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】charging is so convenient，it charges quickly，the cab"
+    },
+    {
+      "expected": "L2C-乳房按摩仪配件-020",
+      "expected_name": "线材耐用",
+      "rank": 2,
+      "rank1_tag": "L2S-000587-004",
+      "rank1_name": "线材耐用结实",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】this cable is very durable，it's sturdy and well made"
+    },
+    {
+      "expected": "L2C-围兜-051",
+      "expected_name": "防脏耐用",
+      "rank": 2,
+      "rank1_tag": "L2S-000587-004",
+      "rank1_name": "线材耐用结实",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】very durable and sturdy，withstands lots of washing，d"
+    },
+    {
+      "expected": "L0-GEN-502",
+      "expected_name": "质量优良",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-454",
+      "rank1_name": "材质亲肤品质好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】high quality fabric，material feels premium，great ela"
+    },
+    {
+      "expected": "L0-GEN-006",
+      "expected_name": "安装简单",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】easy to install，simple setup，no hassle"
+    },
+    {
+      "expected": "L0-GEN-006",
+      "expected_name": "安装简单",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】easy to install and remove，simple to set up，quick to"
+    },
+    {
+      "expected": "L0-GEN-006",
+      "expected_name": "安装简单",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】easy to install，simple setup，quick to put in"
+    },
+    {
+      "expected": "L0-GEN-420",
+      "expected_name": "材质耐用",
+      "rank": 13,
+      "rank1_tag": "L0-GEN-002",
+      "rank1_name": "易清洗",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】very durable and long-lasting，easy to clean，washable"
+    },
+    {
+      "expected": "L0-GEN-006",
+      "expected_name": "安装简单",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】so easy to install，installation was a breeze，super s"
+    },
+    {
+      "expected": "L2S-000071-002",
+      "expected_name": "触控面板操作便捷",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】touch screen is very intuitive，easy to use even at n"
+    },
+    {
+      "expected": "L0-GEN-461",
+      "expected_name": "使用简单",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-437",
+      "rank1_name": "穿戴舒适",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】one hand，easy on/off，quick release"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0CN1QFLNM-007",
+      "expected_name": "可拆卸设计",
+      "rank": 13,
+      "rank1_tag": "L0-GEN-002",
+      "rank1_name": "易清洗",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】love the removable pads，pads stay in place，easy to w"
+    },
+    {
+      "expected": "L0-GEN-316",
+      "expected_name": "便携无线设计",
+      "rank": 4,
+      "rank1_tag": "L2S-009176-002",
+      "rank1_name": "免电源便携",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】all-in-one，portable，no tubes"
+    },
+    {
+      "expected": "L0-GEN-243",
+      "expected_name": "密封防漏好",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-249",
+      "rank1_name": "密封性好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】no leaks，leak proof，secure seal"
+    },
+    {
+      "expected": "L0-GEN-461",
+      "expected_name": "使用简单",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-437",
+      "rank1_name": "穿戴舒适",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】easy on off，pullover style，no clasps"
+    },
+    {
+      "expected": "L0-GEN-005",
+      "expected_name": "便携",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-248",
+      "rank1_name": "收纳空间大",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】travel friendly set，compact storage，easy to pack"
+    },
+    {
+      "expected": "L0-GEN-005",
+      "expected_name": "便携",
+      "rank": 17,
+      "rank1_tag": "L0-GEN-248",
+      "rank1_name": "收纳空间大",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】travel-friendly，organized storage，neat packing"
+    },
+    {
+      "expected": "L0-GEN-002",
+      "expected_name": "易清洗",
+      "rank": 8,
+      "rank1_tag": "L2S-009165-001",
+      "rank1_name": "全自动洗烘一体",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】auto wash，hands-free，all-in-one"
+    },
+    {
+      "expected": "L0-GEN-504",
+      "expected_name": "透气性好",
+      "rank": 40,
+      "rank1_tag": "L0-GEN-454",
+      "rank1_name": "材质亲肤品质好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】thin cup feels great，so breathable，lightweight and c"
+    },
+    {
+      "expected": "L0-GEN-001",
+      "expected_name": "静音/降噪效果好",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-244",
+      "rank1_name": "吸乳顺畅高效",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】very quiet，discreet pumping，noiseless operation"
+    },
+    {
+      "expected": "L1-009105-003",
+      "expected_name": "单手操作便捷",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】easy to use with one hand，convenient one-hand operat"
+    },
+    {
+      "expected": "L0-GEN-478",
+      "expected_name": "产品外观设计",
+      "rank": 70,
+      "rank1_tag": "L0-GEN-246",
+      "rank1_name": "声音质量(负向)",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "problem",
+      "text": "【合成】love the window，see through，clear view"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0DBMTQJY4-002",
+      "expected_name": "轻薄透气",
+      "rank": 3,
+      "rank1_tag": "L2-SLPB-002",
+      "rank1_name": "睡袋透气",
+      "rank1_scope": "L2-品类专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】breathable，lightweight，not sweaty"
+    },
+    {
+      "expected": "L0-GEN-478",
+      "expected_name": "产品外观设计",
+      "rank": 17,
+      "rank1_tag": "L2-CART-005",
+      "rank1_name": "喜爱设计",
+      "rank1_scope": "L2-品类专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】lace design，beautiful，pretty"
+    },
+    {
+      "expected": "L0-GEN-524",
+      "expected_name": "可调节设计",
+      "rank": 5,
+      "rank1_tag": "L2S-SPU_EXT_B002968T5G-009",
+      "rank1_name": "可调节性好",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】adjustable straps，convertible，cross back"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0CN1QFLNM-007",
+      "expected_name": "可拆卸设计",
+      "rank": 11,
+      "rank1_tag": "L0-GEN-351",
+      "rank1_name": "产品正向反馈",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】love the removable pads，pads stay in place，shaping c"
+    },
+    {
+      "expected": "L2-BRA-005",
+      "expected_name": "双侧对称性",
+      "rank": 24,
+      "rank1_tag": "L2S-000655-003",
+      "rank1_name": "安装对齐困难",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "problem",
+      "text": "【合成】symmetrical，even cups，balanced fit"
+    },
+    {
+      "expected": "L2S-SPU000854-001",
+      "expected_name": "小巧省空间",
+      "rank": 4,
+      "rank1_tag": "L0-GEN-248",
+      "rank1_name": "收纳空间大",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到compact, small footprint, space saving, doesn't "
+    },
+    {
+      "expected": "L0-GEN-002",
+      "expected_name": "易清洗",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到easy to use, easy to clean, easy to assemble, si"
+    },
+    {
+      "expected": "L0-GEN-420",
+      "expected_name": "材质耐用",
+      "rank": 2,
+      "rank1_tag": "L2S-000587-004",
+      "rank1_name": "线材耐用结实",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到durable, last a while, long time, great shape, q"
+    },
+    {
+      "expected": "L0-GEN-081",
+      "expected_name": "面料材质不适",
+      "rank": 5,
+      "rank1_tag": "L2S-SPU_EXT_B0D6X6XTPP-007",
+      "rank1_name": "产品过重过硬",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到too firm, hard as a rock, very hard, too dense, "
+    },
+    {
+      "expected": "L0-GEN-246",
+      "expected_name": "声音质量(负向)",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-240",
+      "rank1_name": "音质差",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到poor quality, static, buzzing, terrible, lousy, "
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07BVB8Z4L-001",
+      "expected_name": "轻便易用",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到light weight, easy to use, easy to assemble, eas"
+    },
+    {
+      "expected": "L0-GEN-299",
+      "expected_name": "材质舒适",
+      "rank": 37,
+      "rank1_tag": "L0-GEN-454",
+      "rank1_name": "材质亲肤品质好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到great fabric, high quality materials, non toxic,"
+    },
+    {
+      "expected": "L0-GEN-289",
+      "expected_name": "柔软亲肤",
+      "rank": 8,
+      "rank1_tag": "L0-GEN-454",
+      "rank1_name": "材质亲肤品质好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到soft, gentle, smooth, delicate, tender, not irri"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07T8BVSBB-003",
+      "expected_name": "无香无味",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-475",
+      "rank1_name": "无异味",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到unscented, no smell, no fragrance, zero smell, n"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07T8BVSBB-006",
+      "expected_name": "预防红屁屁",
+      "rank": 2,
+      "rank1_tag": "L1-PUMP-102",
+      "rank1_name": "皮肤刺激/过敏（母婴护理）",
+      "rank1_scope": "L1-品类通用",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到no diaper rash, no rash, no irritation, no break"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07T8BVSBB-007",
+      "expected_name": "包装易用",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到easy to get out, pull out one at a time, reseala"
+    },
+    {
+      "expected": "L0-GEN-081",
+      "expected_name": "面料材质不适",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-454",
+      "rank1_name": "材质亲肤品质好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到plasticy, plastic feel, synthetic, not absorbent"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07X53WM1H-001",
+      "expected_name": "修复效果好",
+      "rank": 5,
+      "rank1_tag": "L2S-009585-001",
+      "rank1_name": "舒缓皲裂神器",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到healed, healing, repair, repaired, fix, cured, r"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07X53WM1H-004",
+      "expected_name": "质地异常",
+      "rank": 2,
+      "rank1_tag": "L1-PUMP-100",
+      "rank1_name": "肤感油腻",
+      "rank1_scope": "L1-品类通用",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到runny, liquidy, greasy, sticky, thin, watery, me"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07X53WM1H-007",
+      "expected_name": "过敏刺激",
+      "rank": 2,
+      "rank1_tag": "L1-PUMP-102",
+      "rank1_name": "皮肤刺激/过敏（母婴护理）",
+      "rank1_scope": "L1-品类通用",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到allergic, allergy, irritation, irritated, itchy,"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07X53WM1H-008",
+      "expected_name": "融化泄漏",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-057",
+      "rank1_name": "漏液",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到melted, melting, liquid, runny, spilled, leaked,"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B07X53WM1H-009",
+      "expected_name": "残留污渍",
+      "rank": 2,
+      "rank1_tag": "L1-PUMP-100",
+      "rank1_name": "肤感油腻",
+      "rank1_scope": "L1-品类通用",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到residue, greasy spot, stain, stained, sticky, le"
+    },
+    {
+      "expected": "L0-GEN-440",
+      "expected_name": "吸力",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-451",
+      "rank1_name": "吸力强",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到strong suction, great suction, powerful, more mi"
+    },
+    {
+      "expected": "L0-GEN-525",
+      "expected_name": "孕期专用",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-286",
+      "rank1_name": "孕期支撑",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到pregnancy, pregnant, maternity, belly support, b"
+    },
+    {
+      "expected": "L0-GEN-440",
+      "expected_name": "吸力",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-451",
+      "rank1_name": "吸力强",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到comfortable suction, great suction, strong sucti"
+    },
+    {
+      "expected": "L0-GEN-519",
+      "expected_name": "灯光功能",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-514",
+      "rank1_name": "灯光效果好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到love the light, light modes, light colors, night"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0BF6X9TFN-003",
+      "expected_name": "轻便耐用",
+      "rank": 2,
+      "rank1_tag": "L2S-000587-004",
+      "rank1_name": "线材耐用结实",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到lightweight, sturdy, durable, good quality, well"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0BFT3WW5L-010",
+      "expected_name": "耐用耐洗",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-454",
+      "rank1_name": "材质亲肤品质好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到durable, held up well, held up well to frequent "
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0BNVKFQML-002",
+      "expected_name": "自动调光功能",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-514",
+      "rank1_name": "灯光效果好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到auto dim, automatically dims, dims down very nic"
+    },
+    {
+      "expected": "L0-GEN-002",
+      "expected_name": "易清洗",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到easy to clean, easy to assemble, easy to take ap"
+    },
+    {
+      "expected": "L0-GEN-107",
+      "expected_name": "售后解决满意",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-106",
+      "rank1_name": "客服服务好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到customer service was great, resolved the issue, "
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0BNW6Q1CY-010",
+      "expected_name": "吸奶效果",
+      "rank": 7,
+      "rank1_tag": "L0-GEN-451",
+      "rank1_name": "吸力强",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到great suction, good suction, strong suction, pow"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B08Z41CNVP-008",
+      "expected_name": "孕期使用",
+      "rank": 8,
+      "rank1_tag": "L0-GEN-286",
+      "rank1_name": "孕期支撑",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到pregnant, pregnancy, prenatal, maternity, baby b"
+    },
+    {
+      "expected": "L0-GEN-456",
+      "expected_name": "体积过大",
+      "rank": 2,
+      "rank1_tag": "L2S-000588-003",
+      "rank1_name": "充电头体积大",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到too big, too large, bulky, huge, gigantic, large"
+    },
+    {
+      "expected": "L0-GEN-006",
+      "expected_name": "安装简单",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到easy to set up, easy setup, easy to install, sim"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0DK6FCRW4-007",
+      "expected_name": "空间节省",
+      "rank": 8,
+      "rank1_tag": "L2S-000854-001",
+      "rank1_name": "小空间省心之选",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到space saver, saves counter space, compact, not t"
+    },
+    {
+      "expected": "L0-GEN-420",
+      "expected_name": "材质耐用",
+      "rank": 25,
+      "rank1_tag": "L0-GEN-149",
+      "rank1_name": "质量感知",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到sturdy, durable, well made, well-built, solid, h"
+    },
+    {
+      "expected": "L0-GEN-247",
+      "expected_name": "灯光效果",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-514",
+      "rank1_name": "灯光效果好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到love the colors, beautiful lights, nice colors, "
+    },
+    {
+      "expected": "L0-GEN-519",
+      "expected_name": "灯光功能",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-373",
+      "rank1_name": "夜灯功能",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到light, night light, nightlight, dim, bright, bri"
+    },
+    {
+      "expected": "L0-GEN-502",
+      "expected_name": "质量优良",
+      "rank": 4,
+      "rank1_tag": "L0-GEN-545",
+      "rank1_name": "材质安全",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到glass bottle, glass container, glass, no plastic"
+    },
+    {
+      "expected": "L0-GEN-445",
+      "expected_name": "白噪音功能好",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-246",
+      "rank1_name": "声音质量(负向)",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到white noise, sound machine, sleep sounds, soothi"
+    },
+    {
+      "expected": "L0-GEN-094",
+      "expected_name": "外观设计",
+      "rank": 6,
+      "rank1_tag": "L2-CART-005",
+      "rank1_name": "喜爱设计",
+      "rank1_scope": "L2-品类专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到design is very clean, fits well with everything,"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0DK9ZYC55-010",
+      "expected_name": "应用易用性",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到app is easy to use, easy to use, app works fine,"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0DSKXD9NS-008",
+      "expected_name": "温奶速度",
+      "rank": 4,
+      "rank1_tag": "L0-GEN-441",
+      "rank1_name": "加热效果好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到fast, quick, quickly, heats up fast, very fast, "
+    },
+    {
+      "expected": "L0-GEN-521",
+      "expected_name": "设置简单",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到easy to set up, easy setup, straightforward setu"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0DX3PFM1J-002",
+      "expected_name": "单手折叠便捷",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-248",
+      "rank1_name": "收纳空间大",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到one-hand fold, one hand fold, folds with one han"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0DX75R297-012",
+      "expected_name": "温奶效果",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-441",
+      "rank1_name": "加热效果好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到works as it's supposed to, works great, effectiv"
+    },
+    {
+      "expected": "L0-GEN-484",
+      "expected_name": "加热速度",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-441",
+      "rank1_name": "加热效果好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到heats quickly, heats fast, fast warming, quick h"
+    },
+    {
+      "expected": "L0-GEN-420",
+      "expected_name": "材质耐用",
+      "rank": 24,
+      "rank1_tag": "L2-PILW-005",
+      "rank1_name": "可拆洗便利性",
+      "rank1_scope": "L2-品类专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到machine washable, washable, held up great, no fa"
+    },
+    {
+      "expected": "L0-GEN-541",
+      "expected_name": "声音质量(正向)",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-246",
+      "rank1_name": "声音质量(负向)",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "problem",
+      "text": "【合成】用户提到sound quality is clear, excellent sound quality,"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0FDJLLFRB-008",
+      "expected_name": "客户服务",
+      "rank": 3,
+      "rank1_tag": "L0-GEN-106",
+      "rank1_name": "客服服务好",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到customer service, responsive, quick to respond, "
+    },
+    {
+      "expected": "L0-GEN-521",
+      "expected_name": "设置简单",
+      "rank": 2,
+      "rank1_tag": "L0-GEN-461",
+      "rank1_name": "使用简单",
+      "rank1_scope": "L0-通用",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到easy to set up, easy to connect, straightforward"
+    },
+    {
+      "expected": "L2S-SPU_EXT_B0FM7S5GD6-012",
+      "expected_name": "做工耐用",
+      "rank": 2,
+      "rank1_tag": "L2S-000587-004",
+      "rank1_name": "线材耐用结实",
+      "rank1_scope": "L2-SPU专属",
+      "rank1_nature": "positive_theme",
+      "text": "【合成】用户提到durable, sturdy, well-built, solid, feels durabl"
+    }
+  ],
+  "rank1_winners": {
+    "L0-GEN-461": {
+      "name": "使用简单",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 25,
+      "share_of_problem_rows": 0.0936
+    },
+    "L0-GEN-002": {
+      "name": "易清洗",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 11,
+      "share_of_problem_rows": 0.0412
+    },
+    "L0-GEN-248": {
+      "name": "收纳空间大",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 7,
+      "share_of_problem_rows": 0.0262
+    },
+    "L0-GEN-107": {
+      "name": "售后解决满意",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 6,
+      "share_of_problem_rows": 0.0225
+    },
+    "L2S-000587-004": {
+      "name": "线材耐用结实",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 6,
+      "share_of_problem_rows": 0.0225
+    },
+    "L0-GEN-454": {
+      "name": "材质亲肤品质好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 6,
+      "share_of_problem_rows": 0.0225
+    },
+    "L0-GEN-441": {
+      "name": "加热效果好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 6,
+      "share_of_problem_rows": 0.0225
+    },
+    "L0-GEN-006": {
+      "name": "安装简单",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 5,
+      "share_of_problem_rows": 0.0187
+    },
+    "L0-GEN-513": {
+      "name": "音质好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 5,
+      "share_of_problem_rows": 0.0187
+    },
+    "L0-GEN-418": {
+      "name": "清洁效果好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 5,
+      "share_of_problem_rows": 0.0187
+    },
+    "L0-GEN-275": {
+      "name": "泵奶功能好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 5,
+      "share_of_problem_rows": 0.0187
+    },
+    "L0-GEN-106": {
+      "name": "客服服务好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 5,
+      "share_of_problem_rows": 0.0187
+    },
+    "L0-GEN-254": {
+      "name": "消毒烘干功能好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 4,
+      "share_of_problem_rows": 0.015
+    },
+    "L0-GEN-246": {
+      "name": "声音质量(负向)",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 4,
+      "share_of_problem_rows": 0.015
+    },
+    "L0-GEN-373": {
+      "name": "夜灯功能",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 4,
+      "share_of_problem_rows": 0.015
+    },
+    "L0-GEN-215": {
+      "name": "视频画质好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 4,
+      "share_of_problem_rows": 0.015
+    },
+    "L0-GEN-514": {
+      "name": "灯光效果好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 4,
+      "share_of_problem_rows": 0.015
+    },
+    "L0-GEN-005": {
+      "name": "便携",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 3,
+      "share_of_problem_rows": 0.0112
+    },
+    "L0-GEN-003": {
+      "name": "电池续航好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 3,
+      "share_of_problem_rows": 0.0112
+    },
+    "L2-NBRA-006": {
+      "name": "侧收副乳效果",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 3,
+      "share_of_problem_rows": 0.0112
+    },
+    "L0-GEN-531": {
+      "name": "夜视功能",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 3,
+      "share_of_problem_rows": 0.0112
+    },
+    "L0-GEN-451": {
+      "name": "吸力强",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 3,
+      "share_of_problem_rows": 0.0112
+    },
+    "L0-GEN-244": {
+      "name": "吸乳顺畅高效",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-243": {
+      "name": "密封防漏好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-261": {
+      "name": "冷却功能",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-280": {
+      "name": "哺乳便利",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-420": {
+      "name": "材质耐用",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-437": {
+      "name": "穿戴舒适",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L2S-009176-002": {
+      "name": "免电源便携",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-421": {
+      "name": "恒温保温效果好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-001": {
+      "name": "静音/降噪效果好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L2S-000854-001": {
+      "name": "小空间省心之选",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L2-CART-005": {
+      "name": "喜爱设计",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-011": {
+      "name": "操作不便",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L1-PUMP-102": {
+      "name": "皮肤刺激/过敏（母婴护理）",
+      "scope": "L1-品类通用",
+      "nature": "problem",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L1-PUMP-100": {
+      "name": "肤感油腻",
+      "scope": "L1-品类通用",
+      "nature": "problem",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-286": {
+      "name": "孕期支撑",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L2S-SPU_EXT_B0D78ZDSZX-011": {
+      "name": "音量调节",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L2S-SPU_EXT_B0D78ZDSZX-007": {
+      "name": "闹钟功能",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 2,
+      "share_of_problem_rows": 0.0075
+    },
+    "L0-GEN-155": {
+      "name": "配送满意",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-SVC-020": {
+      "name": "一般咨询",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-FDAC-001": {
+      "name": "配件安装便捷",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-HUMI-009": {
+      "name": "远程智能控制",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-LLM-9008": {
+      "name": "感谢满意服务",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-LLM-9198": {
+      "name": "产品设计",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-LLM-9200": {
+      "name": "干燥架功能",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-284": {
+      "name": "舒适度",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-PUMP-025": {
+      "name": "马达易坏",
+      "scope": "L2-品类专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-STER-005": {
+      "name": "完美送礼之选",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2C-其他玩具-030": {
+      "name": "做工精细",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2C-可循环乳垫-034": {
+      "name": "可洗耐用",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2C-空气净化器配件-162": {
+      "name": "滤芯耐用",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000169-002": {
+      "name": "全自动模式好用",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-019": {
+      "name": "轻巧便携",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000209-001": {
+      "name": "超薄机身",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-249": {
+      "name": "密封性好",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000586-001": {
+      "name": "磁吸充电方便",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000587-003": {
+      "name": "充电速度",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000615-004": {
+      "name": "L型管柔软耐用",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000656-002": {
+      "name": "内部隔层设计贴心",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000696-001": {
+      "name": "套装搭配",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000701-001": {
+      "name": "一体式按摩",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-009165-001": {
+      "name": "全自动洗烘一体",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000821-002": {
+      "name": "吸力舒适度",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000858-001": {
+      "name": "蒸煮一体方便",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000858-004": {
+      "name": "搅打细腻省心",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L1-003016-002": {
+      "name": "机械结构",
+      "scope": "L1-品类通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-007024-005": {
+      "name": "单手操作超方便",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-008025-003": {
+      "name": "无线便携方便",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-009251-001": {
+      "name": "多角度送风",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-009322-005": {
+      "name": "APP远程调湿省心",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-SLPB-002": {
+      "name": "睡袋透气",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B002968T5G-009": {
+      "name": "可调节性好",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-351": {
+      "name": "产品正向反馈",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-009528-002": {
+      "name": "一键全自动省心省力",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000655-003": {
+      "name": "安装对齐困难",
+      "scope": "L2-SPU专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-281": {
+      "name": "无钢圈舒适",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-099213-001": {
+      "name": "温感变色贴心",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-334": {
+      "name": "产品使用效果",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU000383-006": {
+      "name": "产品推荐咨询",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-512": {
+      "name": "改善睡眠",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-391": {
+      "name": "配件质量(负向)",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU000854-002": {
+      "name": "高效快速干燥",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0DK6FCRW4-001": {
+      "name": "便携旅行",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-309": {
+      "name": "电池续航差",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-SPU009500-003": {
+      "name": "夜间喂奶方便",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B00TR963HO-003": {
+      "name": "质地肤感优秀",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0D6X6XTPP-007": {
+      "name": "产品过重过硬",
+      "scope": "L2-SPU专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-240": {
+      "name": "音质差",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-081": {
+      "name": "面料材质不适",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B09YY385Y1-012": {
+      "name": "颜色外观",
+      "scope": "L2-SPU专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0BRTCYBPS-006": {
+      "name": "吸盘底座",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-431": {
+      "name": "呼吸监测",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-423": {
+      "name": "成分安全",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-475": {
+      "name": "无异味",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B07T8BVSBB-004": {
+      "name": "厚实耐用",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-474": {
+      "name": "湿度适中",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-489": {
+      "name": "尺寸合适(正向)",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B07T8BVSBB-012": {
+      "name": "引起红疹",
+      "scope": "L2-SPU专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-009585-001": {
+      "name": "舒缓皲裂神器",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B07X53WM1H-002": {
+      "name": "质地易涂抹",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-034": {
+      "name": "异味",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B09S2K1R7X-004": {
+      "name": "包装破损",
+      "scope": "L2-SPU专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-057": {
+      "name": "漏液",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B07XCHMJL2-008": {
+      "name": "海绵刷头",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B08BC88KG1-005": {
+      "name": "包装设计",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B08DRSLWJD-009": {
+      "name": "哺乳功能",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B08H9QJVNZ-006": {
+      "name": "奶量输出",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B08QRKY3NJ-001": {
+      "name": "厚实",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B092JKR5Y6-003": {
+      "name": "穿着体验",
+      "scope": "L2-SPU专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B09B1FMK3X-008": {
+      "name": "设计复杂（卡扣/结构复杂，样例 clasps/clips/straps）",
+      "scope": "L2-SPU专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-294": {
+      "name": "舒适支撑",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B09TWCY5MM-008": {
+      "name": "形状设计",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B09TWCY5MM-010": {
+      "name": "孕妇专用",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0BF5PFHDW-007": {
+      "name": "产品外观满意",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-478": {
+      "name": "产品外观设计",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-466": {
+      "name": "不耐用",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-536": {
+      "name": "冷却效果",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0CFXXKXWY-008": {
+      "name": "产品尺寸满意",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0CQKDJPMF-003": {
+      "name": "海绵头设计",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-496": {
+      "name": "刷毛脱落",
+      "scope": "L0-通用",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-449": {
+      "name": "容量充足",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-000588-003": {
+      "name": "充电头体积大",
+      "scope": "L2-SPU专属",
+      "nature": "problem",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0CX18D3KM-008": {
+      "name": "充电方便",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0CYZLT7M2-009": {
+      "name": "APP功能",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0CZSD8YZV-005": {
+      "name": "包装外观",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-149": {
+      "name": "质量感知",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0D6W8RD97-010": {
+      "name": "充电便捷性",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0D7ZS8NG3-009": {
+      "name": "干燥功能",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0DB8DQJMC-004": {
+      "name": "唤醒效果",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-443": {
+      "name": "手柄设计",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-245": {
+      "name": "助眠效果",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-545": {
+      "name": "材质安全",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0DDX9TR5V-006": {
+      "name": "蓝牙连接",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0DFWJ7J35-010": {
+      "name": "蓝牙功能",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0DK9ZYC55-001": {
+      "name": "呼吸追踪",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0DX3PFM1J-010": {
+      "name": "遮阳棚设计",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-533": {
+      "name": "设计小巧",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0F32T2YPD-002": {
+      "name": "贴合度",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2-PILW-005": {
+      "name": "可拆洗便利性",
+      "scope": "L2-品类专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0F6MS72G1-003": {
+      "name": "APP控制",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0FDT7KQTH-010": {
+      "name": "警报功能",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0FK5FB68C-008": {
+      "name": "夜间使用方便",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L2S-SPU_EXT_B0FM7DSD4Z-015": {
+      "name": "多语言",
+      "scope": "L2-SPU专属",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    },
+    "L0-GEN-524": {
+      "name": "可调节设计",
+      "scope": "L0-通用",
+      "nature": "positive_theme",
+      "rank1_count": 1,
+      "share_of_problem_rows": 0.0037
+    }
+  },
+  "note": "rank-1 胜出集中度用于区分「系统性宽泛 trigger 抢排序」与「逐行正常歧义」；前者属迭代 2 的 trigger/caps 工作。"
+}

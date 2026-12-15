@@ -1,0 +1,67 @@
+schema_version: "1.0"
+policy_version: "task6-local-reference-20260714"
+authentication_default: fail_closed
+
+authentication:
+  scheme: bearer_api_key
+  credential_storage: hmac_sha256_digest_only
+  plaintext_api_key_storage: forbidden
+  expiry_required: true
+  disabled_credentials: reject
+  external_identity_provider: not_configured
+
+authorization:
+  evaluation_profile_only: true
+  scope_check_order: before_resource_lookup
+  tenant_source: authenticated_principal_only
+  scopes:
+    - dictionary:read
+    - input:create
+    - job:create
+    - job:read
+    - result:download
+    - review:read
+    - usage:read
+    - tenant:admin
+    - service:admin
+  route_scopes:
+    dictionary_releases: dictionary:read
+    input_registrations: input:create
+    input_completion: input:create
+    label_job_create: job:create
+    label_job_read: job:read
+    label_job_cancel: job:create
+    result_download: result:download
+    quality_read: review:read
+
+audit:
+  sink: in_memory_reference_only
+  identity_storage: keyed_hash_only
+  allowed_fields:
+    - request_id
+    - job_id
+    - tenant_id_hash
+    - input_sha256
+    - dictionary_release_id
+    - policy_version
+    - model_route_id
+    - row_count
+    - status
+    - error_code
+    - latency_ms
+    - usage
+  forbidden_fields:
+    - raw_text
+    - evidence
+    - api_key
+    - provider_token
+    - sql
+    - filesystem_path
+    - raw_provider_response
+
+side_effect_boundary:
+  provider_call: false
+  network_listener: false
+  database_read: false
+  database_write: false
+  production_write: false

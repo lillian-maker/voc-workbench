@@ -1,0 +1,16 @@
+{
+  "schema_version": "context_gate_policy_v2_no_quality_filter",
+  "created_at": "2026-08-06",
+  "description": "V2 no-quality-gate policy: disable min_candidates filter, allow all rows including zero-candidate rows to proceed to LLM",
+  "enabled": true,
+  "score_threshold": 0.0,
+  "min_candidates_per_row": 0,
+  "max_candidates_per_row": 16,
+  "policy_name": "no_quality_gate_v2_allow_all_rows",
+  "weak_keywords": [],
+  "strong_keywords": [],
+  "boundary": {
+    "provider_call_status": "not_called_by_policy_generation",
+    "production_side_effect": "none"
+  }
+}

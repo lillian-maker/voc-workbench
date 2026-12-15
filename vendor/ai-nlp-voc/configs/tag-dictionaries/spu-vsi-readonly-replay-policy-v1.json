@@ -1,0 +1,139 @@
+{
+  "schema_version": "spu_vsi_readonly_replay_policy_v1",
+  "approval_status": "provisional_not_production_approved",
+  "dataset_grain": "one de-identified SPU-attributed VOC record score per measurement window and channel",
+  "allowed_schema": [
+    {
+      "name": "record_token",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "spu_token",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "category_id",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "channel_id",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "measurement_window_id",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "event_date_bucket",
+      "data_type": "date",
+      "nullable": false
+    },
+    {
+      "name": "record_score",
+      "data_type": "float",
+      "nullable": false
+    },
+    {
+      "name": "score_quality_status",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "is_complete_text",
+      "data_type": "boolean",
+      "nullable": false
+    },
+    {
+      "name": "is_uniquely_attributed_to_spu",
+      "data_type": "boolean",
+      "nullable": false
+    },
+    {
+      "name": "deduplication_token",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "duplicate_status",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "scoring_policy_id",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "dictionary_version",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "category_tree_version",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "channel_policy_id",
+      "data_type": "string",
+      "nullable": false
+    },
+    {
+      "name": "source_system_id",
+      "data_type": "string",
+      "nullable": false
+    }
+  ],
+  "additional_fields_allowed": false,
+  "prohibited_content": [
+    "raw VOC text or excerpts",
+    "names, email addresses, phone numbers, postal addresses",
+    "customer, buyer, user, or order identifiers",
+    "credentials, access tokens, secrets, DSNs with passwords",
+    "HMAC key material or any reversible identifier mapping"
+  ],
+  "identifier_rule": "real identifiers must be replaced upstream with HMAC-SHA256 pseudonyms; the key never enters the replay package",
+  "replay_preflight_policy": {
+    "policy_id": "SPU-VSI-READONLY-REPLAY-PREFLIGHT-V1",
+    "approval_status": "provisional_not_production_approved",
+    "reference_channel_ids": [
+      "reviews",
+      "support",
+      "social"
+    ],
+    "max_snapshot_age_hours": 72,
+    "min_total_records": 1000,
+    "min_measurement_windows": 2,
+    "min_distinct_spus": 30,
+    "min_spus_per_category": 5,
+    "min_eligible_signal_rate": 0.8,
+    "min_complete_text_rate": 0.95,
+    "min_unique_attribution_rate": 0.95,
+    "max_template_duplicate_rate": 0.1,
+    "min_reference_channel_coverage": 1.0
+  },
+  "parameter_decision_policy": {
+    "policy_id": "SPU-VSI-PARAMETER-DECISION-V1",
+    "approval_status": "provisional_not_production_approved",
+    "min_pairwise_order_agreement": 0.9,
+    "min_top_k_retention": 0.8,
+    "max_mean_absolute_score_shift": 5.0,
+    "max_absolute_score_shift": 10.0,
+    "max_rankable_population_loss_rate": 0.1,
+    "min_replay_windows": 2,
+    "min_category_spu_count": 5,
+    "min_reference_channel_coverage": 1.0,
+    "auto_production_approval_allowed": false
+  },
+  "hard_boundaries": {
+    "raw_text_export_allowed": false,
+    "database_write_allowed": false,
+    "provider_call_allowed": false,
+    "automatic_production_parameter_approval_allowed": false
+  }
+}

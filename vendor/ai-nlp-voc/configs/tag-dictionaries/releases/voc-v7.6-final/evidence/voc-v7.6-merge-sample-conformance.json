@@ -1,0 +1,583 @@
+{
+  "schema_version": "voc.v76-merge-sample-conformance.v1",
+  "task": "D76-12-01",
+  "sample_rows": 222,
+  "sample_groups": 20,
+  "sample_rows_in_scope": 20,
+  "sample_rows_out_of_scope": 202,
+  "sample_rows_id_aliased": 15,
+  "sample_ids_unknown_to_dictionary": [],
+  "groups_with_in_scope_rows": 20,
+  "exact": {
+    "groups_split_across_clusters": {},
+    "clusters_mixing_two_sample_groups": {
+      "G-RULE-0004": [
+        "便携",
+        "轻巧便携",
+        "小巧便携"
+      ],
+      "G-RULE-0024": [
+        "材质安全",
+        "成分安全"
+      ]
+    },
+    "pass": false
+  },
+  "spec": {
+    "equivalence_classes": [
+      [
+        "便携",
+        "轻巧便携",
+        "小巧便携"
+      ],
+      [
+        "材质安全",
+        "成分安全"
+      ]
+    ],
+    "declared_refinements": {
+      "喜爱、宝宝喜爱": 2
+    },
+    "groups_split_across_clusters": {},
+    "clusters_mixing_two_equivalence_classes": {},
+    "pass": true
+  },
+  "probe_all_222_rows": {
+    "groups": {
+      "安装简单": {
+        "rows": 17,
+        "keys": [
+          "family:易安装"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "宝宝舒适": {
+        "rows": 7,
+        "keys": [
+          "family:舒适"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "便携": {
+        "rows": 14,
+        "keys": [
+          "family:便携"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "不紧绷": {
+        "rows": 3,
+        "keys": [
+          "family:不紧绷"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "不耐用": {
+        "rows": 13,
+        "keys": [
+          "family:不耐用"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "材质安全": {
+        "rows": 12,
+        "keys": [
+          "family:材质安全"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "操作不便": {
+        "rows": 16,
+        "keys": [
+          "family:操作不便"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "成分安全": {
+        "rows": 6,
+        "keys": [
+          "family:材质安全"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "充电慢": {
+        "rows": 2,
+        "keys": [
+          "family:充电慢"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "功能丰富": {
+        "rows": 35,
+        "keys": [
+          "family:多功能"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "功能失效": {
+        "rows": 20,
+        "keys": [
+          "family:功能失效"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "轻巧便携": {
+        "rows": 8,
+        "keys": [
+          "family:便携"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "设置简单": {
+        "rows": 3,
+        "keys": [
+          "family:设置简单"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "使用简单": {
+        "rows": 32,
+        "keys": [
+          "family:易用"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "无钢圈舒适": {
+        "rows": 12,
+        "keys": [
+          "family:无钢圈舒适"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "吸力模式多样": {
+        "rows": 3,
+        "keys": [
+          "family:吸力模式多样"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "吸力强": {
+        "rows": 3,
+        "keys": [
+          "family:吸力"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "喜爱、宝宝喜爱": {
+        "rows": 6,
+        "keys": [
+          "family:宝宝喜爱"
+        ],
+        "expected_clusters": 2,
+        "cohesive": true
+      },
+      "小巧便携": {
+        "rows": 8,
+        "keys": [
+          "family:便携"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      },
+      "震动模式多样": {
+        "rows": 2,
+        "keys": [
+          "family:振动模式多样"
+        ],
+        "expected_clusters": 1,
+        "cohesive": true
+      }
+    },
+    "groups_not_cohesive": [],
+    "keys_mixing_two_business_groups": {},
+    "ids_without_assignment": [],
+    "cohesion_rate": 1.0,
+    "pure_keys_rate": 1.0,
+    "pass": true
+  },
+  "per_group": {
+    "安装简单": {
+      "rows": 17,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 16,
+      "clusters": [
+        "G-RULE-0008"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L0-GEN-006",
+          "resolved_tag_id": "L0-GEN-006",
+          "name_cn": "组装简单",
+          "cluster": "G-RULE-0008"
+        }
+      ]
+    },
+    "宝宝舒适": {
+      "rows": 7,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 6,
+      "clusters": [
+        "G-RULE-0002"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B0D2627914-012",
+          "resolved_tag_id": "L0-GEN-511",
+          "name_cn": "婴儿舒适",
+          "cluster": "G-RULE-0002"
+        }
+      ]
+    },
+    "便携": {
+      "rows": 14,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 13,
+      "clusters": [
+        "G-RULE-0004"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L0-GEN-005",
+          "resolved_tag_id": "L0-GEN-005",
+          "name_cn": "便于携带",
+          "cluster": "G-RULE-0004"
+        }
+      ]
+    },
+    "不紧绷": {
+      "rows": 3,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 2,
+      "clusters": [
+        "G-RULE-2598"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-000274-002",
+          "resolved_tag_id": "L0-GEN-312",
+          "name_cn": "四向弹力不紧绷",
+          "cluster": "G-RULE-2598"
+        }
+      ]
+    },
+    "不耐用": {
+      "rows": 13,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 12,
+      "clusters": [
+        "G-RULE-0014"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B0B42B6MKR-007",
+          "resolved_tag_id": "L0-GEN-466",
+          "name_cn": "质量差易破损",
+          "cluster": "G-RULE-0014"
+        }
+      ]
+    },
+    "材质安全": {
+      "rows": 12,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 11,
+      "clusters": [
+        "G-RULE-0024"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B0FS8Z5GYW-005",
+          "resolved_tag_id": "L0-GEN-545",
+          "name_cn": "材质安全",
+          "cluster": "G-RULE-0024"
+        }
+      ]
+    },
+    "操作不便": {
+      "rows": 16,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 15,
+      "clusters": [
+        "G-RULE-0003"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L0-GEN-011",
+          "resolved_tag_id": "L0-GEN-011",
+          "name_cn": "使用困难",
+          "cluster": "G-RULE-0003"
+        }
+      ]
+    },
+    "成分安全": {
+      "rows": 6,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 5,
+      "clusters": [
+        "G-RULE-0024"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B00432ID82-004",
+          "resolved_tag_id": "L0-GEN-423",
+          "name_cn": "成分天然安全",
+          "cluster": "G-RULE-0024"
+        }
+      ]
+    },
+    "充电慢": {
+      "rows": 2,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 1,
+      "clusters": [
+        "G-RULE-2599"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-000586-003",
+          "resolved_tag_id": "L0-GEN-314",
+          "name_cn": "充电速度慢",
+          "cluster": "G-RULE-2599"
+        }
+      ]
+    },
+    "功能丰富": {
+      "rows": 35,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 34,
+      "clusters": [
+        "G-RULE-0006"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B0BL8Q6SPW-004",
+          "resolved_tag_id": "L0-GEN-473",
+          "name_cn": "多用途",
+          "cluster": "G-RULE-0006"
+        }
+      ]
+    },
+    "功能失效": {
+      "rows": 20,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 19,
+      "clusters": [
+        "G-RULE-0001"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L0-GEN-051",
+          "resolved_tag_id": "L0-GEN-051",
+          "name_cn": "产品整体故障",
+          "cluster": "G-RULE-0001"
+        }
+      ]
+    },
+    "轻巧便携": {
+      "rows": 8,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 7,
+      "clusters": [
+        "G-RULE-0004"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L0-GEN-019",
+          "resolved_tag_id": "L0-GEN-019",
+          "name_cn": "便携轻量",
+          "cluster": "G-RULE-0004"
+        }
+      ]
+    },
+    "设置简单": {
+      "rows": 3,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 2,
+      "clusters": [
+        "G-RULE-0169"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B0DP56RQ4W-003",
+          "resolved_tag_id": "L0-GEN-521",
+          "name_cn": "设置简便",
+          "cluster": "G-RULE-0169"
+        }
+      ]
+    },
+    "使用简单": {
+      "rows": 32,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 31,
+      "clusters": [
+        "G-RULE-0010"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B09S6GK6MJ-013",
+          "resolved_tag_id": "L0-GEN-461",
+          "name_cn": "操作简便",
+          "cluster": "G-RULE-0010"
+        }
+      ]
+    },
+    "无钢圈舒适": {
+      "rows": 12,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 11,
+      "clusters": [
+        "G-RULE-2601"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2-NBRA-003",
+          "resolved_tag_id": "L0-GEN-281",
+          "name_cn": "无钢圈舒适度",
+          "cluster": "G-RULE-2601"
+        }
+      ]
+    },
+    "吸力模式多样": {
+      "rows": 3,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 2,
+      "clusters": [
+        "G-RULE-0167"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-001008-004",
+          "resolved_tag_id": "L0-GEN-317",
+          "name_cn": "吸力模式多样",
+          "cluster": "G-RULE-0167"
+        }
+      ]
+    },
+    "吸力强": {
+      "rows": 3,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 2,
+      "clusters": [
+        "G-RULE-0011"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B09JFRYTP4-002",
+          "resolved_tag_id": "L0-GEN-451",
+          "name_cn": "吸力强劲",
+          "cluster": "G-RULE-0011"
+        }
+      ]
+    },
+    "喜爱、宝宝喜爱": {
+      "rows": 6,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 5,
+      "clusters": [
+        "G-RULE-0045"
+      ],
+      "expected_clusters": 2,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B0CQRVXT68-001",
+          "resolved_tag_id": "L0-GEN-497",
+          "name_cn": "宝宝喜爱",
+          "cluster": "G-RULE-0045"
+        }
+      ]
+    },
+    "小巧便携": {
+      "rows": 8,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 7,
+      "clusters": [
+        "G-RULE-0004"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-SPU_EXT_B0D227G6JX-005",
+          "resolved_tag_id": "L0-GEN-510",
+          "name_cn": "便携小巧",
+          "cluster": "G-RULE-0004"
+        }
+      ]
+    },
+    "震动模式多样": {
+      "rows": 2,
+      "rows_in_scope": 1,
+      "rows_out_of_scope": 1,
+      "clusters": [
+        "G-RULE-2600"
+      ],
+      "expected_clusters": 1,
+      "cohesive": true,
+      "in_scope_rows": [
+        {
+          "tag_id": "L2S-009105-002",
+          "resolved_tag_id": "L0-GEN-318",
+          "name_cn": "震动模式丰富",
+          "cluster": "G-RULE-2600"
+        }
+      ]
+    }
+  },
+  "boundary": {
+    "provider_call": false,
+    "database_read": false,
+    "network": false
+  },
+  "evidence_grade": "L2-local: conformance of rule+declared clusters against the business sample"
+}

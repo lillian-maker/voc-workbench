@@ -1,0 +1,40 @@
+# 品牌禁止词（大小写不敏感）
+momcozy
+spectra
+medela
+willow
+elvie
+lansinoh
+comfelie
+ergobaby
+baby breeza
+baby brezza
+mam
+haakaa
+philips avent
+avent
+tommee tippee
+dr. brown
+dr brown
+nuk
+evenflo
+
+# 型号/SPU 禁止词
+m5
+m6
+m9
+v1
+v2
+s12
+s12 pro
+s9 pro
+s9
+s12plus
+m5 plus
+s21
+wearable pump s12
+breast pump s12
+
+# 品线名（专有名词，功能描述词不在此列）
+momcozy pump
+momcozy bra

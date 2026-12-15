@@ -1,0 +1,13 @@
+{
+  "schema_version": "spu_vsi_scoring_policy_v1",
+  "min_assignment_confidence": 0.8,
+  "impact_levels": [1, 3, 5],
+  "family_dedup_strategy": "max_abs",
+  "record_normalization": "tanh",
+  "saturation_scale": 5.0,
+  "score_min": -100.0,
+  "score_max": 100.0,
+  "critical_record_ceiling": -60.0,
+  "neutral_tag_score": 0,
+  "unattributed_tag_action": "exclude"
+}

@@ -1,0 +1,13 @@
+{
+  "schema_version": "spu_vsi_real_sample_gate_submission_v1",
+  "entry_request_path": null,
+  "source_evidence": {
+    "schema_version": "spu_vsi_source_evidence_declaration_v1",
+    "connection_reachable": false,
+    "connection_evidence_reference": null,
+    "readonly_query_executed": false,
+    "readonly_query_evidence_reference": null,
+    "real_rows_observed": false,
+    "real_rows_evidence_reference": null
+  }
+}

@@ -1,0 +1,766 @@
+openapi: 3.1.0
+info:
+  title: VOC Labeling REST API
+  version: 1.0.0-draft
+  description: >
+    Contract for a tenant-isolated asynchronous VOC labeling service. The new
+    public control plane is available at https://api.lute-tlz-dddd.top. Health,
+    readiness, authenticated dictionary-read, customer single-review POST,
+    job-read, result-download and quality-read are active for the customer
+    single-review credential. Batch upload, generic batch job creation and
+    cancel remain outside the current customer credential scope.
+    Every job pins a dictionary release and returns auditable labels and quality
+    state.
+x-deployment-status: public_concurrent_single_review_customer_active
+x-publication-status: published
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      operationId: getLiveness
+      summary: Check whether the API process can serve HTTP
+      security: []
+      responses:
+        "200":
+          description: API process is alive; dependency readiness is not implied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /health/ready:
+    get:
+      operationId: getReadiness
+      summary: Check aggregate runtime dependency readiness
+      security: []
+      responses:
+        "200":
+          description: Injected runtime readiness probe passed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: Runtime dependencies are unconfigured or unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /v1/dictionary-releases:
+    get:
+      operationId: listDictionaryReleases
+      summary: List tenant-visible dictionary releases
+      responses:
+        "200":
+          description: Dictionary release summaries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DictionaryReleaseList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /v1/dictionary-releases/{release_id}:
+    get:
+      operationId: getDictionaryRelease
+      summary: Get a public dictionary projection
+      parameters:
+        - $ref: "#/components/parameters/ReleaseId"
+      responses:
+        "200":
+          description: Dictionary release projection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DictionaryRelease"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/input-registrations:
+    post:
+      operationId: registerInput
+      summary: Register an object for controlled upload
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InputRegistrationRequest"
+      responses:
+        "201":
+          description: Registered input
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InputRegistration"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /v1/input-registrations/{input_id}/complete:
+    post:
+      operationId: completeInputRegistration
+      summary: Validate the uploaded object from server-observed metadata
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/InputId"
+      responses:
+        "200":
+          description: Input object is ready for job creation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InputCompletion"
+        "409":
+          description: Object missing or metadata mismatch
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/label-jobs:
+    post:
+      operationId: createLabelJob
+      summary: Create an asynchronous labeling job
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLabelJobRequest"
+      responses:
+        "202":
+          description: Job accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelJobResponse"
+        "409":
+          description: Idempotency conflict
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/review-label-jobs:
+    post:
+      operationId: createReviewLabelJob
+      summary: Create an asynchronous labeling job from one review
+      description: >
+        Recommended quick-call contract. The service converts review_content
+        into one internal JSONL row and selects the single tenant-visible
+        executable dictionary release. The customer credential requires only
+        review:create for this POST; it has no input:create or job:create scope,
+        so upload, generic batch submission and cancel remain denied. Customer
+        activation is active for the current customer credential after the
+        authorized single-review canary. The bounded concurrent release uses
+        max_active_jobs=8, four independent workers with claim_limit=1,
+        max_total_jobs=null and USD 0.02 per job. A null total quota means no
+        cumulative task cap; active backlog, execution concurrency and per-job
+        spend limits remain enforced independently.
+      x-required-scope: review:create
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewLabelJobRequest"
+      responses:
+        "202":
+          description: Job accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelJobResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Required scope denied
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: >
+            DEFAULT_DICTIONARY_UNAVAILABLE when no unique executable default
+            release exists, or IDEMPOTENCY_CONFLICT when the key is already
+            bound to a different request body. Internal object materialization
+            can also fail closed with INPUT_OBJECT_CONFLICT,
+            INPUT_OBJECT_UNAVAILABLE, INPUT_HASH_MISMATCH or
+            INPUT_METADATA_MISMATCH; only INPUT_OBJECT_UNAVAILABLE is retryable
+            when the error body explicitly sets retryable=true.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: INPUT_LIMIT_EXCEEDED after UTF-8 JSONL serialization
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: INPUT_SCHEMA_INVALID request body or header
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          description: >
+            QUOTA_EXCEEDED for the tenant active-job or total-job limit, or
+            retryable SUBMISSION_BUSY when the bounded five-second wait for a
+            same-tenant composite admission window expires. Concurrent callers
+            normally wait server-side; a same-key replay is checked before a
+            new quota slot is consumed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: >
+            LABELING_SUBMISSION_DISABLED when the single-review lane is not
+            active, or OBJECT_STORAGE_UNAVAILABLE while materializing the
+            internal input.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/label-jobs/{job_id}:
+    get:
+      operationId: getLabelJob
+      summary: Get job status and progress
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Job status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelJobResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/label-jobs/{job_id}/results:
+    get:
+      operationId: getLabelJobResults
+      summary: Read paginated labeling results
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, jsonl, csv]
+            default: json
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, completed, needs_review, failed]
+            default: all
+      responses:
+        "200":
+          description: Result page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResultPage"
+            application/x-ndjson:
+              schema:
+                type: string
+            text/csv:
+              schema:
+                type: string
+        "409":
+          description: RESULT_NOT_READY when results are not ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "400":
+          description: INVALID_CURSOR when the pagination cursor is invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/label-jobs/{job_id}/quality:
+    get:
+      operationId: getLabelJobQuality
+      summary: Read quality and usage report
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          description: Quality report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QualityReport"
+        "409":
+          description: QUALITY_NOT_READY when the quality report is not ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /v1/label-jobs/{job_id}/cancel:
+    post:
+      operationId: cancelLabelJob
+      summary: Cancel queued or running work
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "202":
+          description: Cancellation requested
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LabelJobResponse"
+        "409":
+          description: >
+            JOB_NOT_CANCELLABLE when the current state cannot be cancelled, or
+            JOB_CONCURRENT_UPDATE when another transition wins concurrently.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: APIKey
+      description: Bearer credential verified by the deployment-owned external IdP or API Gateway trust boundary.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Header value itself must be 8..200 characters.
+        The server trims before canonicalization and revalidates the normalized
+        8..200 value; clients must not send leading or trailing whitespace.
+        Reuse the same value for retries of one logical request.
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 200
+    ReleaseId:
+      name: release_id
+      in: path
+      required: true
+      schema:
+        type: string
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema:
+        type: string
+    InputId:
+      name: input_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Resource not found in tenant scope
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, not_ready]
+    DictionaryRelease:
+      type: object
+      additionalProperties: false
+      required: [release_id, manifest_sha256, status, tag_count, mapping_status]
+      properties:
+        release_id:
+          type: string
+        manifest_sha256:
+          type: string
+        status:
+          type: string
+          enum: [evaluation, approved, active, deprecated, retired]
+        tag_count:
+          type: integer
+          minimum: 0
+        mapping_status:
+          type: string
+        valid_from:
+          type: string
+          format: date-time
+        tags:
+          type: array
+          items:
+            $ref: "#/components/schemas/DictionaryTag"
+    DictionaryReleaseList:
+      type: object
+      additionalProperties: false
+      required: [schema_version, releases]
+      properties:
+        schema_version:
+          type: string
+        releases:
+          type: array
+          items:
+            $ref: "#/components/schemas/DictionaryRelease"
+    DictionaryTag:
+      type: object
+      additionalProperties: false
+      required: [tag_id, display_name, short_definition, status]
+      properties:
+        tag_id:
+          type: string
+        canonical_tag_id:
+          type: string
+        display_name:
+          type: string
+        short_definition:
+          type: string
+        scope:
+          type: string
+        locale:
+          type: string
+        status:
+          type: string
+        deprecated_to:
+          type: string
+          nullable: true
+    InputRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [format, filename, content_length, sha256]
+      properties:
+        format:
+          type: string
+          enum: [csv, xlsx, json, jsonl]
+        filename:
+          type: string
+        content_length:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+        retention_profile:
+          type: string
+          enum: [standard, short]
+          default: standard
+    InputRegistration:
+      type: object
+      additionalProperties: false
+      required: [schema_version, input_id, upload_url, expires_at, max_bytes]
+      properties:
+        schema_version:
+          type: string
+        input_id:
+          type: string
+        upload_url:
+          type: string
+          format: uri
+        expires_at:
+          type: string
+          format: date-time
+        max_bytes:
+          type: integer
+    InputCompletion:
+      type: object
+      additionalProperties: false
+      required: [schema_version, input_id, status, content_length, sha256]
+      properties:
+        schema_version:
+          type: string
+        input_id:
+          type: string
+        status:
+          type: string
+          enum: [ready]
+        content_length:
+          type: integer
+          minimum: 1
+        sha256:
+          type: string
+    CreateLabelJobRequest:
+      type: object
+      additionalProperties: false
+      required: [dictionary_release_id, dictionary_manifest_sha256, input]
+      properties:
+        dictionary_release_id:
+          type: string
+        dictionary_manifest_sha256:
+          type: string
+        input:
+          type: object
+          additionalProperties: false
+          required: [input_id, format, field_map]
+          properties:
+            input_id:
+              type: string
+            format:
+              type: string
+              enum: [csv, xlsx, json, jsonl]
+            field_map:
+              type: object
+              additionalProperties: false
+              required: [client_row_id, text]
+              properties:
+                client_row_id: {type: string, minLength: 1}
+                text: {type: string, minLength: 1}
+                source_name: {type: string, minLength: 1}
+                source_type: {type: string, minLength: 1}
+                actual_platform: {type: string, minLength: 1}
+                language: {type: string, minLength: 1}
+                rating: {type: string, minLength: 1}
+                review_date: {type: string, minLength: 1}
+                category: {type: string, minLength: 1}
+                product_line: {type: string, minLength: 1}
+                spu_id: {type: string, minLength: 1}
+                source_record_id: {type: string, minLength: 1}
+        options:
+          type: object
+          additionalProperties: false
+          properties:
+            profile:
+              type: string
+              enum: [evaluation, production]
+              default: evaluation
+              description: Production remains disabled and returns PROFILE_UNAVAILABLE in the current Task 7 reference.
+            include_evidence:
+              type: string
+              enum: [hash, offset, redacted]
+              default: hash
+            review_policy:
+              type: string
+              enum: [strict, balanced]
+              default: strict
+            max_labels:
+              type: integer
+              minimum: 1
+              maximum: 5
+              default: 5
+    ReviewLabelJobRequest:
+      type: object
+      additionalProperties: false
+      required: [review_content]
+      properties:
+        review_content:
+          type: string
+          minLength: 1
+          maxLength: 100000
+          description: >
+            评论原文. Trimmed before the 1..100000 character validation; the
+            normalized value is used for idempotency and internal processing.
+    LabelJobResponse:
+      type: object
+      additionalProperties: false
+      required: [schema_version, job_id, status, dictionary_release_id, dictionary_manifest_sha256, policy_version, progress, created_at, updated_at]
+      properties:
+        schema_version:
+          type: string
+        job_id:
+          type: string
+        status:
+          type: string
+          enum: [accepted, validating, queued, labeling, normalizing, quality_gate, completed, partial, blocked, failed, expired, cancelled]
+        dictionary_release_id:
+          type: string
+        dictionary_manifest_sha256:
+          type: string
+        policy_version:
+          type: string
+        progress:
+          type: object
+          additionalProperties: false
+          properties:
+            submitted_rows:
+              type: integer
+            processed_rows:
+              type: integer
+            completed_rows:
+              type: integer
+            needs_review_rows:
+              type: integer
+            failed_rows:
+              type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Label:
+      type: object
+      additionalProperties: false
+      required: [tag_id, confidence]
+      properties:
+        tag_id:
+          type: string
+        canonical_tag_id:
+          type: string
+        display_name:
+          type: string
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+        evidence:
+          type: object
+          additionalProperties: false
+          properties:
+            mode:
+              type: string
+              enum: [hash, offset, redacted]
+            sha256:
+              type: string
+            start:
+              type: integer
+              minimum: 0
+            end:
+              type: integer
+              minimum: 0
+            length:
+              type: integer
+              minimum: 0
+        reason_code:
+          type: string
+    LabelResult:
+      type: object
+      additionalProperties: false
+      required: [client_row_id, service_row_id, status, labels, needs_manual_review]
+      properties:
+        client_row_id:
+          type: string
+        service_row_id:
+          type: string
+        status:
+          type: string
+          enum: [completed, needs_review, blocked, failed]
+        labels:
+          type: array
+          items:
+            $ref: "#/components/schemas/Label"
+        semantic_summary:
+          type: object
+          additionalProperties: true
+        needs_manual_review:
+          type: boolean
+        quality_flags:
+          type: array
+          items:
+            type: string
+    ResultPage:
+      type: object
+      additionalProperties: false
+      required: [schema_version, job_id, results]
+      properties:
+        schema_version:
+          type: string
+        job_id:
+          type: string
+        next_cursor:
+          type: string
+          nullable: true
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/LabelResult"
+    QualityReport:
+      type: object
+      additionalProperties: false
+      required: [job_id, quality_gate_status, schema_valid_rate, invalid_tag_count, orphan_tag_count, raw_coverage, accepted_coverage, manual_review_rate, provider_error_rate, evidence_validation_rate, estimated_cost_usd, actual_cost_usd, blocking_reasons]
+      properties:
+        job_id:
+          type: string
+        quality_gate_status:
+          type: string
+          enum: [passed, needs_review, blocked, failed]
+        schema_valid_rate:
+          type: number
+        invalid_tag_count:
+          type: integer
+        orphan_tag_count:
+          type: integer
+        raw_coverage:
+          type: number
+          description: Share of sanitized row results with labels before Task 7 acceptance.
+        accepted_coverage:
+          type: number
+          description: Share of rows with labels after release, mapping, confidence and evidence gates.
+        manual_review_rate:
+          type: number
+        provider_error_rate:
+          type: number
+        evidence_validation_rate:
+          type: number
+        estimated_cost_usd:
+          type: number
+        actual_cost_usd:
+          type: number
+        blocking_reasons:
+          type: array
+          items:
+            type: string
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, retryable, request_id]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            retryable:
+              type: boolean
+            request_id:
+              type: string

@@ -1,0 +1,171 @@
+{
+  "schema_version": "voc.full-labeling-source-strategy.v1",
+  "release_id": "voc-v7.4-yewu-feedback-candidate",
+  "execution_boundary": {
+    "database_read": false,
+    "database_write": false,
+    "provider_call": false,
+    "production_side_effect": "none"
+  },
+  "checkpoint_schema_version": "voc.full-labeling-checkpoint.v2",
+  "staging_schema_version": "voc.full-labeling-staged-labels.v2",
+  "staging_artifact_schema_version": "voc.full-labeling-staged-artifact.v2",
+  "release_provenance_required": [
+    "tag_dictionary",
+    "persona_dictionary",
+    "sentiment_dictionary"
+  ],
+  "row_provenance_required": [
+    "nps_provenance",
+    "persona_provenance"
+  ],
+  "fake_provider_gate": {
+    "schema_version": "voc.full-labeling-fake-provider-gate.v1",
+    "source_count": 11,
+    "rows_per_source": 2,
+    "concurrency": 4,
+    "p95_max_ms": 250,
+    "wall_clock_p95_enforced": false,
+    "fake_provider_delay_ms": 20,
+    "failure_cases": [
+      "insufficient_balance",
+      "rate_limited_429",
+      "timeout",
+      "invalid_json",
+      "truncated",
+      "partial_array",
+      "invalid_tag_output"
+    ]
+  },
+  "strategies": [
+    {
+      "source_name": "amazon",
+      "aliases": [],
+      "chunk_size": 50,
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用",
+        "L2-品类专属",
+        "L2-SPU专属"
+      ]
+    },
+    {
+      "source_name": "zendesk",
+      "aliases": [
+        "zendesk_erp"
+      ],
+      "chunk_size": 20,
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用"
+      ]
+    },
+    {
+      "source_name": "trustpilot",
+      "aliases": [],
+      "chunk_size": 50,
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用",
+        "L2-品类专属",
+        "L2-SPU专属"
+      ]
+    },
+    {
+      "source_name": "meltwater",
+      "aliases": [],
+      "chunk_size": 100,
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "source_name": "community",
+      "aliases": [],
+      "chunk_size": 100,
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "source_name": "youtube",
+      "aliases": [
+        "youtube_tikhub",
+        "youtube_meltwater"
+      ],
+      "chunk_size": 100,
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "source_name": "tiktok",
+      "aliases": [
+        "tiktok_deshi",
+        "tiktok_meltwater"
+      ],
+      "chunk_size": 100,
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "source_name": "twitter",
+      "aliases": [
+        "twitter_tikhub",
+        "meltwater_twitter"
+      ],
+      "chunk_size": 100,
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "source_name": "reddit",
+      "aliases": [
+        "reddit_comment"
+      ],
+      "chunk_size": 50,
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用",
+        "L2-品类专属",
+        "L2-SPU专属"
+      ]
+    },
+    {
+      "source_name": "instagram",
+      "aliases": [
+        "instagram_brand",
+        "meltwater_instagram"
+      ],
+      "chunk_size": 100,
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "source_name": "facebook",
+      "aliases": [
+        "facebook_brand"
+      ],
+      "chunk_size": 50,
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用"
+      ]
+    }
+  ],
+  "dictionary_release_id": "voc-v7.4-yewu-feedback-candidate",
+  "candidate_k_options": [
+    5,
+    10,
+    15
+  ],
+  "selected_k": 10,
+  "tag_nature_exclusion": [
+    "positive_praise",
+    "negative_praise"
+  ],
+  "note": "SPU-scoped 口径沿用 Owner 方案 A；tag_nature 排除已由 full_labeling_candidate.filter_tag_rows_for_source 实现"
+}

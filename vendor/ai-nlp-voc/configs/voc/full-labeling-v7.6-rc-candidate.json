@@ -1,0 +1,174 @@
+{
+  "candidate_k_options": [
+    5,
+    10,
+    15
+  ],
+  "checkpoint_schema_version": "voc.full-labeling-checkpoint.v2",
+  "dictionary_release_id": "voc-v7.6-rc-candidate",
+  "dictionary_source": "system_data/main_dim/output/dictionaries/dim_tag_v7.6-rc_candidate.csv",
+  "execution_boundary": {
+    "database_read": false,
+    "database_write": false,
+    "production_side_effect": "none",
+    "provider_call": false
+  },
+  "fake_provider_gate": {
+    "concurrency": 4,
+    "failure_cases": [
+      "insufficient_balance",
+      "rate_limited_429",
+      "timeout",
+      "invalid_json",
+      "truncated",
+      "partial_array",
+      "invalid_tag_output"
+    ],
+    "fake_provider_delay_ms": 20,
+    "p95_max_ms": 250,
+    "rows_per_source": 2,
+    "schema_version": "voc.full-labeling-fake-provider-gate.v1",
+    "source_count": 11,
+    "wall_clock_p95_enforced": false
+  },
+  "note": "v7.6-rc 批处理/SPU 源策略（11 来源分区）。相对 v7.5.1 仅版本身份变化：release_id / dictionary_source / release_manifest / note。来源车道 -> tag_scope 映射与 tag_nature_exclusion 均保持不变（v7.6 的 scope 词表与 v7.5.1 的 4 个取值相同）。",
+  "release_id": "voc-v7.6-rc-candidate",
+  "release_manifest": "configs/tag-dictionaries/releases/voc-v7.6-rc-candidate/release-manifest.json",
+  "release_provenance_required": [
+    "tag_dictionary",
+    "persona_dictionary",
+    "sentiment_dictionary"
+  ],
+  "row_provenance_required": [
+    "nps_provenance",
+    "persona_provenance"
+  ],
+  "schema_version": "voc.full-labeling-source-strategy.v1",
+  "selected_k": 10,
+  "staging_artifact_schema_version": "voc.full-labeling-staged-artifact.v2",
+  "staging_schema_version": "voc.full-labeling-staged-labels.v2",
+  "strategies": [
+    {
+      "aliases": [],
+      "chunk_size": 50,
+      "source_name": "amazon",
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用",
+        "L2-品类专属",
+        "L2-SPU专属"
+      ]
+    },
+    {
+      "aliases": [
+        "zendesk_erp"
+      ],
+      "chunk_size": 20,
+      "source_name": "zendesk",
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用"
+      ]
+    },
+    {
+      "aliases": [],
+      "chunk_size": 50,
+      "source_name": "trustpilot",
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用",
+        "L2-品类专属",
+        "L2-SPU专属"
+      ]
+    },
+    {
+      "aliases": [],
+      "chunk_size": 100,
+      "source_name": "meltwater",
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "aliases": [],
+      "chunk_size": 100,
+      "source_name": "community",
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "aliases": [
+        "youtube_tikhub",
+        "youtube_meltwater"
+      ],
+      "chunk_size": 100,
+      "source_name": "youtube",
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "aliases": [
+        "tiktok_deshi",
+        "tiktok_meltwater"
+      ],
+      "chunk_size": 100,
+      "source_name": "tiktok",
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "aliases": [
+        "twitter_tikhub",
+        "meltwater_twitter"
+      ],
+      "chunk_size": 100,
+      "source_name": "twitter",
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "aliases": [
+        "reddit_comment"
+      ],
+      "chunk_size": 50,
+      "source_name": "reddit",
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用",
+        "L2-品类专属",
+        "L2-SPU专属"
+      ]
+    },
+    {
+      "aliases": [
+        "instagram_brand",
+        "meltwater_instagram"
+      ],
+      "chunk_size": 100,
+      "source_name": "instagram",
+      "tag_scopes": [
+        "L0-通用"
+      ]
+    },
+    {
+      "aliases": [
+        "facebook_brand"
+      ],
+      "chunk_size": 50,
+      "source_name": "facebook",
+      "tag_scopes": [
+        "L0-通用",
+        "L1-品类通用"
+      ]
+    }
+  ],
+  "tag_nature_exclusion": [
+    "positive_praise",
+    "negative_praise",
+    "entity"
+  ]
+}

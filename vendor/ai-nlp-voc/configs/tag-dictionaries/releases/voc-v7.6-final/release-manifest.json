@@ -1,0 +1,887 @@
+{
+  "api1_projection": {
+    "file_sha256": "7d7b9b048acb4c60cf9e9ff42338cb880ae4ac147106cbe005e259cbc918b8cd",
+    "manifest_path": "tests/service/fixtures/voc_dictionary_manifest_v76.json",
+    "manifest_sha256": "2e78a0660446cf051aef5bd8567eef02f06663e9a6f122b975541b35ef21af5c",
+    "manifest_sha256_source": "2e78a0660446cf051aef5bd8567eef02f06663e9a6f122b975541b35ef21af5c",
+    "manifest_staging_path": "tmp/staging/dictionary-manifest.json",
+    "note": "API1 运行投影候选。**不**写入 deploy/：deploy/ 保持单值（当前为 v7.5.1），把新版本投影放进 deploy/ 会把它混入仍钉 v7.5.1 运行键的 Playbook。",
+    "output": "api1/dictionary-release.json",
+    "release_id": "voc-v7.6-yewu-feedback-candidate",
+    "size_bytes": 2429612,
+    "tag_count": 4783
+  },
+  "assets": {
+    "merge_mapping": {
+      "canonical_path": "configs/tag-dictionaries/mappings/tag_merge_mapping_v7.5_to_v7.6.csv",
+      "filename": "tag_merge_mapping_v7.5_to_v7.6.csv",
+      "note": "业务 5 列格式；链式合成 v7.5→v7.5.1→v7.6-rc。reason 前缀：chain:<第一跳>>> <第二跳或 survives_unchanged/retired_without_target>、direct:<本跳 reason>。",
+      "per_iteration_mapping": {
+        "v7.5.1_to_v7.6-rc": "configs/tag-dictionaries/mappings/tag_merge_mapping_v7.5.1_to_v7.6-rc.csv",
+        "v7.5_to_v7.5.1": "configs/tag-dictionaries/mappings/tag_merge_mapping_v7.5_to_v7.5.1.csv"
+      },
+      "row_count": 2817,
+      "sha256": "2b14c40143844f6b73e754c99eaa81a7f4c0371caa096af828f02e6ac1b59efb"
+    },
+    "persona_dictionary": {
+      "canonical_path": "system_data/main_dim/output/dictionaries/dim_persona_v1.csv",
+      "filename": "dim_persona_v1.csv",
+      "release_id": "dim-persona-v1",
+      "row_count": 82,
+      "sha256": "279b313509141eb0f7432040818e261178fd9f75ec67a947a0cb9e6211799b1e"
+    },
+    "sentiment_dictionary": {
+      "canonical_path": "system_data/main_dim/output/dictionaries/dim_voc_sentiment_v1.csv",
+      "filename": "dim_voc_sentiment_v1.csv",
+      "release_id": "dim-voc-sentiment-v1",
+      "row_count": 5,
+      "sha256": "81544c31883472a0f27e685b70d6688c32d5c1cf001a3cad1a7c7bf70c108d1b"
+    },
+    "tag_dictionary": {
+      "canonical_path": "system_data/main_dim/output/dictionaries/dim_tag_v7.6_final.csv",
+      "filename": "dim_tag_v7.6_final.csv",
+      "release_copy": "dictionaries/dim_tag_v7.6_final.csv",
+      "release_id": "dim-tag-v7.6-rc-yewu-feedback",
+      "row_count": 4783,
+      "sha256": "03aee9756bd9e0e967d9aae3646ac58b4857784d6f17703cc9cf1639f099d982"
+    }
+  },
+  "base_immutable": false,
+  "base_version": "v7.6-rc",
+  "candidate_selector": {
+    "candidate_k_options": [
+      5,
+      10,
+      15
+    ],
+    "provisional_k": 10,
+    "selected_k": 10,
+    "selection_policy": "SPU-scoped K∈{5,10,15} selected_k=10",
+    "version": "lexical-trigger-v1"
+  },
+  "compatibility": {
+    "api1_existing_release": "external_service_v1_candidate",
+    "api1_strategy": "side-by-side",
+    "api2_success_response_body": "unchanged",
+    "production_manifest": "unverified-current-L3",
+    "runtime_default_unchanged": "deploy/ 仍为 v7.5.1（本 release 不切运行默认）"
+  },
+  "created_at": "2026-09-30",
+  "decision_source": "system_data/yewu/VOC 标签字典调优指令（v7.5 → v7.6）.md + docs/workflows/workflow-voc-dictionary-v76-tuning-execution-plan.md （D1=A3 / D3-b / D7=A / D4=覆盖优先·达标即止）",
+  "eligibility": {
+    "eligible_tag_count": 2581,
+    "eligible_tag_ids_sha256": "9c79c35c7d64432db70a6f6a271dccb14c6defb63a28c8c21a4d3fe5ac144f25",
+    "excluded_prefixes": [
+      "L0-BRD-"
+    ],
+    "excluded_tag_natures": [
+      "entity",
+      "negative_praise",
+      "positive_praise"
+    ],
+    "fallback_bucket_tag_ids": [
+      "L0-GEN-235",
+      "L0-GEN-236"
+    ],
+    "predicate": "attribution-eligible = tag_status in {active,low_freq} and not L0-BRD- and not fallback bucket and tag_nature not in excluded_tag_natures; tag_dictionary_id_count = every id in the release dictionary file",
+    "statuses": [
+      "active",
+      "low_freq"
+    ],
+    "tag_dictionary_id_count": 4783,
+    "tag_dictionary_ids_sha256": "799dece810a90894a8ef365ea6ad452d9418437c87062449c5fa4bb42adf93a5"
+  },
+  "evidence_grade": "L2-local-owner-ratified-iteration-3",
+  "execution_boundary": {
+    "database_read": false,
+    "database_write": false,
+    "deployment": false,
+    "external_call": false,
+    "provider_call": false
+  },
+  "id_migration": {
+    "chain": [
+      "v7.5",
+      "v7.5.1",
+      "v7.6-rc"
+    ],
+    "cumulative_mapping": "configs/tag-dictionaries/mappings/tag_merge_mapping_v7.5_to_v7.6.csv",
+    "cumulative_rows": 2817,
+    "external_references_requiring_migration": [
+      "业务 P0 intake（drafts/yewu-p0-instance-intake.csv）",
+      "448 行金标期望（drafts/yewu-gold-review-sheet-v3-confirmed.csv）",
+      "BI 视图 / 历史 voc_tags 重聚合"
+    ]
+  },
+  "iteration": "iteration-3",
+  "nature_counts": {
+    "entity": 18,
+    "negative_praise": 26,
+    "positive_praise": 148,
+    "positive_theme": 1998,
+    "problem": 2593
+  },
+  "note": "批处理/SPU 全量 v7.6 final（4,783 行 × 35 列；标签内容与 v7.6-rc 逐字节一致，迭代 3 未再改字典；差异仅在于 Owner 追认与 release 级 final 身份）",
+  "owner_ratification": {
+    "decided_by": "owner",
+    "decided_date": "2026-09-30",
+    "explicitly_not_ratified": [
+      "逐簇业务确认（169 簇仍未逐条确认）",
+      "65 个 R3 极性冲突簇的 sentiment 裁定",
+      "31 个单品行线簇的 L1 id 前缀约定",
+      "34 条 L2→L0 提升的否决权",
+      "D76-12-09 纯泛化正向标签清退",
+      "v7.6 Provider canary"
+    ],
+    "note": "追认的是'按提案产出发布物'，不是'逐簇语义已确认'。因此 promotion 仍为 blocked，禁止据此声称业务确认已完成。",
+    "scope": "Owner 追认 169 个同义簇按提案合并，并授权据此产出 v7.6-rc / v7.6 final release 与双服务 Playbook。"
+  },
+  "promotion": {
+    "blockers": [],
+    "blockers_note": "由 _derive_blockers() 从门禁收据计算得出，非硬编码；每条 blocker 对应一个当前为假的条件。",
+    "canary_summary": {
+      "date": "2026-09-30",
+      "expected_tag_hits": 4,
+      "expected_tag_hits_after_id_migration": 8,
+      "invariant_passed": 10,
+      "note": "canary 是 10 例的**运行正确性**门禁（不变量 10/10），expected_tag_hits 是独立质量信号、**不作为 promotion 条件**；原始命中数跨版本不可比（期望 id 写在迁移之前），v7.6 原始 4/10、按 id 迁移归一后 8/10。10 例不足以支撑质量结论。",
+      "ok": 10,
+      "receipt": "configs/tag-dictionaries/releases/voc-v7.6-final/evidence/provider-canary-receipt.json",
+      "total": 10
+    },
+    "owner_ratification": {
+      "answer_columns_were_empty_when_ratified": true,
+      "meaning": "ratified = 按已交付的机械口径执行（不重建字典）；它**不等于**逐行答案已给出，也不等于逐簇业务确认",
+      "not_ratified_items": [
+        {
+          "blocker": "per_cluster_confirmation_pending",
+          "reason": "逐簇语义确认是数据输入，不是裁定；Owner 追认不等于逐簇确认",
+          "scope": 169
+        },
+        {
+          "blocker": "legacy_merge_targets_pending_lost_v75_map",
+          "reason": "裁定下达时 intake 表答案列全空，无法凭空产生合并目标 id",
+          "scope": 1434
+        },
+        {
+          "blocker": "d76_12_09_pure_generic_positive_retirement_pending",
+          "reason": "未在本次裁定范围内",
+          "scope": null
+        },
+        {
+          "blocker": "c1_20_cluster_human_spot_check",
+          "reason": "抽样表 4 个结论列仍为空；裁定不能代替人工结论",
+          "scope": 20
+        }
+      ],
+      "ratified_items": [
+        {
+          "blocker": "r3_polarity_conflict_rulings_pending",
+          "resolution": "采用交付的幸存者极性；不逐簇指定替代极性、不拆分。7 个 P0 少数派极性簇记为已知风险",
+          "scope": 65
+        },
+        {
+          "blocker": "promoted_to_general_unreviewed",
+          "resolution": "保留 L2 专属 -> L0-通用 + total 的提升",
+          "scope": 34
+        },
+        {
+          "blocker": "l1_id_prefix_convention_pending",
+          "resolution": "保留现有合并与改名，scope 维持原样；L1 id 前缀约定仍未建立，但已明示不阻塞 C1–C7",
+          "scope": 31
+        },
+        {
+          "blocker": "f27_iteration1_field_edits_lost",
+          "resolution": "以 v7.5 口径为准（当前 v7.6 final 内容为准），不合回迭代 1 字段，不产出 v7.6.1",
+          "scope": 31
+        }
+      ],
+      "record": "docs/reports/voc-dictionary-v76-acceptance/OWNER-DECISIONS-20260930.md"
+    },
+    "requires_separate_database_write_authorization": true,
+    "requires_separate_deployment_authorization": true,
+    "requires_separate_provider_authorization": true,
+    "status": "ready",
+    "status_note": "`blocked` 表示本仓库内仍存在为假的门禁/确认条件；即使为 `ready` 也只表示**仓库内派生化条件**为真，**不等于已发布、已部署或通过生产验收**：ACK/ACR 推送、集群部署、切流与生产 DB 写入仍需独立授权。本 release 达到 `ready` 的依据包含 Owner 于 2026-09-30 的确认声明（169 簇逐簇复核、1,434 条历史合并目标按 retire_no_target 接受、D76-12-09 退役、C1 20 簇抽检）：这些确认以**声明**形式记录在 `voc-v7.6-owner-ratification.json`，**未提供逐行依据**，因此不得表述为「已完成逐簇人工核验」。"
+  },
+  "promotion_gates": {
+    "c6_whitelist": {
+      "changed_inside": 711,
+      "changed_outside": 0,
+      "hit_set_size": 854,
+      "pass": true,
+      "removed_explained": 138,
+      "removed_unexplained": 0
+    },
+    "c7_projection": {
+      "acceptance_groups_live_member_count_one": true,
+      "ceiling": 2900,
+      "duplicate_names": 0,
+      "groups_applied": 169,
+      "mode": "assume-all-proposed",
+      "non_inactive_after": 2603,
+      "pass": true,
+      "within_ceiling": true
+    },
+    "c7_scale": {
+      "ceiling": 2900,
+      "non_inactive_rows": 2603,
+      "pass": true,
+      "within_budget": true
+    },
+    "eligible_set_invariance": {
+      "consumers": {
+        "batch": {
+          "after_count": 2583,
+          "before_count": 3125,
+          "declared_lost": 0,
+          "gained": 0,
+          "lost": 0,
+          "set_equal_after_alias": true,
+          "unexplained_gained": 0,
+          "unexplained_lost": 0
+        },
+        "nps": {
+          "after_count": 4591,
+          "before_count": 4591,
+          "declared_lost": 0,
+          "gained": 0,
+          "lost": 0,
+          "set_equal_after_alias": true,
+          "unexplained_gained": 0,
+          "unexplained_lost": 0
+        },
+        "prompt": {
+          "after_count": 2581,
+          "before_count": 3123,
+          "declared_lost": 0,
+          "gained": 0,
+          "lost": 0,
+          "set_equal_after_alias": true,
+          "unexplained_gained": 0,
+          "unexplained_lost": 0
+        },
+        "selector": {
+          "after_count": 2581,
+          "before_count": 3123,
+          "declared_lost": 0,
+          "gained": 0,
+          "lost": 0,
+          "set_equal_after_alias": true,
+          "unexplained_gained": 0,
+          "unexplained_lost": 0
+        }
+      },
+      "exit_code": 0,
+      "pass": true,
+      "status_field": null,
+      "unexplained": {
+        "batch": {
+          "gained": 0,
+          "lost": 0
+        },
+        "nps": {
+          "gained": 0,
+          "lost": 0
+        },
+        "prompt": {
+          "gained": 0,
+          "lost": 0
+        },
+        "selector": {
+          "gained": 0,
+          "lost": 0
+        }
+      }
+    },
+    "forward_targets": {
+      "d76_12_09_pure_generic_positive_retirement": {
+        "due": "v7.6.x",
+        "reason": "需业务逐条语义复核（约 30 条 positive_theme）",
+        "status": "unmet"
+      },
+      "l1_id_prefix_convention": {
+        "count": 31,
+        "due": "v7.6.x",
+        "status": "unmet"
+      },
+      "legacy_merge_target_restoration": {
+        "count": 1436,
+        "due": "owner-input",
+        "reason": "目标只存在于已丢失的 tmp/outputs/voc-v7.5-merge-map.json（915 行）",
+        "status": "unmet"
+      },
+      "r3_polarity_conflict_rulings": {
+        "count": 65,
+        "due": "v7.6.x",
+        "status": "unmet"
+      }
+    },
+    "gold_recall": {
+      "alias_rows_available": 1381,
+      "baseline_v751_recall_at_k": {
+        "10": 0.9762,
+        "120": 1.0,
+        "40": 1.0,
+        "80": 1.0
+      },
+      "common_row_set": {
+        "alias_chain": "v7.5 -> v7.5.1 -> v7.6-rc",
+        "alias_map_used": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-gold-alias-composed.csv",
+        "fallback_rows_kept": 0,
+        "rows_aliased": 25,
+        "rows_dropped": 75,
+        "rows_kept": 43,
+        "rows_total": 118
+      },
+      "pass": true,
+      "recall_at_k": {
+        "10": 1.0,
+        "120": 1.0,
+        "40": 1.0,
+        "80": 1.0
+      }
+    },
+    "iteration_2_gate": {
+      "path": "configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-rc-iteration2-gate.json",
+      "sha256": "41fb368c8dd4423e3c483ef2aaf60244429e00c89288ee4b7d9ab98eb91611e9",
+      "verdict": "done-local (all gates pass)"
+    },
+    "not_covered_here": {
+      "business_confirmation": "blocked-input: 169 clusters await per-cluster confirmation, so this is a candidate verdict only",
+      "packaged_p95_250ms": "covered by receipt: configs/tag-dictionaries/mappings/v76-merge-candidate-v1/voc-v7.6-api2-packed-p95-receipt.json (p95_ms=10.849, samples=100, cap=250.0ms)",
+      "provider_canary": "covered by receipt: configs/tag-dictionaries/releases/voc-v7.6-final/evidence/provider-canary-receipt.json (invariant 10/10, expected_tag_hits 4, after id migration 8)",
+      "release_contract_paths": "D76-12-07/08 (candidate release + Playbook)"
+    },
+    "p0_recall": {
+      "expectations_rewritten": 4,
+      "hits": 6,
+      "instances": 6,
+      "pass": true,
+      "recall_at_5": 1.0
+    },
+    "sample_conformance": {
+      "declared_refinements": {
+        "喜爱、宝宝喜爱": 2
+      },
+      "pass": true,
+      "probe_cohesion_rate": 1.0,
+      "probe_pass": true,
+      "probe_pure_keys_rate": null,
+      "spec_clusters_mixed": 0,
+      "spec_groups_split": 0,
+      "spec_pass": true
+    },
+    "schema_version": "voc.dictionary-gate.v1",
+    "structure": {
+      "C1_R1": {
+        "c1_polarity_mode": "within",
+        "concept_families": {
+          "便携": {
+            "non_inactive_rows": 3,
+            "sample": [
+              "L0-GEN-551",
+              "L2-WARM-010",
+              "L2-SPU_EXT_B08FMWC7KW-003"
+            ]
+          },
+          "吸力": {
+            "non_inactive_rows": 25,
+            "sample": [
+              "L2-FDEL-011",
+              "L0-GEN-265",
+              "L2-LLM-9175",
+              "L2-LLM-9264",
+              "L2-NASL-005",
+              "L2-PUMP-023",
+              "L1-000168-007",
+              "L2-000168-013"
+            ]
+          },
+          "噪音": {
+            "non_inactive_rows": 3,
+            "sample": [
+              "L0-GEN-001",
+              "L0-GEN-684",
+              "L0-GEN-445"
+            ]
+          },
+          "多功能": {
+            "non_inactive_rows": 3,
+            "sample": [
+              "L0-GEN-683",
+              "L0-GEN-318",
+              "L0-GEN-553"
+            ]
+          },
+          "性价比": {
+            "non_inactive_rows": 5,
+            "sample": [
+              "L0-CHL-003",
+              "L0-CHL-004",
+              "L0-GEN-554",
+              "L0-GEN-424",
+              "L2S-SPU_EXT_B0FTSL4FXJ-009"
+            ]
+          },
+          "推荐喜爱": {
+            "non_inactive_rows": 3,
+            "sample": [
+              "L0-GEN-552",
+              "L0-CHL-061",
+              "L0-GEN-590"
+            ]
+          },
+          "操作不便": {
+            "non_inactive_rows": 0,
+            "sample": []
+          },
+          "易安装": {
+            "non_inactive_rows": 9,
+            "sample": [
+              "L0-GEN-555",
+              "L1-PUMP-081",
+              "L1-SMRT-004",
+              "L2-LLM-9113",
+              "L2S-000450-004",
+              "L2S-000821-005",
+              "L2S-000994-002",
+              "L2S-001003-004"
+            ]
+          },
+          "易清洁": {
+            "non_inactive_rows": 2,
+            "sample": [
+              "L0-GEN-562",
+              "L0-GEN-241"
+            ]
+          },
+          "易用": {
+            "non_inactive_rows": 0,
+            "sample": []
+          },
+          "材质安全": {
+            "non_inactive_rows": 3,
+            "sample": [
+              "L1-CARE-018",
+              "L1-CARE-019",
+              "L0-GEN-571"
+            ]
+          },
+          "耐用": {
+            "non_inactive_rows": 2,
+            "sample": [
+              "L0-GEN-556",
+              "L0-GEN-561"
+            ]
+          },
+          "舒适": {
+            "non_inactive_rows": 10,
+            "sample": [
+              "L0-GEN-549",
+              "L2S-LLM-9272",
+              "L0-GEN-281",
+              "L2-PILW-012",
+              "L2-TRVL-012",
+              "L0-GEN-589",
+              "L2S-SPU_EXT_B000P9XJ5E-005",
+              "L2S-SPU_EXT_B0B729KDCM-004"
+            ]
+          }
+        },
+        "exact_name_duplicates": {},
+        "non_inactive": 2603,
+        "normalised_duplicate_concepts": 0,
+        "normalised_duplicate_detail": {},
+        "normalised_duplicate_detail_truncated": false,
+        "same_stem_opposite_polarity": {
+          "使用": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-565",
+              "L0-GEN-557"
+            ]
+          },
+          "使用场景": {
+            "polarities": [
+              "中性",
+              "正向"
+            ],
+            "tag_ids": [
+              "L0-GEN-591",
+              "L2S-SPU_EXT_B07CG2W9J8-011"
+            ]
+          },
+          "侧睡支撑": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L2S-SPU_EXT_B09TWCY5MM-011",
+              "L2S-SPU_EXT_B0DQ45LCK5-009"
+            ]
+          },
+          "便携": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-551",
+              "L2-SPU_EXT_B08FMWC7KW-003"
+            ]
+          },
+          "充电": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-623",
+              "L0-GEN-314",
+              "L2S-SPU_EXT_B0CX18D3KM-008"
+            ]
+          },
+          "刷毛柔软": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L2-SPU_EXT_B097STPLJF-009",
+              "L2S-SPU_EXT_B0DCWTGCH1-002"
+            ]
+          },
+          "功能": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-625",
+              "L0-GEN-553"
+            ]
+          },
+          "加热": {
+            "polarities": [
+              "中性",
+              "正向"
+            ],
+            "tag_ids": [
+              "L2-GEN-031",
+              "L0-GEN-626"
+            ]
+          },
+          "加热速": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-287",
+              "L0-GEN-594",
+              "L2-SPU_EXT_B0FV23SKPN-001"
+            ]
+          },
+          "包装": {
+            "polarities": [
+              "中性",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-596",
+              "L0-GEN-597"
+            ]
+          },
+          "吸力": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-265",
+              "L2-LLM-9175",
+              "L0-GEN-558"
+            ]
+          },
+          "声音选择": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L2-SPU_EXT_B00E6D6LQY-003",
+              "L2S-SPU_EXT_B0FQVZ8Z8T-011"
+            ]
+          },
+          "密封防漏": {
+            "polarities": [
+              "中性",
+              "正向"
+            ],
+            "tag_ids": [
+              "L0-GEN-243",
+              "L2-FDCT-001"
+            ]
+          },
+          "弹": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L2S-SPU_EXT_B0829YPXR8-003",
+              "L0-GEN-482"
+            ]
+          },
+          "性价比": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-CHL-004",
+              "L0-GEN-554",
+              "L0-GEN-424"
+            ]
+          },
+          "支付": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-AIPL-P2-032",
+              "L0-GEN-576"
+            ]
+          },
+          "温奶速": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L2-MLKB-006",
+              "L2S-SPU_EXT_B0DSKXD9NS-008"
+            ]
+          },
+          "温控精准": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-279",
+              "L2-WMAC-001"
+            ]
+          },
+          "覆盖": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L1-PUMP-001",
+              "L2S-SPU_EXT_B0829YPXR8-010"
+            ]
+          },
+          "设计": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-645",
+              "L2S-SPU_EXT_B0C8SJTG1M-010"
+            ]
+          },
+          "透气": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L2-COTT-011",
+              "L0-GEN-648"
+            ]
+          },
+          "遮阳篷": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-583",
+              "L2S-SPU_EXT_B09FPLGYF2-009"
+            ]
+          },
+          "配件": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L0-GEN-327",
+              "L0-GEN-444",
+              "L2S-SPU_EXT_B0BP1PLQQQ-004",
+              "L0-GEN-495"
+            ]
+          },
+          "颜色": {
+            "polarities": [
+              "中性",
+              "正向"
+            ],
+            "tag_ids": [
+              "L2S-SPU_EXT_B09DY7NQGJ-007",
+              "L2S-SPU_EXT_B09YY385Y1-012"
+            ]
+          },
+          "香味": {
+            "polarities": [
+              "正向",
+              "负向"
+            ],
+            "tag_ids": [
+              "L2S-SPU009414-008",
+              "L2-SPU_EXT_B0D534FPTX-002"
+            ]
+          }
+        }
+      },
+      "C2_R2": {
+        "正面反馈": {
+          "active": 1,
+          "active_ids": [
+            "L0-GEN-235"
+          ],
+          "rows": 2
+        },
+        "负面反馈": {
+          "active": 1,
+          "active_ids": [
+            "L0-GEN-236"
+          ],
+          "rows": 1
+        }
+      },
+      "C3_R3": {
+        "advisory_inactive_mismatch_rows": 256,
+        "advisory_inactive_mismatch_sample": [
+          "L2-GEN-025",
+          "L2-LLM-9050",
+          "L2-LLM-9099",
+          "L2-LLM-9100",
+          "L2-LLM-9155",
+          "L2-LLM-9207",
+          "L2-LLM-9315",
+          "L2-LLM-9365",
+          "L2S-000175-001",
+          "L2S-000207-002"
+        ],
+        "hard_mismatch_non_inactive_rows": 0,
+        "negative_and_positive_praise_rows": 0,
+        "positive_and_problem_rows": 0,
+        "positive_and_problem_sample": [],
+        "prefix_scope_mismatch_rows": 256,
+        "pseudo_l0_non_inactive_rows": 0,
+        "pseudo_l0_non_inactive_sample": [],
+        "scope_family_mismatch_non_inactive_rows": 0,
+        "scope_family_mismatch_non_inactive_sample": [],
+        "tag_nature_counts": {
+          "entity": 18,
+          "negative_praise": 26,
+          "positive_praise": 148,
+          "positive_theme": 1998,
+          "problem": 2593
+        }
+      },
+      "C4_R4": {
+        "inactive_rows": 2180,
+        "mapped_sources": 2318,
+        "merge_pairs": 2318,
+        "sources_not_inactive": 0,
+        "sources_not_inactive_sample": [],
+        "targets_missing_from_dictionary": 0,
+        "targets_missing_sample": [],
+        "unmapped_inactive_rows": 0,
+        "unmapped_inactive_sample": []
+      },
+      "C5_R5": {
+        "advisory_name_matched_ids": [
+          "L0-COMP-001",
+          "L1-PUMP-031",
+          "L1-PUMP-032",
+          "L2S-SPU_EXT_B099RYB9RR-007"
+        ],
+        "advisory_name_matched_problem_rows": 4,
+        "advisory_note": "name-substring matches outside L0-BRD-*; expected to include legitimate competitor-comparison themes — human triage required, not an automatic failure",
+        "brand_problem_ids": [],
+        "brand_problem_rows": 0,
+        "brand_rows": 18
+      },
+      "C6_R6": {
+        "baseline_ids_missing_explained_by_id_migration": 138,
+        "baseline_ids_missing_from_candidate": 138,
+        "baseline_ids_missing_sample": [
+          "L0-AIPL-A-003",
+          "L0-AIPL-I-018",
+          "L0-CHL-005",
+          "L0-CHL-016",
+          "L0-GEN-002",
+          "L0-GEN-003",
+          "L0-GEN-005",
+          "L0-GEN-006",
+          "L0-GEN-007",
+          "L0-GEN-008"
+        ],
+        "baseline_ids_missing_unexplained": 0,
+        "baseline_ids_missing_unexplained_sample": [],
+        "baseline_rows": 4783,
+        "changed_outside_sample": [],
+        "changed_rows_inside_hit_set": 711,
+        "changed_rows_outside_hit_set": 0,
+        "hit_set_size": 854
+      },
+      "C7": {
+        "business_formula": "非 inactive 标签数",
+        "business_formula_gap": 0,
+        "business_formula_within_budget": true,
+        "counted_rows": 787,
+        "counted_scope": [
+          "L0-通用",
+          "L1-品类通用"
+        ],
+        "excluded_rows": 1816,
+        "non_inactive_rows": 2603,
+        "scale_max": 2900,
+        "within_budget": true
+      },
+      "eligible": {
+        "count": 2581,
+        "excluded_natures": [
+          "entity",
+          "negative_praise",
+          "positive_praise"
+        ],
+        "positive_theme_rows": 1998,
+        "sha256_of_sorted_ids": "a87ab7d82aeed5d5a40e27bcb749c717ea016dd0a259aae098e4d333e5b84cf4"
+      },
+      "failures": [],
+      "note": "结构与规则门禁由 scripts/check_dim_tag_v76_structure.py 独立计算，本构建器不重写其判定，避免'自证通过'。",
+      "ok": true
+    }
+  },
+  "prompt": {
+    "confidence_floor_source": "per-tag trigger_confidence_floor",
+    "provider_output_max_tags": 5,
+    "schema_version": "voc-nps-rich-card.v1"
+  },
+  "release_id": "voc-v7.6-final",
+  "schema_version": "voc.dictionary-release.v1",
+  "status": "final"
+}

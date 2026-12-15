@@ -1,0 +1,12 @@
+{
+  "policy_id": "SPU-VSI-REAL-SAMPLE-READINESS-v1",
+  "max_entry_request_bytes": 1048576,
+  "required_file_suffix": ".csv",
+  "minimum_partition_count": 1,
+  "row_data_read_allowed": false,
+  "raw_voc_text_allowed": false,
+  "database_connection_allowed": false,
+  "sql_execution_allowed": false,
+  "network_access_allowed": false,
+  "provider_call_allowed": false
+}

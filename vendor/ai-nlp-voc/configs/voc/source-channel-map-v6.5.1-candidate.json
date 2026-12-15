@@ -1,0 +1,28 @@
+{
+  "schema_version": "voc.source-channel-map.v1",
+  "release_id": "voc-v6.5.1-unified-candidate-1",
+  "evidence": {
+    "production_channel_count": {"value": 11, "grade": "L3", "snapshot_date": "2026-08-10"},
+    "physical_lane_count": {"value": 16, "grade": "L2", "verified_date": "2026-08-12"},
+    "required_physical_lane_count": {"value": 8, "grade": "L2", "verified_date": "2026-08-12"}
+  },
+  "channels": [
+    {"production_channel": "zendesk", "physical_lanes": ["zendesk_raw_monthly"], "derived_lanes": ["zendesk"], "status": "mapped_legacy_derived_excluded"},
+    {"production_channel": "amazon", "physical_lanes": ["amazon"], "derived_lanes": [], "status": "mapped"},
+    {"production_channel": "meltwater", "physical_lanes": ["meltwater"], "derived_lanes": [], "status": "mapped"},
+    {"production_channel": "community", "physical_lanes": ["meltwater"], "derived_lanes": ["community"], "status": "derived_platform_split"},
+    {"production_channel": "trustpilot", "physical_lanes": ["trustpilot"], "derived_lanes": [], "status": "mapped"},
+    {"production_channel": "youtube", "physical_lanes": ["meltwater"], "derived_lanes": ["youtube_meltwater", "youtube_tikhub"], "status": "derived_or_db_snapshot_only_local_files_unverified"},
+    {"production_channel": "tiktok", "physical_lanes": ["tiktok", "meltwater"], "derived_lanes": ["tiktok_deshi", "tiktok_meltwater"], "status": "mapped_with_derived_sources"},
+    {"production_channel": "twitter", "physical_lanes": ["meltwater"], "derived_lanes": ["meltwater_twitter", "twitter_tikhub"], "status": "derived_or_db_snapshot_only_local_files_unverified"},
+    {"production_channel": "reddit", "physical_lanes": ["reddit"], "derived_lanes": ["reddit_comment"], "status": "mapped"},
+    {"production_channel": "instagram", "physical_lanes": ["instagram", "meltwater"], "derived_lanes": ["instagram_brand", "meltwater_instagram"], "status": "mapped_with_derived_sources"},
+    {"production_channel": "facebook", "physical_lanes": ["facebook"], "derived_lanes": ["facebook_brand"], "status": "mapped"}
+  ],
+  "boundary": {
+    "production_db_rechecked_today": false,
+    "provider_call": false,
+    "database_write": false,
+    "production_side_effect": "none"
+  }
+}

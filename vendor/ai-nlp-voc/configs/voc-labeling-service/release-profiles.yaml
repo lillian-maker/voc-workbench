@@ -1,0 +1,55 @@
+schema_version: "1.0"
+policy_version: "task7-evaluation-only-20260714"
+default_profile: "evaluation"
+
+profiles:
+  evaluation:
+    enabled: true
+    allowed_release_statuses:
+      - evaluation
+      - approved
+      - active
+    allowed_mapping_statuses:
+      - approved_subset
+      - complete
+      - approved_full
+      - complete_with_deprecations
+    invalid_tag_count: 0
+    orphan_tag_count: 0
+    confidence_floor: 0.9
+    require_evidence: true
+  production:
+    enabled: false
+    allowed_release_statuses:
+      - approved
+      - active
+    allowed_mapping_statuses:
+      - complete
+      - approved_full
+      - complete_with_deprecations
+    invalid_tag_count: 0
+    orphan_tag_count: 0
+    independent_holdout_required: true
+    min_holdout_rows: 200
+    min_weighted_precision: 0.85
+    min_macro_precision: 0.85
+    require_drift_remediation_approval: true
+    require_scope_lineage_resolution: true
+    require_security_approval: true
+    require_privacy_approval: true
+    require_tenant_isolation_verification: true
+    require_operations_recovery_verification: true
+    require_rollback_readiness: true
+    require_quality_gate_pass: true
+
+metric_contract:
+  raw_coverage: sanitized_labels_before_task7_acceptance
+  accepted_coverage: labels_after_release_confidence_evidence_gate
+  raw_provider_response_persisted: false
+
+side_effect_boundary:
+  provider_call: false
+  network_listener: false
+  database_read: false
+  database_write: false
+  production_write: false

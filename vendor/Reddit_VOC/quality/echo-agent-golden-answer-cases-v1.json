@@ -1,0 +1,145 @@
+{
+  "schema_version": "echo_agent_golden_answer_cases_v1",
+  "window_anchor": "data_as_of_utc",
+  "description": "T18 golden answer cases for the 2026-11-09 message-level demo. Semantics only: binding level, entity ids, governance reason and reply fragments. Counts, evidence rows and reply text are pinned per generation in the generated snapshot, never here. Windows are anchored to the index data_as_of, so 本周 means the release week.",
+  "cases": [
+    {
+      "case_id": "m5_this_week_family",
+      "question": "M5 本周高频差评原话",
+      "expect": {
+        "level": "product_family",
+        "family_id": "m5-smart",
+        "spu_id": null,
+        "category_id": "breast_pump",
+        "governance_reason": null
+      },
+      "reply_must_contain": [
+        "产品家族级",
+        "产品家族：m5-smart",
+        "覆盖：",
+        "非统计置信度"
+      ]
+    },
+    {
+      "case_id": "m5_last_7_days_family",
+      "question": "M5 近7天高频差评",
+      "expect": {
+        "level": "product_family",
+        "family_id": "m5-smart",
+        "spu_id": null,
+        "category_id": "breast_pump"
+      },
+      "reply_must_contain": [
+        "产品家族级",
+        "产品家族：m5-smart",
+        "覆盖："
+      ]
+    },
+    {
+      "case_id": "m5_all_time_family",
+      "question": "M5 高频差评",
+      "expect": {
+        "level": "product_family",
+        "family_id": "m5-smart",
+        "spu_id": null,
+        "category_id": "breast_pump"
+      },
+      "reply_must_contain": [
+        "产品家族级",
+        "产品家族：m5-smart",
+        "高频痛点："
+      ]
+    },
+    {
+      "case_id": "m9_exact_spu",
+      "question": "SPU000168 差评",
+      "expect": {
+        "level": "spu_exact",
+        "family_id": null,
+        "spu_id": "SPU000168",
+        "category_id": "breast_pump"
+      },
+      "reply_must_contain": [
+        "精确 SPU 级",
+        "精确 SPU：SPU000168"
+      ]
+    },
+    {
+      "case_id": "m9_alias_exact",
+      "question": "M9 差评",
+      "expect": {
+        "level": "spu_exact",
+        "family_id": "m9-mobile-flow",
+        "spu_id": "SPU000168",
+        "category_id": "breast_pump"
+      },
+      "reply_must_contain": [
+        "精确 SPU 级",
+        "精确 SPU：SPU000168",
+        "产品家族：m9-mobile-flow"
+      ]
+    },
+    {
+      "case_id": "m6_exact_spu",
+      "question": "SPU000167 差评",
+      "expect": {
+        "level": "spu_exact",
+        "family_id": null,
+        "spu_id": "SPU000167",
+        "category_id": "breast_pump"
+      },
+      "reply_must_contain": [
+        "精确 SPU 级",
+        "精确 SPU：SPU000167"
+      ]
+    },
+    {
+      "case_id": "spu_zero_binding_unavailable",
+      "question": "SPU000615 差评",
+      "expect": {
+        "level": "unavailable",
+        "family_id": null,
+        "spu_id": "SPU000615",
+        "category_id": null,
+        "governance_reason": null,
+        "note_contains": "product_binding"
+      },
+      "reply_must_contain": [
+        "unavailable",
+        "product_binding"
+      ]
+    },
+    {
+      "case_id": "spu_governance_blocked_unavailable",
+      "question": "SPU000176 差评",
+      "expect": {
+        "level": "unavailable",
+        "family_id": null,
+        "spu_id": "SPU000176",
+        "category_id": null,
+        "governance_reason": "taxonomy_drift_dictionary_temperature_vs_baby_monitor",
+        "note_contains": "治理阻断"
+      },
+      "reply_must_contain": [
+        "unavailable",
+        "治理阻断"
+      ]
+    },
+    {
+      "case_id": "no_entity_unavailable",
+      "question": "满意度怎么样",
+      "expect": {
+        "level": "unavailable",
+        "family_id": null,
+        "spu_id": null,
+        "category_id": null,
+        "governance_reason": null,
+        "note_contains": "未识别到产品实体"
+      },
+      "reply_must_contain": [
+        "未识别到产品实体",
+        "已知可查询实体"
+      ]
+    }
+  ]
+}

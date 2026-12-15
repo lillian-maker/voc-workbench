@@ -1,0 +1,53 @@
+{
+  "schema_version": "actual_platform_taxonomy_v1",
+  "updated_at": "2026-07-04",
+  "scope": "default_voc_source_pool_actual_platform_contract",
+  "contract_notes": [
+    "Export source is not equal to actual customer touchpoint platform.",
+    "zendesk_no_match remains a review queue bucket, not a final business platform.",
+    "target is registered as an approved marketplace platform for future incremental ingestion."
+  ],
+  "primary_key_contract": {
+    "field": "platform_voc_pk",
+    "dedupe_rule": "one customer voice unit per actual platform source record",
+    "reddit_post_policy": "post body and each VOC comment are separate VOC units",
+    "social_post_policy": "customer-authored post content can be a VOC unit when text is customer voice"
+  },
+  "platforms": [
+    {"platform_code": "amazon", "platform_group": "marketplace", "display_name": "Amazon", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "shopify_owned_site", "platform_group": "owned_dtc", "display_name": "Shopify owned site", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "offline", "platform_group": "offline", "display_name": "Offline", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "tmall", "platform_group": "domestic_ecommerce", "display_name": "Tmall", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "zendesk_no_match", "platform_group": "zendesk_unresolved", "display_name": "Zendesk no match review queue", "taxonomy_status": "review_queue", "inclusion_policy": "review_queue_not_final_platform"},
+    {"platform_code": "meltwater_web_news_blog", "platform_group": "web_news_blog", "display_name": "Meltwater web/news/blog", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "jd", "platform_group": "domestic_ecommerce", "display_name": "JD", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "trustpilot", "platform_group": "review_site", "display_name": "Trustpilot", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "tiktok", "platform_group": "social_community", "display_name": "TikTok", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "instagram", "platform_group": "social_community", "display_name": "Instagram", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "walmart", "platform_group": "marketplace", "display_name": "Walmart", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "facebook", "platform_group": "social_community", "display_name": "Facebook", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "whatsapp", "platform_group": "social_community", "display_name": "WhatsApp", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "bestbuy", "platform_group": "marketplace", "display_name": "Best Buy", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "mercadocbt", "platform_group": "marketplace", "display_name": "Mercado CBT", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "noon", "platform_group": "marketplace", "display_name": "Noon", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "ebay", "platform_group": "marketplace", "display_name": "eBay", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "shein", "platform_group": "marketplace", "display_name": "SHEIN", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "cdiscount", "platform_group": "marketplace", "display_name": "Cdiscount", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "reddit", "platform_group": "social_community", "display_name": "Reddit", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "worten", "platform_group": "marketplace", "display_name": "Worten", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "catch", "platform_group": "marketplace", "display_name": "Catch", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "x_twitter", "platform_group": "social_community", "display_name": "X/Twitter", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "aliexpress", "platform_group": "marketplace", "display_name": "AliExpress", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "temu", "platform_group": "marketplace", "display_name": "Temu", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "shopee", "platform_group": "marketplace", "display_name": "Shopee", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "lazada", "platform_group": "marketplace", "display_name": "Lazada", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"},
+    {"platform_code": "target", "platform_group": "marketplace", "display_name": "Target", "taxonomy_status": "approved_v1", "inclusion_policy": "final_platform"}
+  ],
+  "deprecated_or_blocked_platforms": [
+    {"platform_code": "zendesk_direct", "reason": "export/source lane, not actual customer platform"},
+    {"platform_code": "domestic_ecommerce", "reason": "rollup group, not a final actual platform"},
+    {"platform_code": "unknown_pending_review", "reason": "temporary blocker bucket requiring source evidence"},
+    {"platform_code": "youtube", "reason": "not approved in v1 taxonomy"},
+    {"platform_code": "pinterest", "reason": "not approved in v1 taxonomy"}
+  ]
+}
