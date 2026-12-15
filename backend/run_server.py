@@ -1,7 +1,7 @@
 """Local development launcher for Sage Customer Voice Workbench backend.
 
 Seeds a realistic virtualized WarmSprout (暖芽母婴) tenant with CR-01..CR-14 tables,
-60 cross-category core themes, 1+10 monitored products, redacted multilingual voices,
+60 cross-category core themes, 1+10 monitored products (160 voices), redacted multilingual voices,
 5-tuple metric snapshots, 3-in-1 action items, and L1..L4 expert grants.
 """
 
@@ -39,13 +39,65 @@ _SYNTHETIC_PHRASES = [
 ]
 
 
+_COMPETITOR_PHRASES = {
+    # theme_index: [(lang, text, zh, sentiment, rating), ...] positive first, then negative
+    19: [
+        ("en", "Small enough to fit in the diaper bag side pocket.", "小到能放进妈咪包侧袋。", "positive", 5),
+        ("de", "Zu groß für die Wickeltasche, nimmt viel Platz weg.", "放妈咪包太大，很占地方。", "negative", 2),
+    ],
+    6: [
+        ("ja", "一回の充電で一日中使えました。", "充一次电能用一整天。", "positive", 5),
+        ("en", "Battery dies after a single bottle.", "热完一瓶就没电了。", "negative", 1),
+    ],
+    9: [
+        ("de", "Dicht, auch wenn die Flasche in der Tasche liegt.", "放在包里也不漏。", "positive", 4),
+        ("en", "Milk leaked through the lid into my bag.", "奶从盖子漏到包里了。", "negative", 1),
+    ],
+    4: [
+        ("en", "Heats evenly and reaches the set temperature reliably.", "加热均匀，能稳定达到设定温度。", "positive", 5),
+        ("ja", "設定温度まで温まらないことが多いです。", "经常加热不到设定温度。", "negative", 2),
+    ],
+}
+_COMPETITOR_PER_THEME = 3
+
+
+def _competitor_voices(slot: int, product_id: str, start: int) -> list:
+    """Each competitor covers the same core themes with a slot-specific mix of praise and complaints."""
+    rows = []
+    n = start
+    for j, (tidx, phrases) in enumerate(sorted(_COMPETITOR_PHRASES.items())):
+        for k in range(_COMPETITOR_PER_THEME):
+            negative = (slot + j + k) % 3 == 0 or (slot * (j + 1)) % 5 == k
+            lang, raw, zh, sent, rating = phrases[1 if negative else 0]
+            n += 1
+            rows.append(
+                {
+                    "voice_id": f"v_syn_{n:03d}",
+                    "product_id": product_id,
+                    "lang": lang,
+                    "raw": raw,
+                    "zh": zh,
+                    "sentiment": sent,
+                    "rating": rating,
+                    "theme_index": tidx,
+                    "day": 1 + (n % 28),
+                }
+            )
+    return rows
+
+
 def _synthetic_voices(product_ids: list) -> list:
     """Deterministic redacted demo voices so reports clear the sample-size floor."""
     rows = []
     n = 0
     for pid in product_ids:
-        per_product = 36 if pid == "prod_ws_01" else 2
-        for k in range(per_product):
+        if pid != "prod_ws_01":
+            slot = int(pid.rsplit("_", 1)[1])
+            batch = _competitor_voices(slot, pid, n)
+            n += len(batch)
+            rows.extend(batch)
+            continue
+        for k in range(36):
             lang, raw, zh, sent, rating, tidx = _SYNTHETIC_PHRASES[(n + k) % len(_SYNTHETIC_PHRASES)]
             n += 1
             rows.append(

@@ -132,17 +132,74 @@ class WorkbenchReportsTest(unittest.TestCase):
             st, _ = self.router.handle_request(method, path, headers={})
             self.assertEqual(st, 401, path)
 
+    def test_products_view_lists_own_and_competitors(self) -> None:
+        st, res = self._req("GET", "/api/v1/workbench/products")
+        self.assertEqual(st, 200)
+        self.assertEqual(len(res["own_products"]), 1)
+        self.assertEqual(len(res["competitor_products"]), 10)
+        own = res["own_products"][0]
+        self.assertEqual(own["samples"], 40)
+        self.assertIsNotNone(own["health_score"])
+        self.assertLessEqual(own["negative_rate_ci_pct"][0], own["negative_rate_pct"])
+        matrix = res["matrix"]
+        self.assertEqual(len(matrix["rows"]), 11)
+        self.assertTrue(matrix["dimensions"])
+        for row in matrix["rows"]:
+            for cell in row["cells"].values():
+                if cell["samples"] < matrix["min_samples"]:
+                    self.assertIn("empty_reason", cell)
+                else:
+                    self.assertNotIn("empty_reason", cell)
+                    self.assertTrue(cell["quotes"])
+        dumped = json.dumps(res, ensure_ascii=False)
+        for word in _SELLER_FORBIDDEN:
+            self.assertNotIn(word, dumped)
+
+    def test_rule_labels_never_count_in_product_views(self) -> None:
+        _, before = self._req("GET", "/api/v1/workbench/products/prod_ws_01")
+        with self.db.transaction() as conn:
+            conn.execute(
+                "UPDATE label_results SET label_method = 'rule', is_countable = 0 WHERE voice_id IN "
+                "(SELECT voice_id FROM voices WHERE product_id = 'prod_ws_01' LIMIT 5)"
+            )
+        _, after = self._req("GET", "/api/v1/workbench/products/prod_ws_01")
+        total = lambda d: sum(t["samples"] for t in d["themes"])
+        self.assertEqual(total(before) - total(after), 5)
+
+    def test_product_detail_and_missing_product(self) -> None:
+        st, res = self._req("GET", "/api/v1/workbench/products/prod_ws_01")
+        self.assertEqual(st, 200)
+        self.assertEqual(sum(res["rating_distribution"].values()), res["product"]["samples"])
+        self.assertTrue(res["themes"])
+        self.assertTrue(res["quotes"])
+        self.assertEqual(res["nps"]["samples"], 40)
+        st, _ = self._req("GET", "/api/v1/workbench/products/prod_nope")
+        self.assertEqual(st, 404)
+
+    def test_products_are_tenant_scoped(self) -> None:
+        router = VocApiRouter(
+            self.db,
+            {"other": {"tenant_id": "tenant_other", "workspace_id": "ws_x", "user_id": "u", "role": "admin"}},
+        )
+        st, res = router.handle_request("GET", "/api/v1/workbench/products", headers={"Authorization": "Bearer other"})
+        self.assertEqual(st, 200)
+        self.assertEqual(res["own_products"], [])
+        st, _ = router.handle_request(
+            "GET", "/api/v1/workbench/products/prod_ws_01", headers={"Authorization": "Bearer other"}
+        )
+        self.assertEqual(st, 404)
+
     def test_seed_tops_up_older_database(self) -> None:
         with self.db.transaction() as conn:
             conn.execute("DELETE FROM label_results WHERE voice_id LIKE 'v_syn_%'")
             conn.execute("DELETE FROM voices WHERE voice_id LIKE 'v_syn_%'")
         info = seed_demo_database(self.db)
         self.assertFalse(info["seeded"])
-        self.assertEqual(info["voices_added"], 56)
+        self.assertEqual(info["voices_added"], 156)
         again = seed_demo_database(self.db)
         self.assertEqual(again["voices_added"], 0)
         count = self.db.fetch_one("SELECT COUNT(*) AS n FROM voices")
-        self.assertEqual(count["n"], 60)
+        self.assertEqual(count["n"], 160)
 
 
 if __name__ == "__main__":

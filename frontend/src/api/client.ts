@@ -229,3 +229,102 @@ export interface OverviewStats {
 }
 
 export const getOverview = () => getJson<OverviewStats>('/api/v1/workbench/overview');
+
+export interface ProductSummary {
+  product_id: string;
+  title: string;
+  is_own: boolean;
+  slot_index: number;
+  platform: string;
+  site: string;
+  country_code: string;
+  sku: string;
+  category: string | null;
+  samples: number;
+  avg_rating: number | null;
+  negative_count: number;
+  negative_rate_pct: number;
+  negative_rate_ci_pct: [number, number];
+  health_score: number | null;
+  recommendation: string | null;
+  nps_estimate: number | null;
+  nps_ci: [number, number] | null;
+  top_issue: string | null;
+  top_strength: string | null;
+  safety_alerts: number;
+  open_actions: number;
+}
+
+export interface ProductQuote {
+  voice_id: string;
+  lang: string;
+  lang_cn: string;
+  rating: number | null;
+  original: string;
+  zh: string;
+  occurred_at: string;
+  source_domain: string;
+  platform: string;
+  theme_name: string | null;
+}
+
+export interface MatrixCell {
+  samples: number;
+  empty_reason?: string;
+  negative_count?: number;
+  negative_rate_pct?: number;
+  ci_pct?: [number, number];
+  tone?: 'ok' | 'warn' | 'bad';
+  quotes?: ProductQuote[];
+}
+
+export interface ProductsView {
+  own_products: ProductSummary[];
+  competitor_products: ProductSummary[];
+  matrix: {
+    metric: string;
+    min_samples: number;
+    dimensions: { theme_id: string; name: string }[];
+    rows: {
+      product_id: string;
+      title: string;
+      is_own: boolean;
+      avg_rating: number | null;
+      samples: number;
+      cells: Record<string, MatrixCell>;
+    }[];
+  };
+}
+
+export interface ProductThemeRow {
+  theme_id: string;
+  name: string;
+  samples: number;
+  negative_count: number;
+  positive_count: number;
+  negative_rate_pct: number;
+  ci_pct: [number, number];
+  positive_rate_pct: number;
+  recommendation: string | null;
+}
+
+export interface ProductDetail {
+  product: ProductSummary;
+  rating_distribution: Record<string, number>;
+  one_star_gap: {
+    one_star_reviews: number;
+    one_star_share: number;
+    current_rating: number;
+    estimated_star_lift: number;
+    projected_rating: number;
+  } | null;
+  nps: { estimate: number; ci: [number, number]; samples: number; promoters: number; detractors: number } | null;
+  themes: ProductThemeRow[];
+  languages: { lang: string; lang_cn: string; samples: number }[];
+  quotes: ProductQuote[];
+}
+
+export const getProducts = () => getJson<ProductsView>('/api/v1/workbench/products');
+
+export const getProduct = (productId: string) =>
+  getJson<ProductDetail>(`/api/v1/workbench/products/${encodeURIComponent(productId)}`);

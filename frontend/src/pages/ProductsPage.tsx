@@ -1,39 +1,131 @@
-import React, { useState } from 'react';
-import { HorizontalBarChart, TrendLineChart } from '../components/Charts';
+import React, { useCallback, useEffect, useState } from 'react';
+import { HorizontalBarChart } from '../components/Charts';
 import {
-  COMPARISON_MATRIX_1_PLUS_10,
-  FindingItem,
-  MATRIX_DIMENSIONS,
-  OriginalQuote,
-  OVERVIEW_FINDINGS,
-  PRODUCTS_HEALTH,
-  SAMPLE_QUOTES,
-} from '../data/mockData';
+  getProduct,
+  getProducts,
+  MatrixCell,
+  postActionHandoff,
+  ProductDetail,
+  ProductQuote,
+  ProductsView,
+} from '../api/client';
 
 interface Props {
   productId?: string;
   onNavigate: (path: string) => void;
-  onSelectFinding: (finding: FindingItem) => void;
+  onToast: (msg: string) => void;
 }
 
 type ProductTab = '健康改良' | 'NPS' | '主题原话' | '营销卖点' | '物流矩阵' | '竞品品牌';
 const PRODUCT_TABS: ProductTab[] = ['健康改良', 'NPS', '主题原话', '营销卖点', '物流矩阵', '竞品品牌'];
 
-export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onSelectFinding }) => {
+type Load<T> = { state: 'loading' } | { state: 'offline' } | { state: 'missing' } | { state: 'ready'; data: T };
+
+const fmtRating = (r: number | null) => (r === null ? '—' : `${r.toFixed(2)}★`);
+const fmtNps = (n: number | null) => (n === null ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(1)}`);
+const fmtPct = (n: number) => `${n.toFixed(1)}%`;
+
+const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => (
+  <div className="quote-card">
+    <div className="quote-meta">
+      <span>
+        <strong>匿名买家</strong> · {q.platform === 'amazon' ? 'Amazon' : q.platform} · {q.lang_cn}
+        {q.theme_name ? ` · ${q.theme_name}` : ''}
+      </span>
+      <span>
+        {q.rating !== null ? `${'★'.repeat(q.rating)}${'☆'.repeat(5 - q.rating)}` : ''} · {q.occurred_at}
+      </span>
+    </div>
+    <p className="quote-original">{q.original}</p>
+    {q.lang !== 'zh' && q.zh && <p className="quote-zh">{q.zh}</p>}
+  </div>
+);
+
+const StateBox: React.FC<{ text: string; onRetry?: () => void }> = ({ text, onRetry }) => (
+  <div className="card stack-sm" role="status">
+    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>{text}</div>
+    {onRetry && (
+      <div>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onRetry}>
+          重新加载
+        </button>
+      </div>
+    )}
+  </div>
+);
+
+export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }) => {
   const [activeTab, setActiveTab] = useState<ProductTab>('健康改良');
-  const [cellQuoteModal, setCellQuoteModal] = useState<{
-    title: string;
-    sampleCount: number;
-    quotes: OriginalQuote[];
-  } | null>(null);
+  const [view, setView] = useState<Load<ProductsView>>({ state: 'loading' });
+  const [detail, setDetail] = useState<Load<ProductDetail>>({ state: 'loading' });
+  const [cellModal, setCellModal] = useState<{ title: string; cell: MatrixCell } | null>(null);
+  const [handingOff, setHandingOff] = useState(false);
 
-  const selectedProduct = productId
-    ? PRODUCTS_HEALTH.find((p) => p.id === productId) ?? PRODUCTS_HEALTH[0]
-    : null;
+  const loadView = useCallback(() => {
+    setView({ state: 'loading' });
+    getProducts().then((res) => setView(res.live && res.data ? { state: 'ready', data: res.data } : { state: 'offline' }));
+  }, []);
 
-  if (selectedProduct) {
-    const relatedFinding =
-      OVERVIEW_FINDINGS.find((f) => f.sku === selectedProduct.name) ?? OVERVIEW_FINDINGS[0];
+  const loadDetail = useCallback(() => {
+    if (!productId) return;
+    setDetail({ state: 'loading' });
+    getProduct(productId).then((res) => {
+      if (res.status === 404) setDetail({ state: 'missing' });
+      else if (res.live && res.data) setDetail({ state: 'ready', data: res.data });
+      else setDetail({ state: 'offline' });
+    });
+  }, [productId]);
+
+  useEffect(() => {
+    loadView();
+  }, [loadView]);
+
+  useEffect(() => {
+    setActiveTab('健康改良');
+    loadDetail();
+  }, [loadDetail]);
+
+  const handoffTopIssue = async (d: ProductDetail) => {
+    const issue = d.themes.find((t) => t.name === d.product.top_issue);
+    if (!issue) return;
+    setHandingOff(true);
+    const result = await postActionHandoff({
+      product_id: d.product.product_id,
+      title: `${d.product.title}：${issue.name}（差评占比 ${fmtPct(issue.negative_rate_pct)}，${issue.negative_count}/${issue.samples} 条）`,
+      severity: d.product.safety_alerts > 0 ? 'P0' : issue.recommendation === '立刻修补' ? 'P1' : 'P2',
+      item_type: 'improve',
+    });
+    setHandingOff(false);
+    onToast(
+      result.live && result.data
+        ? `已交给 Sage App 专家，当前状态：${result.data.status_cn}。进度会同步到效果回看。`
+        : '服务暂不可用，本次未能交接，请稍后重试。'
+    );
+  };
+
+  if (productId) {
+    if (detail.state === 'loading') return <StateBox text="正在读取商品数据…" />;
+    if (detail.state === 'offline') return <StateBox text="服务暂不可用，商品数据稍后再试。" onRetry={loadDetail} />;
+    if (detail.state === 'missing') {
+      return (
+        <div className="stack-md">
+          <StateBox text="没有找到这个商品，它可能已停止监测。" />
+          <div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('/products')}>
+              返回商品列表
+            </button>
+          </div>
+        </div>
+      );
+    }
+    const d = detail.data;
+    const p = d.product;
+    const competitors = view.state === 'ready' ? view.data.competitor_products : [];
+    const strengths = d.themes
+      .filter((t) => t.samples >= 3 && t.positive_count > 0)
+      .sort((a, b) => b.positive_rate_pct - a.positive_rate_pct)
+      .slice(0, 6);
+    const issues = d.themes.filter((t) => t.negative_count > 0).sort((a, b) => b.negative_count - a.negative_count);
 
     return (
       <div className="stack-lg">
@@ -43,27 +135,24 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onSelectF
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/products')}>
                 ← 返回商品列表与 1+10 矩阵
               </button>
-              <span className="badge badge-neutral">{selectedProduct.skuCode}</span>
-              {selectedProduct.safetyAlerts > 0 && (
-                <span className="badge badge-danger">含 {selectedProduct.safetyAlerts} 项安全提醒</span>
-              )}
+              <span className="badge badge-neutral">{p.sku}</span>
+              <span className="badge badge-neutral">{p.is_own ? '本品' : `竞品 ${p.slot_index}`}</span>
+              {p.safety_alerts > 0 && <span className="badge badge-danger">含 {p.safety_alerts} 项安全提醒</span>}
             </div>
-            <h1 className="page-title">{selectedProduct.name}</h1>
+            <h1 className="page-title">{p.title}</h1>
             <p className="page-subtitle">
-              健康分 {selectedProduct.healthScore} · 综合评分 {selectedProduct.rating.toFixed(2)}★ · 样本量 {selectedProduct.reviewCount.toLocaleString()} 条
+              健康分 {p.health_score ?? '—'} · 平均星级 {fmtRating(p.avg_rating)} · 样本 {p.samples} 条 ·{' '}
+              {d.languages.map((l) => `${l.lang_cn} ${l.samples}`).join(' / ')}
             </p>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => onSelectFinding(relatedFinding)}
-          >
-            打开核心发现并交接专家
-          </button>
+          {p.is_own && p.top_issue && (
+            <button type="button" className="btn btn-primary" disabled={handingOff} onClick={() => void handoffTopIssue(d)}>
+              {handingOff ? '交接中…' : '把首要问题交给专家'}
+            </button>
+          )}
         </div>
 
-        {/* 6 Secondary Tabs */}
-        <div className="tabs-bar" role="tablist">
+        <div className="tabs-bar" role="tablist" aria-label="单品分析维度">
           {PRODUCT_TABS.map((tab) => (
             <button
               key={tab}
@@ -78,183 +167,211 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onSelectF
           ))}
         </div>
 
-        {activeTab === '健康改良' && (
+        {p.samples === 0 && <StateBox text="这个商品还没有收集到评论，接入数据后自动计算。" />}
+
+        {p.samples > 0 && activeTab === '健康改良' && (
           <div className="grid-2">
-            <div className="card">
-              <TrendLineChart
-                title="近 6 月商品健康分趋势"
-                labels={['11月', '12月', '1月', '2月', '3月', '4月']}
-                values={selectedProduct.trend}
-                unit="分"
-              />
-            </div>
             <div className="card stack-md">
-              <h3 className="section-title">重点改良项与五元组核验</h3>
-              <div className="card-subtle">
-                <div className="row-between" style={{ marginBottom: 4 }}>
-                  <strong>首要待改良点</strong>
-                  <span className="badge badge-danger">优先排查</span>
+              <h3 className="section-title">健康分与改良建议</h3>
+              <div className="tuple-strip">
+                <div className="tuple-item">
+                  <span className="tuple-label">健康分</span>
+                  <span className="tuple-value">{p.health_score ?? '—'}</span>
                 </div>
-                <div style={{ fontSize: 'var(--text-sm)', marginBottom: 8 }}>{selectedProduct.topIssue}</div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  占比 3.12%（38 / 1,218 · 95% 稳定区间 2.21%–4.26%）
+                <div className="tuple-item">
+                  <span className="tuple-label">建议</span>
+                  <span className="tuple-value" style={{ fontFamily: 'var(--font-sans)' }}>{p.recommendation ?? '—'}</span>
+                </div>
+                <div className="tuple-item">
+                  <span className="tuple-label">差评占比</span>
+                  <span className="tuple-value">{fmtPct(p.negative_rate_pct)}</span>
+                </div>
+                <div className="tuple-item">
+                  <span className="tuple-label">95% 稳定区间</span>
+                  <span className="tuple-value">
+                    {fmtPct(p.negative_rate_ci_pct[0])}–{fmtPct(p.negative_rate_ci_pct[1])}
+                  </span>
                 </div>
               </div>
-              <div className="card-subtle">
-                <div className="row-between" style={{ marginBottom: 4 }}>
-                  <strong>核心正向护城河</strong>
-                  <span className="badge badge-success">持续放大</span>
+              {d.one_star_gap && d.one_star_gap.one_star_reviews > 0 && (
+                <div className="card-subtle" style={{ fontSize: 'var(--text-sm)' }}>
+                  <strong>一星差评修复空间：</strong>当前一星 {d.one_star_gap.one_star_reviews} 条（
+                  {fmtPct(d.one_star_gap.one_star_share * 100)}）。若一半改善到四星，平均星级约从{' '}
+                  {d.one_star_gap.current_rating.toFixed(2)}★ 提升到 {d.one_star_gap.projected_rating.toFixed(2)}★。
                 </div>
-                <div style={{ fontSize: 'var(--text-sm)' }}>{selectedProduct.topStrength}</div>
-              </div>
+              )}
+            </div>
+            <div className="card stack-sm">
+              <h3 className="section-title">问题主题（按差评条数）</h3>
+              {issues.length === 0 ? (
+                <div className="sample-note">暂无差评主题。</div>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>主题</th>
+                        <th>差评 / 样本</th>
+                        <th>差评占比</th>
+                        <th>建议</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {issues.map((t) => (
+                        <tr key={t.theme_id}>
+                          <td>{t.name}</td>
+                          <td className="mono">
+                            {t.negative_count} / {t.samples}
+                          </td>
+                          <td className="mono">
+                            {fmtPct(t.negative_rate_pct)}
+                            <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                              {fmtPct(t.ci_pct[0])}–{fmtPct(t.ci_pct[1])}
+                            </div>
+                          </td>
+                          <td>
+                            <span
+                              className={`badge ${t.recommendation === '立刻修补' ? 'badge-danger' : t.recommendation === '重点改良' ? 'badge-warning' : 'badge-neutral'}`}
+                            >
+                              {t.recommendation ?? '持续观察'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {activeTab === 'NPS' && (
+        {p.samples > 0 && activeTab === 'NPS' && (
           <div className="stack-md">
-            {/* Non-dismissible estimate disclaimer */}
-            <div className="disclaimer-banner" role="note" aria-label="NPS 估算免责声明">
+            <div className="disclaimer-banner" role="note" aria-label="NPS 估算说明">
               <span className="badge badge-warning">不可关闭说明</span>
               <div>
                 <strong>公开评论估算说明：</strong>
-                此处展示的净推荐值（NPS）是基于多站点公开评论星级与推荐语义计算得到的<strong>估算值</strong>，并非直接用户抽样问卷结果；用于观察月度趋势与竞品相对位次，不可替代正式客户满意度调研。
+                此处净推荐值（NPS）由公开评论星级与情感推算，是<strong>估算值</strong>，不是问卷结果；用于看趋势和竞品相对位置，不能替代正式满意度调研。
               </div>
             </div>
-
-            <div className="grid-3">
-              <div className="card">
-                <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>估算净推荐值 (NPS)</div>
-                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
-                  +{selectedProduct.npsEstimate}
+            {d.nps && (
+              <div className="grid-3">
+                <div className="card">
+                  <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>估算净推荐值</div>
+                  <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
+                    {fmtNps(d.nps.estimate)}
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
+                    95% 区间 {fmtNps(d.nps.ci[0])} 至 {fmtNps(d.nps.ci[1])} · 样本 {d.nps.samples} 条
+                  </div>
                 </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--status-success)', marginTop: 4 }}>
-                  环比上月 +3.2 · 领先品类均值 +12
+                <div className="card">
+                  <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>推荐者（五星）</div>
+                  <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, marginTop: 4 }}>
+                    {fmtPct((d.nps.promoters / d.nps.samples) * 100)}
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
+                    {d.nps.promoters} / {d.nps.samples}
+                  </div>
+                </div>
+                <div className="card">
+                  <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>贬损者（一至三星）</div>
+                  <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--status-danger)', marginTop: 4 }}>
+                    {fmtPct((d.nps.detractors / d.nps.samples) * 100)}
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
+                    {d.nps.detractors} / {d.nps.samples}
+                  </div>
                 </div>
               </div>
-              <div className="card">
-                <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>估算推荐者占比</div>
-                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--ink-primary)', marginTop: 4 }}>
-                  63.2%
-                </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-                  1,795 / 2,840 · 95% 区间 61.4%–65.0%
-                </div>
-              </div>
-              <div className="card">
-                <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>估算贬损者占比</div>
-                <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--status-danger)', marginTop: 4 }}>
-                  15.2%
-                </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-                  432 / 2,840 · 主要集中在渗漏与转接环说明
-                </div>
-              </div>
+            )}
+            <div className="card">
+              <HorizontalBarChart
+                title="星级分布"
+                data={['5', '4', '3', '2', '1'].map((k) => ({
+                  label: `${k} 星`,
+                  value: d.rating_distribution[k] ?? 0,
+                  displayValue: `${d.rating_distribution[k] ?? 0} 条`,
+                  highlight: k === '5',
+                }))}
+              />
             </div>
           </div>
         )}
 
-        {activeTab === '主题原话' && (
+        {p.samples > 0 && activeTab === '主题原话' && (
           <div className="card stack-md">
-            <h3 className="section-title">三语种主题原话库（英语 / 德语 / 日语）</h3>
+            <h3 className="section-title">多语种原话（差评在前，已匿名脱敏）</h3>
             <div className="stack-sm">
-              {[...SAMPLE_QUOTES.sealLeak, ...SAMPLE_QUOTES.batteryTravel].map((q) => (
-                <div key={q.id} className="quote-card">
-                  <div className="quote-meta">
-                    <span>
-                      <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
-                    </span>
-                    <span>
-                      {'★'.repeat(q.rating)}
-                      {'☆'.repeat(5 - q.rating)} · {q.date}
-                    </span>
-                  </div>
-                  <p className="quote-original">{q.original}</p>
-                  <p className="quote-zh">{q.zh}</p>
-                </div>
+              {d.quotes.map((q) => (
+                <QuoteCard key={q.voice_id} q={q} />
               ))}
             </div>
           </div>
         )}
 
-        {activeTab === '营销卖点' && (
+        {p.samples > 0 && activeTab === '营销卖点' && (
           <div className="card">
-            <HorizontalBarChart
-              title="高频正向卖点提及占比（可用于详情页与投放参考）"
-              data={[
-                { label: '单次充电续航 5 次', value: 91, displayValue: '91% (389条)', highlight: true },
-                { label: '37°C/45°C 精准控温', value: 88, displayValue: '88% (412条)', highlight: true },
-                { label: '琥珀柔光静音夜奶', value: 86, displayValue: '86% (196条)' },
-                { label: '婴儿车杯架适配', value: 82, displayValue: '82% (154条)' },
-                { label: 'USB-C 充电宝补电', value: 79, displayValue: '79% (138条)' },
-              ]}
-              maxVal={100}
-            />
+            {strengths.length === 0 ? (
+              <div className="sample-note">好评样本不足 3 条的主题不参与卖点排序，暂无可用卖点。</div>
+            ) : (
+              <HorizontalBarChart
+                title="好评占比最高的主题（样本 ≥ 3 条，可作详情页与投放参考）"
+                data={strengths.map((t, i) => ({
+                  label: t.name,
+                  value: t.positive_rate_pct,
+                  displayValue: `${fmtPct(t.positive_rate_pct)}（${t.positive_count}/${t.samples}）`,
+                  highlight: i === 0,
+                }))}
+                maxVal={100}
+              />
+            )}
           </div>
         )}
 
         {activeTab === '物流矩阵' && (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>站点与物流通道</th>
-                  <th>样本量</th>
-                  <th>外盒压损提及率</th>
-                  <th>配件漏发提及率</th>
-                  <th>时效满意率</th>
-                  <th>状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><strong>美国站 · 美东 FBA</strong></td>
-                  <td className="mono">620</td>
-                  <td className="mono">1.45% (9/620)</td>
-                  <td className="mono">0.32% (2/620)</td>
-                  <td className="mono">94.8%</td>
-                  <td><span className="badge badge-success">稳健</span></td>
-                </tr>
-                <tr>
-                  <td><strong>德国站 · DHL 末端</strong></td>
-                  <td className="mono">529</td>
-                  <td className="mono" style={{ color: 'var(--status-danger)', fontWeight: 700 }}>3.40% (18/529)</td>
-                  <td className="mono">0.57% (3/529)</td>
-                  <td className="mono">88.1%</td>
-                  <td><span className="badge badge-danger">破损反弹</span></td>
-                </tr>
-                <tr>
-                  <td><strong>日本站 · 黑猫宅急便</strong></td>
-                  <td className="mono">384</td>
-                  <td className="mono">0.78% (3/384)</td>
-                  <td className="mono">0.26% (1/384)</td>
-                  <td className="mono">97.4%</td>
-                  <td><span className="badge badge-success">优秀</span></td>
-                </tr>
-              </tbody>
-            </table>
+          <div className="card stack-sm">
+            <h3 className="section-title">站点与物流通道</h3>
+            <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
+              所需数据源尚未接入，本期暂无结论。接入订单、退货或物流工单后，这里按站点和通道显示破损、漏发与时效。
+            </p>
+            <div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate('/connectors')}>
+                去连接数据源
+              </button>
+            </div>
           </div>
         )}
 
         {activeTab === '竞品品牌' && (
           <div className="card">
-            <HorizontalBarChart
-              title="同品类核心竞品「电池续航」正向率对比"
-              data={[
-                { label: '暖芽 Pro (本品)', value: 91, displayValue: '91%', highlight: true },
-                { label: '诺贝安 NorCare', value: 83, displayValue: '83%' },
-                { label: '云朵育儿 CloudTot', value: 81, displayValue: '81%' },
-                { label: '安润母婴 PureDrop', value: 79, displayValue: '79%' },
-                { label: '贝暖家 BabyNest', value: 77, displayValue: '77%' },
-                { label: '星护宝 StarCare', value: 64, displayValue: '64%' },
-              ]}
-              maxVal={100}
-            />
+            {competitors.length === 0 ? (
+              <div className="sample-note">暂无竞品数据。</div>
+            ) : (
+              <HorizontalBarChart
+                title="本品与竞品平均星级对比"
+                data={[p, ...competitors.filter((c) => c.product_id !== p.product_id)]
+                  .filter((c) => c.avg_rating !== null)
+                  .map((c) => ({
+                    label: c.product_id === p.product_id ? `${c.title}（当前）` : c.title,
+                    value: c.avg_rating ?? 0,
+                    displayValue: `${fmtRating(c.avg_rating)}（${c.samples} 条）`,
+                    highlight: c.product_id === p.product_id,
+                  }))}
+                maxVal={5}
+              />
+            )}
           </div>
         )}
       </div>
     );
   }
+
+  if (view.state === 'loading') return <StateBox text="正在读取商品数据…" />;
+  if (view.state !== 'ready') return <StateBox text="服务暂不可用，商品数据稍后再试。" onRetry={loadView} />;
+  const v = view.data;
+  const all = [...v.own_products, ...v.competitor_products];
 
   return (
     <div className="stack-lg">
@@ -262,175 +379,173 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onSelectF
         <div>
           <h1 className="page-title">商品健康排行与 1+10 竞品对比矩阵</h1>
           <p className="page-subtitle">
-            点击任意本品行进入 6 维单品深度页；点击 1+10 矩阵任意有效单元格直接查看对应原话，空白格均明示原因。
+            点击商品进入单品深度页；点击矩阵中的数据格查看对应原话。样本少于 {v.matrix.min_samples} 条的格子不出数，并写明原因。
           </p>
         </div>
       </div>
 
-      {/* Health Leaderboard */}
       <section className="stack-sm">
         <div className="section-heading">
-          <h2 className="section-title">本品健康排行榜（暖芽母婴在售 3 款）</h2>
+          <h2 className="section-title">
+            商品健康排行（本品 {v.own_products.length} 款 · 竞品 {v.competitor_products.length} 款）
+          </h2>
         </div>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>商品名称</th>
-                <th>健康分</th>
-                <th>综合评分</th>
-                <th>评论样本</th>
-                <th>估算 NPS</th>
-                <th>首要待改良项</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {PRODUCTS_HEALTH.map((p) => (
-                <tr key={p.id}>
-                  <td>
-                    <div style={{ fontWeight: 700 }}>{p.name}</div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{p.skuCode}</div>
-                  </td>
-                  <td>
-                    <span className="mono" style={{ fontWeight: 700, color: 'var(--chart-blue-1)', fontSize: 'var(--text-md)' }}>
-                      {p.healthScore}
-                    </span>
-                  </td>
-                  <td className="mono">{p.rating.toFixed(2)}★</td>
-                  <td className="mono">{p.reviewCount.toLocaleString()}</td>
-                  <td className="mono">+{p.npsEstimate}</td>
-                  <td>
-                    <div className="row" style={{ gap: 6 }}>
-                      {p.safetyAlerts > 0 && <span className="badge badge-danger">安全</span>}
-                      <span style={{ fontSize: 'var(--text-xs)' }}>{p.topIssue}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => onNavigate(`/products/${p.id}`)}
-                    >
-                      单品详情 →
-                    </button>
-                  </td>
+        {all.length === 0 ? (
+          <StateBox text="还没有监测商品。请先在引导页添加本品和竞品。" />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>商品</th>
+                  <th>健康分</th>
+                  <th>平均星级</th>
+                  <th>样本</th>
+                  <th>估算 NPS</th>
+                  <th>首要问题</th>
+                  <th>操作</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {all.map((p) => (
+                  <tr key={p.product_id} style={p.is_own ? { background: 'var(--bg-subtle-blue)' } : undefined}>
+                    <td>
+                      <div style={{ fontWeight: 700 }}>{p.title}</div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                        {p.is_own ? '本品' : `竞品 ${p.slot_index}`} · {p.sku}
+                      </div>
+                    </td>
+                    <td className="mono" style={{ fontWeight: 700, color: 'var(--chart-blue-1)' }}>
+                      {p.health_score ?? '—'}
+                    </td>
+                    <td className="mono">{fmtRating(p.avg_rating)}</td>
+                    <td className="mono">{p.samples}</td>
+                    <td className="mono">{fmtNps(p.nps_estimate)}</td>
+                    <td>
+                      <div className="row" style={{ gap: 6 }}>
+                        {p.safety_alerts > 0 && <span className="badge badge-danger">安全</span>}
+                        <span style={{ fontSize: 'var(--text-xs)' }}>{p.top_issue ?? '暂无'}</span>
+                      </div>
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onNavigate(`/products/${p.product_id}`)}
+                        aria-label={`查看 ${p.title} 详情`}
+                      >
+                        单品详情 →
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
-      {/* 1+10 Comparison Matrix */}
       <section className="stack-sm">
         <div className="section-heading">
-          <h2 className="section-title">1+10 便携调奶器竞品对比矩阵</h2>
+          <h2 className="section-title">1+10 竞品对比矩阵（{v.matrix.metric}）</h2>
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-            点击蓝色数据格展开原始评论 · 虚线格为低样本或未覆盖站点说明
+            数值越低越好 · 点击数据格查看原话
           </span>
         </div>
-
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th style={{ minWidth: 165 }}>品牌 / 型号</th>
-                <th>星级 / 样本</th>
-                {MATRIX_DIMENSIONS.map((d) => (
-                  <th key={d.key} style={{ minWidth: 138 }}>
-                    {d.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {COMPARISON_MATRIX_1_PLUS_10.map((row) => (
-                <tr
-                  key={row.id}
-                  style={row.isSelf ? { background: 'var(--bg-subtle-blue)' } : undefined}
-                >
-                  <td>
-                    <div style={{ fontWeight: 700, color: row.isSelf ? 'var(--chart-blue-6)' : 'var(--ink-primary)' }}>
-                      {row.brand}
-                    </div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{row.product}</div>
-                  </td>
-                  <td className="mono" style={{ whiteSpace: 'nowrap' }}>
-                    <strong>{row.rating.toFixed(2)}★</strong>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.samples} 条</div>
-                  </td>
-                  {MATRIX_DIMENSIONS.map((dim) => {
-                    const cell = row.cells[dim.key];
-                    if (cell.emptyReason) {
+        {v.matrix.dimensions.length === 0 ? (
+          <StateBox text="还没有足够的打标数据生成矩阵。" />
+        ) : (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th style={{ minWidth: 165 }}>商品</th>
+                  <th>星级 / 样本</th>
+                  {v.matrix.dimensions.map((d) => (
+                    <th key={d.theme_id} style={{ minWidth: 130 }}>
+                      {d.name}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {v.matrix.rows.map((row) => (
+                  <tr key={row.product_id} style={row.is_own ? { background: 'var(--bg-subtle-blue)' } : undefined}>
+                    <td>
+                      <div style={{ fontWeight: 700, color: row.is_own ? 'var(--chart-blue-6)' : 'var(--ink-primary)' }}>
+                        {row.title}
+                      </div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{row.is_own ? '本品' : '竞品'}</div>
+                    </td>
+                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                      <strong>{fmtRating(row.avg_rating)}</strong>
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.samples} 条</div>
+                    </td>
+                    {v.matrix.dimensions.map((dim) => {
+                      const cell = row.cells[dim.theme_id];
+                      if (!cell || cell.empty_reason) {
+                        return (
+                          <td key={dim.theme_id}>
+                            <div className="matrix-cell-empty">{cell?.empty_reason ?? '暂无相关评论'}</div>
+                          </td>
+                        );
+                      }
                       return (
-                        <td key={dim.key}>
-                          <div className="matrix-cell-empty">{cell.emptyReason}</div>
+                        <td key={dim.theme_id}>
+                          <button
+                            type="button"
+                            className="matrix-cell-btn"
+                            style={
+                              cell.tone === 'bad'
+                                ? { background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }
+                                : cell.tone === 'warn'
+                                  ? { background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }
+                                  : undefined
+                            }
+                            onClick={() => setCellModal({ title: `${row.title} · ${dim.name}`, cell })}
+                          >
+                            <div>{fmtPct(cell.negative_rate_pct ?? 0)}</div>
+                            <div style={{ fontSize: 10, opacity: 0.78, marginTop: 2 }}>
+                              {cell.negative_count}/{cell.samples} 条 · 看原话
+                            </div>
+                          </button>
                         </td>
                       );
-                    }
-                    return (
-                      <td key={dim.key}>
-                        <button
-                          type="button"
-                          className="matrix-cell-btn"
-                          style={
-                            cell.tone === 'bad'
-                              ? { background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }
-                              : cell.tone === 'warn'
-                                ? { background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }
-                                : undefined
-                          }
-                          onClick={() =>
-                            setCellQuoteModal({
-                              title: `${row.brand} · ${dim.label}（${cell.value}）`,
-                              sampleCount: cell.sampleCount ?? 0,
-                              quotes: cell.quotes ?? SAMPLE_QUOTES.batteryTravel,
-                            })
-                          }
-                        >
-                          <div>{cell.value}</div>
-                          <div style={{ fontSize: 10, opacity: 0.78, marginTop: 2 }}>
-                            {cell.sampleCount} 条 · 点看原话
-                          </div>
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
-      {/* Cell Quotes Modal */}
-      {cellQuoteModal && (
-        <div className="modal-overlay" onClick={() => setCellQuoteModal(null)} role="dialog" aria-modal="true">
+      {cellModal && (
+        <div
+          className="modal-overlay"
+          onClick={() => setCellModal(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cell-modal-title"
+        >
           <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-header">
               <div>
-                <h3 className="section-title">{cellQuoteModal.title}</h3>
+                <h3 className="section-title" id="cell-modal-title">
+                  {cellModal.title}
+                </h3>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                  共 {cellQuoteModal.sampleCount} 条相关评论 · 以下为抽样原话（已匿名脱敏）
+                  差评 {cellModal.cell.negative_count}/{cellModal.cell.samples} 条 · 95% 区间{' '}
+                  {fmtPct(cellModal.cell.ci_pct?.[0] ?? 0)}–{fmtPct(cellModal.cell.ci_pct?.[1] ?? 0)} · 以下为抽样原话
                 </div>
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCellQuoteModal(null)}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCellModal(null)}>
                 关闭
               </button>
             </div>
             <div className="drawer-body stack-sm">
-              {cellQuoteModal.quotes.map((q) => (
-                <div key={q.id} className="quote-card">
-                  <div className="quote-meta">
-                    <span>
-                      <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
-                    </span>
-                    <span>{'★'.repeat(q.rating)} · {q.date}</span>
-                  </div>
-                  <p className="quote-original">{q.original}</p>
-                  <p className="quote-zh">{q.zh}</p>
-                </div>
+              {(cellModal.cell.quotes ?? []).map((q) => (
+                <QuoteCard key={q.voice_id} q={q} />
               ))}
             </div>
           </div>

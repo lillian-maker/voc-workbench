@@ -16,6 +16,7 @@ from ..analytics.applications import (
 )
 from ..analytics.effect_review import STATUS_CN_MAP
 from ..analytics.sound_base import dual_sort_themes
+from ..analytics.workspace_views import build_product_detail, build_products_view
 from ..core.auth_rbac import (
     ForbiddenError,
     UnauthorizedError,
@@ -528,6 +529,12 @@ class VocApiRouter:
     # Workbench report helpers
     # ------------------------------------------------------------------
 
+    def _product_tables(self, tenant_id: str, workspace_id: str) -> Tuple[List[Dict[str, Any]], ...]:
+        return tuple(
+            self.db.tenant_select(table, tenant_id=tenant_id, workspace_id=workspace_id)
+            for table in ("monitored_products", "voices", "label_results", "theme_trees", "action_items")
+        )
+
     def _report_payload_from_workspace(
         self,
         tenant_id: str,
@@ -810,6 +817,16 @@ class VocApiRouter:
             if res.get("report_id") is None:
                 return 404, {"error": "not_found", "message": f"Report '{report_id}' not found"}
             return 200, res
+
+        if m == "GET" and clean_path == "/api/v1/workbench/products":
+            return 200, build_products_view(*self._product_tables(tenant_id, workspace_id))
+
+        if m == "GET" and clean_path.startswith("/api/v1/workbench/products/"):
+            product_id = clean_path.rsplit("/", 1)[1]
+            detail = build_product_detail(product_id, *self._product_tables(tenant_id, workspace_id))
+            if detail is None:
+                return 404, {"error": "not_found", "message": f"Product '{product_id}' not found"}
+            return 200, detail
 
         if m == "GET" and clean_path == "/api/v1/workbench/actions":
             return 200, self._cap_get_effect_review(tenant_id, workspace_id, params)

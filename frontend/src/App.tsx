@@ -84,20 +84,13 @@ export const App: React.FC = () => {
     }
     if (currentPath === '/products') {
       return (
-        <ProductsPage
-          onNavigate={navigate}
-          onSelectFinding={setSelectedFinding}
-        />
+        <ProductsPage onNavigate={navigate} onToast={showToast} />
       );
     }
     if (currentPath.startsWith('/products/')) {
       const pid = currentPath.replace('/products/', '');
       return (
-        <ProductsPage
-          productId={pid}
-          onNavigate={navigate}
-          onSelectFinding={setSelectedFinding}
-        />
+        <ProductsPage productId={pid} onNavigate={navigate} onToast={showToast} />
       );
     }
     if (currentPath === '/workbench/new') {
