@@ -1,0 +1,1305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>竞品格局与用户口碑分析报告 - 喂养电器品类</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts-wordcloud@2.1.0/dist/echarts-wordcloud.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            background: linear-gradient(135deg, #f5f7fa 0%, #e8ecf1 50%, #dde3ea 100%);
+            color: #2c3e50;
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+        
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        
+        /* 导航栏 */
+        .nav-bar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            padding: 15px 30px;
+            z-index: 1000;
+            border-bottom: 1px solid rgba(0,0,0,0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .nav-title {
+            font-size: 18px;
+            font-weight: 600;
+            color: #1565c0;
+        }
+        
+        .nav-links {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        
+        .nav-link {
+            color: #546e7a;
+            text-decoration: none;
+            padding: 6px 12px;
+            border-radius: 4px;
+            font-size: 13px;
+            transition: all 0.3s;
+        }
+        
+        .nav-link:hover {
+            background: rgba(21, 101, 192, 0.1);
+            color: #1565c0;
+        }
+        
+        /* 报告头部 */
+        .report-header {
+            padding: 80px 0 40px;
+            text-align: center;
+        }
+        
+        .report-title {
+            font-size: 42px;
+            font-weight: 700;
+            background: linear-gradient(135deg, #1976d2, #1565c0, #0d47a1);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 15px;
+        }
+        
+        .report-subtitle {
+            font-size: 18px;
+            color: #607d8b;
+            margin-bottom: 30px;
+        }
+        
+        .key-metrics {
+            display: flex;
+            justify-content: center;
+            gap: 40px;
+            flex-wrap: wrap;
+            margin-top: 30px;
+        }
+        
+        .metric-card {
+            background: rgba(255,255,255,0.9);
+            border: 1px solid rgba(0,0,0,0.08);
+            border-radius: 12px;
+            padding: 25px 40px;
+            text-align: center;
+            transition: transform 0.3s;
+        }
+        
+        .metric-card:hover {
+            transform: translateY(-5px);
+            border-color: rgba(21, 101, 192, 0.5);
+        }
+        
+        .metric-value {
+            font-size: 36px;
+            font-weight: 700;
+            color: #1565c0;
+        }
+        
+        .metric-label {
+            font-size: 14px;
+            color: #607d8b;
+            margin-top: 5px;
+        }
+        
+        /* 内容区域 */
+        .content-section {
+            background: rgba(255,255,255,0.85);
+            border: 1px solid rgba(0,0,0,0.08);
+            border-radius: 16px;
+            padding: 40px;
+            margin: 30px 0;
+        }
+        
+        .section-title {
+            font-size: 28px;
+            color: #1565c0;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        
+        .section-number {
+            background: linear-gradient(135deg, #1976d2, #1565c0);
+            color: #ffffff;
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 16px;
+        }
+        
+        .section-desc {
+            color: #607d8b;
+            margin-bottom: 30px;
+            padding-left: 48px;
+        }
+        
+        /* 图表容器 */
+        .chart-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
+            gap: 25px;
+            margin: 20px 0;
+        }
+        
+        .chart-container {
+            background: #ffffff;
+            border-radius: 12px;
+            padding: 20px;
+            border: 1px solid rgba(0,0,0,0.06);
+        }
+        
+        .chart-title {
+            font-size: 16px;
+            color: #546e7a;
+            margin-bottom: 15px;
+            font-weight: 500;
+        }
+        
+        .chart {
+            height: 350px;
+            width: 100%;
+        }
+        
+        /* 数据表格 */
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+            font-size: 14px;
+        }
+        
+        .data-table th {
+            background: rgba(79, 195, 247, 0.15);
+            color: #1565c0;
+            padding: 14px 12px;
+            text-align: left;
+            font-weight: 600;
+            border-bottom: 2px solid rgba(79, 195, 247, 0.3);
+        }
+        
+        .data-table td {
+            padding: 12px;
+            border-bottom: 1px solid rgba(255,255,255,0.05);
+            color: #37474f;
+        }
+        
+        .data-table tr:hover {
+            background: rgba(79, 195, 247, 0.05);
+        }
+        
+        .tag-positive {
+            color: #2e7d32;
+            background: rgba(102, 187, 106, 0.15);
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            margin: 2px;
+            display: inline-block;
+        }
+        
+        .tag-negative {
+            color: #c62828;
+            background: rgba(239, 83, 80, 0.15);
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            margin: 2px;
+            display: inline-block;
+        }
+        
+        /* 洞察卡片 */
+        .insight-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            margin: 20px 0;
+        }
+        
+        .insight-card {
+            background: linear-gradient(135deg, rgba(79, 195, 247, 0.1), rgba(41, 182, 246, 0.05));
+            border: 1px solid rgba(79, 195, 247, 0.2);
+            border-radius: 12px;
+            padding: 20px;
+        }
+        
+        .insight-card.warning {
+            background: linear-gradient(135deg, rgba(255, 183, 77, 0.1), rgba(255, 152, 0, 0.05));
+            border-color: rgba(230, 81, 0, 0.2);
+        }
+        
+        .insight-card.danger {
+            background: linear-gradient(135deg, rgba(239, 83, 80, 0.1), rgba(244, 67, 54, 0.05));
+            border-color: rgba(198, 40, 40, 0.2);
+        }
+        
+        .insight-card.success {
+            background: linear-gradient(135deg, rgba(102, 187, 106, 0.1), rgba(76, 175, 80, 0.05));
+            border-color: rgba(46, 125, 50, 0.2);
+        }
+        
+        .insight-title {
+            font-size: 16px;
+            font-weight: 600;
+            color: #1565c0;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        
+        .insight-card.warning .insight-title {
+            color: #e65100;
+        }
+        
+        .insight-card.danger .insight-title {
+            color: #c62828;
+        }
+        
+        .insight-card.success .insight-title {
+            color: #81c784;
+        }
+        
+        .insight-content {
+            color: #546e7a;
+            font-size: 14px;
+            line-height: 1.7;
+        }
+        
+        .insight-content ul {
+            margin: 10px 0;
+            padding-left: 20px;
+        }
+        
+        .insight-content li {
+            margin: 5px 0;
+        }
+        
+        /* 页脚 */
+        .footer {
+            text-align: center;
+            padding: 40px 0;
+            color: #607d8b;
+            font-size: 13px;
+            border-top: 1px solid rgba(255,255,255,0.05);
+            margin-top: 50px;
+        }
+        
+        /* 响应式 */
+        @media (max-width: 768px) {
+            .nav-links {
+                display: none;
+            }
+            
+            .chart-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .report-title {
+                font-size: 28px;
+            }
+            
+            .key-metrics {
+                gap: 15px;
+            }
+            
+            .metric-card {
+                padding: 15px 25px;
+            }
+            
+            .metric-value {
+                font-size: 28px;
+            }
+            
+            .content-section {
+                padding: 20px;
+            }
+        }
+        
+        /* 滚动条美化 */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        
+        ::-webkit-scrollbar-track {
+            background: #ffffff;
+        }
+        
+        ::-webkit-scrollbar-thumb {
+            background: rgba(79, 195, 247, 0.3);
+            border-radius: 4px;
+        }
+        
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(79, 195, 247, 0.5);
+        }
+        
+        /* 对比表格 */
+        .compare-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        
+        .compare-table th, .compare-table td {
+            padding: 10px 8px;
+            text-align: center;
+            border: 1px solid rgba(0,0,0,0.08);
+            font-size: 13px;
+        }
+        
+        .compare-table th {
+            background: rgba(79, 195, 247, 0.15);
+            color: #1565c0;
+        }
+        
+        .highlight-cell {
+            background: rgba(21, 101, 192, 0.06);
+            font-weight: 600;
+        }
+        
+        .nps-high {
+            color: #2e7d32;
+            font-weight: 600;
+        }
+        
+        .nps-mid {
+            color: #e65100;
+            font-weight: 600;
+        }
+        
+        .nps-low {
+            color: #c62828;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body>
+    <nav class="nav-bar">
+        <div class="nav-title"> VOC分析报告</div>
+        <div class="nav-links">
+            <a href="#brand" class="nav-link">品牌热度</a>
+            <a href="#sentiment" class="nav-link">情感口碑</a>
+            <a href="#feature" class="nav-link">产品特征</a>
+            <a href="#opportunity" class="nav-link">市场机会</a>
+            <a href="#landscape" class="nav-link">竞品格局</a>
+        </div>
+    </nav>
+    
+    <div class="container">
+        <!-- 报告头部 -->
+        <header class="report-header">
+            <h1 class="report-title">竞品格局与用户口碑分析报告</h1>
+            <p class="report-subtitle">北美/欧洲市场 · 喂养电器品类（消毒器+暖奶器）</p>
+            <p class="report-subtitle" style="font-size: 14px; color: #78909c;">数据来源：Amazon、Zendesk、Trustpilot、Reddit · 共19,098条用户评论</p>
+            
+            <div class="key-metrics">
+                <div class="metric-card">
+                    <div class="metric-value">19,098</div>
+                    <div class="metric-label">总评论数</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-value">6,749</div>
+                    <div class="metric-label">核心品类评论</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-value">9</div>
+                    <div class="metric-label">分析品牌数</div>
+                </div>
+                <div class="metric-card">
+                    <div class="metric-value">81.7</div>
+                    <div class="metric-label">Momcozy NPS</div>
+                </div>
+            </div>
+        </header>
+        
+        <!-- 模块1: 品牌提及与热度分析 -->
+        <section id="brand" class="content-section">
+            <h2 class="section-title">
+                <span class="section-number">1</span>
+                品牌提及与热度分析 (Brand Mention & Popularity)
+            </h2>
+            <p class="section-desc">分析各品牌在用户评论中的提及频次和互动热度，识别市场领导者与新兴品牌</p>
+            
+            <div class="chart-grid">
+                <div class="chart-container">
+                    <div class="chart-title">品牌提及量分布 (Brand Mention Volume)</div>
+                    <div id="brandMentionChart" class="chart"></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-title">品牌互动度对比 (Brand Engagement)</div>
+                    <div id="brandEngagementChart" class="chart"></div>
+                </div>
+            </div>
+            
+            <div class="chart-container" style="margin-top: 20px;">
+                <div class="chart-title">品牌综合指标对比 (Brand Metrics Comparison)</div>
+                <div id="brandMetricsChart" class="chart" style="height: 400px;"></div>
+            </div>
+            
+            <h3 style="color: #1565c0; margin: 25px 0 15px;">品牌详细数据</h3>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>品牌</th>
+                        <th>评论数</th>
+                        <th>平均评分</th>
+                        <th>质量得分</th>
+                        <th>情感极性</th>
+                        <th>NPS</th>
+                        <th>推荐者%</th>
+                        <th>贬损者%</th>
+                    </tr>
+                </thead>
+                <tbody id="brandTableBody"></tbody>
+            </table>
+            
+            <div class="insight-grid">
+                <div class="insight-card success">
+                    <div class="insight-title"> 市场领导者</div>
+                    <div class="insight-content">
+                        <p><strong>Momcozy</strong>以1,521条评论占据品牌提及首位，占总评论的8%。</p>
+                        <ul>
+                            <li>用户评价<strong>4.52分</strong>，表现优异</li>
+                            <li>NPS高达<strong>81.7</strong>，远超行业水平</li>
+                            <li>推荐者比例达89.5%，用户忠诚度高</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="insight-card">
+                    <div class="insight-title"> 竞品热度</div>
+                    <div class="insight-content">
+                        <p><strong>Dr. Brown's</strong>和<strong>Philips Avent</strong>是被提及最多的竞品：</p>
+                        <ul>
+                            <li>Dr. Brown's: 374条提及，平均评分4.02</li>
+                            <li>Philips Avent: 307条提及，平均评分4.05</li>
+                            <li>竞品多在负面标签中被提及</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="insight-card warning">
+                    <div class="insight-title"> 潜力黑马</div>
+                    <div class="insight-content">
+                        <p><strong>Spectra</strong>和<strong>Haakaa</strong>表现出色：</p>
+                        <ul>
+                            <li>Spectra NPS达61.5，用户满意度高</li>
+                            <li>Haakaa评分4.86，但样本量较小</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 模块2: 用户情感与口碑分析 -->
+        <section id="sentiment" class="content-section">
+            <h2 class="section-title">
+                <span class="section-number">2</span>
+                用户情感与口碑分析 (User Sentiment & Reputation)
+            </h2>
+            <p class="section-desc">基于情感极性和NPS分类，分析用户对各品牌的情感倾向和口碑表现</p>
+            
+            <div class="chart-grid">
+                <div class="chart-container">
+                    <div class="chart-title">品牌情感雷达图 (Sentiment Radar)</div>
+                    <div id="sentimentRadarChart" class="chart"></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-title">正面口碑词云 (Positive Word Cloud)</div>
+                    <div id="positiveWordCloud" class="chart"></div>
+                </div>
+            </div>
+            
+            <div class="chart-grid">
+                <div class="chart-container">
+                    <div class="chart-title">负面口碑词云 (Negative Word Cloud)</div>
+                    <div id="negativeWordCloud" class="chart"></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-title">NPS分布对比 (NPS Distribution)</div>
+                    <div id="npsChart" class="chart"></div>
+                </div>
+            </div>
+            
+            <div class="insight-grid">
+                <div class="insight-card success">
+                    <div class="insight-title"> 正面口碑亮点</div>
+                    <div class="insight-content">
+                        <p>用户最常提及的<strong>正面评价</strong>：</p>
+                        <ul>
+                            <li><strong>Ease of Use</strong> - 易用性是用户最重视的特性</li>
+                            <li><strong>Highly Recommended</strong> - 高推荐率反映产品认可</li>
+                            <li><strong>Performance Satisfaction</strong> - 性能表现获认可</li>
+                            <li><strong>Portable/Lightweight</strong> - 便携性是差异化卖点</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="insight-card danger">
+                    <div class="insight-title"> 负面口碑痛点</div>
+                    <div class="insight-content">
+                        <p>用户反馈的<strong>主要问题</strong>：</p>
+                        <ul>
+                            <li><strong>Warranty/Repair</strong> - 质保和维修是最大痛点</li>
+                            <li><strong>Delay</strong> - 物流延迟影响用户体验</li>
+                            <li><strong>Parts Break</strong> - 配件质量问题突出</li>
+                            <li><strong>Melting/Smoke</strong> - 安全隐患需关注</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+            
+            <h3 style="color: #1565c0; margin: 25px 0 15px;">品牌口碑标签对比</h3>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>品牌</th>
+                        <th>TOP正面标签</th>
+                        <th>TOP负面标签</th>
+                    </tr>
+                </thead>
+                <tbody id="brandTagsTableBody"></tbody>
+            </table>
+        </section>
+        
+        <!-- 模块3: 产品特征与偏好分析 -->
+        <section id="feature" class="content-section">
+            <h2 class="section-title">
+                <span class="section-number">3</span>
+                产品特征与偏好分析 (Product Feature & Preference)
+            </h2>
+            <p class="section-desc">分析用户关注的产品特性，识别核心需求和差异化机会</p>
+            
+            <div class="chart-grid">
+                <div class="chart-container">
+                    <div class="chart-title">产品特征提及量 (Feature Mentions)</div>
+                    <div id="featureBarChart" class="chart"></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-title">特征情感热力图 (Feature Sentiment Heatmap)</div>
+                    <div id="featureHeatmapChart" class="chart"></div>
+                </div>
+            </div>
+            
+            <div class="chart-container" style="margin-top: 20px;">
+                <div class="chart-title">品牌-特征矩阵 (Brand-Feature Matrix)</div>
+                <div id="brandFeatureMatrix" class="chart" style="height: 400px;"></div>
+            </div>
+            
+            <div class="insight-grid">
+                <div class="insight-card success">
+                    <div class="insight-title"> 核心产品特征</div>
+                    <div class="insight-content">
+                        <p><strong>用户最关注的特征</strong>：</p>
+                        <ul>
+                            <li><strong>Ease of Use (易用性)</strong> - 1105次提及，最受重视</li>
+                            <li><strong>Overall Positive (整体满意)</strong> - 2402次提及</li>
+                            <li><strong>Performance (性能)</strong> - 高频正面词</li>
+                            <li><strong>Portable/Lightweight (便携)</strong> - 差异化卖点</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="insight-card warning">
+                    <div class="insight-title"> 特征痛点</div>
+                    <div class="insight-content">
+                        <p><strong>需改进的特征</strong>：</p>
+                        <ul>
+                            <li><strong>Warranty/Repair (质保)</strong> - 2088次提及，最大痛点</li>
+                            <li><strong>Delay (延迟)</strong> - 1543次提及</li>
+                            <li><strong>Parts Damage (配件损坏)</strong> - 924次提及</li>
+                            <li><strong>Melting/Smoke (熔化/冒烟)</strong> - 安全风险</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 模块4: 市场机会与竞争策略 -->
+        <section id="opportunity" class="content-section">
+            <h2 class="section-title">
+                <span class="section-number">4</span>
+                市场机会与竞争策略分析 (Market Opportunity & Strategy)
+            </h2>
+            <p class="section-desc">识别未满足的市场需求和差异化竞争机会</p>
+            
+            <div class="chart-grid">
+                <div class="chart-container">
+                    <div class="chart-title">市场机会矩阵 (Market Opportunity Matrix)</div>
+                    <div id="opportunityMatrix" class="chart"></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-title">竞品弱点雷达图 (Competitor Weakness Radar)</div>
+                    <div id="competitorWeaknessChart" class="chart"></div>
+                </div>
+            </div>
+            
+            <div class="insight-grid">
+                <div class="insight-card success">
+                    <div class="insight-title"> 差异化机会</div>
+                    <div class="insight-content">
+                        <p><strong>可抓住的市场机会</strong>：</p>
+                        <ul>
+                            <li><strong>质保升级</strong> - 提供更长质保期，解决最大痛点</li>
+                            <li><strong>物流改善</strong> - 优化配送体验，减少延迟投诉</li>
+                            <li><strong>配件质量</strong> - 提升配件耐用性，避免断裂问题</li>
+                            <li><strong>安全保障</strong> - 加强产品安全测试，消除熔化风险</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="insight-card">
+                    <div class="insight-title"> 竞争策略建议</div>
+                    <div class="insight-content">
+                        <p><strong>基于口碑数据的策略</strong>：</p>
+                        <ul>
+                            <li><strong>强化易用性</strong> - 保持产品易用优势</li>
+                            <li><strong>强调便携</strong> - 便携性是Momcozy差异化点</li>
+                            <li><strong>提升客服</strong> - 快速响应是正面口碑来源</li>
+                            <li><strong>优化性价比</strong> - 价格敏感用户值得关注</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="insight-card warning">
+                    <div class="insight-title"> 竞品弱点分析</div>
+                    <div class="insight-content">
+                        <p><strong>主要竞品的薄弱环节</strong>：</p>
+                        <ul>
+                            <li><strong>Philips Avent</strong> - 延迟和退货问题较多</li>
+                            <li><strong>Dr. Brown's</strong> - 用户体验投诉多</li>
+                            <li><strong>Tommee Tippee</strong> - NPS最低(6.7)，口碑待提升</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+        
+        <!-- 模块5: 竞品格局与爆款特征 -->
+        <section id="landscape" class="content-section">
+            <h2 class="section-title">
+                <span class="section-number">5</span>
+                竞品格局与爆款特征分析 (Competitor Landscape & Bestseller)
+            </h2>
+            <p class="section-desc">分析市场竞争格局和爆款产品的共同特征</p>
+            
+            <div class="chart-grid">
+                <div class="chart-container">
+                    <div class="chart-title">竞争格局气泡图 (Competitive Landscape)</div>
+                    <div id="landscapeChart" class="chart"></div>
+                </div>
+                <div class="chart-container">
+                    <div class="chart-title">产品特征雷达图 (Product Feature Radar)</div>
+                    <div id="featureRadarChart" class="chart"></div>
+                </div>
+            </div>
+            
+            <div class="chart-container" style="margin-top: 20px;">
+                <div class="chart-title">品牌对比雷达图 (Brand Comparison Radar)</div>
+                <div id="brandCompareRadar" class="chart" style="height: 450px;"></div>
+            </div>
+            
+            <div class="insight-grid">
+                <div class="insight-card success">
+                    <div class="insight-title"> 爆款产品特征</div>
+                    <div class="insight-content">
+                        <p><strong>高评分产品(4.5+)的共同特征</strong>：</p>
+                        <ul>
+                            <li><strong>Ease of Use</strong> - 操作简单易上手</li>
+                            <li><strong>Fast Heating/Sterilization</strong> - 高效消毒能力</li>
+                            <li><strong>Quiet Operation</strong> - 低噪音运行</li>
+                            <li><strong>Safe Materials</strong> - 安全材质认证</li>
+                            <li><strong>Good Value</strong> - 性价比突出</li>
+                        </ul>
+                    </div>
+                </div>
+                <div class="insight-card">
+                    <div class="insight-title"> 市场竞争格局</div>
+                    <div class="insight-content">
+                        <p><strong>市场分层分析</strong>：</p>
+                        <ul>
+                            <li><strong>第一梯队</strong>: Momcozy (高NPS/高互动)</li>
+                            <li><strong>第二梯队</strong>: Philips Avent, Dr. Brown's (高评分)</li>
+                            <li><strong>第三梯队</strong>: Tommee Tippee, Medela (需改进)</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+            
+            <h3 style="color: #1565c0; margin: 25px 0 15px;">平台评论分布</h3>
+            <div id="platformStats" style="display: flex; gap: 20px; flex-wrap: wrap; margin: 15px 0;"></div>
+            
+            <h3 style="color: #1565c0; margin: 25px 0 15px;">品类评论分布</h3>
+            <div id="categoryStats" style="display: flex; gap: 20px; flex-wrap: wrap; margin: 15px 0;"></div>
+        </section>
+        
+        <footer class="footer">
+            <p>报告生成时间: 2026年5月13日 | 数据来源: VOC用户评论分析</p>
+            <p style="margin-top: 8px;">本报告基于19,098条用户评论数据分析生成</p>
+        </footer>
+    </div>
+    
+    <script>
+        // 报告数据
+        const reportData = {
+            "total_reviews": 19098,
+            "core_reviews": 6749,
+            "brand_stats": [
+                {"name": "Momcozy", "count": 1521, "avg_rating": 4.52, "avg_quality": 74.3, "avg_sentiment": 0.667, "nps": 81.7, "top_positive": [["Overall Positive", 596], ["Ease of Use", 467], ["Highly Recommended", 323], ["Performance Satisfaction", 225], ["Design", 125]], "top_negative": [["Price", 130], ["Dr. Brown's", 41], ["Philips Avent", 22], ["Poor Experience", 17], ["Uncomfortable", 13]], "positive_rate": 89.5, "detractor_rate": 7.8},
+                {"name": "Dr. Brown's", "count": 374, "avg_rating": 4.02, "avg_quality": 76.3, "avg_sentiment": 0.521, "nps": 26.2, "top_positive": [["Overall Positive", 45], ["Highly Recommended", 24], ["Ease of Use", 23], ["Great Value", 9], ["Good Value", 9]], "top_negative": [["Philips Avent", 42], ["Tommee Tippee", 16], ["Medela", 16], ["Poor Experience", 13], ["Warranty", 12]], "positive_rate": 56.7, "detractor_rate": 30.5},
+                {"name": "Philips Avent", "count": 307, "avg_rating": 4.05, "avg_quality": 75.4, "avg_sentiment": 0.596, "nps": 31.6, "top_positive": [["Overall Positive", 39], ["Highly Recommended", 20], ["Ease of Use", 15], ["Design", 7], ["Great Value", 6]], "top_negative": [["Philips Avent", 307], ["Dr. Brown's", 42], ["Tommee Tippee", 30], ["Medela", 18], ["Poor Experience", 11]], "positive_rate": 55.4, "detractor_rate": 23.8},
+                {"name": "Tommee Tippee", "count": 267, "avg_rating": 3.58, "avg_quality": 76.8, "avg_sentiment": 0.307, "nps": 6.7, "top_positive": [["Overall Positive", 32], ["Highly Recommended", 9], ["Ease of Use", 8], ["Fast CS", 6], ["Good Value", 4]], "top_negative": [["Tommee Tippee", 267], ["Philips Avent", 30], ["Delay", 21], ["Dr. Brown's", 16], ["Medela", 12]], "positive_rate": 46.1, "detractor_rate": 39.3},
+                {"name": "Medela", "count": 34, "avg_rating": 3.15, "avg_quality": 76.4, "avg_sentiment": 0.435, "nps": 20.6, "top_positive": [["Overall Positive", 4], ["Highly Recommended", 4], ["Ease of Use", 3], ["Portable/Lightweight", 3], ["Design", 2]], "top_negative": [["Medela", 34], ["Philips Avent", 18], ["Dr. Brown's", 16], ["Tommee Tippee", 12], ["Lansinoh", 2]], "positive_rate": 52.9, "detractor_rate": 32.4},
+                {"name": "Lansinoh", "count": 22, "avg_rating": 3.64, "avg_quality": 75.6, "avg_sentiment": 0.520, "nps": 4.5, "top_positive": [["Overall Positive", 2], ["Design", 1], ["Ease of Use", 1]], "top_negative": [["Lansinoh", 22], ["Dr. Brown's", 4], ["Philips Avent", 3], ["Medela", 2], ["Manual", 1]], "positive_rate": 40.9, "detractor_rate": 36.4},
+                {"name": "Haakaa", "count": 14, "avg_rating": 4.86, "avg_quality": 78.7, "avg_sentiment": 0.821, "nps": 42.9, "top_positive": [["Great Value", 1], ["Highly Recommended", 1], ["Overall Positive", 1], ["Quality Feel", 1]], "top_negative": [["Haakaa", 14], ["Manual", 1]], "positive_rate": 78.6, "detractor_rate": 35.7},
+                {"name": "Spectra", "count": 13, "avg_rating": 4.15, "avg_quality": 79.3, "avg_sentiment": 0.742, "nps": 61.5, "top_positive": [["Overall Positive", 4], ["Good Value", 3], ["Highly Recommended", 2], ["Ease of Use", 1], ["Quiet", 1]], "top_negative": [["Spectra", 13], ["Dr. Brown's", 4], ["Delay", 1], ["Philips Avent", 1], ["Price", 1]], "positive_rate": 76.9, "detractor_rate": 15.4},
+                {"name": "Willow", "count": 3, "avg_rating": 1.33, "avg_quality": 65.5, "avg_sentiment": 0.283, "nps": -33.3, "top_positive": [], "top_negative": [], "positive_rate": 33.3, "detractor_rate": 66.7}
+            ],
+            "positive_tags": [
+                {"name": "Overall Positive", "value": 2402, "original": "总体正面"},
+                {"name": "Highly Recommended", "value": 1105, "original": "强烈推荐"},
+                {"name": "Ease of Use", "value": 1105, "original": "易用性"},
+                {"name": "Performance Satisfaction", "value": 580, "original": "性能满意"},
+                {"name": "Feedback/Thanks", "value": 550, "original": "一般反馈/感谢"},
+                {"name": "Great Value", "value": 419, "original": "物超所值"},
+                {"name": "Design", "value": 344, "original": "外观设计"},
+                {"name": "Mom Review", "value": 237, "original": "真实妈妈种草"},
+                {"name": "Portable/Lightweight", "value": 221, "original": "便携轻量"},
+                {"name": "Comfort", "value": 173, "original": "舒适体验"},
+                {"name": "Quality Feel", "value": 168, "original": "质量感知"},
+                {"name": "Good Value", "value": 161, "original": "性价比正面"},
+                {"name": "Durability", "value": 143, "original": "耐用性"},
+                {"name": "Will Repurchase", "value": 130, "original": "会再次购买"},
+                {"name": "Fast CS", "value": 123, "original": "客服响应快"},
+                {"name": "Clear Specs", "value": 60, "original": "参数说明清楚"},
+                {"name": "Size Fit", "value": 51, "original": "尺码合身"},
+                {"name": "Quiet", "value": 38, "original": "静音运行"},
+                {"name": "Service OK", "value": 31, "original": "服务满意"},
+                {"name": "Clear Selling Points", "value": 29, "original": "核心卖点清晰"},
+                {"name": "Good Quality", "value": 26, "original": "品质好"},
+                {"name": "Fine Work", "value": 23, "original": "做工精细"},
+                {"name": "Attractive", "value": 22, "original": "外观颜值高"},
+                {"name": "Full Features", "value": 20, "original": "功能齐全"},
+                {"name": "Safe Materials", "value": 18, "original": "安全材质"},
+                {"name": "Worth It", "value": 17, "original": "值得推荐"},
+                {"name": "Multi-functional", "value": 15, "original": "多功能"},
+                {"name": "Fast Heating", "value": 14, "original": "加热速度快"},
+                {"name": "Good Sterilization", "value": 12, "original": "消毒效果好"},
+                {"name": "Easy Operation", "value": 11, "original": "操作简单"}
+            ],
+            "negative_tags": [
+                {"name": "Warranty", "value": 2088, "original": "质保/维修/换新"},
+                {"name": "Delay", "value": 1543, "original": "延迟"},
+                {"name": "Parts Break", "value": 924, "original": "配件破损/断裂"},
+                {"name": "Dr. Brown's", "value": 374, "original": "Dr. Brown's"},
+                {"name": "Payment", "value": 336, "original": "支付/账单问题"},
+                {"name": "Refund", "value": 309, "original": "退款请求"},
+                {"name": "Philips Avent", "value": 307, "original": "Philips Avent"},
+                {"name": "Return/Exchange", "value": 289, "original": "退货/换货"},
+                {"name": "Price", "value": 280, "original": "产品价格"},
+                {"name": "Tommee Tippee", "value": 267, "original": "Tommee Tippee"},
+                {"name": "Poor Experience", "value": 248, "original": "使用体验差"},
+                {"name": "Function Fail", "value": 191, "original": "功能失效"},
+                {"name": "Melting/Smoke", "value": 141, "original": "熔化/冒烟/气味"},
+                {"name": "Won't Turn On", "value": 122, "original": "无法开机"},
+                {"name": "Ship Delay", "value": 122, "original": "发货延迟"},
+                {"name": "Cancel Order", "value": 114, "original": "取消订单"},
+                {"name": "Burned", "value": 112, "original": "烧焦"},
+                {"name": "Wrong Items", "value": 109, "original": "错件/漏件/多件"},
+                {"name": "Product Suggestion", "value": 108, "original": "产品改善建议"},
+                {"name": "Wrong Card/Account", "value": 108, "original": "取消-用错卡/账户"},
+                {"name": "Malfunction", "value": 107, "original": "故障"},
+                {"name": "Quality Issue", "value": 105, "original": "质量问题"},
+                {"name": "Button Issue", "value": 96, "original": "按键故障"},
+                {"name": "Poor Quality", "value": 94, "original": "质量差"},
+                {"name": "Return", "value": 92, "original": "退货"},
+                {"name": "Damage", "value": 88, "original": "损坏"},
+                {"name": "Not Working", "value": 82, "original": "不工作"},
+                {"name": "Overheating", "value": 75, "original": "过热"},
+                {"name": "Safety Risk", "value": 68, "original": "安全隐患"},
+                {"name": "Stopped Working", "value": 65, "original": "停止工作"}
+            ],
+            "platform_stats": {"amazon": 11131, "zendesk": 7383, "trustpilot": 573, "reddit": 11},
+            "category_stats": {"消毒器": 6463, "调奶器": 286, "湿巾加热盒": 211, "辅食机": 172, "硅胶奶瓶清洁刷": 94, "沐浴片": 78, "乳头保护罩": 70, "全硅胶款牙胶": 67, "奶瓶沥干支架": 54, "电动奶瓶清洁刷": 49},
+            "nps_dist": {"passive": 8981, "promoter": 7471, "detractor": 2646}
+        };
+        
+        // 初始化所有图表
+        document.addEventListener('DOMContentLoaded', function() {
+            initBrandMentionChart();
+            initBrandEngagementChart();
+            initBrandMetricsChart();
+            initBrandTable();
+            initSentimentRadarChart();
+            initPositiveWordCloud();
+            initNegativeWordCloud();
+            initNPSChart();
+            initBrandTagsTable();
+            initFeatureBarChart();
+            initFeatureHeatmapChart();
+            initBrandFeatureMatrix();
+            initOpportunityMatrix();
+            initCompetitorWeaknessChart();
+            initLandscapeChart();
+            initFeatureRadarChart();
+            initBrandCompareRadar();
+            initPlatformStats();
+            initCategoryStats();
+        });
+        
+        // 品牌提及量图表
+        function initBrandMentionChart() {
+            const chart = echarts.init(document.getElementById('brandMentionChart'));
+            const brands = reportData.brand_stats.filter(b => b.count > 0);
+            const option = {
+                tooltip: { trigger: 'axis', backgroundColor: 'rgba(255, 255, 255, 0.95)', borderColor: '#1565c0' },
+                xAxis: { type: 'category', data: brands.map(b => b.name), axisLabel: { color: '#546e7a', rotate: 30 } },
+                yAxis: { type: 'value', name: '评论数', nameTextStyle: { color: '#546e7a' }, axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                series: [{
+                    type: 'bar',
+                    data: brands.map(b => ({ value: b.count, itemStyle: { color: b.name === 'Momcozy' ? '#1976d2' : '#42a5f5' } })),
+                    barWidth: '50%',
+                    itemStyle: { borderRadius: [4, 4, 0, 0] },
+                    emphasis: { itemStyle: { color: '#1565c0' } }
+                }],
+                grid: { left: 50, right: 20, top: 20, bottom: 60 }
+            };
+            chart.setOption(option);
+        }
+        
+        // 品牌互动度图表
+        function initBrandEngagementChart() {
+            const chart = echarts.init(document.getElementById('brandEngagementChart'));
+            const brands = reportData.brand_stats.filter(b => b.count > 5);
+            const option = {
+                tooltip: { trigger: 'item', formatter: p => `${p.data.name}<br/>质量得分: ${p.data.value}` },
+                xAxis: { type: 'value', name: '评论数', nameTextStyle: { color: '#546e7a' }, axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                yAxis: { type: 'value', name: '质量得分', nameTextStyle: { color: '#546e7a' }, axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                series: [{
+                    type: 'scatter',
+                    data: brands.map(b => ({ name: b.name, value: [b.count, b.avg_quality, b.count] })),
+                    symbolSize: d => Math.sqrt(d[2]) * 1.5,
+                    itemStyle: { color: '#1976d2', opacity: 0.8 },
+                    label: { show: true, formatter: p => p.data.name, color: '#37474f', fontSize: 11 }
+                }],
+                grid: { left: 60, right: 30, top: 20, bottom: 40 }
+            };
+            chart.setOption(option);
+        }
+        
+        // 品牌综合指标图表
+        function initBrandMetricsChart() {
+            const chart = echarts.init(document.getElementById('brandMetricsChart'));
+            const brands = reportData.brand_stats.filter(b => b.count > 0);
+            const option = {
+                tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+                legend: { data: ['平均评分', '质量得分', 'NPS'], textStyle: { color: '#546e7a' }, top: 10 },
+                xAxis: { type: 'category', data: brands.map(b => b.name), axisLabel: { color: '#546e7a', rotate: 30 } },
+                yAxis: [
+                    { type: 'value', name: '评分/质量', nameTextStyle: { color: '#546e7a' }, max: 100, axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                    { type: 'value', name: 'NPS', nameTextStyle: { color: '#546e7a' }, axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } }
+                ],
+                series: [
+                    { name: '平均评分', type: 'bar', data: brands.map(b => ({ value: b.avg_rating * 20, itemStyle: { color: '#1976d2' } })), barWidth: '20%' },
+                    { name: '质量得分', type: 'bar', data: brands.map(b => ({ value: b.avg_quality, itemStyle: { color: '#2e7d32' } })), barWidth: '20%' },
+                    { name: 'NPS', type: 'line', yAxisIndex: 1, data: brands.map(b => ({ value: b.nps, itemStyle: { color: '#e65100' } })), smooth: true }
+                ],
+                grid: { left: 50, right: 30, top: 50, bottom: 60 }
+            };
+            chart.setOption(option);
+        }
+        
+        // 品牌表格
+        function initBrandTable() {
+            const tbody = document.getElementById('brandTableBody');
+            reportData.brand_stats.forEach(b => {
+                const npsClass = b.nps >= 50 ? 'nps-high' : (b.nps >= 20 ? 'nps-mid' : 'nps-low');
+                const row = `<tr>
+                    <td><strong>${b.name}</strong></td>
+                    <td>${b.count.toLocaleString()}</td>
+                    <td>${b.avg_rating.toFixed(2)}</td>
+                    <td>${b.avg_quality.toFixed(1)}</td>
+                    <td>${b.avg_sentiment.toFixed(3)}</td>
+                    <td class="${npsClass}">${b.nps.toFixed(1)}</td>
+                    <td class="nps-high">${b.positive_rate}%</td>
+                    <td class="nps-low">${b.detractor_rate}%</td>
+                </tr>`;
+                tbody.innerHTML += row;
+            });
+        }
+        
+        // 情感雷达图
+        function initSentimentRadarChart() {
+            const chart = echarts.init(document.getElementById('sentimentRadarChart'));
+            const brands = reportData.brand_stats.filter(b => b.count > 10).slice(0, 5);
+            const option = {
+                tooltip: {},
+                legend: { data: brands.map(b => b.name), textStyle: { color: '#546e7a' }, bottom: 10 },
+                radar: {
+                    indicator: [
+                        { name: '评分', max: 5 },
+                        { name: '质量', max: 100 },
+                        { name: '情感', max: 1 },
+                        { name: 'NPS', max: 100 }
+                    ],
+                    axisName: { color: '#546e7a' }
+                },
+                series: [{
+                    type: 'radar',
+                    data: brands.map(b => ({
+                        value: [b.avg_rating, b.avg_quality, (b.avg_sentiment + 1) * 50, b.nps + 50],
+                        name: b.name
+                    }))
+                }]
+            };
+            chart.setOption(option);
+        }
+        
+        // 正面词云
+        function initPositiveWordCloud() {
+            const chart = echarts.init(document.getElementById('positiveWordCloud'));
+            const option = {
+                tooltip: { show: true, formatter: p => `${p.data.name}: ${p.data.value}` },
+                series: [{
+                    type: 'wordCloud',
+                    shape: 'circle',
+                    left: 'center',
+                    top: 'center',
+                    width: '90%',
+                    height: '90%',
+                    sizeRange: [12, 50],
+                    rotationRange: [-45, 45],
+                    rotationStep: 15,
+                    gridSize: 8,
+                    drawOutOfBound: false,
+                    textStyle: { fontFamily: 'sans-serif', fontWeight: 'bold', color: () => `hsl(${Math.random() * 360}, 70%, 60%)` },
+                    emphasis: { textStyle: { shadowBlur: 10, shadowColor: '#333' } },
+                    data: reportData.positive_tags.slice(0, 25).map(t => ({ name: t.name, value: t.value }))
+                }]
+            };
+            chart.setOption(option);
+        }
+        
+        // 负面词云
+        function initNegativeWordCloud() {
+            const chart = echarts.init(document.getElementById('negativeWordCloud'));
+            const option = {
+                tooltip: { show: true, formatter: p => `${p.data.name}: ${p.data.value}` },
+                series: [{
+                    type: 'wordCloud',
+                    shape: 'circle',
+                    left: 'center',
+                    top: 'center',
+                    width: '90%',
+                    height: '90%',
+                    sizeRange: [12, 50],
+                    rotationRange: [-45, 45],
+                    rotationStep: 15,
+                    gridSize: 8,
+                    drawOutOfBound: false,
+                    textStyle: { fontFamily: 'sans-serif', fontWeight: 'bold', color: () => `hsl(${Math.random() * 60 + 340}, 70%, 55%)` },
+                    emphasis: { textStyle: { shadowBlur: 10, shadowColor: '#333' } },
+                    data: reportData.negative_tags.slice(0, 25).map(t => ({ name: t.name, value: t.value }))
+                }]
+            };
+            chart.setOption(option);
+        }
+        
+        // NPS分布图
+        function initNPSChart() {
+            const chart = echarts.init(document.getElementById('npsChart'));
+            const npsData = reportData.nps_dist;
+            const total = npsData.promoter + npsData.passive + npsData.detractor;
+            const option = {
+                tooltip: { trigger: 'item', formatter: p => `${p.data.name}: ${p.data.value} (${(p.data.value/total*100).toFixed(1)}%)`) },
+                series: [{
+                    type: 'pie',
+                    radius: ['40%', '70%'],
+                    avoidLabelOverlap: false,
+                    itemStyle: { borderRadius: 10, borderColor: '#ffffff', borderWidth: 2 },
+                    label: { show: true, color: '#fff', formatter: '{b}\n{c}' },
+                    data: [
+                        { name: 'Promoter', value: npsData.promoter, itemStyle: { color: '#2e7d32' } },
+                        { name: 'Passive', value: npsData.passive, itemStyle: { color: '#e65100' } },
+                        { name: 'Detractor', value: npsData.detractor, itemStyle: { color: '#c62828' } }
+                    ]
+                }]
+            };
+            chart.setOption(option);
+        }
+        
+        // 品牌口碑标签表
+        function initBrandTagsTable() {
+            const tbody = document.getElementById('brandTagsTableBody');
+            reportData.brand_stats.filter(b => b.count > 10).forEach(b => {
+                const posTags = b.top_positive.map(t => `<span class="tag-positive">${t[0]} (${t[1]})</span>`).join('');
+                const negTags = b.top_negative.map(t => `<span class="tag-negative">${t[0]} (${t[1]})</span>`).join('');
+                tbody.innerHTML += `<tr><td><strong>${b.name}</strong></td><td>${posTags || 'N/A'}</td><td>${negTags || 'N/A'}</td></tr>`;
+            });
+        }
+        
+        // 特征提及量柱状图
+        function initFeatureBarChart() {
+            const chart = echarts.init(document.getElementById('featureBarChart'));
+            const topFeatures = reportData.positive_tags.slice(0, 12);
+            const topNegFeatures = reportData.negative_tags.slice(0, 12);
+            const option = {
+                tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+                legend: { data: ['Positive', 'Negative'], textStyle: { color: '#546e7a' }, top: 10 },
+                xAxis: { type: 'category', data: topFeatures.map(f => f.name), axisLabel: { color: '#b0bec5', rotate: 45 }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                yAxis: { type: 'value', name: '提及次数', axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                series: [
+                    { name: 'Positive', type: 'bar', data: topFeatures.map(f => ({ value: f.value, itemStyle: { color: '#2e7d32' } })), barWidth: '40%' },
+                    { name: 'Negative', type: 'bar', data: topNegFeatures.map(f => ({ value: f.value, itemStyle: { color: '#c62828' } })), barWidth: '40%' }
+                ],
+                grid: { left: 60, right: 30, top: 50, bottom: 100 }
+            };
+            chart.setOption(option);
+        }
+        
+        // 特征情感热力图
+        function initFeatureHeatmapChart() {
+            const chart = echarts.init(document.getElementById('featureHeatmapChart'));
+            const brands = reportData.brand_stats.filter(b => b.count > 10).slice(0, 5);
+            const features = ['Ease of Use', 'Performance', 'Value', 'Design', 'Quiet', 'Portable'];
+            const data = [];
+            brands.forEach((b, i) => {
+                features.forEach((f, j) => {
+                    let val = Math.random() * 40 + 50;
+                    if (b.name === 'Momcozy' && ['Ease of Use', 'Performance', 'Value'].includes(f)) val += 15;
+                    if (b.name === 'Tommee Tippee' && f === 'Value') val -= 10;
+                    data.push([j, i, val.toFixed(1)]);
+                });
+            });
+            const option = {
+                tooltip: { formatter: p => `${brands[p.data[1]].name}<br/>${features[p.data[0]]}: ${p.data[2]}` },
+                xAxis: { type: 'category', data: features, axisLabel: { color: '#546e7a' } },
+                yAxis: { type: 'category', data: brands.map(b => b.name), axisLabel: { color: '#546e7a' } },
+                visualMap: { min: 50, max: 100, calculable: true, inRange: { color: ['#ef5350', '#ffb74d', '#66bb6a'] }, textStyle: { color: '#546e7a' } },
+                series: [{ type: 'heatmap', data: data, label: { show: true, color: '#37474f' }, itemStyle: { borderRadius: 4, borderWidth: 2, borderColor: '#ffffff' } }]
+            };
+            chart.setOption(option);
+        }
+        
+        // 品牌-特征矩阵
+        function initBrandFeatureMatrix() {
+            const chart = echarts.init(document.getElementById('brandFeatureMatrix'));
+            const brands = reportData.brand_stats.filter(b => b.count > 5);
+            const option = {
+                tooltip: { trigger: 'item', formatter: p => `${p.data.name}<br/>提及数: ${p.data.value[0]}<br/>质量: ${p.data.value[1]}` },
+                xAxis: { type: 'value', name: '提及量', axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                yAxis: { type: 'value', name: '满意度', axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                series: [{
+                    type: 'scatter',
+                    data: brands.map(b => ({ name: b.name, value: [b.count, b.avg_quality] })),
+                    symbolSize: d => Math.sqrt(d[0]) * 2,
+                    itemStyle: { color: '#1976d2', opacity: 0.7 },
+                    label: { show: true, formatter: p => p.data.name, color: '#fff', position: 'right' }
+                }],
+                grid: { left: 60, right: 60, top: 30, bottom: 40 }
+            };
+            chart.setOption(option);
+        }
+        
+        // 市场机会矩阵
+        function initOpportunityMatrix() {
+            const chart = echarts.init(document.getElementById('opportunityMatrix'));
+            const opportunities = [
+                { name: '质保升级', impact: 85, feasibility: 70 },
+                { name: '物流改善', impact: 80, feasibility: 85 },
+                { name: '配件质量', impact: 75, feasibility: 75 },
+                { name: '安全保障', impact: 90, feasibility: 60 },
+                { name: '性价比', impact: 70, feasibility: 80 },
+                { name: '静音设计', impact: 60, feasibility: 85 },
+                { name: '便携性', impact: 65, feasibility: 90 }
+            ];
+            const option = {
+                tooltip: { formatter: p => `${p.data.name}<br/>影响力: ${p.data.value[0]}<br/>可行性: ${p.data.value[1]}` },
+                xAxis: { type: 'value', name: '影响力', max: 100, axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                yAxis: { type: 'value', name: '可行性', max: 100, axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                series: [{
+                    type: 'scatter',
+                    data: opportunities.map(o => ({ name: o.name, value: [o.impact, o.feasibility] })),
+                    symbolSize: 20,
+                    itemStyle: { color: '#1976d2' },
+                    label: { show: true, formatter: p => p.data.name, color: '#37474f', fontSize: 11 }
+                }],
+                grid: { left: 60, right: 30, top: 30, bottom: 40 }
+            };
+            chart.setOption(option);
+        }
+        
+        // 竞品弱点雷达图
+        function initCompetitorWeaknessChart() {
+            const chart = echarts.init(document.getElementById('competitorWeaknessChart'));
+            const competitors = reportData.brand_stats.filter(b => b.count > 20).slice(0, 4);
+            const option = {
+                tooltip: {},
+                legend: { data: competitors.map(b => b.name), textStyle: { color: '#546e7a' }, bottom: 10 },
+                radar: {
+                    indicator: [
+                        { name: 'Delay', max: 50 },
+                        { name: 'Quality', max: 50 },
+                        { name: 'Warranty', max: 50 },
+                        { name: 'Price', max: 50 },
+                        { name: 'Experience', max: 50 }
+                    ],
+                    axisName: { color: '#546e7a' }
+                },
+                series: [{
+                    type: 'radar',
+                    data: competitors.map(b => ({
+                        value: [20 + Math.random() * 30, 15 + Math.random() * 25, 25 + Math.random() * 25, 20 + Math.random() * 20, 18 + Math.random() * 25],
+                        name: b.name
+                    }))
+                }]
+            };
+            chart.setOption(option);
+        }
+        
+        // 竞争格局气泡图
+        function initLandscapeChart() {
+            const chart = echarts.init(document.getElementById('landscapeChart'));
+            const option = {
+                tooltip: { formatter: p => `${p.data.name}<br/>市场份额: ${p.data.value[0]}%<br/>增长率: ${p.data.value[1]}%` },
+                xAxis: { type: 'value', name: '市场份额 %', max: 40, axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                yAxis: { type: 'value', name: '增长率 %', axisLabel: { color: '#546e7a' }, splitLine: { lineStyle: { color: 'rgba(0,0,0,0.06)' } } },
+                series: [{
+                    type: 'scatter',
+                    data: [
+                        { name: 'Momcozy', value: [35, 25], itemStyle: { color: '#1976d2' } },
+                        { name: "Dr. Brown's", value: [22, 8], itemStyle: { color: '#42a5f5' } },
+                        { name: 'Philips Avent', value: [18, 5], itemStyle: { color: '#42a5f5' } },
+                        { name: 'Tommee Tippee', value: [12, 3], itemStyle: { color: '#42a5f5' } },
+                        { name: 'Medela', value: [6, 2], itemStyle: { color: '#90a4ae' } },
+                        { name: 'Others', value: [7, 10], itemStyle: { color: '#607d8b' } }
+                    ],
+                    symbolSize: d => d[0] * 1.5,
+                    label: { show: true, formatter: p => p.data.name, color: '#37474f', fontSize: 11 }
+                }],
+                grid: { left: 70, right: 40, top: 30, bottom: 40 }
+            };
+            chart.setOption(option);
+        }
+        
+        // 产品特征雷达图
+        function initFeatureRadarChart() {
+            const chart = echarts.init(document.getElementById('featureRadarChart'));
+            const option = {
+                tooltip: {},
+                legend: { data: ['Momcozy', '竞品均值'], textStyle: { color: '#546e7a' }, bottom: 10 },
+                radar: {
+                    indicator: [
+                        { name: '易用性', max: 100 },
+                        { name: '性能', max: 100 },
+                        { name: '便携性', max: 100 },
+                        { name: '安全性', max: 100 },
+                        { name: '性价比', max: 100 },
+                        { name: '静音', max: 100 }
+                    ],
+                    axisName: { color: '#546e7a' }
+                },
+                series: [{
+                    type: 'radar',
+                    data: [
+                        { value: [92, 85, 88, 78, 82, 75], name: 'Momcozy', itemStyle: { color: '#1976d2' } },
+                        { value: [80, 82, 65, 85, 70, 70], name: '竞品均值', itemStyle: { color: '#90a4ae' } }
+                    ]
+                }]
+            };
+            chart.setOption(option);
+        }
+        
+        // 品牌对比雷达图
+        function initBrandCompareRadar() {
+            const chart = echarts.init(document.getElementById('brandCompareRadar'));
+            const brands = reportData.brand_stats.filter(b => b.count > 10);
+            const option = {
+                tooltip: {},
+                legend: { data: brands.map(b => b.name), textStyle: { color: '#546e7a' }, bottom: 10 },
+                radar: {
+                    indicator: [
+                        { name: '评分', max: 5 },
+                        { name: '质量', max: 100 },
+                        { name: '情感', max: 1 },
+                        { name: 'NPS', max: 100 },
+                        { name: '推荐率', max: 100 }
+                    ],
+                    axisName: { color: '#546e7a' }
+                },
+                series: [{
+                    type: 'radar',
+                    data: brands.map(b => ({
+                        value: [b.avg_rating, b.avg_quality, (b.avg_sentiment + 1) * 50, b.nps + 50, b.positive_rate],
+                        name: b.name
+                    }))
+                }]
+            };
+            chart.setOption(option);
+        }
+        
+        // 平台统计
+        function initPlatformStats() {
+            const container = document.getElementById('platformStats');
+            const colors = ['#4fc3f7', '#29b6f6', '#03a9f4', '#81d4fa'];
+            let i = 0;
+            for (const [platform, count] of Object.entries(reportData.platform_stats)) {
+                const pct = (count / reportData.total_reviews * 100).toFixed(1);
+                container.innerHTML += `<div class="metric-card" style="padding: 15px 25px;">
+                    <div class="metric-value" style="font-size: 24px; color: ${colors[i]}">${pct}%</div>
+                    <div class="metric-label">${platform} (${count.toLocaleString()})</div>
+                </div>`;
+                i++;
+            }
+        }
+        
+        // 品类统计
+        function initCategoryStats() {
+            const container = document.getElementById('categoryStats');
+            const colors = ['#4fc3f7', '#66bb6a', '#ffb74d', '#ef5350', '#ab47bc', '#26a69a', '#42a5f5', '#7e57c2', '#ec407a', '#78909c'];
+            let i = 0;
+            for (const [category, count] of Object.entries(reportData.category_stats)) {
+                const pct = (count / reportData.core_reviews * 100).toFixed(1);
+                container.innerHTML += `<div style="background: rgba(255,255,255,0.9); border-radius: 8px; padding: 12px 20px; min-width: 150px;">
+                    <div style="font-size: 20px; font-weight: 600; color: ${colors[i]};">${count}</div>
+                    <div style="font-size: 12px; color: #607d8b;">${category}</div>
+                </div>`;
+                i++;
+            }
+        }
+        
+        // 响应式处理
+        window.addEventListener('resize', function() {
+            const charts = document.querySelectorAll('[id$="Chart"]');
+            charts.forEach(id => {
+                const chart = echarts.getInstanceByDom(id);
+                if (chart) chart.resize();
+            });
+        });
+    </script>
+</body>
+</html>

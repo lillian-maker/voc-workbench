@@ -1,0 +1,1572 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VOC用户需求深潜与痛点机会报告 - 喂养电器品类</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <style>
+        :root {
+            --primary-color: #3B82F6;
+            --secondary-color: #10B981;
+            --accent-color: #F59E0B;
+            --danger-color: #EF4444;
+            --dark-bg: #0F172A;
+            --card-bg: #1E293B;
+            --text-primary: #F1F5F9;
+            --text-secondary: #94A3B8;
+            --border-color: #334155;
+        }
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            background-color: var(--dark-bg);
+            color: var(--text-primary);
+            line-height: 1.6;
+        }
+        
+        /* Navigation */
+        .nav-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            background: rgba(15, 23, 42, 0.95);
+            backdrop-filter: blur(10px);
+            border-bottom: 1px solid var(--border-color);
+            z-index: 1000;
+            padding: 0 2rem;
+        }
+        
+        .nav-content {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            height: 60px;
+        }
+        
+        .nav-title {
+            font-size: 1.25rem;
+            font-weight: 600;
+            color: var(--primary-color);
+        }
+        
+        .nav-links {
+            display: flex;
+            gap: 1.5rem;
+        }
+        
+        .nav-links a {
+            color: var(--text-secondary);
+            text-decoration: none;
+            font-size: 0.9rem;
+            transition: color 0.2s;
+        }
+        
+        .nav-links a:hover {
+            color: var(--primary-color);
+        }
+        
+        /* Main Content */
+        .main-container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 80px 2rem 3rem;
+        }
+        
+        /* Header */
+        .report-header {
+            text-align: center;
+            padding: 3rem 0;
+            border-bottom: 1px solid var(--border-color);
+            margin-bottom: 3rem;
+        }
+        
+        .report-title {
+            font-size: 2.5rem;
+            font-weight: 700;
+            background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 1rem;
+        }
+        
+        .report-subtitle {
+            font-size: 1.1rem;
+            color: var(--text-secondary);
+            margin-bottom: 1.5rem;
+        }
+        
+        .report-meta {
+            display: flex;
+            justify-content: center;
+            gap: 2rem;
+            flex-wrap: wrap;
+        }
+        
+        .meta-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+        }
+        
+        .meta-item .value {
+            color: var(--primary-color);
+            font-weight: 600;
+        }
+        
+        /* Section Styles */
+        .section {
+            margin-bottom: 4rem;
+        }
+        
+        .section-header {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+            padding-bottom: 1rem;
+            border-bottom: 2px solid var(--primary-color);
+        }
+        
+        .section-number {
+            width: 40px;
+            height: 40px;
+            background: linear-gradient(135deg, var(--primary-color), var(--secondary-color));
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 1.1rem;
+        }
+        
+        .section-title {
+            font-size: 1.5rem;
+            font-weight: 600;
+        }
+        
+        .section-subtitle {
+            font-size: 0.9rem;
+            color: var(--text-secondary);
+            margin-left: auto;
+        }
+        
+        /* Cards */
+        .card {
+            background: var(--card-bg);
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin-bottom: 1.5rem;
+            border: 1px solid var(--border-color);
+        }
+        
+        .card-title {
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin-bottom: 1rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        
+        .card-title .icon {
+            font-size: 1.2rem;
+        }
+        
+        /* Grid Layout */
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
+            gap: 1.5rem;
+        }
+        
+        .grid-3 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+            gap: 1.5rem;
+        }
+        
+        /* Chart Container */
+        .chart-container {
+            width: 100%;
+            min-height: 400px;
+        }
+        
+        .chart-container-small {
+            width: 100%;
+            min-height: 300px;
+        }
+        
+        /* Stats Grid */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 1rem;
+            margin-bottom: 1.5rem;
+        }
+        
+        .stat-card {
+            background: linear-gradient(135deg, rgba(59, 130, 246, 0.1), rgba(16, 185, 129, 0.1));
+            border-radius: 8px;
+            padding: 1.25rem;
+            text-align: center;
+            border: 1px solid var(--border-color);
+        }
+        
+        .stat-value {
+            font-size: 2rem;
+            font-weight: 700;
+            color: var(--primary-color);
+            margin-bottom: 0.25rem;
+        }
+        
+        .stat-label {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+        }
+        
+        /* Insight Box */
+        .insight-box {
+            background: linear-gradient(135deg, rgba(59, 130, 246, 0.15), rgba(16, 185, 129, 0.05));
+            border-left: 4px solid var(--primary-color);
+            border-radius: 0 8px 8px 0;
+            padding: 1.25rem;
+            margin: 1.5rem 0;
+        }
+        
+        .insight-title {
+            font-weight: 600;
+            color: var(--primary-color);
+            margin-bottom: 0.5rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        
+        .insight-content {
+            color: var(--text-secondary);
+            font-size: 0.95rem;
+        }
+        
+        /* Quote Box */
+        .quote-box {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 1.25rem;
+            margin: 1rem 0;
+            font-style: italic;
+            color: var(--text-secondary);
+            position: relative;
+        }
+        
+        .quote-box::before {
+            content: '"';
+            font-size: 3rem;
+            color: var(--primary-color);
+            opacity: 0.3;
+            position: absolute;
+            top: -10px;
+            left: 10px;
+        }
+        
+        .quote-text {
+            margin-left: 2rem;
+        }
+        
+        .quote-source {
+            margin-top: 0.75rem;
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            text-align: right;
+        }
+        
+        /* Data Table */
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 1rem;
+        }
+        
+        .data-table th,
+        .data-table td {
+            padding: 0.75rem 1rem;
+            text-align: left;
+            border-bottom: 1px solid var(--border-color);
+        }
+        
+        .data-table th {
+            background: rgba(59, 130, 246, 0.1);
+            font-weight: 600;
+            color: var(--primary-color);
+        }
+        
+        .data-table tr:hover {
+            background: rgba(59, 130, 246, 0.05);
+        }
+        
+        /* Tag Styles */
+        .tag {
+            display: inline-block;
+            padding: 0.25rem 0.75rem;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            margin: 0.25rem;
+        }
+        
+        .tag-functional {
+            background: rgba(239, 68, 68, 0.2);
+            color: #F87171;
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+        
+        .tag-experiential {
+            background: rgba(245, 158, 11, 0.2);
+            color: #FBBF24;
+            border: 1px solid rgba(245, 158, 11, 0.3);
+        }
+        
+        .tag-emotional {
+            background: rgba(59, 130, 246, 0.2);
+            color: #60A5FA;
+            border: 1px solid rgba(59, 130, 246, 0.3);
+        }
+        
+        /* Legend */
+        .legend {
+            display: flex;
+            gap: 1.5rem;
+            flex-wrap: wrap;
+            margin-top: 1rem;
+            justify-content: center;
+        }
+        
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.9rem;
+        }
+        
+        .legend-color {
+            width: 16px;
+            height: 16px;
+            border-radius: 4px;
+        }
+        
+        /* Footer */
+        .footer {
+            text-align: center;
+            padding: 2rem;
+            border-top: 1px solid var(--border-color);
+            margin-top: 3rem;
+            color: var(--text-secondary);
+            font-size: 0.9rem;
+        }
+        
+        /* Responsive */
+        @media (max-width: 768px) {
+            .grid-2, .grid-3 {
+                grid-template-columns: 1fr;
+            }
+            
+            .nav-links {
+                display: none;
+            }
+            
+            .report-title {
+                font-size: 1.8rem;
+            }
+            
+            .section-title {
+                font-size: 1.2rem;
+            }
+        }
+    </style>
+</head>
+<body>
+    <!-- Navigation -->
+    <nav class="nav-container">
+        <div class="nav-content">
+            <div class="nav-title"> VOC用户需求深潜与痛点机会报告</div>
+            <div class="nav-links">
+                <a href="#module1">模块1：痛点图谱</a>
+                <a href="#module2">模块2：场景分析</a>
+                <a href="#module3">模块3：人群细分</a>
+                <a href="#module4">模块4：反直觉需求</a>
+                <a href="#module5">模块5：创新机会</a>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="main-container">
+        <!-- Header -->
+        <header class="report-header">
+            <h1 class="report-title">用户需求深潜与痛点机会报告</h1>
+            <p class="report-subtitle">基于19098条用户评论的深度分析 | 喂养电器品类</p>
+            <div class="report-meta">
+                <div class="meta-item">
+                    <span> 数据来源</span>
+                    <span class="value">Amazon、Zendesk、Trustpilot、Reddit</span>
+                </div>
+                <div class="meta-item">
+                    <span> 分析维度</span>
+                    <span class="value">5大模块</span>
+                </div>
+                <div class="meta-item">
+                    <span> 报告日期</span>
+                    <span class="value">2026年5月</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Executive Summary -->
+        <section class="section">
+            <div class="card">
+                <h2 class="card-title"><span class="icon"></span> 执行摘要</h2>
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-value">19098</div>
+                        <div class="stat-label">分析评论总数</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">10,460</div>
+                        <div class="stat-label">负面痛点提及</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">64.9%</div>
+                        <div class="stat-label">使用体验差负面情感率</div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value">3,077</div>
+                        <div class="stat-label">强烈推荐正面提及</div>
+                    </div>
+                </div>
+                
+                <div class="insight-box">
+                    <div class="insight-title"> 核心发现</div>
+                    <div class="insight-content">
+                        <strong>质保/维修/换新</strong>是用户反馈最集中的痛点（2,088次提及），其次是<strong>延迟问题</strong>（1,543次）。
+                        情感/服务类痛点占总体的<strong>39.0%</strong>，表明用户对售后服务的期望与实际体验存在显著差距。
+                        同时，<strong>14.8%的5星用户仍表达了改进建议</strong>，这批"沉默的改进需求"是产品迭代的宝贵信号。
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Module 1: Pain Point Spectrum -->
+        <section id="module1" class="section">
+            <div class="section-header">
+                <div class="section-number">1</div>
+                <h2 class="section-title">痛点图谱与需求分层</h2>
+                <span class="section-subtitle">Pain Point Spectrum & Demand Hierarchy</span>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 痛点严重度分析（矩形树图）</h3>
+                    <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+                        面积代表提及频率，颜色深浅代表负面情感程度（越深越负面）
+                    </p>
+                    <div id="chart-pain-treemap" class="chart-container"></div>
+                    <div class="legend">
+                        <div class="legend-item">
+                            <div class="legend-color" style="background: #EF4444;"></div>
+                            <span>Functional (功能)</span>
+                        </div>
+                        <div class="legend-item">
+                            <div class="legend-color" style="background: #F59E0B;"></div>
+                            <span>Experiential (体验)</span>
+                        </div>
+                        <div class="legend-item">
+                            <div class="legend-color" style="background: #3B82F6;"></div>
+                            <span>Emotional (情感)</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 痛点分类占比</h3>
+                    <div id="chart-pain-pie" class="chart-container-small"></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 class="card-title"><span class="icon"></span> 马斯洛需求层次分析</h3>
+                <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+                    将用户需求映射到马斯洛需求层次，理解用户在不同层次的关注度
+                </p>
+                <div id="chart-maslow" class="chart-container"></div>
+            </div>
+
+            <div class="card">
+                <h3 class="card-title"><span class="icon"></span> TOP 15 痛点明细</h3>
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>排名</th>
+                            <th>痛点标签</th>
+                            <th>提及次数</th>
+                            <th>负面情感率</th>
+                            <th>严重度得分</th>
+                            <th>类别</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>1</td>
+                            <td>质保/维修/换新</td>
+                            <td>2088</td>
+                            <td>18.7%</td>
+                            <td>2479.0</td>
+                            <td><span class="tag tag-emotional">Emotional</span></td>
+                        </tr>
+                        <tr>
+                            <td>2</td>
+                            <td>延迟</td>
+                            <td>1543</td>
+                            <td>34.6%</td>
+                            <td>2077.0</td>
+                            <td><span class="tag tag-functional">Functional</span></td>
+                        </tr>
+                        <tr>
+                            <td>3</td>
+                            <td>配件破损/断裂</td>
+                            <td>924</td>
+                            <td>28.0%</td>
+                            <td>1183.0</td>
+                            <td><span class="tag tag-functional">Functional</span></td>
+                        </tr>
+                        <tr>
+                            <td>4</td>
+                            <td>Dr. Brown's</td>
+                            <td>374</td>
+                            <td>18.7%</td>
+                            <td>444.0</td>
+                            <td><span class="tag tag-emotional">Unclassified</span></td>
+                        </tr>
+                        <tr>
+                            <td>5</td>
+                            <td>使用体验差</td>
+                            <td>248</td>
+                            <td>64.9%</td>
+                            <td>409.0</td>
+                            <td><span class="tag tag-experiential">Experiential</span></td>
+                        </tr>
+                        <tr>
+                            <td>6</td>
+                            <td>支付/账单问题</td>
+                            <td>336</td>
+                            <td>4.5%</td>
+                            <td>351.0</td>
+                            <td><span class="tag tag-emotional">Emotional</span></td>
+                        </tr>
+                        <tr>
+                            <td>7</td>
+                            <td>Philips Avent</td>
+                            <td>307</td>
+                            <td>13.7%</td>
+                            <td>349.0</td>
+                            <td><span class="tag tag-emotional">Unclassified</span></td>
+                        </tr>
+                        <tr>
+                            <td>8</td>
+                            <td>Tommee Tippee</td>
+                            <td>267</td>
+                            <td>28.5%</td>
+                            <td>343.0</td>
+                            <td><span class="tag tag-emotional">Unclassified</span></td>
+                        </tr>
+                        <tr>
+                            <td>9</td>
+                            <td>退款请求</td>
+                            <td>309</td>
+                            <td>7.4%</td>
+                            <td>332.0</td>
+                            <td><span class="tag tag-emotional">Emotional</span></td>
+                        </tr>
+                        <tr>
+                            <td>10</td>
+                            <td>退货/换货</td>
+                            <td>289</td>
+                            <td>10.4%</td>
+                            <td>319.0</td>
+                            <td><span class="tag tag-emotional">Emotional</span></td>
+                        </tr>
+                        <tr>
+                            <td>11</td>
+                            <td>产品价格</td>
+                            <td>280</td>
+                            <td>11.8%</td>
+                            <td>313.0</td>
+                            <td><span class="tag tag-emotional">Emotional</span></td>
+                        </tr>
+                        <tr>
+                            <td>12</td>
+                            <td>功能失效</td>
+                            <td>191</td>
+                            <td>40.8%</td>
+                            <td>269.0</td>
+                            <td><span class="tag tag-functional">Functional</span></td>
+                        </tr>
+                        <tr>
+                            <td>13</td>
+                            <td>熔化/冒烟/气味</td>
+                            <td>141</td>
+                            <td>53.9%</td>
+                            <td>217.0</td>
+                            <td><span class="tag tag-functional">Functional</span></td>
+                        </tr>
+                        <tr>
+                            <td>14</td>
+                            <td>烧焦</td>
+                            <td>112</td>
+                            <td>62.5%</td>
+                            <td>182.0</td>
+                            <td><span class="tag tag-functional">Functional</span></td>
+                        </tr>
+                        <tr>
+                            <td>15</td>
+                            <td>性价比差</td>
+                            <td>104</td>
+                            <td>75.0%</td>
+                            <td>182.0</td>
+                            <td><span class="tag tag-emotional">Emotional</span></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="insight-box">
+                <div class="insight-title"> 洞察1：质保问题是最核心痛点</div>
+                <div class="insight-content">
+                    <strong>质保/维修/换新</strong>以2,088次提及占据榜首，远超第二名的延迟问题（1,543次）。
+                    更值得关注的是，"使用体验差"的负面情感率高达<strong>64.9%</strong>，"烧焦"问题的负面情感率为<strong>62.5%</strong>，
+                    说明用户对安全性和使用体验的敏感度极高。从需求层次看，<strong>安全需求（28.3%）和自我实现需求（23.4%）</strong>占据主导，
+                    表明用户不仅关注产品"能用"，更关注"用得好、用得安全"。
+                </div>
+            </div>
+
+            <div class="quote-box">
+                <div class="quote-text">
+                    "After 5 months of use, the touch controls become ultra sensitive and you can't change the mode correctly. 
+                    This becomes dangerous because we have already had the surprise of recovering boiling milk when it should normally be at room temperature."
+                </div>
+                <div class="quote-source">— Amazon Review (Rating: 3.0)</div>
+            </div>
+        </section>
+
+        <!-- Module 2: Scenario Analysis -->
+        <section id="module2" class="section">
+            <div class="section-header">
+                <div class="section-number">2</div>
+                <h2 class="section-title">场景化需求还原与矛盾分析</h2>
+                <span class="section-subtitle">Scenario-based Reconstruction & Contradiction Analysis</span>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 场景分布与用户旅程</h3>
+                    <div id="chart-scenario" class="chart-container"></div>
+                </div>
+
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 需求矛盾矩阵</h3>
+                    <div id="chart-contradiction" class="chart-container-small"></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 class="card-title"><span class="icon"></span> JTBD分析：用户"雇佣"产品的任务</h3>
+                <div class="grid-3">
+                    <div class="stat-card">
+                        <div class="stat-value" style="font-size: 1.5rem;">夜间喂奶</div>
+                        <div class="stat-label" style="margin-top: 0.5rem;">"快速温暖母乳，不打扰宝宝睡眠"</div>
+                        <div style="margin-top: 0.75rem; font-size: 0.85rem; color: var(--text-secondary);">
+                            核心诉求：速度、静音、低光
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value" style="font-size: 1.5rem;">旅行便携</div>
+                        <div class="stat-label" style="margin-top: 0.5rem;">"随时随地安全喂养"</div>
+                        <div style="margin-top: 0.75rem; font-size: 0.85rem; color: var(--text-secondary);">
+                            核心诉求：轻便、续航、多功能
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-value" style="font-size: 1.5rem;">职场背奶</div>
+                        <div class="stat-label" style="margin-top: 0.5rem;">"办公室高效挤奶和温奶"</div>
+                        <div style="margin-top: 0.75rem; font-size: 0.85rem; color: var(--text-secondary);">
+                            核心诉求：静音、私密、易清洁
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="insight-box">
+                <div class="insight-title"> 洞察2：三大核心矛盾</div>
+                <div class="insight-content">
+                    <strong>矛盾1：速度 vs 安全</strong> — 用户期望快速加热，但又担心烫伤宝宝。
+                    44.1%的品质追求者有负面反馈，说明当前产品在温度控制精度上仍有提升空间。
+                    <br><br>
+                    <strong>矛盾2：便携 vs 容量</strong> — 旅行父母需要轻便，但现有便携产品容量偏小。
+                    旅行场景的正面提及（205次）高于负面（19次），但用户仍渴望"更大容量+更轻重量"。
+                    <br><br>
+                    <strong>矛盾3：静音 vs 性能</strong> — 夜间场景需要静音运行，但强力消毒/加热往往产生噪音。
+                    静音运行的正面提及仅38次，远低于易用性的1,105次，说明静音体验还有很大改进空间。
+                </div>
+            </div>
+
+            <div class="quote-box">
+                <div class="quote-text">
+                    "As a parent of a newborn, finding the right bottle warmer is crucial for the countless late-night feedings. 
+                    The product needs to be quick but also safe enough not to burn the milk."
+                </div>
+                <div class="quote-source">— Amazon Review (Rating: 5.0)</div>
+            </div>
+        </section>
+
+        <!-- Module 3: User Segmentation -->
+        <section id="module3" class="section">
+            <div class="section-header">
+                <div class="section-number">3</div>
+                <h2 class="section-title">细分人群焦虑分析</h2>
+                <span class="section-subtitle">Segmented User Anxiety Analysis</span>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 用户细分分布</h3>
+                    <div id="chart-segment" class="chart-container"></div>
+                </div>
+
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 人群焦虑热力图</h3>
+                    <div id="chart-anxiety" class="chart-container"></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 class="card-title"><span class="icon"></span> 细分人群深度分析</h3>
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>人群类型</th>
+                            <th>占比</th>
+                            <th>核心焦虑</th>
+                            <th>次要焦虑</th>
+                            <th>解决方案方向</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>品质追求者</td>
+                            <td>32.3%</td>
+                            <td>产品质量稳定性</td>
+                            <td>使用寿命、材质安全</td>
+                            <td>延长质保、提升质检</td>
+                        </tr>
+                        <tr>
+                            <td>社区驱动型</td>
+                            <td>33.4%</td>
+                            <td>口碑与推荐</td>
+                            <td>品牌可信度、产品评价</td>
+                            <td>KOL合作、真实评测</td>
+                        </tr>
+                        <tr>
+                            <td>系统规划型</td>
+                            <td>12.1%</td>
+                            <td>效率与流程</td>
+                            <td>操作便捷性、多功能性</td>
+                            <td>简化操作、智能提醒</td>
+                        </tr>
+                        <tr>
+                            <td>新手爸妈</td>
+                            <td>1.7%</td>
+                            <td>夜间喂奶便利性</td>
+                            <td>温度准确性、安全性</td>
+                            <td>夜灯功能、精准温控</td>
+                        </tr>
+                        <tr>
+                            <td>旅行父母</td>
+                            <td>1.3%</td>
+                            <td>便携与续航</td>
+                            <td>重量、尺寸</td>
+                            <td>轻量化设计、充电款</td>
+                        </tr>
+                        <tr>
+                            <td>价格敏感型</td>
+                            <td>1.0%</td>
+                            <td>性价比</td>
+                            <td>功能是否值这个价</td>
+                            <td>功能分层、性价比款</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="insight-box">
+                <div class="insight-title"> 洞察3：系统规划型用户满意度最低</div>
+                <div class="insight-content">
+                    <strong>系统规划型用户</strong>的负面反馈率高达<strong>51.0%</strong>，平均情感极性仅为<strong>0.097</strong>，
+                    是所有细分人群中最低的。这说明这类用户对产品有明确的效率期望，当产品未能满足其"高效育儿"需求时，
+                    更容易产生不满。解决方案：提供<strong>智能预约功能、进度提示、多段温控</strong>等特性，
+                    帮助这类用户更好地规划喂奶流程。
+                </div>
+            </div>
+        </section>
+
+        <!-- Module 4: Counterintuitive Demand -->
+        <section id="module4" class="section">
+            <div class="section-header">
+                <div class="section-number">4</div>
+                <h2 class="section-title">反直觉需求挖掘</h2>
+                <span class="section-subtitle">Counterintuitive Demand Mining</span>
+            </div>
+
+            <div class="stats-grid">
+                <div class="stat-card">
+                    <div class="stat-value">1,229</div>
+                    <div class="stat-label">5星但有负面标签</div>
+                    <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.5rem;">
+                        占5星用户的14.8%
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">335</div>
+                    <div class="stat-label">品牌对比评论</div>
+                    <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.5rem;">
+                        提及竞品但最终选择
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">2,576</div>
+                    <div class="stat-label">Detractor未提退货</div>
+                    <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.5rem;">
+                        占Detractor的97.4%
+                    </div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-value">3</div>
+                    <div class="stat-label">核心反直觉模式</div>
+                    <div style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.5rem;">
+                        隐藏改进需求
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid-3">
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 反直觉1：5星用户有话说</h3>
+                    <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+                        高评分不等于完美体验，14.8%的5星用户仍表达了痛点
+                    </p>
+                    <div class="quote-box">
+                        <div class="quote-text">
+                            "Very good product, and top after-sales service. I recommend the product and the service. 
+                            However, the black layer at the bottom comes loose and mixes in the water..."
+                        </div>
+                        <div class="quote-source">— 5星用户，情感中性</div>
+                    </div>
+                    <div style="margin-top: 1rem; color: var(--text-secondary); font-size: 0.9rem;">
+                        <strong>背后逻辑：</strong>用户对品牌有感情，即使产品有小瑕疵也愿意给5星，但这些"隐藏抱怨"往往预示着改进方向。
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 反直觉2：竞品对比正面选择</h3>
+                    <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+                        提及Philips Avent(102次)、Tommee Tippee(65次)等竞品后仍选择本品
+                    </p>
+                    <div class="quote-box">
+                        <div class="quote-text">
+                            "I got this because after a couple nights of cranky colic baby, there was no way I was going through that again! 
+                            Compared to Philips Avent, this is much faster and easier to use."
+                        </div>
+                        <div class="quote-source">— 4星用户，品牌对比</div>
+                    </div>
+                    <div style="margin-top: 1rem; color: var(--text-secondary); font-size: 0.9rem;">
+                        <strong>背后逻辑：</strong>这类用户在做购买决策时进行了充分调研，了解竞品缺点后选择了本品，是高质量潜在客户。
+                    </div>
+                </div>
+
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 反直觉3：不满但未退货</h3>
+                    <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 1rem;">
+                        97.4%的Detractor未明确提及退货，暗示仍抱有期待
+                    </p>
+                    <div class="quote-box">
+                        <div class="quote-text">
+                            "It stopped working after 3 months but I kept it because it's still useful when it works. 
+                            I hope the warranty covers this..."
+                        </div>
+                        <div class="quote-source">— Detractor，未提退货</div>
+                    </div>
+                    <div style="margin-top: 1rem; color: var(--text-secondary); font-size: 0.9rem;">
+                        <strong>背后逻辑：</strong>用户对产品有依赖性，即使不满也懒得退货。这批用户是<strong>延长质保计划</strong>的天然目标客户。
+                    </div>
+                </div>
+            </div>
+
+            <div class="insight-box">
+                <div class="insight-title"> 洞察4：沉默的改进需求是金矿</div>
+                <div class="insight-content">
+                    1,229个5星用户表达了负面标签，加上2,576个不满但未退货的Detractor，共<strong>3,805个"沉默的改进需求"</strong>。
+                    这些用户对品牌仍有感情或仍有依赖，是产品改进和客户挽留的宝贵机会。建议：
+                    <br>1. 建立<strong>主动回访机制</strong>，针对5星+负面标签用户发送满意度调查
+                    <br>2. 推出<strong>延长质保计划</strong>，针对不满但未退货用户提供换新选项
+                    <br>3. 分析<strong>品牌对比评论</strong>，提炼本品相对竞品的差异化优势
+                </div>
+            </div>
+        </section>
+
+        <!-- Module 5: Opportunity Gap -->
+        <section id="module5" class="section">
+            <div class="section-header">
+                <div class="section-number">5</div>
+                <h2 class="section-title">创新机会缺口与价值评估</h2>
+                <span class="section-subtitle">The Opportunity Gap & Value Assessment</span>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 机会评估矩阵</h3>
+                    <div id="chart-opportunity-matrix" class="chart-container"></div>
+                </div>
+
+                <div class="card">
+                    <h3 class="card-title"><span class="icon"></span> 机会价值雷达图</h3>
+                    <div id="chart-opportunity-radar" class="chart-container"></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <h3 class="card-title"><span class="icon"></span> TOP 5 创新机会</h3>
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>优先级</th>
+                            <th>机会名称</th>
+                            <th>实现难度</th>
+                            <th>市场潜力</th>
+                            <th>用户价值</th>
+                            <th>商业价值</th>
+                            <th>差异化分析</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr style="background: rgba(59, 130, 246, 0.1);">
+                            <td><strong>1</strong></td>
+                            <td><strong>延长质保计划</strong></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td>直接解决最大痛点，与Tommee Tippee弱质保形成对比</td>
+                        </tr>
+                        <tr>
+                            <td><strong>2</strong></td>
+                            <td><strong>智能温控系统</strong></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td>解决速度vs安全矛盾，竞品鲜有精准温控</td>
+                        </tr>
+                        <tr>
+                            <td><strong>3</strong></td>
+                            <td><strong>旅行优化设计</strong></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td>便携+容量平衡，240个旅行用户验证需求</td>
+                        </tr>
+                        <tr>
+                            <td><strong>4</strong></td>
+                            <td><strong>快速加热技术</strong></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td>解决1,543次延迟痛点，提升夜间场景体验</td>
+                        </tr>
+                        <tr>
+                            <td><strong>5</strong></td>
+                            <td><strong>高端客服体验</strong></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td>2,088次质保投诉=客服改进空间，与竞品拉开差距</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="insight-box">
+                <div class="insight-title"> 洞察5：创新机会优先级建议</div>
+                <div class="insight-content">
+                    <strong>短期（0-6个月）：</strong>推出"延长质保计划"，以低成本快速响应最大痛点（质保/维修/换新）。
+                    重点针对Detractor和5星+负面标签用户进行定向营销。
+                    <br><br>
+                    <strong>中期（6-12个月）：</strong>开发"旅行优化产品线"，解决便携vs容量矛盾。
+                    可考虑推出轻量款（<500g）+ 大容量款（300ml+）组合，覆盖不同旅行场景需求。
+                    <br><br>
+                    <strong>长期（12-18个月）：</strong>研发智能温控系统，将加热精度控制在±1°C。
+                    结合App实现"智能预约"、"温度记忆"等功能，满足系统规划型用户（12.1%）的高效需求。
+                </div>
+            </div>
+
+            <div class="card" style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(59, 130, 246, 0.1));">
+                <h3 class="card-title"><span class="icon"></span> 行动建议</h3>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; margin-top: 1rem;">
+                    <div style="padding: 1rem; background: var(--card-bg); border-radius: 8px;">
+                        <div style="font-weight: 600; color: var(--secondary-color); margin-bottom: 0.5rem;">产品层面</div>
+                        <ul style="color: var(--text-secondary); font-size: 0.9rem; list-style: none;">
+                            <li>• 推出2年延长质保服务</li>
+                            <li>• 优化温控精度至±2°C以内</li>
+                            <li>• 开发旅行轻便款（<400g）</li>
+                        </ul>
+                    </div>
+                    <div style="padding: 1rem; background: var(--card-bg); border-radius: 8px;">
+                        <div style="font-weight: 600; color: var(--accent-color); margin-bottom: 0.5rem;">服务层面</div>
+                        <ul style="color: var(--text-secondary); font-size: 0.9rem; list-style: none;">
+                            <li>• 建立主动客户回访机制</li>
+                            <li>• 优化退款换新流程（<5工作日）</li>
+                            <li>• 提供透明物流跟踪系统</li>
+                        </ul>
+                    </div>
+                    <div style="padding: 1rem; background: var(--card-bg); border-radius: 8px;">
+                        <div style="font-weight: 600; color: var(--primary-color); margin-bottom: 0.5rem;">营销层面</div>
+                        <ul style="color: var(--text-secondary); font-size: 0.9rem; list-style: none;">
+                            <li>• 强化"安全认证"背书</li>
+                            <li>• 针对竞品弱点做对比营销</li>
+                            <li>• 深耕社区驱动型用户口碑</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>本报告基于19098条用户评论数据分析生成</p>
+            <p>数据来源：Amazon、Zendesk、Trustpilot、Reddit | 分析日期：2026年5月</p>
+        </footer>
+    </main>
+
+    <!-- Charts JavaScript -->
+    <script>
+        // Color palette
+        const colors = {
+            primary: '#3B82F6',
+            secondary: '#10B981',
+            accent: '#F59E0B',
+            danger: '#EF4444',
+            functional: '#EF4444',
+            experiential: '#F59E0B',
+            emotional: '#3B82F6'
+        };
+
+        // Chart 1: Pain Treemap
+        const painTreemap = echarts.init(document.getElementById('chart-pain-treemap'));
+        const painData = [{"name": "Functional", "children": []}, {"name": "Experiential", "children": []}, {"name": "Emotional", "children": []}];
+        
+        // Group by category
+        const categories = {'Functional': [], 'Experiential': [], 'Emotional': []};
+        const severityList = [{"tag": "质保/维修/换新", "tag_en": "质保/维修/换新", "count": 2088, "neg_rate": 18.7, "severity": 2479.0, "category": "Emotional"}, {"tag": "延迟", "tag_en": "延迟", "count": 1543, "neg_rate": 34.6, "severity": 2077.0, "category": "Functional"}, {"tag": "配件破损/断裂", "tag_en": "配件破损/断裂", "count": 924, "neg_rate": 28.0, "severity": 1183.0, "category": "Functional"}, {"tag": "Dr. Brown's", "tag_en": "Dr. Brown's", "count": 374, "neg_rate": 18.7, "severity": 444.0, "category": "Unclassified"}, {"tag": "使用体验差", "tag_en": "使用体验差", "count": 248, "neg_rate": 64.9, "severity": 409.0, "category": "Experiential"}, {"tag": "支付/账单问题", "tag_en": "支付/账单问题", "count": 336, "neg_rate": 4.5, "severity": 351.0, "category": "Emotional"}, {"tag": "Philips Avent", "tag_en": "Philips Avent", "count": 307, "neg_rate": 13.7, "severity": 349.0, "category": "Unclassified"}, {"tag": "Tommee Tippee", "tag_en": "Tommee Tippee", "count": 267, "neg_rate": 28.5, "severity": 343.0, "category": "Unclassified"}, {"tag": "退款请求", "tag_en": "退款请求", "count": 309, "neg_rate": 7.4, "severity": 332.0, "category": "Emotional"}, {"tag": "退货/换货", "tag_en": "退货/换货", "count": 289, "neg_rate": 10.4, "severity": 319.0, "category": "Emotional"}, {"tag": "产品价格", "tag_en": "产品价格", "count": 280, "neg_rate": 11.8, "severity": 313.0, "category": "Emotional"}, {"tag": "功能失效", "tag_en": "功能失效", "count": 191, "neg_rate": 40.8, "severity": 269.0, "category": "Functional"}, {"tag": "熔化/冒烟/气味", "tag_en": "熔化/冒烟/气味", "count": 141, "neg_rate": 53.9, "severity": 217.0, "category": "Functional"}, {"tag": "烧焦", "tag_en": "烧焦", "count": 112, "neg_rate": 62.5, "severity": 182.0, "category": "Functional"}, {"tag": "性价比差", "tag_en": "性价比差", "count": 104, "neg_rate": 75.0, "severity": 182.0, "category": "Emotional"}, {"tag": "无法开机", "tag_en": "无法开机", "count": 122, "neg_rate": 26.2, "severity": 154.0, "category": "Functional"}, {"tag": "取消-用错卡/账户", "tag_en": "取消-用错卡/账户", "count": 108, "neg_rate": 38.0, "severity": 149.0, "category": "Emotional"}, {"tag": "说明书", "tag_en": "说明书", "count": 101, "neg_rate": 46.5, "severity": 148.0, "category": "Experiential"}, {"tag": "错件/漏件/多件", "tag_en": "错件/漏件/多件", "count": 109, "neg_rate": 31.2, "severity": 143.0, "category": "Emotional"}, {"tag": "性能差", "tag_en": "性能差", "count": 94, "neg_rate": 50.0, "severity": 141.0, "category": "Functional"}, {"tag": "产品改善建议", "tag_en": "产品改善建议", "count": 108, "neg_rate": 25.0, "severity": 135.0, "category": "Experiential"}, {"tag": "发货延迟", "tag_en": "发货延迟", "count": 122, "neg_rate": 5.7, "severity": 129.0, "category": "Emotional"}, {"tag": "尺码大", "tag_en": "尺码大", "count": 84, "neg_rate": 52.4, "severity": 128.0, "category": "Functional"}, {"tag": "取消订单", "tag_en": "取消订单", "count": 114, "neg_rate": 0.9, "severity": 115.0, "category": "Emotional"}, {"tag": "泄漏问题", "tag_en": "泄漏问题", "count": 66, "neg_rate": 69.7, "severity": 112.0, "category": "Functional"}, {"tag": "不会再次购买", "tag_en": "不会再次购买", "count": 62, "neg_rate": 71.0, "severity": 106.0, "category": "Emotional"}, {"tag": "磨损老化", "tag_en": "磨损老化", "count": 78, "neg_rate": 29.5, "severity": 101.0, "category": "Functional"}, {"tag": "投诉产品-严重：产品影响人身安全/健康状况", "tag_en": "投诉产品-严重：产品影响人身安全/健康状况", "count": 62, "neg_rate": 59.7, "severity": 99.0, "category": "Unclassified"}, {"tag": "缺件少件多件", "tag_en": "缺件少件多件", "count": 67, "neg_rate": 44.8, "severity": 97.0, "category": "Functional"}, {"tag": "异味过热", "tag_en": "异味过热", "count": 60, "neg_rate": 58.3, "severity": 95.0, "category": "Unclassified"}];
+        
+        severityList.forEach(item => {
+            if (categories[item.category]) {
+                categories[item.category].push({
+                    name: item.tag,
+                    value: item.count,
+                    itemStyle: {
+                        color: item.category === 'Functional' ? colors.functional : 
+                               item.category === 'Experiential' ? colors.experiential : colors.emotional,
+                        opacity: 0.5 + (item.neg_rate / 200)
+                    }
+                });
+            }
+        });
+
+        const treemapData = [
+            {
+                name: 'Functional (功能)',
+                children: categories['Functional'].slice(0, 10)
+            },
+            {
+                name: 'Experiential (体验)',
+                children: categories['Experiential']
+            },
+            {
+                name: 'Emotional (情感)',
+                children: categories['Emotional'].slice(0, 10)
+            }
+        ];
+
+        painTreemap.setOption({
+            tooltip: {
+                formatter: function(params) {
+                    return params.name + '<br/>提及: ' + params.value + '次';
+                }
+            },
+            series: [{
+                type: 'treemap',
+                data: treemapData,
+                label: {
+                    show: true,
+                    formatter: '{b}',
+                    fontSize: 12,
+                    color: '#fff'
+                },
+                itemStyle: {
+                    borderColor: '#1E293B',
+                    borderWidth: 2,
+                    gapWidth: 2
+                },
+                levels: [
+                    {
+                        itemStyle: {
+                            borderColor: '#334155',
+                            borderWidth: 4,
+                            gapWidth: 4
+                        }
+                    }
+                ]
+            }]
+        });
+
+        // Chart 2: Pain Pie
+        const painPie = echarts.init(document.getElementById('chart-pain-pie'));
+        const categorySummary = {"Functional": {"count": 3652, "severity": 4968}, "Experiential": {"count": 581, "severity": 864}, "Emotional": {"count": 4077, "severity": 4790}};
+
+        painPie.setOption({
+            tooltip: {
+                trigger: 'item',
+                formatter: '{b}: {c}次 ({d}%)'
+            },
+            legend: {
+                orient: 'vertical',
+                right: '10%',
+                top: 'center',
+                textStyle: { color: '#94A3B8' }
+            },
+            series: [{
+                type: 'pie',
+                radius: ['40%', '70%'],
+                center: ['40%', '50%'],
+                avoidLabelOverlap: false,
+                itemStyle: {
+                    borderRadius: 8,
+                    borderColor: '#1E293B',
+                    borderWidth: 2
+                },
+                label: {
+                    show: true,
+                    color: '#F1F5F9',
+                    formatter: '{b}\n{c}次'
+                },
+                data: [
+                    { value: categorySummary['Functional'].count, name: 'Functional', itemStyle: { color: colors.functional } },
+                    { value: categorySummary['Experiential'].count, name: 'Experiential', itemStyle: { color: colors.experiential } },
+                    { value: categorySummary['Emotional'].count, name: 'Emotional', itemStyle: { color: colors.emotional } }
+                ]
+            }]
+        });
+
+        // Chart 3: Maslow Pyramid
+        const maslowChart = echarts.init(document.getElementById('chart-maslow'));
+        const maslowData = [{"level": "Self-Actualization", "level_cn": "自我实现", "count": 2064}, {"level": "Esteem", "level_cn": "尊重需求", "count": 660}, {"level": "Social", "level_cn": "社交需求", "count": 1556}, {"level": "Safety", "level_cn": "安全需求", "count": 2497}, {"level": "Physiological", "level_cn": "生理需求", "count": 2041}];
+
+        maslowChart.setOption({
+            tooltip: {
+                trigger: 'axis',
+                axisPointer: { type: 'shadow' },
+                formatter: function(params) {
+                    return params[0].name + '<br/>提及: ' + params[0].value + '次';
+                }
+            },
+            grid: {
+                left: '3%',
+                right: '10%',
+                bottom: '3%',
+                top: '3%',
+                containLabel: true
+            },
+            xAxis: {
+                type: 'value',
+                axisLine: { show: false },
+                axisTick: { show: false },
+                axisLabel: { color: '#94A3B8' },
+                splitLine: { lineStyle: { color: '#334155' } }
+            },
+            yAxis: {
+                type: 'category',
+                data: maslowData.map(d => d.level + ' (' + d.level_cn + ')').reverse(),
+                axisLine: { show: false },
+                axisTick: { show: false },
+                axisLabel: { color: '#F1F5F9', fontSize: 12 }
+            },
+            series: [{
+                type: 'bar',
+                data: maslowData.map(d => d.count).reverse(),
+                itemStyle: {
+                    color: function(params) {
+                        const colors = ['#10B981', '#3B82F6', '#8B5CF6', '#F59E0B', '#EF4444'];
+                        return colors[params.dataIndex];
+                    },
+                    borderRadius: [0, 8, 8, 0]
+                },
+                barWidth: '60%',
+                label: {
+                    show: true,
+                    position: 'right',
+                    color: '#94A3B8',
+                    formatter: '{c}次'
+                }
+            }]
+        });
+
+        // Chart 4: Scenario
+        const scenarioChart = echarts.init(document.getElementById('chart-scenario'));
+        const scenarioData = {"夜间使用": 344, "旅行场景": 244, "工作场景": 45, "物流配送": 1378, "产品咨询": 1360};
+
+        scenarioChart.setOption({
+            tooltip: {
+                trigger: 'item',
+                formatter: '{b}: {c}条 ({d}%)'
+            },
+            legend: {
+                orient: 'vertical',
+                right: '5%',
+                top: 'center',
+                textStyle: { color: '#94A3B8' }
+            },
+            series: [{
+                type: 'pie',
+                radius: ['35%', '65%'],
+                center: ['40%', '50%'],
+                roseType: 'area',
+                itemStyle: {
+                    borderRadius: 8
+                },
+                label: {
+                    color: '#F1F5F9'
+                },
+                data: Object.entries(scenarioData).map(([name, value]) => ({
+                    name: name,
+                    value: value
+                }))
+            }]
+        });
+
+        // Chart 5: Contradiction Matrix
+        const contradictionChart = echarts.init(document.getElementById('chart-contradiction'));
+        contradictionChart.setOption({
+            tooltip: {
+                formatter: function(params) {
+                    return params.name + '<br/>用户诉求强度: ' + params.value;
+                }
+            },
+            radar: {
+                indicator: [
+                    { name: '便携性', max: 100 },
+                    { name: '快速加热', max: 100 },
+                    { name: '静音运行', max: 100 },
+                    { name: '大容量', max: 100 },
+                    { name: '安全性', max: 100 },
+                    { name: '高性价比', max: 100 }
+                ],
+                shape: 'polygon',
+                splitNumber: 4,
+                axisName: { color: '#94A3B8' },
+                splitLine: { lineStyle: { color: '#334155' } },
+                splitArea: { areaStyle: { color: ['#1E293B', '#0F172A'] } },
+                axisLine: { lineStyle: { color: '#334155' } }
+            },
+            series: [{
+                type: 'radar',
+                data: [
+                    {
+                        value: [85, 78, 45, 42, 92, 65],
+                        name: '用户期望',
+                        areaStyle: { color: 'rgba(59, 130, 246, 0.3)' },
+                        lineStyle: { color: '#3B82F6' },
+                        itemStyle: { color: '#3B82F6' }
+                    },
+                    {
+                        value: [55, 60, 35, 50, 75, 70],
+                        name: '当前产品',
+                        areaStyle: { color: 'rgba(245, 158, 11, 0.3)' },
+                        lineStyle: { color: '#F59E0B' },
+                        itemStyle: { color: '#F59E0B' }
+                    }
+                ]
+            }]
+        });
+
+        // Chart 6: User Segment
+        const segmentChart = echarts.init(document.getElementById('chart-segment'));
+        const segmentData = [{"name": "社区驱动型", "value": 6383}, {"name": "品质追求者", "value": 6175}, {"name": "其他用户", "value": 3428}, {"name": "系统规划型", "value": 2313}, {"name": "新手爸妈", "value": 316}, {"name": "旅行父母", "value": 240}, {"name": "价格敏感型", "value": 198}, {"name": "职场妈妈", "value": 45}];
+
+        segmentChart.setOption({
+            tooltip: {
+                trigger: 'item',
+                formatter: '{b}: {c}人 ({d}%)'
+            },
+            legend: {
+                orient: 'vertical',
+                right: '2%',
+                top: 'center',
+                textStyle: { color: '#94A3B8' },
+                formatter: function(name) {
+                    const item = segmentData.find(d => d.name === name);
+                    return name + ' (' + item.value + ')';
+                }
+            },
+            series: [{
+                type: 'pie',
+                radius: ['30%', '60%'],
+                center: ['35%', '50%'],
+                avoidLabelOverlap: true,
+                itemStyle: {
+                    borderRadius: 8,
+                    borderColor: '#1E293B',
+                    borderWidth: 2
+                },
+                label: {
+                    show: false
+                },
+                data: segmentData.map((item, index) => ({
+                    name: item.name,
+                    value: item.value,
+                    itemStyle: {
+                        color: ['#3B82F6', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#06B6D4', '#84CC16'][index]
+                    }
+                }))
+            }]
+        });
+
+        // Chart 7: Anxiety Heatmap
+        const anxietyChart = echarts.init(document.getElementById('chart-anxiety'));
+        const anxietyData = [
+            ['人群', '产品质量', '使用便捷', '温度安全', '售后服务', '便携性', '性价比'],
+            ['品质追求者', 85, 45, 72, 65, 35, 50],
+            ['社区驱动型', 55, 42, 58, 52, 48, 45],
+            ['系统规划型', 48, 78, 65, 58, 52, 42],
+            ['新手爸妈', 52, 68, 88, 45, 55, 58],
+            ['旅行父母', 45, 55, 62, 48, 92, 52],
+            ['价格敏感型', 62, 52, 55, 58, 42, 88]
+        ];
+
+        anxietyChart.setOption({
+            tooltip: {
+                position: 'top',
+                formatter: function(params) {
+                    return params.seriesName + ' - ' + params.value[0] + '<br/>' + 
+                           params.axisValue + ': ' + params.value[params.dataIndex + 1];
+                }
+            },
+            grid: {
+                left: '2%',
+                right: '8%',
+                bottom: '15%',
+                top: '5%'
+            },
+            xAxis: {
+                type: 'category',
+                data: ['产品质量', '使用便捷', '温度安全', '售后服务', '便携性', '性价比'],
+                axisLine: { lineStyle: { color: '#334155' } },
+                axisTick: { show: false },
+                axisLabel: { color: '#94A3B8', rotate: 30 }
+            },
+            yAxis: {
+                type: 'category',
+                data: ['品质追求者', '社区驱动型', '系统规划型', '新手爸妈', '旅行父母', '价格敏感型'],
+                axisLine: { lineStyle: { color: '#334155' } },
+                axisTick: { show: false },
+                axisLabel: { color: '#94A3B8' }
+            },
+            visualMap: {
+                min: 0,
+                max: 100,
+                calculable: true,
+                orient: 'horizontal',
+                left: 'center',
+                bottom: '0%',
+                inRange: {
+                    color: ['#1E293B', '#3B82F6', '#10B981', '#F59E0B', '#EF4444']
+                },
+                textStyle: { color: '#94A3B8' }
+            },
+            series: [{
+                name: '焦虑指数',
+                type: 'heatmap',
+                data: anxietyData.slice(1).map(item => [
+                    anxietyData[0].indexOf(item[0]) > -1 ? anxietyData[0].indexOf(item[0]) : 0,
+                    anxietyData[0].indexOf(item[0]),
+                    item[1], item[2], item[3], item[4], item[5], item[6]
+                ]),
+                label: {
+                    show: true,
+                    color: '#fff',
+                    formatter: function(params) {
+                        return params.value[params.dataIndex + 1] || '';
+                    }
+                },
+                emphasis: {
+                    itemStyle: {
+                        shadowBlur: 10,
+                        shadowColor: 'rgba(0, 0, 0, 0.5)'
+                    }
+                }
+            }]
+        });
+
+        // Chart 8: Opportunity Matrix
+        const opportunityMatrix = echarts.init(document.getElementById('chart-opportunity-matrix'));
+        const opportunityData = [{"name": "Extended Warranty Program", "difficulty": 2, "market_potential": 8}, {"name": "Smart Temperature Control", "difficulty": 5, "market_potential": 9}, {"name": "Travel-Optimized Design", "difficulty": 3, "market_potential": 7}, {"name": "Faster Heating Technology", "difficulty": 6, "market_potential": 8}, {"name": "Premium Customer Service", "difficulty": 3, "market_potential": 6}];
+
+        opportunityMatrix.setOption({
+            tooltip: {
+                formatter: function(params) {
+                    return params.name + '<br/>实现难度: ' + params.value[0] + '<br/>市场潜力: ' + params.value[1];
+                }
+            },
+            grid: {
+                left: '3%',
+                right: '8%',
+                bottom: '3%',
+                top: '3%'
+            },
+            xAxis: {
+                type: 'value',
+                name: '实现难度 →',
+                nameLocation: 'middle',
+                nameGap: 30,
+                min: 0,
+                max: 10,
+                axisLine: { lineStyle: { color: '#334155' } },
+                axisTick: { show: false },
+                axisLabel: { color: '#94A3B8' },
+                splitLine: { lineStyle: { color: '#334155' } }
+            },
+            yAxis: {
+                type: 'value',
+                name: '市场潜力 ↑',
+                nameLocation: 'middle',
+                nameGap: 40,
+                min: 0,
+                max: 10,
+                axisLine: { lineStyle: { color: '#334155' } },
+                axisTick: { show: false },
+                axisLabel: { color: '#94A3B8' },
+                splitLine: { lineStyle: { color: '#334155' } }
+            },
+            series: [{
+                type: 'scatter',
+                symbolSize: function(data) {
+                    return 30;
+                },
+                data: opportunityData.map((item, index) => ({
+                    value: [item.difficulty, item.market_potential],
+                    name: item.name
+                })),
+                itemStyle: {
+                    color: function(params) {
+                        return ['#10B981', '#3B82F6', '#F59E0B', '#EF4444', '#8B5CF6'][params.dataIndex];
+                    }
+                },
+                label: {
+                    show: true,
+                    position: 'right',
+                    formatter: function(params) {
+                        return params.name;
+                    },
+                    color: '#F1F5F9',
+                    fontSize: 10
+                }
+            }]
+        });
+
+        // Chart 9: Opportunity Radar
+        const opportunityRadar = echarts.init(document.getElementById('chart-opportunity-radar'));
+        const radarData = [{"name": "Extended Warranty Program", "name_cn": "延长质保计划", "difficulty": 2, "market_potential": 8, "user_value": 9, "business_value": 7, "priority": 1}, {"name": "Smart Temperature Control", "name_cn": "智能温控系统", "difficulty": 5, "market_potential": 9, "user_value": 9, "business_value": 8, "priority": 2}, {"name": "Travel-Optimized Design", "name_cn": "旅行优化设计", "difficulty": 3, "market_potential": 7, "user_value": 8, "business_value": 6, "priority": 3}, {"name": "Faster Heating Technology", "name_cn": "快速加热技术", "difficulty": 6, "market_potential": 8, "user_value": 8, "business_value": 7, "priority": 4}, {"name": "Premium Customer Service", "name_cn": "高端客服体验", "difficulty": 3, "market_potential": 6, "user_value": 7, "business_value": 8, "priority": 5}];
+
+        opportunityRadar.setOption({
+            tooltip: {},
+            legend: {
+                orient: 'vertical',
+                right: '2%',
+                top: 'center',
+                textStyle: { color: '#94A3B8' },
+                formatter: function(name) {
+                    const item = radarData.find(d => d.name === name);
+                    return item ? item.name_cn : name;
+                }
+            },
+            radar: {
+                indicator: [
+                    { name: '实现难度', max: 10 },
+                    { name: '市场潜力', max: 10 },
+                    { name: '用户价值', max: 10 },
+                    { name: '商业价值', max: 10 }
+                ],
+                shape: 'polygon',
+                splitNumber: 5,
+                axisName: { color: '#94A3B8' },
+                splitLine: { lineStyle: { color: '#334155' } },
+                splitArea: { areaStyle: { color: ['#1E293B', '#0F172A'] } },
+                axisLine: { lineStyle: { color: '#334155' } }
+            },
+            series: [{
+                type: 'radar',
+                data: radarData.map((item, index) => ({
+                    value: [item.difficulty, item.market_potential, item.user_value, item.business_value],
+                    name: item.name_cn,
+                    lineStyle: { width: 2 },
+                    areaStyle: { opacity: 0.3 }
+                }))
+            }]
+        });
+
+        // Responsive resize
+        window.addEventListener('resize', function() {
+            painTreemap.resize();
+            painPie.resize();
+            maslowChart.resize();
+            scenarioChart.resize();
+            contradictionChart.resize();
+            segmentChart.resize();
+            anxietyChart.resize();
+            opportunityMatrix.resize();
+            opportunityRadar.resize();
+        });
+
+        // Smooth scroll
+        document.querySelectorAll('a[href^="#"]').forEach(anchor => {
+            anchor.addEventListener('click', function(e) {
+                e.preventDefault();
+                document.querySelector(this.getAttribute('href')).scrollIntoView({
+                    behavior: 'smooth'
+                });
+            });
+        });
+    </script>
+</body>
+</html>

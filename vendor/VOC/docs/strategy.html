@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>策略与洞察 · Momcozy E2E洞察报告库</title>
+    <style>
+        :root {
+            --fr-50: #FCF6F7;
+            --fr-100: #FCF6F7;
+            --fr-200: #EFBEC6;
+            --fr-300: #E08090;
+            --fr-400: #DA687A;
+            --fr-500: #D75B70;
+            --fr-600: #CD374F;
+            --fr-700: #A7293D;
+            --fr-800: #801F2F;
+            --fr-900: #56151F;
+            --ci-500: #D04E59;
+            --ci-600: #C03340;
+            --ci-700: #992833;
+            --mp-200: #FCF6F7;
+            --mp-300: #F6DFE2;
+            --ec-500: #F2EBC8;
+            --co-500: #F37969;
+            --co-600: #EF4D38;
+            --rg-500: #D0B671;
+            --jg-500: #82AE8E;
+            --jg-600: #669C74;
+            --jg-700: #517D5D;
+            --ce-100: #F8F9FB;
+            --ce-500: #C1CEDE;
+            --ce-700: #6A89AF;
+            --ce-900: #32465E;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+            background: var(--fr-50);
+            color: var(--fr-900);
+            line-height: 1.6;
+        }
+        .nav-bar {
+            background: rgba(255,255,255,0.97);
+            backdrop-filter: blur(12px);
+            border-bottom: 2px solid var(--fr-300);
+            padding: 0 24px;
+            display: flex;
+            align-items: center;
+            box-shadow: 0 1px 8px rgba(86,21,31,0.07);
+            height: 44px;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+        .nav-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--fr-800);
+            text-decoration: none;
+            white-space: nowrap;
+            padding-right: 16px;
+            margin-right: 4px;
+            border-right: 2px solid var(--fr-300);
+            letter-spacing: 0.02em;
+        }
+        .nav-links { display: flex; gap: 0; align-items: center; }
+        .nav-link {
+            color: var(--fr-800);
+            text-decoration: none;
+            padding: 4px 12px;
+            border-radius: 4px;
+            font-size: 12px;
+            transition: background 0.2s, color 0.2s;
+            border: none;
+            white-space: nowrap;
+            opacity: 0.7;
+        }
+        .nav-link:hover { background: rgba(215,91,112,0.12); color: var(--fr-600); opacity: 1; }
+        .nav-link.active { background: rgba(215,91,112,0.12); color: var(--fr-600); opacity: 1; font-weight: 600; }
+
+        .page-hero {
+            padding: 60px 20px 30px;
+            text-align: center;
+            max-width: 800px;
+            margin: 0 auto;
+        }
+        .page-hero h1 {
+            font-size: 36px;
+            font-weight: 700;
+            background: linear-gradient(135deg, var(--fr-600), var(--fr-800));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 12px;
+        }
+        .page-hero p { font-size: 15px; color: var(--ci-700); }
+
+        .container { max-width: 1100px; margin: 0 auto; padding: 0 20px 80px; }
+
+        .stage-block { margin-bottom: 50px; }
+        .stage-header {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            margin-bottom: 24px;
+        }
+        .stage-number {
+            background: linear-gradient(135deg, var(--fr-500), var(--fr-700));
+            color: #ffffff;
+            width: 42px;
+            height: 42px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-size: 18px;
+            flex-shrink: 0;
+        }
+        .stage-title { font-size: 24px; color: var(--fr-800); font-weight: 700; }
+
+        .report-section {
+            background: #ffffff;
+            border: 1px solid var(--mp-300);
+            border-radius: 14px;
+            padding: 36px;
+            margin-bottom: 24px;
+            box-shadow: 0 2px 12px rgba(86,21,31,0.06);
+        }
+        .report-section:hover {
+            border-color: var(--fr-500);
+            box-shadow: 0 4px 20px rgba(215,91,112,0.10);
+        }
+        .report-section h3 {
+            font-size: 20px;
+            color: var(--fr-700);
+            margin-bottom: 10px;
+        }
+        .report-desc {
+            font-size: 14px;
+            color: var(--ce-700);
+            margin-bottom: 18px;
+            line-height: 1.8;
+        }
+        .module-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        .module-tag {
+            background: rgba(215,91,112,0.06);
+            border: 1px solid var(--mp-300);
+            border-radius: 8px;
+            padding: 10px 14px;
+            font-size: 13px;
+            color: var(--fr-800);
+            text-align: center;
+        }
+        .btn-view {
+            display: inline-block;
+            background: linear-gradient(135deg, var(--fr-500), var(--fr-700));
+            color: #ffffff;
+            text-decoration: none;
+            padding: 10px 28px;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+        .btn-view:hover {
+            background: linear-gradient(135deg, var(--fr-600), var(--fr-800));
+            transform: translateY(-2px);
+            box-shadow: 0 4px 16px rgba(215,91,112,0.25);
+        }
+
+        .flow-arrow {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            color: var(--fr-400);
+            margin: 10px 0;
+        }
+
+        .footer {
+            text-align: center;
+            padding: 30px 0;
+            color: var(--ce-500);
+            font-size: 12px;
+            border-top: 1px solid var(--mp-300);
+        }
+    </style>
+</head>
+<body>
+
+<nav class="nav-bar">
+    <a href="index.html" class="nav-title">Momcozy E2E 洞察</a>
+    <div class="nav-links">
+        <a href="index.html" class="nav-link">首页</a>
+        <a href="strategy.html" class="nav-link active">策略与洞察</a>
+        <a href="product.html" class="nav-link">产品与定义</a>
+        <a href="execution.html" class="nav-link">落地与执行</a>
+        <a href="methodology.html" class="nav-link">方法论</a>
+        <a href="reports/e2e-v5.html" class="nav-link">E2E完整报告</a>
+    </div>
+</nav>
+
+<div class="page-hero">
+    <h1>策略与洞察</h1>
+    <p>从竞品格局扫描到用户需求深潜，奠定产品决策的用户端证据</p>
+</div>
+
+<div class="container">
+
+    <!-- Stage 1 -->
+    <div class="stage-block">
+        <div class="stage-header">
+            <div class="stage-number">1</div>
+            <div class="stage-title">竞品格局与用户口碑分析</div>
+        </div>
+
+        <div class="report-section">
+            <h3>竞品格局与用户口碑分析报告</h3>
+            <p class="report-desc">
+                基于 Amazon VOC 数据分析主要竞品的品牌提及量、用户情感分布和产品优劣势，识别市场热门品牌和潜在黑马品牌，为品牌定位和产品差异化提供竞争层面数据支撑。
+            </p>
+            <div class="module-grid">
+                <div class="module-tag">品牌提及与热度分析</div>
+                <div class="module-tag">用户情感与口碑分析</div>
+                <div class="module-tag">产品特征高频关键词</div>
+                <div class="module-tag">竞品横向对比矩阵</div>
+            </div>
+            <a href="reports/stage1-competitor.html" class="btn-view">查看报告</a>
+        </div>
+    </div>
+
+    <div class="flow-arrow">&#8595;</div>
+
+    <!-- Stage 2 -->
+    <div class="stage-block">
+        <div class="stage-header">
+            <div class="stage-number">2</div>
+            <div class="stage-title">用户需求深潜与痛点机会</div>
+        </div>
+
+        <div class="report-section">
+            <h3>用户需求深潜与痛点机会报告</h3>
+            <p class="report-desc">
+                从用户评论中提取真实需求、使用场景和核心痛点，按品类进行分层聚类。识别消毒器"潮"痛点和暖奶器"温控失准"根因，产出可落地的产品机会建议。
+            </p>
+            <div class="module-grid">
+                <div class="module-tag">用户需求层次分析</div>
+                <div class="module-tag">使用场景还原</div>
+                <div class="module-tag">痛点分层与根因</div>
+                <div class="module-tag">机会缺口识别</div>
+            </div>
+            <a href="reports/stage2-user-needs.html" class="btn-view">查看报告</a>
+        </div>
+    </div>
+
+</div>
+
+<footer class="footer">
+    Stage 1-2 · 策略与洞察 · Momcozy E2E洞察报告库
+</footer>
+
+</body>
+</html>
