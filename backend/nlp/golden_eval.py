@@ -197,15 +197,43 @@ def agreement_kappa(a: Sequence[str], b: Sequence[str]) -> float:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    parser = argparse.ArgumentParser(description="Score stored predictions against a gold JSONL file.")
+    parser = argparse.ArgumentParser(description="Score stored or live OpenAI-compatible predictions against a gold JSONL file.")
     parser.add_argument("gold", type=Path)
-    parser.add_argument("--prefix", default="llm", help="stored prediction prefix in the gold file")
+    parser.add_argument(
+        "--provider",
+        choices=("stored", "deepseek", "kimi", "moonshot", "openai"),
+        default="stored",
+        help="prediction source: stored JSONL fields or live OpenAI-compatible provider",
+    )
+    parser.add_argument("--prefix", default="llm", help="stored prediction prefix when --provider=stored")
+    parser.add_argument("--model", default=None, help="override model name for live provider")
+    parser.add_argument("--base-url", default=None, help="override OpenAI-compatible base URL")
+    parser.add_argument("--api-key-env", default=None, help="environment variable NAME holding the API key")
+    parser.add_argument("--timeout", type=float, default=20.0, help="per-request timeout in seconds")
+    parser.add_argument("--max-budget-usd", type=float, default=5.0, help="hard USD budget cap for live eval")
     parser.add_argument("--tags-trusted", action="store_true", help="gold rows carry human tag judgements")
     parser.add_argument("--min-tag-support", type=int, default=5)
     parser.add_argument("--out", type=Path, help="also write the JSON report to this path")
     args = parser.parse_args(argv)
     items = load_gold(args.gold, tags_trusted=args.tags_trusted)
-    report = evaluate(items, stored_predictor(args.gold, args.prefix), min_tag_support=args.min_tag_support)
+    adapter = None
+    if args.provider == "stored":
+        predictor = stored_predictor(args.gold, args.prefix)
+    else:
+        from .openai_predictor import OpenAICompatiblePredictor
+
+        adapter = OpenAICompatiblePredictor.from_env(
+            args.provider,
+            model=args.model,
+            base_url=args.base_url,
+            api_key_env=args.api_key_env,
+            timeout_s=args.timeout,
+            max_budget_usd=args.max_budget_usd,
+        )
+        predictor = adapter
+    report = evaluate(items, predictor, min_tag_support=args.min_tag_support)
+    if adapter is not None:
+        report["adapter_stats"] = adapter.stats_dict()
     text = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:
         args.out.write_text(text + "\n", encoding="utf-8")

@@ -138,6 +138,195 @@ class GoldEvalUnitTest(unittest.TestCase):
         self.assertEqual(MISSING, "__missing__")
 
 
+class OpenAIPredictorAdapterTest(unittest.TestCase):
+    """A7-①: OpenAI-compatible adapter (DeepSeek/Kimi), 60-theme prompt, error/timeout/budget breaker."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def _ok_resp(self, sentiment: str, nps: str, themes: list, prompt_tok: int = 500, comp_tok: int = 80):
+        body = {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {"overall_sentiment": sentiment, "proxy_nps": nps, "theme_ids": themes}
+                        )
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": prompt_tok, "completion_tokens": comp_tok},
+        }
+        return 200, json.dumps(body).encode("utf-8")
+
+    def test_60_theme_prompt_and_closed_set_filtering(self) -> None:
+        from backend.nlp.openai_predictor import (
+            OpenAICompatiblePredictor,
+            build_60_theme_system_prompt,
+        )
+
+        prompt, valid_ids = build_60_theme_system_prompt()
+        self.assertEqual(len(valid_ids), 60)
+        self.assertIn("THM-PQ-01", prompt)
+        self.assertIn("电气与过热安全隐患", prompt)
+
+        seen_requests = []
+
+        def mock_transport(url, headers, body, timeout_s):
+            seen_requests.append((url, dict(headers), json.loads(body.decode("utf-8")), timeout_s))
+            return self._ok_resp("negative", "detractor", ["THM-PQ-01", "HALLUCINATED_TAG", "THM-PQ-10"])
+
+        adapter = OpenAICompatiblePredictor.from_env(
+            "deepseek",
+            env={"DEEPSEEK_API_KEY": "sk-test-env-only"},
+            transport=mock_transport,
+        )
+        items = [GoldItem("r1", "Cable overheated and leaked.", "en", "negative", "detractor", frozenset({"THM-PQ-01", "THM-PQ-10"}))]
+        report = evaluate(items, adapter, min_tag_support=1)
+        self.assertEqual(report["sentiment"]["hit_rate"], 1.0)
+        self.assertEqual(report["nps_class"]["hit_rate"], 1.0)
+        self.assertEqual(report["tags"]["exact_match"], 1.0)
+        self.assertEqual(seen_requests[0][0], "https://api.deepseek.com/v1/chat/completions")
+        self.assertEqual(seen_requests[0][2]["model"], "deepseek-chat")
+        # Ensure API key never appears in adapter stats
+        self.assertNotIn("sk-test-env-only", json.dumps(adapter.stats_dict()))
+
+    def test_kimi_preset_and_missing_env_key_rejected(self) -> None:
+        from backend.nlp.openai_predictor import MissingApiKeyError, OpenAICompatiblePredictor
+
+        with self.assertRaises(MissingApiKeyError):
+            OpenAICompatiblePredictor.from_env("kimi", env={})
+
+        urls = []
+
+        def mock_transport(url, headers, body, timeout_s):
+            urls.append((url, json.loads(body.decode("utf-8"))["model"]))
+            return self._ok_resp("positive", "promoter", ["THM-UD-08"])
+
+        adapter = OpenAICompatiblePredictor.from_env(
+            "kimi",
+            env={"MOONSHOT_API_KEY": "sk-kimi-mock"},
+            transport=mock_transport,
+        )
+        pred = adapter(GoldItem("r1", "Compact and easy to carry.", "en", "positive", "promoter", frozenset({"THM-UD-08"})))
+        self.assertEqual(pred.sentiment, "positive")
+        self.assertEqual(urls, [("https://api.moonshot.cn/v1/chat/completions", "moonshot-v1-8k")])
+
+    def test_failed_call_and_timeout_count_as_miss_without_shrinking_denominator(self) -> None:
+        import socket
+        from backend.nlp.openai_predictor import OpenAICompatiblePredictor
+
+        calls = {"n": 0}
+
+        def flaky_transport(url, headers, body, timeout_s):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return self._ok_resp("positive", "promoter", ["THM-UD-08"])
+            if calls["n"] == 2:
+                return 502, b"bad gateway"
+            if calls["n"] == 3:
+                raise socket.timeout("read timed out")
+            return 200, b"not-valid-json"
+
+        adapter = OpenAICompatiblePredictor.from_env(
+            "deepseek",
+            env={"DEEPSEEK_API_KEY": "sk-mock"},
+            timeout_s=5.0,
+            transport=flaky_transport,
+        )
+        items = [
+            GoldItem(f"r{i}", f"review {i}", "en", "positive", "promoter", frozenset({"THM-UD-08"}))
+            for i in range(4)
+        ]
+        report = evaluate(items, adapter)
+        self.assertEqual(report["items"], 4)
+        self.assertEqual(report["predicted"], 1)
+        self.assertEqual(report["sentiment"]["n"], 4)
+        self.assertEqual(report["sentiment"]["hit_rate"], 0.25)
+        self.assertEqual(report["sentiment"]["missing_predictions"], 3)
+        self.assertFalse(report["sentiment"]["passed"])
+        stats = adapter.stats_dict()
+        self.assertEqual(stats["succeeded_calls"], 1)
+        self.assertEqual(stats["failed_calls"], 3)
+        self.assertEqual(stats["timeout_calls"], 1)
+
+    def test_budget_circuit_breaker_stops_further_calls_and_supports_raise_mode(self) -> None:
+        from backend.nlp.openai_predictor import EvalBudgetExceededError, OpenAICompatiblePredictor
+
+        calls = {"n": 0}
+
+        def pricey_transport(url, headers, body, timeout_s):
+            calls["n"] += 1
+            # 1_000_000 prompt tokens at $0.27/1M = $0.27 per call
+            return self._ok_resp("positive", "promoter", ["THM-UD-08"], prompt_tok=1_000_000, comp_tok=0)
+
+        adapter = OpenAICompatiblePredictor.from_env(
+            "deepseek",
+            env={"DEEPSEEK_API_KEY": "sk-mock"},
+            max_budget_usd=0.50,
+            transport=pricey_transport,
+        )
+        items = [
+            GoldItem(f"r{i}", f"review {i}", "en", "positive", "promoter", frozenset({"THM-UD-08"}))
+            for i in range(5)
+        ]
+        report = evaluate(items, adapter)
+        # Call 1 -> $0.27 (< $0.50); Call 2 -> $0.54 (>= $0.50, trips breaker); Calls 3..5 skipped!
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(report["predicted"], 2)
+        self.assertEqual(report["sentiment"]["n"], 5)
+        self.assertEqual(report["sentiment"]["missing_predictions"], 3)
+        stats = adapter.stats_dict()
+        self.assertTrue(stats["budget_tripped"])
+        self.assertEqual(stats["budget_skipped_calls"], 3)
+
+        # Raise mode raises explicitly once cap is hit
+        calls["n"] = 0
+        strict = OpenAICompatiblePredictor.from_env(
+            "deepseek",
+            env={"DEEPSEEK_API_KEY": "sk-mock"},
+            max_budget_usd=0.20,
+            on_budget_exceeded="raise",
+            transport=pricey_transport,
+        )
+        strict(items[0])  # spends $0.27 >= $0.20
+        with self.assertRaises(EvalBudgetExceededError):
+            strict(items[1])
+        self.assertEqual(calls["n"], 1)
+
+    def test_cli_live_provider_integration_with_mocked_transport(self) -> None:
+        import io
+        import os
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        path = Path(self.tmp.name) / "gold60.jsonl"
+        path.write_text(
+            json.dumps(
+                _row("r1", "negative", "detractor", ["THM-PQ-01"]),
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        out = Path(self.tmp.name) / "live_report.json"
+
+        def mock_transport(url, headers, body, timeout_s):
+            return self._ok_resp("negative", "detractor", ["THM-PQ-01"])
+
+        with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-cli-mock"}, clear=False):
+            with mock.patch("backend.nlp.openai_predictor.stdlib_http_transport", side_effect=mock_transport):
+                with redirect_stdout(io.StringIO()):
+                    main([str(path), "--provider", "deepseek", "--tags-trusted", "--max-budget-usd", "1.0", "--out", str(out)])
+
+        saved = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(saved["sentiment"]["hit_rate"], 1.0)
+        self.assertEqual(saved["adapter_stats"]["provider"], "deepseek")
+        self.assertEqual(saved["adapter_stats"]["succeeded_calls"], 1)
+        self.assertNotIn("sk-cli-mock", out.read_text(encoding="utf-8"))
+
+
 @unittest.skipUnless(CONSENSUS.exists() and HUMAN.exists(), "vendored gold sets not present")
 class VendoredGoldBaselineTest(unittest.TestCase):
     """Pins the baseline recorded in docs/engineering/A7_金标基线.md."""
