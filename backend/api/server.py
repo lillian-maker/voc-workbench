@@ -136,6 +136,7 @@ class VocApiRouter:
         trust_client_quota_date: bool = False,
         sso_config: Optional[SsoConfig] = None,
         connector_config: Optional[ConnectorConfig] = None,
+        runtime_env: Optional[str] = None,
     ) -> None:
         self.sso_config = sso_config
         self.connector_config = connector_config
@@ -144,6 +145,7 @@ class VocApiRouter:
         self.default_workspace_id = default_workspace_id
         # Only test harnesses may pin the quota day; otherwise a client could reset its daily limit.
         self.trust_client_quota_date = trust_client_quota_date
+        self.runtime_env = (runtime_env or "development").strip().lower()
 
     def _resolve_workspace(
         self,
@@ -836,6 +838,48 @@ class VocApiRouter:
             ]
         }
 
+    def _health_check(self) -> Tuple[int, Dict[str, Any]]:
+        """Unauthenticated liveness/readiness probe; exposes zero secrets or tenant data."""
+        required_tables = (
+            "tenants",
+            "monitored_products",
+            "voices",
+            "reports",
+            "price_catalog",
+            "workspace_onboarding",
+        )
+        db_ok = True
+        tables_count = 0
+        missing_tables: List[str] = []
+        try:
+            self.db.fetch_one("SELECT 1 AS ok")
+            rows = self.db.fetch_all("SELECT name FROM sqlite_master WHERE type = 'table'")
+            existing = {str(r["name"]) for r in rows}
+            tables_count = len(existing)
+            missing_tables = [t for t in required_tables if t not in existing]
+            if missing_tables:
+                db_ok = False
+        except Exception:  # noqa: BLE001 - health check must degrade cleanly
+            db_ok = False
+
+        static_map = getattr(self.token_store, "static", None)
+        if isinstance(static_map, Mapping):
+            dev_token_enabled = "sage_internal_dev_token" in static_map
+        else:
+            dev_token_enabled = "sage_internal_dev_token" in self.token_store
+        healthy = db_ok and not (self.runtime_env == "production" and dev_token_enabled)
+        payload = {
+            "status": "ok" if healthy else "degraded",
+            "env": self.runtime_env,
+            "db_ok": db_ok,
+            "tables_count": tables_count,
+            "missing_tables": missing_tables,
+            "dev_token_enabled": dev_token_enabled,
+            "sso_configured": self.sso_config is not None,
+            "connectors_configured": self.connector_config is not None,
+        }
+        return (200 if healthy else 503), payload
+
     # ------------------------------------------------------------------
     # Unified HTTP Request Handler (Workbench REST + voc.* capabilities)
     # ------------------------------------------------------------------
@@ -854,6 +898,10 @@ class VocApiRouter:
         hdrs = dict(headers or {})
         m = method.upper().strip()
         clean_path = path.split("?", 1)[0].rstrip("/")
+
+        # Health probe for load balancers / deployment checks: contains no secrets or tenant data.
+        if m == "GET" and clean_path == "/api/v1/health":
+            return self._health_check()
 
         # Machine-to-machine inbound hooks authenticate by signature or per-connection token, not session.
         if m == "POST" and clean_path == "/api/v1/inbound/amazon-relay":

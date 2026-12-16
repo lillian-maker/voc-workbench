@@ -76,7 +76,7 @@ class ConnectorConfig:
         values: Dict[str, str] = {}
         for key, dev_value in _DEV_DEFAULTS.items():
             value = env.get(key, "")
-            if len(value) < 16:
+            if len(value) < 16 or (production and value in _DEV_DEFAULTS.values()):
                 if production:
                     return None
                 value = dev_value

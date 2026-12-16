@@ -11,6 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any, Dict, Mapping, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -359,27 +360,53 @@ def seed_demo_database(db: Database) -> dict:
     return {"tenant_id": "tenant_ws", "workspace_id": "ws_main", "seeded": True, "themes_loaded": len(themes)}
 
 
-def main() -> None:
-    db_path = os.environ.get("VOC_DB_PATH", str(ROOT / "backend" / "voc_workbench_dev.sqlite3"))
-    host = os.environ.get("VOC_HOST", "127.0.0.1")
-    port = int(os.environ.get("VOC_PORT", "8787"))
-
-    db = Database(db_path)
-    info = seed_demo_database(db)
-    static_tokens = {}
-    # The fixed dev token must never exist in production; real users arrive via Sage sign-on.
-    if os.environ.get("VOC_ENV", "development") != "production":
-        static_tokens["sage_internal_dev_token"] = {
+def build_static_tokens(env: Optional[Mapping[str, str]] = None) -> Dict[str, Dict[str, Any]]:
+    """Return static dev session tokens; guaranteed empty when VOC_ENV=production."""
+    env_map = os.environ if env is None else env
+    if str(env_map.get("VOC_ENV", "development")).strip().lower() == "production":
+        return {}
+    return {
+        "sage_internal_dev_token": {
             "tenant_id": "tenant_ws",
             "workspace_id": "ws_main",
             "user_id": "user_owner",
             "role": "admin",
         }
+    }
+
+
+def main() -> None:
+    voc_env = str(os.environ.get("VOC_ENV", "development")).strip().lower()
+    if voc_env == "production":
+        from backend.core.prod_check import run_production_self_check
+
+        report = run_production_self_check(os.environ, check_db=True)
+        if not report["ok"]:
+            failed = [c["name"] for c in report["checks"] if c["level"] == "required" and not c["ok"]]
+            print(
+                f"Refusing to start in production mode; failed checks: {', '.join(failed)}",
+                file=sys.stderr,
+                flush=True,
+            )
+            sys.exit(1)
+
+    db_path = os.environ.get("VOC_DB_PATH", str(ROOT / "backend" / "voc_workbench_dev.sqlite3"))
+    host = os.environ.get("VOC_HOST", "127.0.0.1")
+    port = int(os.environ.get("VOC_PORT", "8787"))
+
+    db = Database(db_path)
+    if voc_env == "production":
+        db.apply_migrations()
+        info = {"mode": "production", "seeded": False}
+    else:
+        info = seed_demo_database(db)
+    static_tokens = build_static_tokens(os.environ)
     router = VocApiRouter(
         db,
         SessionTokenStore(db, static_tokens),
         sso_config=SsoConfig.from_env(),
         connector_config=ConnectorConfig.from_env(),
+        runtime_env=voc_env,
     )
     srv = create_http_server(router, host=host, port=port)
     print(f"Sage Customer Voice Workbench API listening on http://{host}:{port} | seed={info}", flush=True)

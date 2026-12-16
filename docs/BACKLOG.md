@@ -78,6 +78,6 @@
 | --- | --- | --- | --- |
 | F1 | 仓库初始化 | 完成 | |
 | F2 | CI：后端单测 + 前端构建 + 禁词扫描 | 完成 | `.github/workflows/ci.yml` |
-| F3 | 内部环境部署 | 阻塞 | 需确定部署目标环境 |
+| F3 | 内部环境部署 | 阻塞 | F3-准备已完成：新增免鉴权健康检查 `GET /api/v1/health`、生产配置自检脚本 `backend/core/prod_check.py`（`VOC_ENV=production` 禁用开发令牌与默认密钥、生产模式启动强门禁）、单测 `backend/tests/test_prod_check.py` 与 `docs/engineering/F3_上线检查表.md`。实际部署仍阻塞：需确定部署目标环境 |
 | F4 | 稳定性修复 | 完成 | ① 后端多请求并发时偶发进程崩溃（共享数据库连接的游标在锁外释放），压测 6 轮 × 15 秒 0 崩溃（修复前 3 轮崩 1 次）；② 报告约 1/10 概率生成失败：随机编号中 11 位数字被误判为手机号，改为字母和下划线也算边界，20 万个随机编号 0 误判，真实手机号仍能识别 |
 | F5 | 固化浏览器与并发验收脚本 | 完成 | 整理 `main_flow`、`first_use_check`、`empty_server`、`d11_check`、`d13_e2e`、`e7_check`、`db_stress` 入库至 `frontend/scripts/e2e/`，去除绝对路径依赖，新增统一一键入口 `frontend/scripts/e2e/run_all.py` |
