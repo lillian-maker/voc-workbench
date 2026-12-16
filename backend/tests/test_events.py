@@ -169,6 +169,14 @@ class EventTrackingTest(unittest.TestCase):
         _, met = self._req("GET", "/api/v1/internal/metrics", who="ops")
         self.assertEqual(met["corrected_claims"], 1)
 
+    def test_quota_read_does_not_consume(self) -> None:
+        st, q = self._req("GET", "/api/v1/workbench/query/quota")
+        self.assertEqual((st, q["remaining"], q["daily_limit"]), (200, 100, 100))
+        self._req("POST", "/api/v1/workbench/query", {"product_id": "prod_ws_01"})
+        for _ in range(3):
+            _, q = self._req("GET", "/api/v1/workbench/query/quota")
+            self.assertEqual((q["query_count"], q["remaining"]), (1, 99))
+
     def test_sanitize_drops_bad_values(self) -> None:
         self.assertEqual(
             sanitize_props("wb_query_execute", {"query_type": "drop table", "latency_ms": "abc", "hit_quota_limit": 0}),

@@ -60,6 +60,7 @@ from ..reports.engine import (
     BudgetCircuitBreakerError,
     QuotaExceededError,
     check_and_consume_daily_quota,
+    read_daily_quota,
     BUDGET_TIERS,
     REPORT_TEMPLATES,
     generate_and_publish_report,
@@ -933,6 +934,9 @@ class VocApiRouter:
             overview["price_catalog"] = get_price_catalog(self.db)
             overview["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
             return 200, overview
+
+        if m == "GET" and clean_path == "/api/v1/workbench/query/quota":
+            return 200, read_daily_quota(self.db, tenant_id, workspace_id)
 
         if m == "POST" and clean_path == "/api/v1/workbench/query":
             try:

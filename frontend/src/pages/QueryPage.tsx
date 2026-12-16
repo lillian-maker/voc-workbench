@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   FailureKind,
+  getQueryQuota,
   getReportTemplates,
   postActionHandoff,
   postGenerateReport,
@@ -59,7 +60,8 @@ function initialTemplateCode(): number {
 
 export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavigate }) => {
   const [query, setQuery] = useState(initialQuery || '对比暖芽 Pro 与星护宝续航评价');
-  const [remainingToday, setRemainingToday] = useState(100);
+  // Unknown until the server answers; a guessed 100 would hide queries already used today.
+  const [remainingToday, setRemainingToday] = useState<number | null>(null);
   const [dailyLimit, setDailyLimit] = useState(100);
   const [liveQuotes, setLiveQuotes] = useState<QueryQuote[] | null>(null);
   const [querying, setQuerying] = useState(false);
@@ -90,6 +92,19 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
     setLiveQuotes(result.quotes ?? []);
     onToast(`已完成即时查数：「${text}」，命中 ${result.totalReturned ?? 0} 条原话`);
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    void getQueryQuota().then((res) => {
+      if (cancelled || !res.data) return;
+      setDailyLimit(res.data.daily_limit);
+      // A query that finished first already set a fresher count.
+      setRemainingToday((prev) => prev ?? res.data!.remaining);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const goToPlan = () => {
     planRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -184,7 +199,7 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
           className={`badge ${remainingToday === 0 ? 'badge-warning' : 'badge-info'}`}
           style={{ padding: '6px 12px', fontSize: 'var(--text-xs)' }}
         >
-          {remainingToday === 0 ? '已达今日上限 · ' : ''}今日即时查数剩余：{remainingToday} / {dailyLimit} 次
+          {remainingToday === 0 ? '已达今日上限 · ' : ''}今日即时查数剩余：{remainingToday ?? '—'} / {dailyLimit} 次
         </div>
       </div>
 

@@ -90,6 +90,7 @@ class CrossTenantIsolationTest(unittest.TestCase):
             ("GET", "/api/v1/workbench/connections", None),
             ("GET", "/api/v1/workbench/uploads", None),
             ("GET", "/api/v1/workbench/actions", None),
+            ("GET", "/api/v1/workbench/query/quota", None),
             ("POST", "/api/v1/workbench/query", {"product_id": "prod_ws_01", "question": "漏水"}),
             ("POST", f"/api/v1/workbench/reports/{rid}/appeal", {"reason": "改判"}),
             ("POST", "/api/v1/workbench/connections/conn_shopify/disconnect", {"delete_data": True}),

@@ -151,6 +151,9 @@ export async function postSmartQuery(
   }
 }
 
+export const getQueryQuota = () =>
+  getJson<{ query_count: number; daily_limit: number; remaining: number }>('/api/v1/workbench/query/quota');
+
 export type ReportTier = '标准' | '深度' | '全量';
 
 export interface TemplateTierInfo {

@@ -228,6 +228,19 @@ def check_and_consume_daily_quota(
         }
 
 
+def read_daily_quota(
+    db: Database, tenant_id: str, workspace_id: str, *, daily_limit: int = 100
+) -> Dict[str, Any]:
+    """Today's query usage without consuming any, so pages show the real remaining count on load."""
+    q_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    rows = db.tenant_select(
+        "query_quota_daily", tenant_id=tenant_id, workspace_id=workspace_id, where="quota_date = ?", params=(q_date,)
+    )
+    used = int(rows[0]["query_count"]) if rows else 0
+    limit_val = int(rows[0]["daily_limit"]) if rows else daily_limit
+    return {"quota_date": q_date, "query_count": used, "daily_limit": limit_val, "remaining": max(0, limit_val - used)}
+
+
 def evaluate_n11_budget_gate(
     db: Database,
     tenant_id: str,
