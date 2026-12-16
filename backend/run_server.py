@@ -19,6 +19,7 @@ if str(ROOT) not in sys.path:
 from backend.api.server import VocApiRouter, create_http_server
 from backend.core.db import Database
 from backend.core.pii import assert_zero_pii, redact_pii
+from backend.connectors.b4_service import ConnectorConfig
 from backend.core.sso import SessionTokenStore, SsoConfig
 
 THEMES_PATH = Path(__file__).resolve().parent / "nlp" / "themes_60_core.json"
@@ -374,7 +375,12 @@ def main() -> None:
             "user_id": "user_owner",
             "role": "admin",
         }
-    router = VocApiRouter(db, SessionTokenStore(db, static_tokens), sso_config=SsoConfig.from_env())
+    router = VocApiRouter(
+        db,
+        SessionTokenStore(db, static_tokens),
+        sso_config=SsoConfig.from_env(),
+        connector_config=ConnectorConfig.from_env(),
+    )
     srv = create_http_server(router, host=host, port=port)
     print(f"Sage Customer Voice Workbench API listening on http://{host}:{port} | seed={info}", flush=True)
     try:

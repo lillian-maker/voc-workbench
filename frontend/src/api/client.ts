@@ -402,12 +402,14 @@ export interface PlatformConnection {
   platform: string;
   name_cn: string;
   category: string;
-  mode: 'approval' | 'oauth' | 'planned' | 'public';
+  mode: 'approval' | 'oauth' | 'planned' | 'public' | 'relay' | 'token';
   note_cn: string;
   unlocks_cn: string[];
   state_cn: string;
   owned_records: number;
   public_reviews: number;
+  structured_rows?: number;
+  structured_label_cn?: string | null;
   connection: {
     connection_id: string;
     status: string;
@@ -417,6 +419,7 @@ export interface PlatformConnection {
     last_refreshed_at: string | null;
     disconnected_at: string | null;
     disconnect_policy: string;
+    inbound_address?: string | null;
   } | null;
 }
 
@@ -457,6 +460,30 @@ export const postDisconnect = (connectionId: string, deleteData: boolean) =>
     `/api/v1/workbench/connections/${encodeURIComponent(connectionId)}/disconnect`,
     { delete_data: deleteData }
   );
+
+export const postRelaySetup = (region: 'na' | 'eu' | 'fe') =>
+  postJson<{ connection_id?: string; inbound_address?: string; status?: string; error?: string }>(
+    '/api/v1/workbench/connections/amazon-messages/relay',
+    { region }
+  );
+
+export const postTokenConnect = (apiToken: string) =>
+  postJson<{ connection_id?: string; channels?: number; webhook_path?: string; error?: string }>(
+    '/api/v1/workbench/connections/edesk',
+    { api_token: apiToken }
+  );
+
+export interface SyncResult {
+  error?: string;
+  complete?: boolean;
+  stored?: number;
+  requested?: number;
+  rows_loaded?: number;
+  pending?: number;
+}
+
+export const postConnectionSync = (connectionId: string) =>
+  postJson<SyncResult>(`/api/v1/workbench/connections/${encodeURIComponent(connectionId)}/sync`, {});
 
 export const getUploads = () =>
   getJson<{ datasets: UploadDataset[]; uploads: UploadRecord[] }>('/api/v1/workbench/uploads');

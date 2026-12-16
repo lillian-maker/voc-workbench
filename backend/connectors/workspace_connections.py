@@ -42,6 +42,24 @@ PLATFORM_CATALOG: Tuple[Dict[str, Any], ...] = (
         ),
     },
     {
+        "platform": "amazon_messages",
+        "name_cn": "Amazon 买家消息",
+        "category": "核心电商平台",
+        "mode": "relay",
+        "domains": ("buyer_message",),
+        "note_cn": "在卖家中心把买家消息通知转发到专属邮箱。进入前先脱敏，不保存买家邮箱与订单号。",
+        "unlocks_cn": ("买家在售后沟通中提到的真实问题", "同一买家多轮沟通的前后脉络"),
+    },
+    {
+        "platform": "amazon_ads",
+        "name_cn": "Amazon 广告",
+        "category": "广告与搜索",
+        "mode": "oauth",
+        "domains": (),
+        "note_cn": "只读广告报表，获取买家搜索词与点击转化，不修改任何广告设置。",
+        "unlocks_cn": ("买家搜什么词找到商品，与评论痛点对照", "高花费低转化搜索词背后的预期落差"),
+    },
+    {
         "platform": "shopify",
         "name_cn": "Shopify 独立站",
         "category": "品牌独立站",
@@ -58,6 +76,15 @@ PLATFORM_CATALOG: Tuple[Dict[str, Any], ...] = (
         "domains": ("service_ticket",),
         "note_cn": "工单进入前先脱敏，只保留问题描述与时间。",
         "unlocks_cn": ("安全隐患在公开差评爆发前提前预警", "客服话术拦截退货的实际效果"),
+    },
+    {
+        "platform": "edesk",
+        "name_cn": "eDesk 客服工作台",
+        "category": "客服与售后",
+        "mode": "token",
+        "domains": ("buyer_message",),
+        "note_cn": "用只读 API 令牌同步买家来信。不读取联系人信息，卖家回复不计入。",
+        "unlocks_cn": ("历史买家来信回溯", "多平台客服来信统一归因"),
     },
     {
         "platform": "walmart",
@@ -119,6 +146,19 @@ def _mask_account(account: str) -> str:
     return f"{head[:3]}***{sep}{tail}" if sep else f"{account[:3]}***"
 
 
+# Platforms whose voices are tracked per connection in connector_records, so a purge removes
+# exactly what that connection brought in.
+CONNECTOR_PLATFORMS = frozenset({"amazon_messages", "edesk", "amazon_ads"})
+
+
+def _connection_voice_ids(db: Database, tenant_id: str, workspace_id: str, connection_id: str) -> List[str]:
+    rows = db.tenant_select(
+        "connector_records", tenant_id=tenant_id, workspace_id=workspace_id,
+        where="connection_id = ?", params=(connection_id,),
+    )
+    return [r["voice_id"] for r in rows]
+
+
 def _owned_voice_ids(db: Database, tenant_id: str, workspace_id: str, platform: str) -> List[str]:
     domains = next((p["domains"] for p in PLATFORM_CATALOG if p["platform"] == platform), ())
     if not domains:
@@ -140,7 +180,7 @@ def _purge_voices(conn: Any, tenant_id: str, workspace_id: str, voice_ids: Seque
         chunk = list(voice_ids[i : i + 400])
         marks = ",".join("?" for _ in chunk)
         scope = (tenant_id, workspace_id, *chunk)
-        for table in ("evidences", "label_results"):
+        for table in ("connector_records", "evidences", "label_results"):
             conn.execute(
                 f"DELETE FROM {table} WHERE tenant_id = ? AND workspace_id = ? AND voice_id IN ({marks})", scope
             )
@@ -220,6 +260,16 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
     for c in conns:
         latest.setdefault(str(c["platform"]), c)
     voices = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+    relay_routes = {
+        r["connection_id"]: r["inbound_address"]
+        for r in db.tenant_select("mail_relay_routes", tenant_id=tenant_id, workspace_id=workspace_id)
+    }
+    ad_rows: Dict[str, int] = {}
+    for r in db.fetch_all(
+        "SELECT connection_id, COUNT(*) AS n FROM ad_search_term_rows WHERE tenant_id = ? AND workspace_id = ? GROUP BY connection_id",
+        (tenant_id, workspace_id),
+    ):
+        ad_rows[r["connection_id"]] = int(r["n"])
 
     platforms = []
     for p in PLATFORM_CATALOG:
@@ -237,9 +287,12 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
                 "last_refreshed_at": c["last_refreshed_at"],
                 "disconnected_at": c["disconnected_at"],
                 "disconnect_policy": c["disconnect_policy"],
+                "inbound_address": relay_routes.get(c["connection_id"]),
             }
         if connection and connection["status"] == "connected":
             state_cn = "已连接"
+        elif connection and p["mode"] == "relay" and connection["status"] == "pending_review":
+            state_cn = "等待首封邮件"
         elif p["mode"] == "approval":
             state_cn = "审批过渡期"
         elif p["mode"] == "planned":
@@ -261,6 +314,8 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
                 "state_cn": state_cn,
                 "owned_records": owned,
                 "public_reviews": public,
+                "structured_rows": sum(n for cid, n in ad_rows.items() if c is not None and cid == c["connection_id"]),
+                "structured_label_cn": "广告搜索词" if p["platform"] == "amazon_ads" else None,
                 "connection": connection,
             }
         )
@@ -272,8 +327,19 @@ class _DbPurger:
         self.db, self.conn, self.workspace_id, self.platform = db, conn, workspace_id, platform
 
     def purge_connection_data(self, tenant_id: str, connection_id: str) -> int:
-        ids = _owned_voice_ids(self.db, tenant_id, self.workspace_id, self.platform)
-        return _purge_voices(self.conn, tenant_id, self.workspace_id, ids)
+        if self.platform in CONNECTOR_PLATFORMS:
+            ids = _connection_voice_ids(self.db, tenant_id, self.workspace_id, connection_id)
+        else:
+            ids = _owned_voice_ids(self.db, tenant_id, self.workspace_id, self.platform)
+        removed = _purge_voices(self.conn, tenant_id, self.workspace_id, ids)
+        for table in ("ad_search_term_rows", "ad_report_jobs"):
+            cur = self.conn.execute(
+                f"DELETE FROM {table} WHERE tenant_id = ? AND workspace_id = ? AND connection_id = ?",
+                (tenant_id, self.workspace_id, connection_id),
+            )
+            if table == "ad_search_term_rows":
+                removed += cur.rowcount
+        return removed
 
 
 class _DbRevoker:
@@ -286,12 +352,39 @@ class _DbRevoker:
             "WHERE tenant_id = ? AND connection_id = ?",
             (tenant_id, connection_id),
         )
+        self.conn.execute(
+            "DELETE FROM connector_credentials WHERE tenant_id = ? AND connection_id = ?", (tenant_id, connection_id)
+        )
+        self.conn.execute(
+            "UPDATE mail_relay_routes SET status = 'revoked', revoked_at = ? "
+            "WHERE tenant_id = ? AND connection_id = ? AND status = 'active'",
+            (_now(), tenant_id, connection_id),
+        )
         return cur.rowcount == 1
 
 
-class _NoScheduledJobs:
+class _DbJobStopper:
+    """Stops pull schedules: drops sync cursors and webhook tokens, cancels pending ad reports."""
+
+    def __init__(self, conn: Any) -> None:
+        self.conn = conn
+
     def stop_jobs(self, tenant_id: str, connection_id: str) -> Sequence[str]:
-        return ()
+        jobs = [
+            r[0]
+            for r in self.conn.execute(
+                "SELECT report_id FROM ad_report_jobs WHERE tenant_id = ? AND connection_id = ? AND status = 'pending'",
+                (tenant_id, connection_id),
+            ).fetchall()
+        ]
+        self.conn.execute(
+            "UPDATE ad_report_jobs SET status = 'cancelled' WHERE tenant_id = ? AND connection_id = ? AND status = 'pending'",
+            (tenant_id, connection_id),
+        )
+        self.conn.execute(
+            "DELETE FROM connector_sync_state WHERE tenant_id = ? AND connection_id = ?", (tenant_id, connection_id)
+        )
+        return jobs
 
 
 def disconnect_connection(
@@ -321,7 +414,7 @@ def disconnect_connection(
         return 409, {"error": "already_disconnected", "message": "Connection is already disconnected"}
 
     with db.transaction() as conn:
-        manager = DisconnectManager(_NoScheduledJobs(), _DbRevoker(conn), _DbPurger(db, conn, workspace_id, str(row["platform"])))
+        manager = DisconnectManager(_DbJobStopper(conn), _DbRevoker(conn), _DbPurger(db, conn, workspace_id, str(row["platform"])))
         manager.register_active(connection_id)
         result = manager.disconnect(connection_id, tenant_id, delete_data=delete_data)
         conn.execute(

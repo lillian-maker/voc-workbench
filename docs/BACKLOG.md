@@ -23,7 +23,7 @@
 | B1 | 公共 OAuth 运行时（加密存储、并发刷新） | 完成 | `backend/connectors/oauth_runtime.py` |
 | B2 | Shopify / Zendesk / Amazon 审批期 CSV 与卖家上传通道 | 完成 | |
 | B3 | Amazon SP-API 5 个非个人信息角色与 Ads API 申请 | 待做 | 材料已备（`docs/engineering/D17_*`），需 LL 用开发者账号提交 |
-| B4 | Amazon 消息邮件中继、Amazon Ads、eDesk 适配器 | 待做 | |
+| B4 | Amazon 消息邮件中继、Amazon Ads、eDesk 适配器 | 完成 | 代码、接口、连接页与 27 项回放测试已完成，见 `docs/engineering/B4_连接器.md`。真实联调待凭证：广告依赖 B3 审核，邮件中继依赖 F3 部署与收信域名，eDesk 需一个试点卖家令牌 |
 | B5 | Walmart 适配器 | 阻塞 | 等方案商确认（T4） |
 | B6 | 公开采集 D01–D34 接入真实运行 | 阻塞 | 需 ZJ 答复问答端点与 AD-Growth 取数（T2） |
 | B7 | 断开连接即删数状态机 | 完成 | 撤销令牌、保留或删除数据、审计记录；卖家 CSV 支持撤回删除 |

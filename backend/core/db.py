@@ -43,6 +43,12 @@ TENANT_SCOPED_TABLES: FrozenSet[str] = frozenset(
         "seller_table_rows",
         "product_events",
         "auth_sessions",
+        "connector_records",
+        "connector_sync_state",
+        "connector_credentials",
+        "mail_relay_routes",
+        "ad_report_jobs",
+        "ad_search_term_rows",
     }
 )
 

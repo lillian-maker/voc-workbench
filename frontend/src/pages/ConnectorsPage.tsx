@@ -4,7 +4,10 @@ import {
   getConnections,
   getUploads,
   PlatformConnection,
+  postConnectionSync,
   postDisconnect,
+  postRelaySetup,
+  postTokenConnect,
   postUpload,
   postWithdrawUpload,
   UploadDataset,
@@ -24,6 +27,12 @@ const fmtTime = (v: string | null) => (v ? v.replace('T', ' ').replace('Z', '').
 
 const STALE_AFTER_HOURS = 48;
 
+const RELAY_REGIONS: { value: 'na' | 'eu' | 'fe'; label: string; hint: string }[] = [
+  { value: 'na', label: '北美', hint: '美国、加拿大、墨西哥站' },
+  { value: 'eu', label: '欧洲', hint: '英国、德国、法国、意大利、西班牙等站' },
+  { value: 'fe', label: '日本', hint: '日本站' },
+];
+
 function hoursSince(ts: string | null): number | null {
   if (!ts) return null;
   const ms = Date.parse(ts);
@@ -33,7 +42,7 @@ function hoursSince(ts: string | null): number | null {
 const badgeFor = (state: string) =>
   state === '已连接'
     ? 'badge-success'
-    : state === '审批过渡期'
+    : state === '审批过渡期' || state === '等待首封邮件'
       ? 'badge-warning'
       : state === '已断开' || state === '授权已过期'
         ? 'badge-danger'
@@ -53,6 +62,13 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
+  const [setupTarget, setSetupTarget] = useState<PlatformConnection | null>(null);
+  const [region, setRegion] = useState<'na' | 'eu' | 'fe'>('na');
+  const [apiToken, setApiToken] = useState('');
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [relayAddress, setRelayAddress] = useState<string | null>(null);
+  const [webhookUrl, setWebhookUrl] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState<string | null>(null);
   const uploadRef = useRef<HTMLElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -106,6 +122,77 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
     void load();
   };
 
+  const closeSetup = () => {
+    setSetupTarget(null);
+    setRelayAddress(null);
+    setWebhookUrl(null);
+    setApiToken('');
+  };
+
+  const copyText = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      onToast('已复制。');
+    } catch {
+      onToast('无法自动复制，请手动选中地址复制。');
+    }
+  };
+
+  const handleSetup = async () => {
+    if (!setupTarget) return;
+    setSetupBusy(true);
+    if (setupTarget.mode === 'relay') {
+      const res = await postRelaySetup(region);
+      setSetupBusy(false);
+      if ((res.status === 200 || res.status === 201) && res.data?.inbound_address) {
+        setRelayAddress(res.data.inbound_address);
+        void load();
+      } else if (res.status === 503) {
+        onToast('转发邮箱服务暂未开放，请稍后再试。');
+      } else {
+        onToast(failureToastMessage(res.kind, '转发邮箱未生成。'));
+      }
+      return;
+    }
+    const res = await postTokenConnect(apiToken.trim());
+    setSetupBusy(false);
+    setApiToken('');
+    if (res.status === 201 && res.data?.webhook_path) {
+      setWebhookUrl(`${window.location.origin}${res.data.webhook_path}`);
+      onToast(`已连接「${setupTarget.name_cn}」。`);
+      void load();
+    } else if (res.status === 400 && res.data?.error === 'invalid_token') {
+      onToast('eDesk 未接受这个令牌，请检查后重试。');
+    } else if (res.status === 409) {
+      onToast('已有一个连接。请先断开，再用新的令牌连接。');
+    } else if (res.status === 503) {
+      onToast('连接服务暂未开放，请稍后再试。');
+    } else {
+      onToast(failureToastMessage(res.kind, '本次未能连接。'));
+    }
+  };
+
+  const handleSync = async (p: PlatformConnection) => {
+    if (!p.connection) return;
+    setSyncing(p.platform);
+    const res = await postConnectionSync(p.connection.connection_id);
+    setSyncing(null);
+    const d = res.data;
+    if (res.status === 200 && d) {
+      onToast(
+        p.mode === 'token'
+          ? `已同步「${p.name_cn}」：新增 ${d.stored ?? 0} 条来信${d.complete === false ? '，其余部分下次继续' : ''}。`
+          : `已同步「${p.name_cn}」：提交 ${d.requested ?? 0} 份报表，载入 ${d.rows_loaded ?? 0} 条搜索词${(d.pending ?? 0) > 0 ? '，部分报表仍在生成' : ''}。`
+      );
+    } else if (res.status === 409 && d?.error === 'reauthorize') {
+      onToast(`「${p.name_cn}」授权已失效，请断开后重新连接。`);
+    } else if (res.status === 502) {
+      onToast(`「${p.name_cn}」暂时无法访问，已同步的数据不受影响，请稍后再试。`);
+    } else {
+      onToast(failureToastMessage(res.kind, '本次未能同步。'));
+    }
+    void load();
+  };
   const handleUpload = async () => {
     if (!file) return;
     if (file.size > MAX_UPLOAD_BYTES) {
@@ -178,6 +265,9 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
             const age = connected ? hoursSince(c?.last_refreshed_at ?? null) : null;
             const stale = connected && (age === null || age > STALE_AFTER_HOURS);
             const hasOwnedSource = p.mode !== 'public';
+            const pendingRelay = p.mode === 'relay' && c?.status === 'pending_review';
+            const canSync = connected && (p.mode === 'token' || p.platform === 'amazon_ads');
+            const structuredLabel = p.structured_label_cn ?? null;
             return (
               <div key={p.platform} className="card stack-sm" style={{ padding: 16 }}>
                 <div className="row-between">
@@ -190,12 +280,16 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                   <span>
                     {!hasOwnedSource
                       ? '公开数据，无需授权'
-                      : connected || p.owned_records > 0
+                      : structuredLabel && (connected || (p.structured_rows ?? 0) > 0)
+                        ? `${structuredLabel} ${p.structured_rows ?? 0} 条`
+                        : connected || p.owned_records > 0
                         ? `本店数据 ${p.owned_records} 条`
                         : '未接入 · 暂无本店数据'}
                     {p.public_reviews > 0 ? ` · 公开评论 ${p.public_reviews} 条` : ''}
                   </span>
-                  {c && <span>{connected ? `同步：${fmtTime(c.last_refreshed_at)}` : `断开：${fmtTime(c.disconnected_at)}`}</span>}
+                  {c && !pendingRelay && (
+                    <span>{connected ? `同步：${fmtTime(c.last_refreshed_at)}` : `断开：${fmtTime(c.disconnected_at)}`}</span>
+                  )}
                 </div>
                 {stale && (
                   <StateView
@@ -212,10 +306,34 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                     variant="inline"
                     title="店铺授权已过期"
                     message="重新授权后恢复同步，已同步的数据仍保留。"
-                    onAction={() => onToast(`「${p.name_cn}」正式授权需要平台应用审核通过，开放后可在这里重新授权。`)}
+                    onAction={() =>
+                      onToast(
+                        p.mode === 'token'
+                          ? `请先断开「${p.name_cn}」，再用新的 API 令牌连接。`
+                          : `「${p.name_cn}」正式授权需要平台应用审核通过，开放后可在这里重新授权。`
+                      )
+                    }
                   />
                 )}
-                {c && (
+                {c?.inbound_address && (connected || pendingRelay) && (
+                  <div className="card-subtle stack-sm" style={{ fontSize: 'var(--text-xs)' }}>
+                    <span style={{ color: 'var(--ink-muted)' }}>
+                      {pendingRelay ? '在卖家中心添加这个转发邮箱，收到第一封买家消息后自动连接：' : '转发邮箱：'}
+                    </span>
+                    <span className="mono" style={{ wordBreak: 'break-all' }}>{c.inbound_address}</span>
+                    <div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        aria-label={`复制转发邮箱：${p.name_cn}`}
+                        onClick={() => void copyText(c.inbound_address ?? '')}
+                      >
+                        复制地址
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {c && !(c.inbound_address && (connected || pendingRelay)) && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                     账号：{c.account_masked}
                     {!connected && c.disconnect_policy === 'purge_all' ? ' · 数据已删除' : ''}
@@ -223,7 +341,31 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                   </div>
                 )}
                 <div className="row" style={{ marginTop: 4, gap: 6, flexWrap: 'wrap' }}>
-                  {connected && (
+                  {canSync && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={syncing === p.platform}
+                      onClick={() => void handleSync(p)}
+                      aria-label={`立即同步：${p.name_cn}`}
+                    >
+                      {syncing === p.platform ? '同步中…' : '立即同步'}
+                    </button>
+                  )}
+                  {(p.mode === 'relay' || p.mode === 'token') && !connected && !pendingRelay && !expired && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      aria-haspopup="dialog"
+                      onClick={() => {
+                        setRegion('na');
+                        setSetupTarget(p);
+                      }}
+                    >
+                      {p.mode === 'relay' ? '生成转发邮箱' : '填写 API 令牌'}
+                    </button>
+                  )}
+                  {(connected || pendingRelay || (expired && p.mode === 'token')) && (
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
@@ -470,6 +612,111 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
         </div>
       </section>
 
+      {setupTarget && (
+        <Dialog onClose={closeSetup} labelledBy="setup-title">
+          <div className="drawer-header">
+            <div>
+              <h2 className="section-title" id="setup-title">
+                连接「{setupTarget.name_cn}」
+              </h2>
+              <p className="page-subtitle">
+                {setupTarget.mode === 'relay'
+                  ? '为店铺生成专属转发邮箱。买家消息先脱敏再进入工作台，不保存买家邮箱与订单号。'
+                  : '填写只读 API 令牌。令牌加密保存，之后不再显示。'}
+              </p>
+            </div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={closeSetup} aria-label="关闭连接设置（Esc）">
+              关闭
+            </button>
+          </div>
+          <div className="drawer-body stack-sm">
+            {setupTarget.mode === 'relay' && !relayAddress && (
+              <fieldset className="stack-sm" style={{ border: 0, padding: 0, margin: 0 }}>
+                <legend style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>店铺所在站点</legend>
+                {RELAY_REGIONS.map((r) => (
+                  <label key={r.value} className="card-subtle row" style={{ gap: 8, cursor: 'pointer' }}>
+                    <input type="radio" name="relay-region" checked={region === r.value} onChange={() => setRegion(r.value)} />
+                    <span>
+                      <strong>{r.label}</strong>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{r.hint}</div>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {setupTarget.mode === 'relay' && relayAddress && (
+              <div className="stack-sm" aria-live="polite">
+                <div className="card-subtle stack-sm">
+                  <strong style={{ fontSize: 'var(--text-sm)' }}>专属转发邮箱</strong>
+                  <span className="mono" style={{ wordBreak: 'break-all' }}>{relayAddress}</span>
+                  <div>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copyText(relayAddress)}>
+                      复制地址
+                    </button>
+                  </div>
+                </div>
+                <ol style={{ margin: 0, paddingLeft: 18, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
+                  <li>登录对应站点的卖家中心，打开「设置 → 通知首选项 → 消息」，点击「编辑」。</li>
+                  <li>勾选「买家消息」，把上面的地址添加为接收邮箱，保存。</li>
+                  <li>收到第一封买家消息后，状态自动变为「已连接」。</li>
+                </ol>
+              </div>
+            )}
+            {setupTarget.mode === 'token' && !webhookUrl && (
+              <div className="stack-sm">
+                <label htmlFor="token-input" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+                  API 令牌
+                </label>
+                <input
+                  id="token-input"
+                  type="password"
+                  autoComplete="off"
+                  value={apiToken}
+                  onChange={(e) => setApiToken(e.target.value)}
+                  style={{ padding: 8, borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-control)' }}
+                />
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                  在 eDesk 后台的 API 令牌页面生成。工作台只读取来信，不发送、不修改任何内容。
+                </div>
+              </div>
+            )}
+            {setupTarget.mode === 'token' && webhookUrl && (
+              <div className="stack-sm" aria-live="polite">
+                <div className="card-subtle">已连接，可点击「立即同步」拉取历史来信。</div>
+                <div className="card-subtle stack-sm">
+                  <strong style={{ fontSize: 'var(--text-sm)' }}>可选：实时推送地址</strong>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                    在 eDesk 消息规则中添加这个推送地址，新来信几分钟内进入。地址只显示这一次。
+                  </span>
+                  <span className="mono" style={{ wordBreak: 'break-all' }}>{webhookUrl}</span>
+                  <div>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void copyText(webhookUrl)}>
+                      复制地址
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="drawer-footer">
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>操作会记录在审计日志中</span>
+            {(setupTarget.mode === 'relay' ? !relayAddress : !webhookUrl) ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={setupBusy || (setupTarget.mode === 'token' && apiToken.trim().length < 16)}
+                onClick={() => void handleSetup()}
+              >
+                {setupBusy ? '处理中…' : setupTarget.mode === 'relay' ? '生成转发邮箱' : '验证并连接'}
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary" onClick={closeSetup}>
+                完成
+              </button>
+            )}
+          </div>
+        </Dialog>
+      )}
       {disconnectTarget && (
         <Dialog onClose={() => setDisconnectTarget(null)} labelledBy="disconnect-title">
             <div className="drawer-header">

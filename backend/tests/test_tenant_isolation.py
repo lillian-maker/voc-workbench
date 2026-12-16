@@ -186,6 +186,9 @@ class TenantScopedSqlLintTest(unittest.TestCase):
     ALLOWED = {
         # Seed bootstrap reads its own fixed demo ids before any tenant context exists.
         ("run_server.py", "SELECT voice_id FROM voices WHERE voice_id = ?"),
+        # Inbound relay mail and eDesk pushes are routed to a tenant by their signed address or token.
+        ("connectors/b4_service.py", "SELECT * FROM mail_relay_routes WHERE route_token = ?"),
+        ("connectors/b4_service.py", "SELECT * FROM connector_sync_state WHERE stream = 'webhook' AND cursor_value = ?"),
     }
     # Sage-internal operating metrics aggregate across tenants by design and are only served to the ops role.
     # Session lookup by token hash necessarily happens before the tenant is known.

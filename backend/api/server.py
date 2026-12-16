@@ -33,6 +33,16 @@ from ..core.auth_rbac import (
     verify_expert_grant,
     write_audit_log,
 )
+from ..connectors.b4_service import (
+    ConnectorConfig,
+    ads_authorize,
+    ads_callback,
+    connect_edesk,
+    edesk_webhook,
+    ingest_relay_mail,
+    setup_relay,
+    sync_connection,
+)
 from ..connectors.workspace_connections import (
     build_data_freshness,
     disconnect_connection,
@@ -72,6 +82,9 @@ VOC_CAPABILITIES: Tuple[str, ...] = (
 _APPEAL_WINDOW_HOURS = 72
 
 _AMAZON_DATASETS = frozenset({"D09", "D10", "D16"})
+
+# Relay mail may reach 10 MB as JSON; leave room for encoding overhead.
+_MAX_BODY_BYTES = 16 * 1024 * 1024
 
 # PRD 3.2 role matrix. "owner" is accepted as an alias of admin for older sessions.
 _ADMIN_ROLES = frozenset({"admin", "owner"})
@@ -113,8 +126,10 @@ class VocApiRouter:
         default_workspace_id: str = "ws_default",
         trust_client_quota_date: bool = False,
         sso_config: Optional[SsoConfig] = None,
+        connector_config: Optional[ConnectorConfig] = None,
     ) -> None:
         self.sso_config = sso_config
+        self.connector_config = connector_config
         self.db = db
         self.token_store = token_store
         self.default_workspace_id = default_workspace_id
@@ -766,11 +781,19 @@ class VocApiRouter:
         headers: Optional[Mapping[str, str]] = None,
         query_params: Optional[Mapping[str, Any]] = None,
         body: Optional[Mapping[str, Any]] = None,
+        raw_body: Optional[bytes] = None,
     ) -> Tuple[int, Dict[str, Any]]:
         """Route HTTP requests with mandatory A16 401 authentication on all endpoints."""
         hdrs = dict(headers or {})
         m = method.upper().strip()
         clean_path = path.split("?", 1)[0].rstrip("/")
+
+        # Machine-to-machine inbound hooks authenticate by signature or per-connection token, not session.
+        if m == "POST" and clean_path == "/api/v1/inbound/amazon-relay":
+            raw = raw_body if raw_body is not None else json.dumps(body or {}, separators=(",", ":")).encode("utf-8")
+            return ingest_relay_mail(self.db, self.connector_config, hdrs, raw, body or {})
+        if m == "POST" and clean_path.startswith("/api/v1/inbound/edesk/"):
+            return edesk_webhook(self.db, self.connector_config, clean_path.rsplit("/", 1)[1], body or {})
 
         # The launch-ticket exchange is the only route reachable without a session.
         if m == "POST" and clean_path == "/api/v1/auth/exchange":
@@ -857,6 +880,8 @@ class VocApiRouter:
             }))
         elif m == "POST" and path.startswith(wb + "connections/") and path.endswith("/disconnect") and status == 200:
             events.append(("wb_connector_oauth", {"platform": res.get("platform"), "action": "disconnect"}))
+        elif m == "POST" and path.startswith(wb + "connections/") and status == 201 and res.get("platform"):
+            events.append(("wb_connector_oauth", {"platform": res.get("platform"), "action": "connect"}))
         elif m == "POST" and path == wb + "uploads" and status == 201:
             code = str(res.get("dataset_code") or "")
             events.append(("wb_connector_oauth", {
@@ -962,6 +987,24 @@ class VocApiRouter:
 
         if m == "GET" and clean_path == "/api/v1/workbench/connections":
             return 200, list_connections(self.db, tenant_id, workspace_id)
+
+        if m == "POST" and clean_path == "/api/v1/workbench/connections/amazon-messages/relay":
+            return setup_relay(self.db, self.connector_config, tenant_id, workspace_id, user_id, params.get("region"))
+
+        if m == "POST" and clean_path == "/api/v1/workbench/connections/edesk":
+            return connect_edesk(self.db, self.connector_config, tenant_id, workspace_id, user_id, params.get("api_token"))
+
+        if m == "POST" and clean_path == "/api/v1/workbench/connections/amazon-ads/authorize":
+            return ads_authorize(self.connector_config, tenant_id, workspace_id, user_id, params.get("region"))
+
+        if m == "POST" and clean_path == "/api/v1/workbench/connections/amazon-ads/callback":
+            return ads_callback(
+                self.db, self.connector_config, tenant_id, workspace_id, user_id, params.get("code"), params.get("state")
+            )
+
+        if m == "POST" and clean_path.startswith("/api/v1/workbench/connections/") and clean_path.endswith("/sync"):
+            connection_id = clean_path[len("/api/v1/workbench/connections/") : -len("/sync")]
+            return sync_connection(self.db, self.connector_config, tenant_id, workspace_id, user_id, connection_id)
 
         if m == "POST" and clean_path.startswith("/api/v1/workbench/connections/") and clean_path.endswith(
             "/disconnect"
@@ -1221,17 +1264,22 @@ def create_http_server(
             qs = {k: v[0] if len(v) == 1 else v for k, v in parse_qs(parsed.query).items()}
             length = int(self.headers.get("Content-Length", "0") or "0")
             body_obj: Optional[Dict[str, Any]] = None
-            if length > 0:
-                raw = self.rfile.read(length).decode("utf-8")
-                body_obj = json.loads(raw) if raw.strip() else {}
-
-            status, payload = router.handle_request(
-                method,
-                parsed.path,
-                headers=dict(self.headers.items()),
-                query_params=qs,
-                body=body_obj,
-            )
+            raw_bytes: Optional[bytes] = None
+            if length > _MAX_BODY_BYTES:
+                status, payload = 413, {"error": "too_large", "message": "Request body is too large"}
+            else:
+                if length > 0:
+                    raw_bytes = self.rfile.read(length)
+                    text_body = raw_bytes.decode("utf-8")
+                    body_obj = json.loads(text_body) if text_body.strip() else {}
+                status, payload = router.handle_request(
+                    method,
+                    parsed.path,
+                    headers=dict(self.headers.items()),
+                    query_params=qs,
+                    body=body_obj,
+                    raw_body=raw_bytes,
+                )
             encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
