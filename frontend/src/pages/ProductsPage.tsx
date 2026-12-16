@@ -6,6 +6,7 @@ import { getProduct, getProducts, MatrixCell, postActionHandoff, ProductDetail, 
 import { useResource } from '../api/useResource';
 import { trackEvent } from '../api/events';
 import { LabelFeedback } from '../components/LabelFeedback';
+import { fmtNps } from '../data/format';
 
 interface Props {
   productId?: string;
@@ -17,7 +18,6 @@ type ProductTab = '健康改良' | 'NPS' | '主题原话' | '营销卖点' | '�
 const PRODUCT_TABS: ProductTab[] = ['健康改良', 'NPS', '主题原话', '营销卖点', '物流矩阵', '竞品品牌'];
 
 const fmtRating = (r: number | null) => (r === null ? '—' : `${r.toFixed(2)}★`);
-const fmtNps = (n: number | null) => (n === null ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(1)}`);
 const fmtPct = (n: number) => `${n.toFixed(1)}%`;
 
 const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => (

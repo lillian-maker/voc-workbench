@@ -12,6 +12,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from backend.api.server import VocApiRouter
 from backend.core.db import Database
+from backend.reports.engine import format_nps
 from backend.run_server import seed_demo_database
 
 
@@ -99,7 +100,7 @@ class CrossPageConsistencyTest(unittest.TestCase):
         self.assertEqual(st, 200)
         findings = rep["body"]["sections"]["关键发现与数据口径"]["findings"]
         self.assertEqual(findings[0]["calibrated_nps"], own["nps_estimate"])
-        self.assertIn(f"{own['nps_estimate']}", rep["body"]["sections"]["结论摘要"]["summary"])
+        self.assertIn(f"推荐意愿估算为 {format_nps(own['nps_estimate'])}", rep["body"]["sections"]["结论摘要"]["summary"])
         self.assertEqual(findings[0]["five_tuple"]["object_id"], own["product_id"])
 
     def test_seeded_workspace_is_consistent(self) -> None:

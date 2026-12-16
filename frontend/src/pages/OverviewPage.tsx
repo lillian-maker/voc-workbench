@@ -3,12 +3,14 @@ import {
   EFFECT_REVIEW_ITEMS,
   FindingItem,
   isExecutionCommand,
-  OTHER_SCENARIO_TILES,
+  OtherScenarioTile,
   OVERVIEW_FINDINGS,
   RolePerspective,
   ROLES,
+  SAMPLE_SCENARIO_TILES,
 } from '../data/mockData';
-import { getOverview, postActionHandoff, PRIMARY_PRODUCT_ID } from '../api/client';
+import { fmtNps } from '../data/format';
+import { getOverview, getProducts, postActionHandoff, PRIMARY_PRODUCT_ID } from '../api/client';
 import { useResource } from '../api/useResource';
 import { LENS_KEY, trackEvent } from '../api/events';
 import { LiveActionList } from '../components/LiveActionList';
@@ -29,6 +31,43 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
   const [statsRes, reloadStats] = useResource(getOverview, [handoffCount]);
   const stats = statsRes.state === 'ready' ? statsRes.data : null;
   const [refreshRequested, setRefreshRequested] = useState(false);
+  const [productsRes] = useResource(getProducts);
+
+  const scenarioTiles = useMemo<OtherScenarioTile[]>(() => {
+    const own =
+      productsRes.state === 'ready'
+        ? productsRes.data.own_products.find((p) => p.product_id === PRIMARY_PRODUCT_ID) ?? null
+        : null;
+    let nps: OtherScenarioTile;
+    if (productsRes.state === 'loading') {
+      nps = { id: 'os-nps', name: '推荐意愿 (NPS 估算)', headline: '读取中…', metricText: '正在读取商品数据', status: '读取中', detail: '', targetRoute: `/products/${PRIMARY_PRODUCT_ID}` };
+    } else if (productsRes.state === 'failed' || !own) {
+      nps = { id: 'os-nps', name: '推荐意愿 (NPS 估算)', headline: '暂未读取', metricText: '商品数据读取失败，这不代表没有数据', status: '读取失败', detail: '点开商品页重试。', targetRoute: `/products/${PRIMARY_PRODUCT_ID}` };
+    } else if (own.nps_estimate === null || !own.nps_ci) {
+      nps = { id: 'os-nps', name: '推荐意愿 (NPS 估算)', headline: '样本不足', metricText: `仅 ${own.samples} 条评论，不计算推荐值`, status: '关注', detail: own.title, targetRoute: `/products/${PRIMARY_PRODUCT_ID}` };
+    } else {
+      nps = {
+        id: 'os-nps',
+        name: '推荐意愿 (NPS 估算)',
+        headline: `估算净推荐值 ${fmtNps(own.nps_estimate)}`,
+        metricText: `95% 区间 ${fmtNps(own.nps_ci[0])} 至 ${fmtNps(own.nps_ci[1])} · 样本 ${own.samples} 条`,
+        status: own.nps_estimate < 0 ? '关注' : '稳健',
+        detail: `${own.title}：由公开评论星级与情感推算，是估算值，不是问卷结果。`,
+        targetRoute: `/products/${PRIMARY_PRODUCT_ID}`,
+      };
+    }
+    // The product page has no order or logistics source yet, so the overview must not show a rate either.
+    const logistics: OtherScenarioTile = {
+      id: 'os-logistics',
+      name: '物流与包装破损',
+      headline: '未接入',
+      metricText: '未接入订单与物流数据，不显示 0',
+      status: '未接入',
+      detail: '接入订单、退货或物流工单后，按站点和通道计算破损、漏发与时效。',
+      targetRoute: '/connectors',
+    };
+    return [nps, logistics, ...SAMPLE_SCENARIO_TILES];
+  }, [productsRes]);
 
   const handleRefresh = () => {
     setRefreshRequested(true);
@@ -394,7 +433,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
 
             {!otherExpanded ? (
               <div className="row" style={{ marginTop: 10, gap: 10 }}>
-                {OTHER_SCENARIO_TILES.map((tile) => (
+                {scenarioTiles.map((tile) => (
                   <button
                     key={tile.id}
                     type="button"
@@ -404,12 +443,13 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                   >
                     <span>{tile.name}</span>
                     <strong style={{ color: 'var(--chart-blue-1)' }}>{tile.headline}</strong>
+                    {tile.sample && <span className="sample-note">示例数据</span>}
                   </button>
                 ))}
               </div>
             ) : (
               <div className="grid-2">
-                {OTHER_SCENARIO_TILES.map((tile) => (
+                {scenarioTiles.map((tile) => (
                   <button
                     key={tile.id}
                     type="button"
@@ -419,16 +459,21 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                   >
                     <div className="row-between" style={{ marginBottom: 4 }}>
                       <strong style={{ fontSize: 'var(--text-sm)' }}>{tile.name}</strong>
-                      <span
-                        className={`badge ${
-                          tile.status === '关注'
-                            ? 'badge-warning'
-                            : tile.status === '机会'
-                              ? 'badge-info'
-                              : 'badge-success'
-                        }`}
-                      >
-                        {tile.status}
+                      <span className="row" style={{ gap: 6 }}>
+                        {tile.sample && <span className="sample-note">示例数据</span>}
+                        <span
+                          className={`badge ${
+                            tile.status === '关注'
+                              ? 'badge-warning'
+                              : tile.status === '机会'
+                                ? 'badge-info'
+                                : tile.status === '稳健'
+                                  ? 'badge-success'
+                                  : 'badge-neutral'
+                          }`}
+                        >
+                          {tile.status}
+                        </span>
                       </span>
                     </div>
                     <div style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--chart-blue-1)', marginBottom: 4 }}>

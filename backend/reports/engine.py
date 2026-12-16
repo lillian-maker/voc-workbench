@@ -307,6 +307,11 @@ def evaluate_n11_budget_gate(
     }
 
 
+def format_nps(value: float) -> str:
+    """Same text as the workbench pages: one decimal, explicit plus sign above zero."""
+    return "0.0" if value == 0 else f"{value:+.1f}"
+
+
 def _sanitize_quotes(quotes: Sequence[Mapping[str, Any]], max_quotes: int) -> List[Dict[str, Any]]:
     sanitized: List[Dict[str, Any]] = []
     for q in list(quotes)[:max_quotes]:
@@ -525,8 +530,8 @@ def generate_and_publish_report(
             }
         )
         summary_text = (
-            f"本期校准 NPS 为 {nps_res['calibrated_nps']} "
-            f"(95% CI [{nps_res['ci_low']}, {nps_res['ci_high']}])。"
+            f"本期推荐意愿估算为 {format_nps(nps_res['calibrated_nps'])}"
+            f"（95% 区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}）。"
         )
         if not action_package:
             action_package.append(

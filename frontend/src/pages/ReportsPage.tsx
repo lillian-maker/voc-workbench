@@ -11,6 +11,7 @@ import {
   ReportSummary,
 } from '../api/client';
 import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data/reportCatalog';
+import { fmtNps } from '../data/format';
 import { Dialog } from '../components/Dialog';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
 import { announce } from '../a11y/announce';
@@ -42,7 +43,7 @@ function metricLabel(name: string): string {
 }
 
 function formatValue(name: string, v: number): string {
-  if (name === 'calibrated_nps') return v.toFixed(1);
+  if (name === 'calibrated_nps') return fmtNps(v);
   return `${(v * 100).toFixed(1)}%`;
 }
 

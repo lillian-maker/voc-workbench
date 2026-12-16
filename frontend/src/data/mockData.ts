@@ -46,9 +46,11 @@ export interface OtherScenarioTile {
   name: string;
   headline: string;
   metricText: string;
-  status: '稳健' | '关注' | '机会';
+  status: '稳健' | '关注' | '机会' | '未接入' | '读取中' | '读取失败';
   detail: string;
   targetRoute: string;
+  /** Illustrative figures until the matching data source runs for real. */
+  sample?: boolean;
 }
 
 export interface EffectReviewItem {
@@ -393,25 +395,8 @@ export const OVERVIEW_FINDINGS: FindingItem[] = [
   },
 ];
 
-export const OTHER_SCENARIO_TILES: OtherScenarioTile[] = [
-  {
-    id: 'os-nps',
-    name: '推荐意愿 (NPS 估算)',
-    headline: '估算净推荐值 +46',
-    metricText: '近 30 天 +3.2 · 基于公开评论估算',
-    status: '稳健',
-    detail: '北美与日本站推荐意愿稳定上升，德国站受密封圈反馈影响回落 4 分。',
-    targetRoute: '/products/ws-pro',
-  },
-  {
-    id: 'os-logistics',
-    name: '物流与包装破损',
-    headline: '包装压损率 1.9%',
-    metricText: '19 / 1,004 · 较上月 -0.6pp',
-    status: '稳健',
-    detail: '美东 FBA 仓外盒边角压痕已明显下降，德国 DHL 末端缓冲仍需关注。',
-    targetRoute: '/products/ws-pro',
-  },
+/** NPS and logistics tiles are built from live data on the overview; these two stay illustrative. */
+export const SAMPLE_SCENARIO_TILES: OtherScenarioTile[] = [
   {
     id: 'os-qa',
     name: '站内问答与售前顾虑',
@@ -420,6 +405,7 @@ export const OTHER_SCENARIO_TILES: OtherScenarioTile[] = [
     status: '关注',
     detail: '新增 27 条“能否过安检随身登机”提问，建议补齐 FAQ 说明。',
     targetRoute: '/workbench/new',
+    sample: true,
   },
   {
     id: 'os-ai',
@@ -429,6 +415,7 @@ export const OTHER_SCENARIO_TILES: OtherScenarioTile[] = [
     status: '机会',
     detail: '在“便携恒温调奶器续航对比”问答中引用率提升，夜奶场景仍有上升空间。',
     targetRoute: '/reports',
+    sample: true,
   },
 ];
 
