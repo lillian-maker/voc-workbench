@@ -8,3 +8,8 @@ __pycache__/
 .env
 .env.*
 *.log
+
+# 本地截图产物
+artifacts/
+# 含第三方采集服务密钥的本地手册，禁止入库
+vendor/ai-nlp-voc/knowledge/skill-cards/Skill-VOC-Social-Media-Collection-Playbook.md
