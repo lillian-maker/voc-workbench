@@ -23,7 +23,10 @@ EVENT_SCHEMA: Dict[str, Tuple[str, Dict[str, Any]]] = {
         "client",
         {"source_page": _STR, "metric_name": _STR, "evidence_count": _INT, "is_translated": _BOOL},
     ),
-    "wb_label_feedback": ("client", {"theme_id": _STR, "feedback_type": _STR, "claim_id": _STR}),
+    "wb_label_feedback": (
+        "client",
+        {"theme_id": _STR, "feedback_type": {"confirm_cause", "wrong_label", "wrong_cause"}, "claim_id": _STR},
+    ),
     "wb_query_execute": (
         "server",
         {
@@ -67,6 +70,9 @@ EVENT_SCHEMA: Dict[str, Tuple[str, Dict[str, Any]]] = {
 
 CLIENT_EVENTS = frozenset(n for n, (origin, _) in EVENT_SCHEMA.items() if origin == "client")
 TIER_KEYS = {"标准": "std", "深度": "deep", "全量": "full"}
+# PRD 5.3: viewers may read everything but must not confirm or correct labels.
+_FEEDBACK_ROLES = frozenset({"admin", "owner", "operator"})
+CORRECTION_TYPES = ("wrong_label", "wrong_cause")
 _MAX_STR = 64
 
 
@@ -149,7 +155,13 @@ def record_client_event(
     name = str(params.get("event_name") or "")
     if name not in CLIENT_EVENTS:
         return 400, {"error": "bad_request", "message": "event_name is not a client event"}
+    if name == "wb_label_feedback" and user_role not in _FEEDBACK_ROLES:
+        return 403, {"error": "forbidden", "message": "Viewers cannot confirm or correct labels"}
     props = params.get("props") if isinstance(params.get("props"), Mapping) else {}
+    if name == "wb_label_feedback":
+        clean = sanitize_props(name, props)
+        if "feedback_type" not in clean or "claim_id" not in clean:
+            return 400, {"error": "bad_request", "message": "feedback_type and claim_id are required"}
     event_id = record_event(
         db,
         tenant_id=tenant_id,
@@ -190,6 +202,12 @@ def internal_metrics(db: Database, now: Optional[datetime] = None) -> Dict[str, 
         "GROUP BY tenant_id, user_id",
         (since,),
     )
+    corrections = db.fetch_one(
+        "SELECT COUNT(DISTINCT tenant_id || ':' || json_extract(props_json, '$.claim_id')) AS n FROM product_events "
+        "WHERE event_name = 'wb_label_feedback' AND occurred_at >= ? "
+        "AND json_extract(props_json, '$.feedback_type') IN (?, ?)",
+        (since, *CORRECTION_TYPES),
+    )
     drawer_opens = by_event.get("wb_evidence_drawer_open", 0)
     handoffs = by_event.get("wb_handoff_to_app", 0)
     return {
@@ -200,5 +218,6 @@ def internal_metrics(db: Database, now: Optional[datetime] = None) -> Dict[str, 
         "quota_hit_account_share": (
             round(sum(int(r["hit"]) for r in query_users) / len(query_users), 4) if query_users else None
         ),
+        "corrected_claims": int(corrections["n"]) if corrections else 0,
         "event_counts": by_event,
     }

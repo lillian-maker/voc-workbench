@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { RolePerspective, ROLES } from '../data/mockData';
+import React, { useRef, useState } from 'react';
+import { trackEvent } from '../api/events';
+import { OVERVIEW_FINDINGS, RolePerspective, ROLES } from '../data/mockData';
 import { StateView } from '../components/StateView';
 
 interface Props {
@@ -8,11 +9,15 @@ interface Props {
 }
 
 const INITIAL_GOALS = [
-  '优先守住安全底线与星级稳定（P0 风险预警）',
-  '降低无故障退货与客服高频重复咨询',
-  '放大对比头部竞品的真实续航与夜奶卖点',
-  '跟踪专家动作落地后的 21 天口碑改善效果',
+  { key: 'safety_rating', label: '优先守住安全底线与星级稳定（P0 风险预警）' },
+  { key: 'returns_service', label: '降低无故障退货与客服高频重复咨询' },
+  { key: 'competitor_selling_points', label: '放大对比头部竞品的真实续航与夜奶卖点' },
+  { key: 'effect_review', label: '跟踪专家动作落地后的 21 天口碑改善效果' },
 ];
+
+/** First batch: 1 own product + 3 competitors, with the review counts shown on the progress cards. */
+const FIRST_BATCH_VOICES = 2840 + 3420 + 1980 + 890;
+const FIRST_BATCH_COMPETITORS = 3;
 
 const STORE_CARDS = [
   { id: 's-amz', name: 'Amazon US / DE / JP', desc: '公开评论即时拉取 + 审批过渡期 CSV 支持', connected: true },
@@ -27,6 +32,8 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
   const readyCount = lastReady ? 4 : 3;
   const [goals, setGoals] = useState(INITIAL_GOALS);
   const [defaultRole, setDefaultRole] = useState<RolePerspective>('老板');
+  const startedAt = useRef(performance.now());
+  const firstPaintSent = useRef(false);
 
   const toggleStore = (id: string) => {
     setStores((prev) => prev.map((s) => (s.id === id ? { ...s, connected: !s.connected } : s)));
@@ -118,7 +125,17 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
                     setLastReady(!lastReady);
-                    if (!lastReady) onToast('首批 1+3 商品与竞品已就绪，可进入阶段 2！');
+                    if (!lastReady) {
+                      onToast('首批 1+3 商品与竞品已就绪，可进入阶段 2！');
+                      if (!firstPaintSent.current) {
+                        firstPaintSent.current = true;
+                        trackEvent('wb_onboard_first_paint', {
+                          elapsed_sec: Math.round((performance.now() - startedAt.current) / 100) / 10,
+                          voice_count: FIRST_BATCH_VOICES,
+                          has_p0_safety: OVERVIEW_FINDINGS.some((f) => f.isSafety),
+                        });
+                      }
+                    }
                   }}
                 >
                   {lastReady ? '重置演示进度' : '模拟完成拉取'}
@@ -210,8 +227,8 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
               点击上移 / 下移调整团队当前最关注的业务目标；无论排序如何，P0 安全风险始终保持置顶。
             </p>
             <div className="stack-sm">
-              {goals.map((g, idx) => (
-                <div key={g} className="card-subtle row-between" style={{ padding: '10px 14px' }}>
+              {goals.map(({ key, label: g }, idx) => (
+                <div key={key} className="card-subtle row-between" style={{ padding: '10px 14px' }}>
                   <div className="row" style={{ gap: 10 }}>
                     <span className="badge badge-info">#{idx + 1}</span>
                     <span style={{ fontSize: 'var(--text-sm)', fontWeight: 500 }}>{g}</span>
@@ -266,6 +283,11 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
               type="button"
               className="btn btn-primary"
               onClick={() => {
+                trackEvent('wb_onboard_submit', {
+                  platform: 'amazon',
+                  goal_type: goals[0].key,
+                  competitor_count: FIRST_BATCH_COMPETITORS,
+                });
                 onToast(`冷启动设置已保存（默认视角：${defaultRole}），欢迎进入客户声音总览。`);
                 onNavigate('/workbench');
               }}

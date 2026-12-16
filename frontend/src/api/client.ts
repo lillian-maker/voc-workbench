@@ -90,7 +90,7 @@ export function failureKindFromError(err: unknown): FailureKind {
   return 'network';
 }
 
-function authHeaders(): Record<string, string> {
+export function authHeaders(): Record<string, string> {
   return {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${DEFAULT_TOKEN}`,

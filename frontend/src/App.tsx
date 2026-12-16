@@ -4,6 +4,7 @@ import { FindingDrawer } from './components/FindingDrawer';
 import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { TopNav } from './components/TopNav';
 import { NavigateContext } from './a11y/navigate';
+import { pageKey } from './api/events';
 import { postActionHandoff, PRIMARY_PRODUCT_ID } from './api/client';
 import { failureToastMessage, OfflineBanner } from './components/StateView';
 import { FindingItem } from './data/mockData';
@@ -155,6 +156,7 @@ export const App: React.FC = () => {
 
       <FindingDrawer
         finding={selectedFinding}
+        sourcePage={pageKey(currentPath)}
         onClose={() => setSelectedFinding(null)}
         onHandoff={handleHandoff}
       />

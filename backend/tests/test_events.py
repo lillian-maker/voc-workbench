@@ -154,6 +154,21 @@ class EventTrackingTest(unittest.TestCase):
         self.assertEqual(met["handoff_rate"], 0.5)
         self.assertEqual(met["event_counts"]["wb_handoff_to_app"], 1)
 
+    def test_label_feedback_rules_and_correction_metric(self) -> None:
+        url = "/api/v1/workbench/events"
+        ok = {"event_name": "wb_label_feedback", "props": {"claim_id": "f-leak", "feedback_type": "wrong_label", "theme_id": "seal"}}
+        self.assertEqual(self._req("POST", url, ok, who="viewer")[0], 403)
+        self.assertEqual(self._req("POST", url, {"event_name": "wb_label_feedback", "props": {"claim_id": "f-leak"}})[0], 400)
+        bad_type = {"event_name": "wb_label_feedback", "props": {"claim_id": "f-leak", "feedback_type": "rewrite"}}
+        self.assertEqual(self._req("POST", url, bad_type)[0], 400)
+        self.assertEqual(self._req("POST", url, ok)[0], 202)
+        self.assertEqual(self._req("POST", url, ok)[0], 202)
+        confirm = {"event_name": "wb_label_feedback", "props": {"claim_id": "f-batt", "feedback_type": "confirm_cause"}}
+        self.assertEqual(self._req("POST", url, confirm)[0], 202)
+        self.assertEqual(len(self._events("wb_label_feedback")), 3)
+        _, met = self._req("GET", "/api/v1/internal/metrics", who="ops")
+        self.assertEqual(met["corrected_claims"], 1)
+
     def test_sanitize_drops_bad_values(self) -> None:
         self.assertEqual(
             sanitize_props("wb_query_execute", {"query_type": "drop table", "latency_ms": "abc", "hit_quota_limit": 0}),

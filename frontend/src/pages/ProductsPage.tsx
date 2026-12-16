@@ -4,6 +4,8 @@ import { Dialog } from '../components/Dialog';
 import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
 import { getProduct, getProducts, MatrixCell, postActionHandoff, ProductDetail, ProductQuote } from '../api/client';
 import { useResource } from '../api/useResource';
+import { trackEvent } from '../api/events';
+import { LabelFeedback } from '../components/LabelFeedback';
 
 interface Props {
   productId?: string;
@@ -47,7 +49,25 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
     () => (productId ? getProduct(productId) : Promise.resolve({ live: true, kind: 'not_found' as const })),
     [productId]
   );
-  const [cellModal, setCellModal] = useState<{ title: string; cell: MatrixCell } | null>(null);
+  const [cellModal, setCellModal] = useState<{ title: string; claimId: string; themeId: string; cell: MatrixCell } | null>(
+    null
+  );
+
+  const openCell = (row: { product_id: string; title: string }, dim: { theme_id: string; name: string }, cell: MatrixCell) => {
+    const quotes = cell.quotes ?? [];
+    trackEvent('wb_evidence_drawer_open', {
+      source_page: 'products',
+      metric_name: 'negative_rate',
+      evidence_count: quotes.length,
+      is_translated: quotes.some((q) => q.lang !== 'zh' && Boolean(q.zh)),
+    });
+    setCellModal({
+      title: `${row.title} · ${dim.name}`,
+      claimId: `${row.product_id}:${dim.theme_id}`,
+      themeId: dim.theme_id,
+      cell,
+    });
+  };
   const [handingOff, setHandingOff] = useState(false);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
@@ -568,7 +588,7 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
                               type="button"
                               className="matrix-cell-btn matrix-cell-insufficient"
                               aria-label={`${row.title} · ${dim.name}：样本不足，仅 ${cell.samples} 条，查看原话`}
-                              onClick={() => setCellModal({ title: `${row.title} · ${dim.name}`, cell })}
+                              onClick={() => openCell(row, dim, cell)}
                             >
                               <span className="state-tag state-tag--danger">
                                 <span aria-hidden="true">◔</span>样本不足
@@ -597,7 +617,7 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
                                   ? { background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }
                                   : undefined
                             }
-                            onClick={() => setCellModal({ title: `${row.title} · ${dim.name}`, cell })}
+                            onClick={() => openCell(row, dim, cell)}
                           >
                             <div>
                               {cell.tone === 'bad' ? '▲▲ ' : cell.tone === 'warn' ? '▲ ' : ''}
@@ -642,6 +662,7 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
             {(cellModal.cell.quotes ?? []).map((q) => (
               <QuoteCard key={q.voice_id} q={q} />
             ))}
+            <LabelFeedback key={cellModal.claimId} claimId={cellModal.claimId} themeId={cellModal.themeId} allowConfirm={false} />
           </div>
         </Dialog>
       )}

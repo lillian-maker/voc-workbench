@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   EFFECT_REVIEW_ITEMS,
   FindingItem,
@@ -10,6 +10,7 @@ import {
 } from '../data/mockData';
 import { getOverview, postActionHandoff, PRIMARY_PRODUCT_ID } from '../api/client';
 import { useResource } from '../api/useResource';
+import { LENS_KEY, trackEvent } from '../api/events';
 import { LiveActionList } from '../components/LiveActionList';
 import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
 
@@ -50,6 +51,25 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
       (a, b) => a.roleOrder[role] - b.roleOrder[role]
     );
   }, [role]);
+
+  const homeViewSent = useRef(false);
+  useEffect(() => {
+    if (homeViewSent.current) return;
+    homeViewSent.current = true;
+    trackEvent('wb_home_view', {
+      lens_selected: LENS_KEY[role],
+      p0_count: urgentItems.filter((f) => f.isSafety).length,
+      focus_count: urgentItems.length + opportunityItems.length,
+    });
+    // One event per visit to the overview, with the lens it opened on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const switchRole = (next: RolePerspective) => {
+    if (next === role) return;
+    trackEvent('wb_lens_switch', { from_lens: LENS_KEY[role], to_lens: LENS_KEY[next] });
+    setRole(next);
+  };
 
   const handleQuerySubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +113,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                 type="button"
                 aria-pressed={role === r}
                 className={`segmented-btn ${role === r ? 'active' : ''}`}
-                onClick={() => setRole(r)}
+                onClick={() => switchRole(r)}
               >
                 {r}
               </button>

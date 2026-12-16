@@ -1,16 +1,39 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { trackEvent } from '../api/events';
 import { FindingItem } from '../data/mockData';
 import { Dialog } from './Dialog';
+import { LabelFeedback } from './LabelFeedback';
 
 interface Props {
   finding: FindingItem | null;
+  /** Page the drawer was opened from, as a stable analytics key. */
+  sourcePage: string;
   onClose: () => void;
   onHandoff: (finding: FindingItem) => void;
 }
 
-export const FindingDrawer: React.FC<Props> = ({ finding, onClose, onHandoff }) => {
+export const FindingDrawer: React.FC<Props> = ({ finding, sourcePage, onClose, onHandoff }) => {
   const [langFilter, setLangFilter] = useState<'ALL' | 'EN' | 'DE' | 'JA'>('ALL');
   const [showTranslation, setShowTranslation] = useState(true);
+  const trackedId = useRef<string | null>(null);
+
+  useEffect(() => {
+    // The ref survives StrictMode's double effect run, so one opening sends one event.
+    if (!finding) {
+      trackedId.current = null;
+      return;
+    }
+    if (trackedId.current === finding.id) return;
+    trackedId.current = finding.id;
+    trackEvent('wb_evidence_drawer_open', {
+      source_page: sourcePage,
+      metric_name: finding.metric.rateLabel,
+      evidence_count: finding.quotes.length,
+      is_translated: showTranslation,
+    });
+    // Only a new finding counts as a new opening.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finding?.id]);
 
   if (!finding) return null;
 
@@ -136,6 +159,8 @@ export const FindingDrawer: React.FC<Props> = ({ finding, onClose, onHandoff }) 
               ))}
             </div>
           </div>
+
+          <LabelFeedback key={finding.id} claimId={finding.id} />
 
           <div className="card-subtle" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
             <strong>边界说明：</strong>
