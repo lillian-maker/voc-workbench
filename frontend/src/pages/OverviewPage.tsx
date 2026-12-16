@@ -166,7 +166,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
             className="btn btn-secondary btn-sm"
             onClick={() => onNavigate('/onboarding')}
           >
-            查看冷启动引导预览
+            新增监测商品与建档
           </button>
           )}
           <div className="segmented" role="group" aria-label="角色视角切换">

@@ -45,6 +45,11 @@ from ..connectors.b4_service import (
     setup_relay,
     sync_connection,
 )
+from ..connectors.onboarding import (
+    get_onboarding_status,
+    parse_and_recommend,
+    submit_onboarding,
+)
 from ..connectors.workspace_connections import (
     build_data_freshness,
     disconnect_connection,
@@ -100,7 +105,7 @@ def _required_roles(method: str, path: str) -> Optional[frozenset]:
     if method != "POST":
         return None
     wb = "/api/v1/workbench/"
-    if path in (wb + "reports/generate", wb + "actions/handoff") or (
+    if path in (wb + "reports/generate", wb + "actions/handoff", wb + "onboarding/submit") or (
         path.startswith(wb + "reports/") and path.endswith("/appeal")
     ):
         return _OPERATOR_ROLES
@@ -220,10 +225,16 @@ class VocApiRouter:
             stage = "collecting"
         else:
             stage = "not_started"
+        pref_rows = self.db.tenant_select(
+            "workspace_onboarding", tenant_id=tenant_id, workspace_id=workspace_id, limit=1
+        )
+        pref = pref_rows[0] if pref_rows else None
         return {
             "workspace_name": tenant["name"] if tenant else "",
             "connected_sources_count": len(connected),
             "setup_stage": stage,
+            "primary_goal": pref["primary_goal"] if pref else None,
+            "default_role": pref["default_role"] if pref else None,
         }
 
     def _cap_list_findings(
@@ -993,6 +1004,15 @@ class VocApiRouter:
 
         if m == "GET" and clean_path == "/api/v1/workbench/findings":
             return 200, build_overview_findings(*self._product_tables(tenant_id, workspace_id))
+
+        if m == "GET" and clean_path == "/api/v1/workbench/onboarding":
+            return 200, get_onboarding_status(self.db, tenant_id, workspace_id)
+
+        if m == "POST" and clean_path == "/api/v1/workbench/onboarding/parse":
+            return parse_and_recommend(self.db, tenant_id, workspace_id, params)
+
+        if m == "POST" and clean_path == "/api/v1/workbench/onboarding/submit":
+            return submit_onboarding(self.db, tenant_id, workspace_id, user_id, params)
 
         if m == "GET" and clean_path == "/api/v1/workbench/query/quota":
             return 200, read_daily_quota(self.db, tenant_id, workspace_id)

@@ -84,6 +84,105 @@ class OverviewSetupStageTest(unittest.TestCase):
         self.assertTrue(amazon_note("new").startswith("添加商品后自动采集公开评论"))
         self.assertTrue(amazon_note("demo").startswith("公开评论已同步"))
 
+    def test_parse_amazon_shopify_walmart_and_invalid_links(self) -> None:
+        cases = [
+            ("https://www.amazon.de/WarmSprout-Pro/dp/B09XYZ1234?ref=abc", "amazon", "amazon.de", "DE", "B09XYZ1234"),
+            ("B0ABC12345", "amazon", "amazon.com", "US", "B0ABC12345"),
+            ("https://mybrand.myshopify.com/products/portable-bottle-warmer?variant=1", "shopify", "mybrand.myshopify.com", "US", "portable-bottle-warmer"),
+            ("https://www.walmart.com/ip/Portable-Milk-Warmer/987654321", "walmart", "walmart.com", "US", "987654321"),
+        ]
+        for url, plat, site, country, sku in cases:
+            st, body = self.router.handle_request(
+                "POST",
+                "/api/v1/workbench/onboarding/parse",
+                headers={"Authorization": "Bearer new"},
+                body={"url": url},
+            )
+            self.assertEqual(st, 200, url)
+            p = body["parsed"]
+            self.assertEqual((p["platform"], p["site"], p["country_code"], p["sku"]), (plat, site, country, sku))
+            self.assertEqual(body["recommendations"]["confirmation_tag"], "【待确认】")
+
+        for bad in ("", "not-a-link", "https://www.amazon.com/s?k=warmer", "https://www.walmart.com/browse/baby", "https://example.com/about"):
+            st, body = self.router.handle_request(
+                "POST",
+                "/api/v1/workbench/onboarding/parse",
+                headers={"Authorization": "Bearer new"},
+                body={"url": bad},
+            )
+            self.assertEqual(st, 400, bad)
+            self.assertIn("message", body)
+
+    def test_onboarding_submit_transitions_new_workspace_to_collecting_and_saves_goal(self) -> None:
+        self.assertEqual(self._overview("new")["setup_stage"], "not_started")
+        st, res = self.router.handle_request(
+            "POST",
+            "/api/v1/workbench/onboarding/submit",
+            headers={"Authorization": "Bearer new"},
+            body={
+                "own_product": {
+                    "url": "https://www.amazon.com/dp/B0NEW00099",
+                    "title": "新卖家主力温奶器",
+                    "category": "母婴喂养",
+                },
+                "competitors": [
+                    {"url": "https://www.amazon.com/dp/B0CMP00001"},
+                    {"url": "https://brand-b.myshopify.com/products/travel-warmer"},
+                    {"url": "https://www.walmart.com/ip/Travel-Warmer/555666777"},
+                ],
+                "primary_goal": "returns_service",
+                "default_role": "运营",
+            },
+        )
+        self.assertEqual(st, 201, res)
+        self.assertEqual(res["own_product"]["slot_index"], 0)
+        self.assertEqual(len(res["competitors"]), 3)
+        self.assertEqual([c["slot_index"] for c in res["competitors"]], [1, 2, 3])
+        self.assertEqual(res["primary_goal"], "returns_service")
+        self.assertEqual(res["setup_stage"], "collecting")
+        self.assertEqual(res["collection_trigger"]["status"], "queued_pending_b6")
+        self.assertEqual(res["collection_trigger"]["confirmation_tag"], "【待确认】")
+
+        # Overview now transitions from not_started -> collecting with 4 monitored products & saved goal
+        ov = self._overview("new")
+        self.assertEqual(ov["setup_stage"], "collecting")
+        self.assertEqual(ov["monitored_products_count"], 4)
+        self.assertEqual(ov["own_products_count"], 1)
+        self.assertEqual(ov["competitor_products_count"], 3)
+        self.assertEqual(ov["primary_goal"], "returns_service")
+        self.assertEqual(ov["default_role"], "运营")
+
+        # Onboarding progress reflects real review count (0 ready / 4 total)
+        st, ob = self.router.handle_request(
+            "GET", "/api/v1/workbench/onboarding", headers={"Authorization": "Bearer new"}
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual((ob["ready_products"], ob["total_products"], ob["total_voices"]), (0, 4, 0))
+
+        # Re-parsing recommends the 3 same-category competitors from this workspace (never demo tenant)
+        st, parsed = self.router.handle_request(
+            "POST",
+            "/api/v1/workbench/onboarding/parse",
+            headers={"Authorization": "Bearer new"},
+            body={"url": "https://www.amazon.com/dp/B0NEW00099", "category": "母婴喂养"},
+        )
+        self.assertEqual(st, 200)
+        rec_skus = [r["sku"] for r in parsed["recommendations"]["recommended"]]
+        self.assertEqual(rec_skus, ["B0CMP00001", "travel-warmer", "555666777"])
+
+    def test_viewer_cannot_submit_onboarding(self) -> None:
+        router = VocApiRouter(
+            self.db,
+            {"v": {"tenant_id": "tenant_new", "workspace_id": "ws_new", "user_id": "u_v", "role": "viewer"}},
+        )
+        st, _ = router.handle_request(
+            "POST",
+            "/api/v1/workbench/onboarding/submit",
+            headers={"Authorization": "Bearer v"},
+            body={"own_product": {"url": "B0NEW00099"}, "primary_goal": "safety_rating"},
+        )
+        self.assertEqual(st, 403)
+
 
 if __name__ == "__main__":
     unittest.main()

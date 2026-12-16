@@ -376,10 +376,120 @@ export interface OverviewStats {
   workspace_name?: string;
   connected_sources_count?: number;
   setup_stage?: 'not_started' | 'collecting' | 'ready';
+  primary_goal?: string | null;
+  default_role?: string | null;
   primary_product_id?: string | null;
   min_samples?: number;
   findings?: OverviewFinding[];
 }
+
+export interface OnboardingGoal {
+  key: string;
+  label: string;
+  desc: string;
+}
+
+export interface OnboardingProductItem {
+  product_id: string;
+  slot_index: number;
+  is_own: boolean;
+  platform: string;
+  site: string;
+  country_code: string;
+  sku: string;
+  title: string;
+  category: string;
+  voice_count: number;
+  status: 'ready' | 'collecting';
+}
+
+export interface OnboardingStatus {
+  setup_stage: 'not_started' | 'collecting' | 'ready';
+  primary_goal: string | null;
+  default_role: string;
+  completed_at: string | null;
+  monitored_products_count: number;
+  own_product: OnboardingProductItem | null;
+  first_batch: OnboardingProductItem[];
+  ready_products: number;
+  total_products: number;
+  total_voices: number;
+  connected_sources_count: number;
+  connected_platforms: string[];
+  goals: OnboardingGoal[];
+  collection_trigger: {
+    status: string;
+    confirmed: boolean;
+    confirmation_tag: string;
+    note: string;
+  };
+}
+
+export interface ParsedProductInfo {
+  platform: string;
+  site: string;
+  country_code: string;
+  sku: string;
+  suggested_title: string;
+  platform_label: string;
+}
+
+export interface CompetitorRecommendation {
+  product_id: string;
+  platform: string;
+  site: string;
+  country_code: string;
+  sku: string;
+  title: string;
+  category: string;
+  source: string;
+}
+
+export interface OnboardingParseResponse {
+  parsed?: ParsedProductInfo;
+  recommendations?: {
+    recommended: CompetitorRecommendation[];
+    max_recommendations: number;
+    remaining_slots: number;
+    public_collection_ready: boolean;
+    confirmation_tag: string;
+    source_note: string;
+  };
+  error?: string;
+  message?: string;
+}
+
+export interface OnboardingSubmitResponse {
+  own_product?: {
+    product_id: string;
+    platform: string;
+    site: string;
+    country_code: string;
+    sku: string;
+    title: string;
+    slot_index: number;
+  };
+  competitors?: { product_id: string; platform: string; sku: string; title: string; slot_index: number }[];
+  primary_goal?: string;
+  default_role?: string;
+  setup_stage?: 'not_started' | 'collecting' | 'ready';
+  collection_trigger?: { status: string; confirmed: boolean; confirmation_tag: string; note: string };
+  progress?: OnboardingStatus;
+  error?: string;
+  message?: string;
+}
+
+export const getOnboardingStatus = () => getJson<OnboardingStatus>('/api/v1/workbench/onboarding');
+
+export const postOnboardingParse = (url: string, category?: string) =>
+  postJson<OnboardingParseResponse>('/api/v1/workbench/onboarding/parse', { url, category });
+
+export const postOnboardingSubmit = (payload: {
+  own_product: { url?: string; platform?: string; site?: string; country_code?: string; sku?: string; title?: string; category?: string };
+  competitors: { url?: string; platform?: string; site?: string; country_code?: string; sku?: string; title?: string; category?: string }[];
+  primary_goal: string;
+  default_role: string;
+}) => postJson<OnboardingSubmitResponse>('/api/v1/workbench/onboarding/submit', payload);
 
 export const getOverview = () => getJson<OverviewStats>('/api/v1/workbench/overview');
 

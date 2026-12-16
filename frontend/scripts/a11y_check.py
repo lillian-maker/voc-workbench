@@ -340,7 +340,18 @@ class Checker:
         page.wait_for_timeout(2600)
         page.unroute("**/api/v1/workbench/reports/generate")
 
-        self.open(page, "#/onboarding", 600)
+        def onboarding_collecting(route: Route) -> None:
+            resp = route.fetch()
+            data = resp.json()
+            data["setup_stage"] = "collecting"
+            data["ready_products"] = 3
+            data["total_products"] = 4
+            if data.get("first_batch"):
+                data["first_batch"][-1]["voice_count"] = 0
+                data["first_batch"][-1]["status"] = "collecting"
+            route.fulfill(response=resp, json=data)
+
+        self.with_route(page, "**/api/v1/workbench/onboarding", onboarding_collecting, lambda: self.open(page, "#/onboarding", 800))
         self.state_present(page, "冷启动建档 → 计算中（已处理/总数）", "computing", ["已处理 3 / 4"])
 
         self.with_route(page, "**/api/v1/workbench/reports", status(500, {}), lambda: self.open(page, "#/reports", 800))
@@ -391,8 +402,12 @@ class Checker:
         except Exception as exc:  # noqa: BLE001
             self.check("states", "交接成功 → 状态提示（role=status）", False, exc.__class__.__name__)
 
-        self.open(page, "#/onboarding", 600)
-        self.check("states", "首次使用 → 冷启动引导页", page.locator("h1").count() > 0 and page.locator("[data-state=computing]").count() > 0)
+        self.open(page, "#/onboarding", 800)
+        self.check(
+            "states",
+            "首次使用 → 冷启动引导页",
+            page.locator("h1").count() > 0 and page.get_by_label("粘贴本品商品链接或 Amazon ASIN").count() == 1,
+        )
 
     # ------------------------------------------------------------------ main
     def run(self) -> int:

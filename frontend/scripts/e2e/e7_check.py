@@ -61,14 +61,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             pg.goto(f"{base_url}/#/onboarding")
             pg.wait_for_timeout(800)
-            if pg.get_by_role("button", name="模拟完成拉取").count():
-                pg.get_by_role("button", name="模拟完成拉取").click()
-                pg.get_by_role("button", name="重置演示进度").click()
-                pg.get_by_role("button", name="模拟完成拉取").click()
-                pg.get_by_role("button", name="下一步：设定经营目标 →").click()
-                pg.get_by_role("button", name="下移：优先守住安全底线与星级稳定（P0 风险预警）").click()
-                pg.get_by_role("button", name="进入客户声音总览").click()
-                pg.wait_for_timeout(1500)
+            pg.get_by_label("粘贴本品商品链接或 Amazon ASIN").fill("https://www.amazon.com/dp/B0WS000001")
+            pg.get_by_role("button", name="识别商品链接").click()
+            pg.wait_for_timeout(600)
+            pg.get_by_role("radio", name="降低无故障退货与客服高频重复咨询").click()
+            pg.get_by_role("button", name="提交并开始收集").click()
+            pg.wait_for_timeout(1500)
 
             browser.close()
 
@@ -77,6 +75,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
         runner.check("总览曝光事件已上报", "wb_home_view" in names, names)
         runner.check("视角切换事件去重只记 1 次", names.count("wb_lens_switch") == 1, names)
         runner.check("抽屉与弹窗打开事件已上报", names.count("wb_evidence_drawer_open") >= 2, names)
+        runner.check("真实提交建档触发 wb_onboard_submit", "wb_onboard_submit" in names, names)
 
         metrics = internal_metrics(db)
         runner.check("内部指标统计已记录纠正结论 >= 2", metrics["corrected_claims"] >= 2, metrics["corrected_claims"])

@@ -83,6 +83,8 @@ class CrossTenantIsolationTest(unittest.TestCase):
         reqs = [
             ("GET", "/api/v1/workbench/overview", None),
             ("GET", "/api/v1/workbench/findings", None),
+            ("GET", "/api/v1/workbench/onboarding", None),
+            ("POST", "/api/v1/workbench/onboarding/parse", {"url": "https://www.amazon.com/dp/B0TEST1234", "category": "母婴喂养"}),
             ("GET", "/api/v1/workbench/products", None),
             ("GET", "/api/v1/workbench/products/prod_ws_01", None),
             ("GET", "/api/v1/workbench/products/prod_comp_01", None),

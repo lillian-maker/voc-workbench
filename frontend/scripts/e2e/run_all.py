@@ -27,6 +27,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from _common import DEFAULT_API_URL, DEFAULT_BASE_URL, FRONTEND_DIR
 import d11_check
 import d13_e2e
+import d15_check
 import d16_check
 import db_stress
 import e7_check
@@ -61,6 +62,7 @@ def main() -> int:
         "first_use": lambda: first_use_check.run(base, screenshots_dir=args.screenshots_dir),
         "d11": lambda: d11_check.run(base, api),
         "d13": lambda: d13_e2e.run(base),
+        "d15": lambda: d15_check.run(base),
         "d16": lambda: d16_check.run(base, api),
         "e7": lambda: e7_check.run(base),
         "db_stress": lambda: db_stress.run(args.stress_seconds),
@@ -74,7 +76,7 @@ def main() -> int:
             print(f"Unknown suite(s): {', '.join(unknown)}. Valid: {', '.join(registry)}", file=sys.stderr)
             return 2
     else:
-        selected = ["main_flow", "first_use", "d11", "d13", "d16", "e7", "db_stress"]
+        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e7", "db_stress"]
         if args.with_a11y:
             selected.append("a11y")
 
