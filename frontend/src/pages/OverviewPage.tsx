@@ -693,61 +693,81 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
             />
           </div>
 
-          <div className="row-between">
-            <strong style={{ fontSize: 'var(--text-sm)' }}>21 天口碑变化</strong>
-            <span className="sample-note">示例数据</span>
-          </div>
-
-          <div className="stack-sm">
-            {EFFECT_REVIEW_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="card-subtle card-clickable card-button"
-                style={{
-                  padding: 12,
-                  borderColor: item.isRelapsed ? 'var(--status-danger-border)' : 'var(--border-hairline)',
-                }}
-                onClick={() => onNavigate('/actions')}
-              >
-                <div className="row-between" style={{ marginBottom: 6 }}>
-                  <span
-                    className={`badge ${
-                      item.isRelapsed
-                        ? 'badge-danger'
-                        : item.appStatus === '已达标待复检'
-                          ? 'badge-success'
-                          : 'badge-info'
-                    }`}
-                  >
-                    {item.appStatus}
-                  </span>
-                  <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{item.syncedAt}</span>
-                </div>
-
-                <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: 4, lineHeight: 1.4 }}>
-                  {item.title}
-                </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 8 }}>
-                  执行专家：{item.expertName}
-                </div>
-
-                <div className="row-between" style={{ fontSize: 'var(--text-xs)' }}>
-                  <span
+          {firstUse && showSample ? (
+            <>
+              <div className="row-between">
+                <strong style={{ fontSize: 'var(--text-sm)' }}>21 天口碑变化</strong>
+                <span className="sample-note">示例数据</span>
+              </div>
+              <div className="stack-sm">
+                {EFFECT_REVIEW_ITEMS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="card-subtle card-clickable card-button"
                     style={{
-                      fontWeight: 700,
-                      color: item.isRelapsed ? 'var(--status-danger)' : 'var(--status-success)',
+                      padding: 12,
+                      borderColor: item.isRelapsed ? 'var(--status-danger-border)' : 'var(--border-hairline)',
                     }}
+                    onClick={() => onNavigate('/actions')}
                   >
-                    21天：{item.sentimentDelta21d}
-                  </span>
-                  <span className="mono" style={{ color: 'var(--ink-secondary)' }}>
-                    {item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★
-                  </span>
-                </div>
-              </button>
-            ))}
-          </div>
+                    <div className="row-between" style={{ marginBottom: 6 }}>
+                      <span
+                        className={`badge ${
+                          item.isRelapsed
+                            ? 'badge-danger'
+                            : item.appStatus === '已达标待复检'
+                              ? 'badge-success'
+                              : 'badge-info'
+                        }`}
+                      >
+                        {item.appStatus}
+                      </span>
+                      <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{item.syncedAt}</span>
+                    </div>
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: 4, lineHeight: 1.4 }}>
+                      {item.title}
+                    </div>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 8 }}>
+                      执行专家：{item.expertName}
+                    </div>
+                    <div className="row-between" style={{ fontSize: 'var(--text-xs)' }}>
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          color: item.isRelapsed ? 'var(--status-danger)' : 'var(--status-success)',
+                        }}
+                      >
+                        21天：{item.sentimentDelta21d}
+                      </span>
+                      <span className="mono" style={{ color: 'var(--ink-secondary)' }}>
+                        {item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : (
+            <div className="card-subtle stack-xs" style={{ padding: 12 }}>
+              <div className="row-between">
+                <strong style={{ fontSize: 'var(--text-sm)' }}>21 天口碑归因</strong>
+                <span className="badge badge-neutral">等待落地回传</span>
+              </div>
+              <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                专家在 Sage App 完成执行并回传落地节点后，这里自动跟踪 21 天情绪改善与 +7/+30 天复检结果。
+              </p>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onNavigate('/actions')}
+                >
+                  查看本工作区周度走势 →
+                </button>
+              </div>
+            </div>
+          )}
 
           <div
             style={{

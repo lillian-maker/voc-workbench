@@ -138,6 +138,15 @@ class CrossPageConsistencyTest(unittest.TestCase):
             queried_ids = {q["voice_id"] for q in qres["quotes"]}
             for quote in card["quotes"]:
                 self.assertIn(quote["voice_id"], queried_ids, card["finding_id"])
+            # G1: 12-week trend, counter-quotes, source breakdown, and 4-step workflow state
+            self.assertEqual(len(card["weekly_trend"]), 12, card["finding_id"])
+            self.assertGreater(len(card["counter_quotes"]), 0, card["finding_id"])
+            self.assertGreater(len(card["source_breakdown"]), 0, card["finding_id"])
+            self.assertIn(card["workflow_step"], (1, 2, 3, 4))
+
+        # G1: effect review returns live weekly attribution series for ready workspace
+        self.assertTrue(actions["attribution"]["has_live_series"])
+        self.assertEqual(len(actions["attribution"]["series"]), 7)
 
     def test_seeded_workspace_is_consistent(self) -> None:
         self.assert_consistent()

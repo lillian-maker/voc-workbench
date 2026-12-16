@@ -558,6 +558,63 @@ a {
   gap: var(--space-4);
 }
 
+/* Finding Drawer 4-Step Progress Bar (PRD 9.2) */
+.drawer-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.drawer-step {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  font-size: var(--text-xs);
+}
+
+.drawer-step.is-active {
+  border-color: var(--brand-primary);
+  background: var(--bg-subtle-blue);
+}
+
+.drawer-step.is-done {
+  border-color: var(--status-success-border);
+  background: var(--status-success-bg);
+}
+
+.drawer-step-label {
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.drawer-step.is-active .drawer-step-label {
+  color: var(--brand-primary);
+}
+
+.drawer-step.is-done .drawer-step-label {
+  color: var(--status-success);
+}
+
+.drawer-step-state {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.drawer-step.is-active .drawer-step-state {
+  color: var(--brand-primary);
+}
+
+.drawer-step.is-done .drawer-step-state {
+  color: var(--status-success);
+}
+
 .disclaimer-banner {
   background: var(--status-warning-bg);
   border: 1px solid var(--status-warning-border);

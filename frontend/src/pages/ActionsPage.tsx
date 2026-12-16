@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { getOverview } from '../api/client';
+import { getActions, getOverview } from '../api/client';
 import { useResource } from '../api/useResource';
 import { BeforeAfterEffectChart } from '../components/Charts';
 import { findingFromApi } from '../data/findings';
 import { EFFECT_REVIEW_ITEMS, FindingItem } from '../data/mockData';
 import { LiveActionList } from '../components/LiveActionList';
+import { FailureState, StateView } from '../components/StateView';
 import { useNavigate } from '../a11y/navigate';
 
 interface Props {
@@ -13,20 +14,28 @@ interface Props {
 
 export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
   const navigate = useNavigate();
-  const [selectedId, setSelectedId] = useState(EFFECT_REVIEW_ITEMS[0].id);
+  const [overviewRes] = useResource(getOverview);
+  const [actionsRes, reloadActions] = useResource(getActions);
+  const [selectedSampleId, setSelectedSampleId] = useState(EFFECT_REVIEW_ITEMS[0].id);
+  const [showSampleDemo, setShowSampleDemo] = useState(false);
   const [chartMethod, setChartMethod] = useState<'DiD 双重差分' | 'ITS 中断时间序列' | '前后对比'>('DiD 双重差分');
 
-  const [overviewRes] = useResource(getOverview);
+  const setupStage = overviewRes.state === 'ready' ? overviewRes.data.setup_stage : undefined;
+  const isFirstUse = setupStage === 'not_started' || setupStage === 'collecting';
   const liveFindings = useMemo(
     () => (overviewRes.state === 'ready' && overviewRes.data.findings ? overviewRes.data.findings.map(findingFromApi) : []),
     [overviewRes]
   );
 
-  const activeItem =
-    EFFECT_REVIEW_ITEMS.find((i) => i.id === selectedId) ?? EFFECT_REVIEW_ITEMS[0];
+  const actionsData = actionsRes.state === 'ready' ? actionsRes.data : null;
+  const liveActions = actionsData?.actions ?? [];
+  const attribution = actionsData?.attribution;
 
-  const handleOpenSourceFinding = () => {
-    const f = liveFindings.find((x) => x.id === activeItem.findingId) ?? liveFindings[0];
+  const activeSample =
+    EFFECT_REVIEW_ITEMS.find((i) => i.id === selectedSampleId) ?? EFFECT_REVIEW_ITEMS[0];
+
+  const handleOpenFirstFinding = () => {
+    const f = liveFindings[0];
     if (f) onSelectFinding(f);
   };
 
@@ -42,145 +51,112 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
         <span className="badge badge-neutral">只读同步 · 不在工作台审批或发文</span>
       </div>
 
+      {actionsRes.state === 'failed' && (
+        <FailureState kind={actionsRes.kind} what="效果回看数据" onRetry={reloadActions} variant="bar" />
+      )}
+
       {/* Live handoffs from this workspace */}
       <section className="card stack-sm" aria-label="已交给 Sage App 专家的动作">
         <div className="row-between">
           <h2 className="section-title">已交给 Sage App 专家的动作</h2>
           <span className="badge badge-neutral">实时同步</span>
         </div>
-        <LiveActionList emptyActionLabel="去总览挑选问题" onEmptyAction={() => navigate('/workbench')} />
+        <LiveActionList
+          emptyActionLabel={isFirstUse ? '贴商品链接开始' : '去总览挑选问题'}
+          onEmptyAction={() => navigate(isFirstUse ? '/onboarding' : '/workbench')}
+        />
       </section>
 
-      <div className="row-between">
-        <h2 className="section-title">归因效果回看</h2>
-        <span className="sample-note">示例数据：接入 Sage App 执行回传后替换为真实结果</span>
-      </div>
+      {/* Honest live attribution or first-use guidance */}
+      {isFirstUse ? (
+        <StateView
+          kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
+          tag={setupStage === 'collecting' ? '收集中' : '未接入'}
+          title={
+            setupStage === 'collecting'
+              ? '正在收集评论，暂无法绘制口碑归因曲线'
+              : '还没有可回看的口碑归因曲线'
+          }
+          message="接入商品并将发现交给 Sage App 专家后，这里会按本品与竞品真实评论自动生成周度口碑走势与 21 天归因回看。接入前不展示示例曲线。"
+          actionLabel={setupStage === 'collecting' ? '查看建档进度' : '贴商品链接开始'}
+          onAction={() => navigate('/onboarding')}
+        />
+      ) : (
+        <section className="stack-md" aria-label="真实口碑走势与归因回看">
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <h2 className="section-title">本工作区口碑走势与归因回看</h2>
+            <div className="row" style={{ gap: 8 }}>
+              <span className="badge badge-info">
+                {attribution?.has_intervention ? '已同步专家落地节点' : '真实周度口碑走势 · 等待 App 落地回传'}
+              </span>
+              {liveFindings.length > 0 && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleOpenFirstFinding}>
+                  查看置顶发现原话
+                </button>
+              )}
+            </div>
+          </div>
 
-      {/* Summary Strip */}
-      <div className="grid-3">
-        <div className="card">
-          <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>追踪中专家动作</div>
-          <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
-            {EFFECT_REVIEW_ITEMS.length} 项
-          </div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-            含 1 项 P0 安全专项 (+7/+30 天复检)
-          </div>
-        </div>
-        <div className="card">
-          <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>21 天平均情绪改善</div>
-          <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--status-success)', marginTop: 4 }}>
-            +10.2%
-          </div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-            已达标项目平均星级提升 +0.29★
-          </div>
-        </div>
-        <div className="card" style={{ borderColor: 'var(--status-danger-border)' }}>
-          <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>反弹重开项</div>
-          <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--status-danger)', marginTop: 4 }}>
-            1 项
-          </div>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--status-danger)', marginTop: 4 }}>
-            德国站 DHL 包装破损率反弹至 3.4%
-          </div>
-        </div>
-      </div>
-
-      <div className="overview-grid" style={{ gridTemplateColumns: '360px minmax(0, 1fr)' }}>
-        {/* Left List */}
-        <div className="stack-sm" role="group" aria-label="追踪中的专家动作">
-          {EFFECT_REVIEW_ITEMS.map((item) => {
-            const selected = item.id === activeItem.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                aria-pressed={selected}
-                className="card card-clickable card-button"
-                style={{
-                  padding: 14,
-                  borderColor: selected
-                    ? 'var(--chart-blue-1)'
-                    : item.isRelapsed
-                      ? 'var(--status-danger-border)'
-                      : 'var(--border-hairline)',
-                  background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
-                }}
-                onClick={() => {
-                  setSelectedId(item.id);
-                  setChartMethod(item.method);
-                }}
-              >
-                <div className="row-between" style={{ marginBottom: 6 }}>
-                  <div className="row" style={{ gap: 6 }}>
-                    {item.isP0 && <span className="badge badge-danger">P0 安全</span>}
-                    {item.isRelapsed ? (
-                      <span className="badge badge-danger">反弹重开</span>
-                    ) : (
-                      <span className={`badge ${item.appStatus === '已达标待复检' ? 'badge-success' : 'badge-info'}`}>
-                        {item.appStatus}
-                      </span>
-                    )}
-                  </div>
-                  <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{item.syncedAt}</span>
-                </div>
-                <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: 4 }}>
-                  {item.title}
-                </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 8 }}>
-                  {item.sku} · {item.expertName}
-                </div>
-                <div className="row-between" style={{ fontSize: 'var(--text-xs)' }}>
-                  <strong style={{ color: item.isRelapsed ? 'var(--status-danger)' : 'var(--status-success)' }}>
-                    {item.sentimentDelta21d}
-                  </strong>
-                  <span className="mono">{item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★</span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Right Detail */}
-        <div className="card stack-md">
-          <div className="row-between" style={{ alignItems: 'flex-start' }}>
-            <div>
-              <div className="row" style={{ gap: 8, marginBottom: 6 }}>
-                {activeItem.isP0 && <span className="badge badge-danger">P0 安全复检 (+7/+30 天)</span>}
-                {!activeItem.isP0 && <span className="badge badge-neutral">常规复检 (+30/+90 天)</span>}
-                {activeItem.isRelapsed && <span className="badge badge-danger">反弹重开</span>}
+          {/* Real summary strip */}
+          <div className="grid-3">
+            <div className="card">
+              <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>本工作区交接动作</div>
+              <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
+                {liveActions.length} 项
               </div>
-              <h2 style={{ margin: 0, fontSize: 'var(--text-lg)' }}>{activeItem.title}</h2>
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-                Sage App 接收专家：{activeItem.expertName} · {activeItem.syncedAt}
+                含 {liveActions.filter((a) => a.severity === 'P0').length} 项 P0 安全专项 (+7/+30 天复检)
               </div>
             </div>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleOpenSourceFinding}>
-              查看原发现与原话
-            </button>
-          </div>
-
-          {activeItem.isRelapsed && activeItem.relapseNote && (
+            <div className="card">
+              <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>本品当前口碑指数（正向率）</div>
+              <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
+                {attribution?.own_positive_pct !== null && attribution?.own_positive_pct !== undefined
+                  ? `${attribution.own_positive_pct.toFixed(1)}%`
+                  : '样本不足'}
+              </div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
+                对照竞品均值{' '}
+                {attribution?.control_positive_pct !== null && attribution?.control_positive_pct !== undefined
+                  ? `${attribution.control_positive_pct.toFixed(1)}%`
+                  : '暂无'}{' '}
+                · 本品样本 {attribution?.own_samples ?? 0} 条
+              </div>
+            </div>
             <div
+              className="card"
               style={{
-                background: 'var(--status-danger-bg)',
-                border: '1px solid var(--status-danger-border)',
-                borderRadius: 'var(--radius-sm)',
-                padding: '10px 14px',
-                fontSize: 'var(--text-sm)',
-                color: 'var(--status-danger)',
+                borderColor: (actionsData?.relapsed_count ?? 0) > 0 ? 'var(--status-danger-border)' : 'var(--border-hairline)',
               }}
             >
-              <strong>反弹重开说明：</strong>
-              {activeItem.relapseNote}
+              <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>反弹重开项</div>
+              <div
+                style={{
+                  fontSize: 'var(--text-2xl)',
+                  fontWeight: 800,
+                  color: (actionsData?.relapsed_count ?? 0) > 0 ? 'var(--status-danger)' : 'var(--status-success)',
+                  marginTop: 4,
+                }}
+              >
+                {actionsData?.relapsed_count ?? 0} 项
+              </div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
+                复检未达标时自动重开并提醒二次排查
+              </div>
             </div>
-          )}
+          </div>
 
-          {/* Method Switcher & Chart */}
-          <div className="card-subtle stack-sm">
-            <div className="row-between">
-              <strong style={{ fontSize: 'var(--text-sm)' }}>归因效果曲线</strong>
+          {/* Live weekly reputation series chart */}
+          <div className="card stack-sm">
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <strong style={{ fontSize: 'var(--text-sm)' }}>本品与竞品对照周度口碑曲线（真实数据）</strong>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
+                  {attribution?.has_intervention
+                    ? '已依据 Sage App 回传的专家落地时间自动标注干预竖线。'
+                    : '由本工作区真实评论按周计算；待 Sage App 回传专家执行落地时间后，自动标注干预竖线并输出 21 天归因差值。'}
+                </div>
+              </div>
               <div className="segmented" role="group" aria-label="归因方法">
                 {(['DiD 双重差分', 'ITS 中断时间序列', '前后对比'] as const).map((m) => (
                   <button
@@ -197,44 +173,88 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
               </div>
             </div>
 
-            <BeforeAfterEffectChart
-              series={activeItem.series}
-              showControl={chartMethod === 'DiD 双重差分'}
-            />
+            {attribution?.has_live_series && attribution.series.length > 0 ? (
+              <BeforeAfterEffectChart
+                series={attribution.series}
+                showControl={chartMethod === 'DiD 双重差分'}
+              />
+            ) : (
+              <StateView
+                kind="empty"
+                variant="inline"
+                title="暂无可绘制的周度口碑数据"
+                message="评论入库后会自动生成本品与竞品对照趋势曲线。"
+              />
+            )}
           </div>
 
-          {/* 5-tuple & Retest Schedule */}
-          <div className="tuple-strip">
-            <div className="tuple-item">
-              <span className="tuple-label">{activeItem.metric.rateLabel}</span>
-              <span className="tuple-value" style={{ color: activeItem.isRelapsed ? 'var(--status-danger)' : 'var(--status-success)' }}>
-                {activeItem.metric.rate}
-              </span>
+          {/* Optional collapsible sample preview for 21-day attribution layout */}
+          <div className="card-subtle stack-sm">
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <span className="sample-note">示例数据</span>
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                  想看 Sage App 专家执行落地后的 21 天归因回看样式？可手动展开示例，非本店数据。
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-expanded={showSampleDemo}
+                onClick={() => setShowSampleDemo((v) => !v)}
+              >
+                {showSampleDemo ? '收起归因示例' : '查看 21 天归因示例'}
+              </button>
             </div>
-            <div className="tuple-item">
-              <span className="tuple-label">分子 / 分母</span>
-              <span className="tuple-value">
-                {activeItem.metric.numerator} / {activeItem.metric.denominator}
-              </span>
-            </div>
-            <div className="tuple-item">
-              <span className="tuple-label">95% 稳定区间</span>
-              <span className="tuple-value">{activeItem.metric.range95}</span>
-            </div>
-            <div className="tuple-item">
-              <span className="tuple-label">对比变化</span>
-              <span className="tuple-value" style={{ fontFamily: 'var(--font-sans)' }}>
-                {activeItem.metric.baseline}
-              </span>
-            </div>
-          </div>
 
-          <div className="card-subtle" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-            <strong>复检计划：</strong>
-            {activeItem.retestSchedule}
+            {showSampleDemo && (
+              <div className="overview-grid" style={{ gridTemplateColumns: '320px minmax(0, 1fr)', marginTop: 8 }}>
+                <div className="stack-sm" role="group" aria-label="示例归因案例">
+                  {EFFECT_REVIEW_ITEMS.map((item) => {
+                    const selected = item.id === activeSample.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={selected}
+                        className="card card-clickable card-button"
+                        style={{
+                          padding: 12,
+                          borderColor: selected ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
+                          background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                        }}
+                        onClick={() => setSelectedSampleId(item.id)}
+                      >
+                        <div className="row-between" style={{ marginBottom: 4 }}>
+                          <span className="sample-note">示例数据</span>
+                          <span className="badge badge-neutral">{item.appStatus}</span>
+                        </div>
+                        <div style={{ fontWeight: 700, fontSize: 'var(--text-xs)' }}>{item.title}</div>
+                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
+                          21天：{item.sentimentDelta21d} · {item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="card stack-sm">
+                  <div className="row-between">
+                    <strong style={{ fontSize: 'var(--text-sm)' }}>{activeSample.title}（示例）</strong>
+                    <span className="sample-note">示例数据</span>
+                  </div>
+                  <BeforeAfterEffectChart
+                    series={activeSample.series}
+                    showControl={chartMethod === 'DiD 双重差分'}
+                  />
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    复检计划：{activeSample.retestSchedule}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      </div>
+        </section>
+      )}
     </div>
   );
 };

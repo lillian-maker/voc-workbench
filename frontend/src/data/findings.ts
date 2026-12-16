@@ -1,5 +1,5 @@
-import { OverviewFinding } from '../api/client';
-import { FindingItem, RolePerspective, ROLES } from './mockData';
+import { OverviewFinding, OverviewQuote } from '../api/client';
+import { FindingItem, OriginalQuote, RolePerspective, ROLES } from './mockData';
 
 function roleRecord<T>(src: Record<string, T> | undefined, fallback: T): Record<RolePerspective, T> {
   const out = {} as Record<RolePerspective, T>;
@@ -7,6 +7,22 @@ function roleRecord<T>(src: Record<string, T> | undefined, fallback: T): Record<
     out[r] = src && src[r] !== undefined ? src[r] : fallback;
   }
   return out;
+}
+
+function mapQuote(q: OverviewQuote, fallbackTitle: string): OriginalQuote {
+  return {
+    id: q.voice_id,
+    lang: q.lang_code || q.lang.toUpperCase(),
+    langLabel: q.lang_label || q.lang_cn,
+    platform: q.platform_label || q.platform || '公开评论',
+    rating: q.rating,
+    date: q.occurred_at,
+    buyerTag: `匿名买家 · ${q.lang_cn}`,
+    original: q.original,
+    zh: q.zh,
+    sku: q.product_title || fallbackTitle,
+    relationNote: q.relation_note,
+  };
 }
 
 export function findingFromApi(item: OverviewFinding): FindingItem {
@@ -38,18 +54,22 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
     },
     roleOrder: roleRecord(item.role_order, item.is_safety ? 0 : 99),
     roleNote: roleRecord(item.role_note, item.summary),
-    quotes: item.quotes.map((q) => ({
-      id: q.voice_id,
-      lang: q.lang_code || q.lang.toUpperCase(),
-      langLabel: q.lang_label || q.lang_cn,
-      platform: q.platform_label || q.platform || '公开评论',
-      rating: q.rating,
-      date: q.occurred_at,
-      buyerTag: `匿名买家 · ${q.lang_cn}`,
-      original: q.original,
-      zh: q.zh,
-      sku: q.product_title || item.product_title,
+    quotes: item.quotes.map((q) => mapQuote(q, item.product_title)),
+    counterQuotes: (item.counter_quotes ?? []).map((q) => mapQuote(q, item.product_title)),
+    weeklyTrend: (item.weekly_trend ?? []).map((pt) => ({
+      label: pt.label,
+      numerator: pt.numerator,
+      denominator: pt.denominator,
+      ratePct: pt.rate_pct,
     })),
+    sourceBreakdown: (item.source_breakdown ?? []).map((s) => ({
+      domain: s.domain,
+      labelCn: s.label_cn,
+      count: s.count,
+    })),
+    labelMethodNote: item.label_method_note,
+    workflowStep: item.workflow_step ?? 1,
+    actionStatusLabel: item.action_status_cn ?? null,
     handoffTarget: item.handoff_target,
   };
 }

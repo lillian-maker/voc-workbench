@@ -34,6 +34,14 @@ _PLATFORM_CN = {
     "edesk": "eDesk",
     "tiktok": "TikTok Shop",
 }
+_DOMAIN_CN = {
+    "review": "公开评论",
+    "return": "退货原因",
+    "buyer_message": "买家消息",
+    "service_ticket": "客服工单",
+    "order": "订单备注",
+    "qa": "站内问答",
+}
 _SAFETY_THEME_IDS = {"THM-PQ-01", "THM-PQ-02", "THM-PQ-03"}
 _ROLES = ("老板", "产品", "品牌", "运营", "客服")
 _DEPT_EXPERT_URGENT = {
@@ -588,6 +596,201 @@ def _format_finding_quote(
     return q
 
 
+def _weekly_trend_12w(
+    product_labels: Sequence[Tuple[Mapping[str, Any], Mapping[str, Any]]],
+    theme_id: str,
+    target_sentiment: str,
+    *,
+    weeks: int = 12,
+) -> List[Dict[str, Any]]:
+    """Compute real 12-week weekly series ending at the product's latest voice timestamp."""
+    dated: List[Tuple[Any, Mapping[str, Any]]] = []
+    for lb, v in product_labels:
+        raw_ts = v.get("occurred_at")
+        if raw_ts:
+            dated.append((_parse_iso(raw_ts), lb))
+    if not dated:
+        return []
+    max_dt = max(dt for dt, _ in dated)
+    # Align 12 consecutive 7-day buckets ending at max_dt
+    series: List[Dict[str, Any]] = []
+    for i in range(weeks - 1, -1, -1):
+        end_dt = max_dt - timedelta(days=i * 7)
+        start_dt = end_dt - timedelta(days=7)
+        den = 0
+        num = 0
+        for dt, lb in dated:
+            if start_dt < dt <= end_dt:
+                den += 1
+                if str(lb["theme_id"]) == theme_id and str(lb.get("sentiment")) == target_sentiment:
+                    num += 1
+        rate = round((num / den) * 100.0, 1) if den > 0 else 0.0
+        series.append(
+            {
+                "label": end_dt.strftime("%m/%d"),
+                "numerator": num,
+                "denominator": den,
+                "rate_pct": rate,
+            }
+        )
+    return series
+
+
+def _counter_quotes(
+    theme_items: Sequence[Tuple[Mapping[str, Any], Mapping[str, Any]]],
+    product_labels: Sequence[Tuple[Mapping[str, Any], Mapping[str, Any]]],
+    *,
+    target_sentiment: str,
+    theme_names: Mapping[str, str],
+    product: Mapping[str, Any],
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    """Collect real opposing-sentiment quotes (same theme first, then same product) for balanced review."""
+    want_positive = target_sentiment == "negative"
+    opposing_sents = {"positive"} if want_positive else {"negative", "neutral"}
+    same_theme_voices = [v for lb, v in theme_items if str(lb.get("sentiment")) in opposing_sents]
+    out: List[Dict[str, Any]] = []
+    seen_ids = set()
+    for v in _pick_multilingual_quotes(same_theme_voices, prefer_positive=want_positive, limit=limit):
+        seen_ids.add(v["voice_id"])
+        tid = next((str(lb["theme_id"]) for lb, vv in theme_items if vv["voice_id"] == v["voice_id"]), "")
+        q = _format_finding_quote(v, theme_names.get(tid, "同主题"), product)
+        q["relation_note"] = "同主题相反看法"
+        out.append(q)
+    if len(out) < limit:
+        other_pairs = [
+            (lb, v)
+            for lb, v in product_labels
+            if v["voice_id"] not in seen_ids and str(lb.get("sentiment")) in opposing_sents
+        ]
+        other_voices = [v for _, v in other_pairs]
+        theme_by_vid = {v["voice_id"]: str(lb["theme_id"]) for lb, v in other_pairs}
+        for v in _pick_multilingual_quotes(other_voices, prefer_positive=want_positive, limit=limit - len(out)):
+            seen_ids.add(v["voice_id"])
+            tname = theme_names.get(theme_by_vid.get(v["voice_id"], ""), "同商品其他主题")
+            q = _format_finding_quote(v, tname, product)
+            q["relation_note"] = f"同商品相反体验 · {tname}"
+            out.append(q)
+    return out
+
+
+def _source_breakdown(voices: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    counts: Counter = Counter(str(v.get("source_domain") or "review") for v in voices)
+    return [
+        {"domain": dom, "label_cn": _DOMAIN_CN.get(dom, dom), "count": cnt}
+        for dom, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+
+
+def _finding_workflow_state(
+    actions: Sequence[Mapping[str, Any]], product_id: str, theme_id: str
+) -> Tuple[int, Optional[str]]:
+    """Map real action_items for (product_id, theme_id) to the 4-step drawer progress bar."""
+    matched = [
+        a
+        for a in actions
+        if str(a.get("product_id")) == product_id and str(a.get("theme_id") or "") == theme_id
+    ]
+    if not matched:
+        return 1, None
+    statuses = {str(a.get("status") or "") for a in matched}
+    if statuses & {"tracking_21d", "retest_passed", "relapsed", "closed"}:
+        return 4, "21 天口碑回看中"
+    return 3, "已交给 Sage App 专家"
+
+
+def build_effect_attribution_series(
+    products: Sequence[Mapping[str, Any]],
+    voices: Sequence[Mapping[str, Any]],
+    labels: Sequence[Mapping[str, Any]],
+    actions: Sequence[Mapping[str, Any]],
+    *,
+    weeks: int = 7,
+) -> Dict[str, Any]:
+    """Build real weekly reputation trend series (own vs competitor control) from workspace voices."""
+    own_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 1}
+    comp_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 0}
+    countable = countable_labels(labels)
+    sent_by_vid = {str(lb["voice_id"]): str(lb.get("sentiment") or "neutral") for lb in countable}
+
+    dated_voices = []
+    for v in voices:
+        if v.get("occurred_at") and (v.get("rating") is not None or str(v["voice_id"]) in sent_by_vid):
+            dated_voices.append((_parse_iso(v["occurred_at"]), v))
+
+    if not dated_voices:
+        return {
+            "has_live_series": False,
+            "has_intervention": False,
+            "own_samples": 0,
+            "control_samples": 0,
+            "own_positive_pct": None,
+            "control_positive_pct": None,
+            "series": [],
+        }
+
+    max_dt = max(dt for dt, _ in dated_voices)
+    launched_dts = [_parse_iso(a["launched_at"]) for a in actions if a.get("launched_at")]
+    intervention_dt = min(launched_dts) if launched_dts else None
+
+    def _score_voice(v: Mapping[str, Any]) -> float:
+        sent = sent_by_vid.get(str(v["voice_id"]))
+        if sent == "positive":
+            return 100.0
+        if sent == "negative":
+            return 0.0
+        if sent == "neutral":
+            return 50.0
+        rating = float(v["rating"])
+        return max(0.0, min(100.0, (rating - 1.0) / 4.0 * 100.0))
+
+    own_all = [_score_voice(v) for _, v in dated_voices if str(v["product_id"]) in own_ids]
+    comp_all = [_score_voice(v) for _, v in dated_voices if str(v["product_id"]) in comp_ids]
+    own_avg = round(sum(own_all) / len(own_all), 1) if own_all else 50.0
+    comp_avg = round(sum(comp_all) / len(comp_all), 1) if comp_all else own_avg
+
+    series: List[Dict[str, Any]] = []
+    has_intervention = False
+    for i in range(weeks - 1, -1, -1):
+        end_dt = max_dt - timedelta(days=i * 7)
+        start_dt = end_dt - timedelta(days=7)
+        own_scores = [
+            _score_voice(v)
+            for dt, v in dated_voices
+            if start_dt < dt <= end_dt and str(v["product_id"]) in own_ids
+        ]
+        comp_scores = [
+            _score_voice(v)
+            for dt, v in dated_voices
+            if start_dt < dt <= end_dt and str(v["product_id"]) in comp_ids
+        ]
+        t_val = round(sum(own_scores) / len(own_scores), 1) if own_scores else own_avg
+        c_val = round(sum(comp_scores) / len(comp_scores), 1) if comp_scores else comp_avg
+        is_int = bool(intervention_dt and start_dt < intervention_dt <= end_dt)
+        if is_int:
+            has_intervention = True
+        series.append(
+            {
+                "label": end_dt.strftime("%m/%d"),
+                "treatment": t_val,
+                "control": c_val,
+                "own_samples": len(own_scores),
+                "control_samples": len(comp_scores),
+                "isIntervention": is_int,
+            }
+        )
+
+    return {
+        "has_live_series": True,
+        "has_intervention": has_intervention,
+        "own_samples": len(own_all),
+        "control_samples": len(comp_all),
+        "own_positive_pct": own_avg if own_all else None,
+        "control_positive_pct": comp_avg if comp_all else None,
+        "series": series,
+    }
+
+
 def build_overview_findings(
     products: Sequence[Mapping[str, Any]],
     voices: Sequence[Mapping[str, Any]],
@@ -665,6 +868,7 @@ def build_overview_findings(
                         if insufficient
                         else f"「{product['title']}」在「{tname}」下发现 {num} 条负面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
                     )
+                    wf_step, wf_status = _finding_workflow_state(actions, pid, tid)
                     urgent_candidates.append(
                         {
                             "finding_id": f"f_urgent_{pid}_{tid}",
@@ -691,6 +895,18 @@ def build_overview_findings(
                             "delta_text": delta_text,
                             "baseline_text": baseline_text,
                             "quotes": [_format_finding_quote(v, tname, product) for v in picked],
+                            "counter_quotes": _counter_quotes(
+                                items,
+                                prod_labels,
+                                target_sentiment="negative",
+                                theme_names=idx.theme_names,
+                                product=product,
+                            ),
+                            "weekly_trend": _weekly_trend_12w(prod_labels, tid, "negative"),
+                            "source_breakdown": _source_breakdown(urgent_voices),
+                            "label_method_note": "模型打标（已排除规则兜底，支持卖家纠正）",
+                            "workflow_step": wf_step,
+                            "action_status_cn": wf_status,
                             "handoff_target": expert,
                             "_sort_key": (
                                 0 if is_safety else 1,
@@ -723,6 +939,7 @@ def build_overview_findings(
                     if insufficient
                     else f"「{product['title']}」在「{tname}」下收获 {num} 条正面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
                 )
+                wf_step, wf_status = _finding_workflow_state(actions, pid, tid)
                 opp_candidates.append(
                     {
                         "finding_id": f"f_opp_{pid}_{tid}",
@@ -749,6 +966,18 @@ def build_overview_findings(
                         "delta_text": delta_text,
                         "baseline_text": baseline_text,
                         "quotes": [_format_finding_quote(v, tname, product) for v in picked],
+                        "counter_quotes": _counter_quotes(
+                            items,
+                            prod_labels,
+                            target_sentiment="positive",
+                            theme_names=idx.theme_names,
+                            product=product,
+                        ),
+                        "weekly_trend": _weekly_trend_12w(prod_labels, tid, "positive"),
+                        "source_breakdown": _source_breakdown(pos_voices),
+                        "label_method_note": "模型打标（已排除规则兜底，支持卖家纠正）",
+                        "workflow_step": wf_step,
+                        "action_status_cn": wf_status,
                         "handoff_target": expert,
                         "_sort_key": (-num, pid, tid),
                     }

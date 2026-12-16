@@ -7,6 +7,7 @@ interface Props {
   themeId?: string;
   /** Only conclusions that state a cause can be confirmed; matrix cells only carry a label. */
   allowConfirm?: boolean;
+  onSubmitted?: (type: FeedbackType) => void;
 }
 
 const OPTIONS: { type: FeedbackType; label: string }[] = [
@@ -21,7 +22,7 @@ const DONE_TEXT: Record<FeedbackType, string> = {
   wrong_label: '已记录：你认为标签不对。我们会复核这些原话的归类。',
 };
 
-export const LabelFeedback: React.FC<Props> = ({ claimId, themeId, allowConfirm = true }) => {
+export const LabelFeedback: React.FC<Props> = ({ claimId, themeId, allowConfirm = true, onSubmitted }) => {
   const [sending, setSending] = useState<FeedbackType | null>(null);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
   const [done, setDone] = useState(false);
@@ -34,6 +35,7 @@ export const LabelFeedback: React.FC<Props> = ({ claimId, themeId, allowConfirm 
     if (res.accepted) {
       setDone(true);
       setMessage({ text: DONE_TEXT[type], ok: true });
+      onSubmitted?.(type);
     } else {
       setMessage({ text: failureToastMessage(res.kind, '本次未能记录。'), ok: false });
     }

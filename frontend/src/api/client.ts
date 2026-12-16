@@ -21,8 +21,10 @@ export interface QueryQuote {
   voice_id: string;
   product_id: string;
   source_domain: string;
+  source_lang?: string | null;
   rating: number | null;
   content_redacted: string;
+  translated_zh?: string | null;
 }
 
 /**
@@ -304,10 +306,32 @@ export interface LiveAction {
   is_relapsed: number;
 }
 
+export interface AttributionPoint {
+  label: string;
+  treatment: number;
+  control: number;
+  own_samples: number;
+  control_samples: number;
+  isIntervention?: boolean;
+}
+
+export interface EffectAttribution {
+  has_live_series: boolean;
+  has_intervention: boolean;
+  own_samples: number;
+  control_samples: number;
+  own_positive_pct: number | null;
+  control_positive_pct: number | null;
+  series: AttributionPoint[];
+}
+
 export const getActions = () =>
-  getJson<{ total_actions: number; relapsed_count: number; actions: LiveAction[] }>(
-    '/api/v1/workbench/actions'
-  );
+  getJson<{
+    total_actions: number;
+    relapsed_count: number;
+    actions: LiveAction[];
+    attribution?: EffectAttribution;
+  }>('/api/v1/workbench/actions');
 
 export interface DataFreshness {
   updated_at: string | null;
@@ -315,6 +339,19 @@ export interface DataFreshness {
   stale_after_hours: number;
   is_stale: boolean;
   stale_sources: { platform: string; name_cn: string; last_refreshed_at: string | null; age_hours: number | null }[];
+}
+
+export interface WeeklyTrendPoint {
+  label: string;
+  numerator: number;
+  denominator: number;
+  rate_pct: number;
+}
+
+export interface SourceBreakdownItem {
+  domain: string;
+  label_cn: string;
+  count: number;
 }
 
 export interface OverviewQuote {
@@ -334,6 +371,7 @@ export interface OverviewQuote {
   product_id: string;
   product_title: string;
   sku: string;
+  relation_note?: string;
 }
 
 export interface OverviewFinding {
@@ -360,6 +398,12 @@ export interface OverviewFinding {
   delta_text: string;
   baseline_text: string;
   quotes: OverviewQuote[];
+  counter_quotes?: OverviewQuote[];
+  weekly_trend?: WeeklyTrendPoint[];
+  source_breakdown?: SourceBreakdownItem[];
+  label_method_note?: string;
+  workflow_step?: number;
+  action_status_cn?: string | null;
   handoff_target: string;
   role_order: Record<string, number>;
   role_note: Record<string, string>;

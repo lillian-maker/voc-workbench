@@ -13,7 +13,7 @@ import {
 import { useResource } from '../api/useResource';
 import { HorizontalBarChart } from '../components/Charts';
 import { FailureState, failureToastMessage, rateLimitMessage, StateView } from '../components/StateView';
-import { isExecutionCommand, SAMPLE_QUOTES } from '../data/mockData';
+import { isExecutionCommand } from '../data/mockData';
 import { catalogItem, REPORT_CATALOG } from '../data/reportCatalog';
 
 interface Props {
@@ -115,6 +115,8 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
   const [selectedCode, setSelectedCode] = useState<number>(initialTemplateCode);
   const [budgetTier, setBudgetTier] = useState<ReportTier>('标准');
   const [overviewRes] = useResource(getOverview);
+  const setupStage = overviewRes.state === 'ready' ? overviewRes.data.setup_stage : undefined;
+  const isFirstUse = setupStage === 'not_started' || setupStage === 'collecting';
   const primaryProductId = overviewRes.state === 'ready' ? overviewRes.data.primary_product_id ?? null : null;
   const [templatesRes, reloadTemplates] = useResource(getReportTemplates);
   const tierInfo = templatesRes.state === 'ready' ? templatesRes.data.templates : null;
@@ -185,8 +187,39 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
     void runLiveQuery(trimmed);
   };
 
-  const isLeakQuery = activeQueryTitle.includes('渗漏') || activeQueryTitle.includes('密封');
-  const quotesToShow = isLeakQuery ? SAMPLE_QUOTES.sealLeak : SAMPLE_QUOTES.batteryTravel;
+  const liveDistribution = React.useMemo(() => {
+    if (!liveQuotes || liveQuotes.length === 0) return null;
+    const total = liveQuotes.length;
+    const pos = liveQuotes.filter((q) => q.rating !== null && q.rating >= 4).length;
+    const neg = liveQuotes.filter((q) => q.rating !== null && q.rating <= 2).length;
+    const posPct = Math.round((pos / total) * 100);
+    const negPct = Math.round((neg / total) * 100);
+    const neuPct = Math.max(0, 100 - posPct - negPct);
+
+    const byBucket: Record<string, number> = {};
+    for (const q of liveQuotes) {
+      const key =
+        q.rating !== null
+          ? `${Math.round(q.rating)} 星评价`
+          : q.source_domain === 'return'
+            ? '退货原因'
+            : q.source_domain === 'service_ticket'
+              ? '客服工单'
+              : q.source_domain === 'buyer_message'
+                ? '买家消息'
+                : '其他原话';
+      byBucket[key] = (byBucket[key] ?? 0) + 1;
+    }
+    const bars = Object.entries(byBucket)
+      .sort((a, b) => b[1] - a[1])
+      .map(([label, count]) => ({
+        label,
+        value: Math.round((count / total) * 1000) / 10,
+        displayValue: `${((count / total) * 100).toFixed(1)}% (${count}/${total})`,
+        highlight: label.startsWith('1 星') || label.startsWith('2 星'),
+      }));
+    return { total, posPct, neuPct, negPct, bars };
+  }, [liveQuotes]);
 
   return (
     <div className="stack-lg">
@@ -282,56 +315,96 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
         )}
 
         {/* Query Result + Lightweight Sentiment */}
+        {isFirstUse ? (
+          <StateView
+            kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
+            tag={setupStage === 'collecting' ? '收集中' : '未接入'}
+            title={
+              setupStage === 'collecting'
+                ? '正在收集第一批评论，到齐后即可查数'
+                : '还没有接入你的商品数据，暂无法查数'
+            }
+            message={
+              setupStage === 'collecting'
+                ? `当前已监测 ${overviewRes.state === 'ready' ? overviewRes.data.monitored_products_count : 0} 个商品，评论入库后自动开放实时查数与原话检索。接入前这里不展示示例数字。`
+                : '先贴 1 个商品链接或连接店铺，评论入库后即可按自然语言查数并检索多语种脱敏原话。接入前不展示示例结果。'
+            }
+            actionLabel={setupStage === 'collecting' ? '查看建档进度' : '贴商品链接开始'}
+            onAction={() => onNavigate('/onboarding')}
+            secondaryLabel="去连接店铺"
+            onSecondary={() => onNavigate('/connectors')}
+          />
+        ) : (
         <div className="grid-2">
           <div className="card-subtle stack-md">
             <div className="row-between">
-              <strong style={{ fontSize: 'var(--text-sm)' }}>即时查数结果：{activeQueryTitle}</strong>
-              <span className="badge badge-neutral">示例 · 样本 857 条</span>
+              <strong style={{ fontSize: 'var(--text-sm)' }}>
+                {liveQuotes ? `即时查数结果：${activeQueryTitle}` : '即时查数分布'}
+              </strong>
+              <span className="badge badge-neutral">
+                {liveQuotes ? `真实命中 ${liveQuotes.length} 条` : '等待查数'}
+              </span>
             </div>
 
-            <HorizontalBarChart
-              data={
-                isLeakQuery
-                  ? [
-                      { label: '暖芽 Pro (美站)', value: 3.4, displayValue: '3.4% (21/618)', highlight: true },
-                      { label: '暖芽 Pro (德站)', value: 3.1, displayValue: '3.1% (11/355)', highlight: true },
-                      { label: '暖芽 Pro (日站)', value: 2.4, displayValue: '2.4% (6/245)' },
-                      { label: '星护宝 StarCare', value: 1.8, displayValue: '1.8% (17/920)' },
-                      { label: '诺贝安 NorCare', value: 1.1, displayValue: '1.1% (3/224)' },
-                    ]
-                  : [
-                      { label: '暖芽 Pro (本品)', value: 91, displayValue: '91% (354/389)', highlight: true },
-                      { label: '诺贝安 NorCare', value: 83, displayValue: '83% (93/112)' },
-                      { label: '云朵育儿 CloudTot', value: 81, displayValue: '81% (170/210)' },
-                      { label: '贝暖家 BabyNest', value: 77, displayValue: '77% (201/261)' },
-                      { label: '星护宝 StarCare', value: 64, displayValue: '64% (300/468)' },
-                    ]
-              }
-              maxVal={isLeakQuery ? 5 : 100}
-            />
-
-            {/* Lightweight Sentiment */}
-            <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 10 }}>
-              <div className="row-between" style={{ fontSize: 'var(--text-xs)', marginBottom: 6 }}>
-                <span className="muted">轻量情绪分布（当前命中样本）</span>
-                <span className="mono">正向 76% · 中性 15% · 负向 9%</span>
-              </div>
-              <div aria-hidden="true" style={{ display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', gap: 2 }}>
-                <div style={{ width: '76%', background: 'var(--chart-blue-1)' }} />
-                <div style={{ width: '15%', background: 'var(--ink-muted)' }} />
-                <div style={{ width: '9%', background: 'var(--status-danger)' }} />
-              </div>
-            </div>
+            {querying ? (
+              <StateView kind="loading" variant="inline" skeletonRows={3} loadingLabel="正在按工作区真实评论统计分布…" />
+            ) : !liveQuotes ? (
+              <StateView
+                kind="empty"
+                variant="inline"
+                title="输入问题并点「立即查数」开始检索"
+                message="查询只从本工作区的真实脱敏评论与工单中统计；点击「立即查数」才会消耗 1 次今日查询次数。"
+                actionLabel="用当前问题查数"
+                onAction={() => {
+                  const trimmed = query.trim();
+                  if (trimmed) {
+                    setActiveQueryTitle(trimmed);
+                    void runLiveQuery(trimmed);
+                  } else {
+                    queryInputRef.current?.focus();
+                  }
+                }}
+              />
+            ) : !liveDistribution ? (
+              <StateView
+                kind="empty"
+                variant="inline"
+                title="本次查询未命中原话"
+                message="暂无可绘制的分布统计，请调整问题关键词或范围后重试。"
+              />
+            ) : (
+              <>
+                <HorizontalBarChart title="命中原话星级与来源分布" data={liveDistribution.bars} maxVal={100} />
+                <div style={{ borderTop: '1px solid var(--border-hairline)', paddingTop: 10 }}>
+                  <div className="row-between" style={{ fontSize: 'var(--text-xs)', marginBottom: 6 }}>
+                    <span className="muted">轻量情绪分布（当前命中 {liveDistribution.total} 条真实样本）</span>
+                    <span className="mono">
+                      正向 {liveDistribution.posPct}% · 中性 {liveDistribution.neuPct}% · 负向 {liveDistribution.negPct}%
+                    </span>
+                  </div>
+                  <div aria-hidden="true" style={{ display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', gap: 2 }}>
+                    <div style={{ width: `${liveDistribution.posPct}%`, background: 'var(--chart-blue-1)' }} />
+                    <div style={{ width: `${liveDistribution.neuPct}%`, background: 'var(--ink-muted)' }} />
+                    <div style={{ width: `${liveDistribution.negPct}%`, background: 'var(--status-danger)' }} />
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="card-subtle stack-sm">
             <div className="row-between">
-              <strong style={{ fontSize: 'var(--text-sm)' }}>命中原话抽样（匿名三语）</strong>
+              <strong style={{ fontSize: 'var(--text-sm)' }}>命中原话抽样（已匿名脱敏）</strong>
               <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                {liveQuotes ? `实时命中 ${liveQuotes.length} 条 · 已脱敏` : '示例原话 · 含中文对照'}
+                {liveQuotes ? `实时命中 ${liveQuotes.length} 条 · 已脱敏` : '查数后展示真实原话'}
               </span>
             </div>
             {querying && <StateView kind="loading" variant="inline" skeletonRows={3} loadingLabel="正在查数…" />}
+            {!querying && !liveQuotes && (
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', padding: '8px 0' }}>
+                点击上方「立即查数」后，这里展示命中的多语种脱敏原文与中文对照，不展示无关示例原话。
+              </div>
+            )}
             {!querying && liveQuotes && liveQuotes.length === 0 && (
               <StateView
                 kind="empty"
@@ -348,28 +421,22 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
                   <div className="quote-meta">
                     <span>
                       <strong>匿名买家</strong> · {lq.source_domain}
+                      {lq.source_lang ? ` · ${lq.source_lang.toUpperCase()}` : ''}
                     </span>
-                    <span>{lq.rating ? `${Math.round(lq.rating)} 星` : '未评分'}</span>
+                    <span>{lq.rating !== null ? `${Math.round(lq.rating)} 星` : '未评分'}</span>
                   </div>
                   <p className="quote-original">{lq.content_redacted}</p>
+                  {lq.translated_zh && (
+                    <p className="quote-zh">
+                      <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[机器翻译]</span>
+                      {lq.translated_zh}
+                    </p>
+                  )}
                 </div>
               ))}
-            {!querying && !liveQuotes && quotesToShow.map((q) => (
-              <div key={q.id} className="quote-card" style={{ background: 'var(--bg-canvas)' }}>
-                <div className="quote-meta">
-                  <span>
-                    <strong>{q.buyerTag}</strong> · {q.platform}
-                  </span>
-                  <span>
-                    {q.rating} 星 · {q.date}
-                  </span>
-                </div>
-                <p className="quote-original">{q.original}</p>
-                <p className="quote-zh">{q.zh}</p>
-              </div>
-            ))}
           </div>
         </div>
+        )}
       </section>
 
       {/* 5-Gate Deep Analysis Plan Card */}

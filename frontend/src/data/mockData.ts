@@ -23,6 +23,20 @@ export interface OriginalQuote {
   original: string;
   zh: string;
   sku: string;
+  relationNote?: string;
+}
+
+export interface FindingTrendPoint {
+  label: string;
+  numerator: number;
+  denominator: number;
+  ratePct: number;
+}
+
+export interface FindingSourceItem {
+  domain: string;
+  labelCn: string;
+  count: number;
 }
 
 export interface FindingItem {
@@ -42,6 +56,12 @@ export interface FindingItem {
   roleOrder: Record<RolePerspective, number>;
   roleNote: Record<RolePerspective, string>;
   quotes: OriginalQuote[];
+  counterQuotes?: OriginalQuote[];
+  weeklyTrend?: FindingTrendPoint[];
+  sourceBreakdown?: FindingSourceItem[];
+  labelMethodNote?: string;
+  workflowStep?: number;
+  actionStatusLabel?: string | null;
   handoffTarget: string;
 }
 

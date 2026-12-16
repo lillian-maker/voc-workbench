@@ -19,6 +19,7 @@ from ..analytics.effect_review import (
 )
 from ..analytics.sound_base import dual_sort_themes
 from ..analytics.workspace_views import (
+    build_effect_attribution_series,
     build_overview_findings,
     build_product_detail,
     build_products_view,
@@ -501,11 +502,14 @@ class VocApiRouter:
             item = dict(a)
             item["status_cn"] = STATUS_CN_MAP.get(str(a["status"]), str(a["status"]))
             enriched.append(item)
+        products, voices, labels, _themes, _ = self._product_tables(tenant_id, workspace_id)
+        attribution = build_effect_attribution_series(products, voices, labels, enriched)
         return {
             "capability": "voc.get_effect_review",
             "total_actions": len(enriched),
             "relapsed_count": sum(1 for a in enriched if int(a.get("is_relapsed") or 0) == 1),
             "actions": enriched,
+            "attribution": attribution,
         }
 
     def _cap_get_report(
