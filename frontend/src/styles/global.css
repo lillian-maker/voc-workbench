@@ -885,6 +885,15 @@ input[type='file'] {
   color: var(--ink-muted);
 }
 
+.first-use-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--ink-secondary);
+}
+
 /* Accessibility: focus, skip link, screen-reader text, target size */
 :focus-visible {
   outline: 2px solid var(--border-focus);

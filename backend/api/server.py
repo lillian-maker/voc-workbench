@@ -204,6 +204,26 @@ class VocApiRouter:
             ],
         }
 
+    def _setup_status(
+        self, tenant_id: str, workspace_id: str, overview: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        # Public reviews need no shop connection, so a monitored product alone means collection has started.
+        tenant = self.db.fetch_one("SELECT name FROM tenants WHERE tenant_id = ?", (tenant_id,))
+        connected = self.db.tenant_select(
+            "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, where="status = 'connected'"
+        )
+        if overview["total_voices"] > 0:
+            stage = "ready"
+        elif overview["monitored_products_count"] > 0 or connected:
+            stage = "collecting"
+        else:
+            stage = "not_started"
+        return {
+            "workspace_name": tenant["name"] if tenant else "",
+            "connected_sources_count": len(connected),
+            "setup_stage": stage,
+        }
+
     def _cap_list_findings(
         self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
     ) -> Dict[str, Any]:
@@ -933,6 +953,7 @@ class VocApiRouter:
             overview = self._cap_get_overview(tenant_id, workspace_id, params)
             overview["price_catalog"] = get_price_catalog(self.db)
             overview["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
+            overview.update(self._setup_status(tenant_id, workspace_id, overview))
             return 200, overview
 
         if m == "GET" and clean_path == "/api/v1/workbench/query/quota":

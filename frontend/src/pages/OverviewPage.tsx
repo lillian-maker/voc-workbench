@@ -32,6 +32,12 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
   const stats = statsRes.state === 'ready' ? statsRes.data : null;
   const [refreshRequested, setRefreshRequested] = useState(false);
   const [productsRes] = useResource(getProducts);
+  const [showSample, setShowSample] = useState(false);
+  const setupStage = stats?.setup_stage;
+  const firstUse = setupStage === 'not_started' || setupStage === 'collecting';
+  // Sample cards belong to the demo seller, so they must not open a drawer that hands off to this workspace.
+  const selectFinding = (item: FindingItem): void =>
+    firstUse ? onToast('这是示例数据。接入你的商品后，就能查看原话并交给 Sage App 的专家。') : onSelectFinding(item);
 
   const scenarioTiles = useMemo<OtherScenarioTile[]>(() => {
     const own =
@@ -127,17 +133,23 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
       {/* Header & Role Switcher */}
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="page-title">暖芽母婴 · 客户声音总览</h1>
+          <h1 className="page-title">
+            {stats?.workspace_name ? `${stats.workspace_name} · 客户声音总览` : '客户声音总览'}
+          </h1>
           <p className="page-subtitle">
-            {stats
+            {stats && setupStage === 'not_started'
+              ? '还没有监测商品 · '
+              : stats
               ? `监测 ${stats.monitored_products_count} 个商品（含竞品 ${stats.competitor_products_count} 个）· 已收集 ${stats.total_voices.toLocaleString()} 条评论与脱敏工单，其中差评 ${stats.negative_voices} 条 · `
               : statsRes.state === 'loading'
                 ? '正在读取监测范围 · '
                 : '监测范围暂未读取成功 · '}
-            视角切换仅调整排序与解读重点，不隐藏任何数据，安全项始终置顶。
+            {firstUse ? '接入数据后，这里按你的角色排序问题，安全项始终置顶。' : '视角切换仅调整排序与解读重点，不隐藏任何数据，安全项始终置顶。'}
           </p>
         </div>
+        {(!firstUse || showSample) && (
         <div className="row">
+          {!firstUse && (
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -145,6 +157,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
           >
             查看冷启动引导预览
           </button>
+          )}
           <div className="segmented" role="group" aria-label="角色视角切换">
             {ROLES.map((r) => (
               <button
@@ -159,6 +172,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
             ))}
           </div>
         </div>
+        )}
       </div>
 
       {statsRes.state === 'failed' && (
@@ -169,7 +183,55 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
       )}
       <StaleBanner freshness={stats?.data_freshness} onRefresh={handleRefresh} />
 
+      {firstUse && stats && (
+        <section className="stack-md" aria-label="开始使用">
+          <StateView
+            kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
+            tag={setupStage === 'collecting' ? '收集中' : '未接入'}
+            title={setupStage === 'collecting' ? '正在收集第一批评论' : '还没有接入你的商品数据'}
+            message={
+              setupStage === 'collecting'
+                ? `已监测 ${stats.monitored_products_count} 个商品${
+                    stats.connected_sources_count ? `，已连接 ${stats.connected_sources_count} 个数据源` : ''
+                  }。评论到齐后，这里自动显示结论，通常需要 5–8 分钟。你可以先关掉页面。`
+                : '贴 1 个商品链接就能开始。接入前这里不显示任何数字，也不会扣费。'
+            }
+            actionLabel={setupStage === 'collecting' ? '查看建档进度' : '贴商品链接开始'}
+            onAction={() => onNavigate('/onboarding')}
+            secondaryLabel={setupStage === 'collecting' ? '连接更多数据源' : '先连接店铺'}
+            onSecondary={() => onNavigate('/connectors')}
+          />
+          <div className="card stack-sm">
+            <h2 className="section-title">接入后这里会显示什么</h2>
+            <ol className="first-use-steps">
+              <li>贴 1 个商品链接（Amazon、Shopify 或 Walmart）。系统自动配 3 个竞品，你可以更换。</li>
+              <li>连接店铺（可选）。连上后可以看退货原因、买家消息和客服工单。</li>
+              <li>首批结论出来后，这里自动显示「现在要你处理」和「值得抓住的机会」，安全问题始终排在最前。</li>
+            </ol>
+            <div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                aria-expanded={showSample}
+                onClick={() => setShowSample((v) => !v)}
+              >
+                {showSample ? '收起示例总览' : '先看示例总览'}
+              </button>
+            </div>
+          </div>
+          {showSample && (
+            <div className="card-subtle row" role="note" style={{ gap: 8, padding: 12 }}>
+              <span className="sample-note">示例数据</span>
+              <span style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
+                下面是示例商家「暖芽母婴」的总览，只用来展示接入后的样子，不是你的店铺数据。
+              </span>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Smart Query Bar */}
+      {!firstUse && (
       <div className="stack-sm">
         <form className="query-bar" onSubmit={handleQuerySubmit} role="search" aria-label="智能查数">
           <span className="badge badge-info" aria-hidden="true">智能查数</span>
@@ -260,8 +322,10 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
           </div>
         )}
       </div>
+      )}
 
       {/* Main 2-Column Layout: 3-Layer Focus + Right-Rail Effect Review */}
+      {(!firstUse || showSample) && (
       <div className="overview-grid">
         <div className="stack-lg">
           {/* Layer 1: 现在要你处理 */}
@@ -286,7 +350,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                       ? '4px solid var(--status-danger)'
                       : '4px solid var(--status-warning)',
                   }}
-                  onClick={() => onSelectFinding(item)}
+                  onClick={() => selectFinding(item)}
                 >
                   <div className="row-between" style={{ marginBottom: 8 }}>
                     <div className="row" style={{ gap: 8 }}>
@@ -303,7 +367,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                       aria-label={`查看原话与打包交接：${item.title}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onSelectFinding(item);
+                        selectFinding(item);
                       }}
                     >
                       查看原话与打包交接 →
@@ -366,7 +430,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                   key={item.id}
                   className="card card-clickable"
                   style={{ borderTop: '3px solid var(--chart-blue-2)' }}
-                  onClick={() => onSelectFinding(item)}
+                  onClick={() => selectFinding(item)}
                 >
                   <div className="row-between" style={{ marginBottom: 8 }}>
                     <span className="badge badge-info">{item.category}</span>
@@ -405,7 +469,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                     aria-label={`查看原话：${item.title}`}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onSelectFinding(item);
+                      selectFinding(item);
                     }}
                   >
                     查看原话 →
@@ -596,6 +660,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
           </div>
         </aside>
       </div>
+      )}
     </div>
   );
 };

@@ -34,7 +34,7 @@ PLATFORM_CATALOG: Tuple[Dict[str, Any], ...] = (
         "category": "核心电商平台",
         "mode": "approval",
         "domains": ("order", "return", "buyer_message"),
-        "note_cn": "公开评论已同步；订单与退货接口审批中，期间可上传后台导出的 CSV。",
+        "note_cn": "订单与退货接口审批中，期间可上传后台导出的 CSV。",
         "unlocks_cn": (
             "按入仓批次定位问题，锁定受影响批次而非全线排查",
             "评论与实际退货率交叉验证，区分高声量吐槽与真实损失",
@@ -252,6 +252,13 @@ def build_data_freshness(
     }
 
 
+def _note_for(p: Mapping[str, Any], public_reviews: int) -> str:
+    if p["platform"] != "amazon":
+        return str(p["note_cn"])
+    prefix = "公开评论已同步；" if public_reviews else "添加商品后自动采集公开评论；"
+    return prefix + str(p["note_cn"])
+
+
 def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
     conns = db.tenant_select(
         "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
@@ -309,7 +316,7 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
                 "name_cn": p["name_cn"],
                 "category": p["category"],
                 "mode": p["mode"],
-                "note_cn": p["note_cn"],
+                "note_cn": _note_for(p, public),
                 "unlocks_cn": list(p["unlocks_cn"]),
                 "state_cn": state_cn,
                 "owned_records": owned,

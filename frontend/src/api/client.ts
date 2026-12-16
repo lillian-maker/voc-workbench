@@ -324,6 +324,9 @@ export interface OverviewStats {
   negative_voices: number;
   open_action_items: number;
   published_reports: number;
+  workspace_name?: string;
+  connected_sources_count?: number;
+  setup_stage?: 'not_started' | 'collecting' | 'ready';
 }
 
 export const getOverview = () => getJson<OverviewStats>('/api/v1/workbench/overview');
