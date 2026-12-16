@@ -193,9 +193,12 @@ class TestCR01ToCR14SchemaAndIsolation(unittest.TestCase):
         self.assertNotIn("tenant_id", cache_cols)
         self.assertIn("expires_at", cache_cols)
 
-        # CR-05: Default price catalog seeded with 0 credits during internal launch
+        # CR-05 / E6: Default price catalog seeded with 8 report SKUs + 3 subscription tier SKUs (0 credits until T1)
         catalog = self.db.fetch_all("SELECT * FROM price_catalog")
-        self.assertEqual(len(catalog), 8)
+        report_skus = [r for r in catalog if r["item_category"] == "report"]
+        tier_skus = [r for r in catalog if r["item_category"] == "monitoring_tier"]
+        self.assertEqual(len(report_skus), 8)
+        self.assertEqual(len(tier_skus), 3)
         self.assertTrue(all(row["credits_price"] == 0 for row in catalog))
 
     def test_tenant_isolation_enforced(self) -> None:

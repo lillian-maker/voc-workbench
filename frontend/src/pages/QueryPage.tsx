@@ -120,13 +120,30 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
   const primaryProductId = overviewRes.state === 'ready' ? overviewRes.data.primary_product_id ?? null : null;
   const [templatesRes, reloadTemplates] = useResource(getReportTemplates);
   const tierInfo = templatesRes.state === 'ready' ? templatesRes.data.templates : null;
+  const firstReportFree = templatesRes.state === 'ready' ? Boolean(templatesRes.data.first_report_free_available) : false;
+  const subscriptionName = templatesRes.state === 'ready' ? templatesRes.data.subscription_name_cn : undefined;
   const [generating, setGenerating] = useState(false);
   const [generatedId, setGeneratedId] = useState<string | null>(null);
   const [generateFailure, setGenerateFailure] = useState<FailureKind | null>(null);
 
-  const tierAvailable = (code: number, tier: ReportTier): boolean => {
+  const findTierQuote = (code: number, tier: ReportTier) => {
     const info = tierInfo?.find((t) => t.template_code === code);
-    return info ? info.tiers.some((t) => t.tier === tier && t.available) : true;
+    return info?.tiers.find((t) => t.tier === tier);
+  };
+
+  const tierAvailable = (code: number, tier: ReportTier): boolean => {
+    const q = findTierQuote(code, tier);
+    return q ? q.available : true;
+  };
+
+  const formatBillingLabel = (code: number, tier: ReportTier): string => {
+    const q = findTierQuote(code, tier);
+    if (!q) return '按价目表计费，超预算不扣费';
+    if (q.is_first_free) return '首份报告免费（0 点）';
+    if (q.pricing_pending_t1 || (q.catalog_credits_price ?? 0) === 0) {
+      return '按价目表计 0 点（正式定价待定，超预算不扣费）';
+    }
+    return `预计消耗 ${q.effective_credits_price ?? q.catalog_credits_price} 点（超预算不扣费）`;
   };
 
   const handleGenerate = async () => {
@@ -136,7 +153,9 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
     setGenerating(false);
     if (res.status === 200 && res.data) {
       setGeneratedId(res.data.report_id);
-      onToast(`《${res.data.template_name_cn}》已生成并发布。`);
+      const freeNote = res.data.budget?.is_first_free ? '（已享首份免费）' : '';
+      onToast(`《${res.data.template_name_cn}》已生成并发布${freeNote}。`);
+      reloadTemplates();
       return;
     }
     if (res.status === 402) {
@@ -450,7 +469,11 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
               启动深度分析前先确认主题模板、样本范围、统计口径、预算档位与输出交接边界，避免盲目跑数。
             </p>
           </div>
-          <span className="badge badge-info">5 关确认</span>
+          <div className="row" style={{ gap: 8 }}>
+            {subscriptionName && <span className="badge badge-neutral">当前订阅：{subscriptionName}</span>}
+            {firstReportFree && <span className="badge badge-success">首份报告免费</span>}
+            <span className="badge badge-info">5 关确认</span>
+          </div>
         </div>
 
         {/* Gate 1: Report Template */}
@@ -574,6 +597,11 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
                   <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                     {available ? tier.quoteCap : '本报告不提供此档位'}
                   </div>
+                  {available && (
+                    <div style={{ fontSize: 11, color: 'var(--ink-secondary)', marginTop: 4 }}>
+                      {formatBillingLabel(selectedCode, tier.id)}
+                    </div>
+                  )}
                 </button>
               );
             })}
@@ -602,7 +630,8 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
         )}
         <div className="row-between">
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-            当前规划：<strong>{selectedTemplate.title}</strong> · 档位：<strong>{selectedBudget.id}</strong>（{selectedBudget.eta}）
+            当前规划：<strong>{selectedTemplate.title}</strong> · 档位：<strong>{selectedBudget.id}</strong>（{selectedBudget.eta}）·{' '}
+            <span>{formatBillingLabel(selectedCode, selectedBudget.id)}</span>
           </div>
           <div className="row">
             {generatedId && (

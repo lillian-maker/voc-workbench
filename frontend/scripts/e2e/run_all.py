@@ -30,6 +30,7 @@ import d13_e2e
 import d15_check
 import d16_check
 import db_stress
+import e6_check
 import e7_check
 import first_use_check
 import g1_check
@@ -65,6 +66,7 @@ def main() -> int:
         "d13": lambda: d13_e2e.run(base),
         "d15": lambda: d15_check.run(base),
         "d16": lambda: d16_check.run(base, api),
+        "e6": lambda: e6_check.run(base),
         "e7": lambda: e7_check.run(base),
         "g1": lambda: g1_check.run(base),
         "db_stress": lambda: db_stress.run(args.stress_seconds),
@@ -78,7 +80,7 @@ def main() -> int:
             print(f"Unknown suite(s): {', '.join(unknown)}. Valid: {', '.join(registry)}", file=sys.stderr)
             return 2
     else:
-        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e7", "g1", "db_stress"]
+        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e6", "e7", "g1", "db_stress"]
         if args.with_a11y:
             selected.append("a11y")
 

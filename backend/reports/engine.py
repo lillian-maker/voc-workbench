@@ -121,6 +121,33 @@ LIGHTWEIGHT_TEMPLATE: Dict[str, Any] = {
     "credits_price": 0,
 }
 
+# E6 Subscription Tier Definitions (metadata only; prices are ALWAYS read from price_catalog, 【待确认 T1】)
+SUBSCRIPTION_TIER_SPECS: Dict[str, Dict[str, Any]] = {
+    "starter": {
+        "tier_key": "starter",
+        "sku_code": "tier_starter",
+        "name_cn": "基础版",
+        "max_own_products": 1,
+        "max_competitors_per_own": 3,
+    },
+    "growth": {
+        "tier_key": "growth",
+        "sku_code": "tier_growth",
+        "name_cn": "成长版",
+        "max_own_products": 3,
+        "max_competitors_per_own": 10,
+    },
+    "enterprise": {
+        "tier_key": "enterprise",
+        "sku_code": "tier_enterprise",
+        "name_cn": "企业版",
+        "max_own_products": None,
+        "max_competitors_per_own": None,
+    },
+}
+
+PRICING_PENDING_NOTE = "【待确认 T1】正式定价待确定，所有订阅档位与按份计费均从 price_catalog 动态读取"
+
 # N11 User Tiers -> cost multipliers
 BUDGET_TIERS: Dict[str, Dict[str, Any]] = {
     "标准": {"tier_key": "standard", "label_cn": "标准", "estimated_usd": 1.2, "max_quotes": 15},
@@ -150,17 +177,186 @@ SIX_SECTION_KEYS = (
 def get_price_catalog(
     db: Database,
     sku_code: Optional[str] = None,
+    *,
+    item_category: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Read configurable price_catalog (0 credits during internal launch, CR-05)."""
+    """Read configurable price_catalog (all pricing driven by catalog rows; 【待确认 T1】)."""
     if sku_code is not None:
         row = db.fetch_one(
             "SELECT * FROM price_catalog WHERE sku_code = ? AND is_active = 1",
             (sku_code,),
         )
         return [row] if row else []
+    if item_category is not None:
+        return db.fetch_all(
+            "SELECT * FROM price_catalog WHERE item_category = ? AND is_active = 1 ORDER BY sku_code ASC",
+            (item_category,),
+        )
     return db.fetch_all(
         "SELECT * FROM price_catalog WHERE is_active = 1 ORDER BY sku_code ASC"
     )
+
+
+def is_first_report_free_available(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+) -> tuple:
+    """Return (available, published_count): first published standard report per workspace is free."""
+    published = db.tenant_select(
+        "reports",
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        where="publish_status = 'published'",
+    )
+    count = len(published)
+    return (count == 0), count
+
+
+def _lookup_report_catalog_entry(
+    db: Database,
+    sku_code: Optional[str],
+    tier_key: str,
+) -> Optional[Dict[str, Any]]:
+    """Prefer per-tier SKU (e.g. report_template_1_deep) when configured; fallback to base SKU."""
+    if not sku_code:
+        return None
+    tier_sku = f"{sku_code}_{tier_key}"
+    tier_rows = get_price_catalog(db, tier_sku)
+    if tier_rows:
+        return tier_rows[0]
+    base_rows = get_price_catalog(db, sku_code)
+    return base_rows[0] if base_rows else None
+
+
+def quote_report_billing(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    template_code: int,
+    tier: str = "标准",
+) -> Dict[str, Any]:
+    """Quote credits & budget availability for a report strictly from price_catalog + first-free rule."""
+    if template_code not in REPORT_TEMPLATES:
+        raise ValueError(f"Unsupported report template_code: {template_code} (expected 1..8)")
+    tpl = REPORT_TEMPLATES[template_code]
+    tier_cfg = BUDGET_TIERS.get(tier, BUDGET_TIERS["标准"])
+    entry = _lookup_report_catalog_entry(db, tpl["sku_code"], tier_cfg["tier_key"])
+    catalog_credits = int(entry["credits_price"]) if entry else 0
+    usd_cap = float(entry["usd_cost_cap"]) if entry else 5.0
+    first_free, published_count = is_first_report_free_available(db, tenant_id, workspace_id)
+    effective_credits = 0 if first_free else catalog_credits
+    return {
+        "template_code": template_code,
+        "sku_code": str(entry["sku_code"]) if entry else tpl["sku_code"],
+        "tier": tier_cfg["label_cn"],
+        "tier_key": tier_cfg["tier_key"],
+        "catalog_credits_price": catalog_credits,
+        "effective_credits_price": effective_credits,
+        "is_first_free": first_free,
+        "published_reports_count": published_count,
+        "usd_cost_cap": usd_cap,
+        "available": float(tier_cfg["estimated_usd"]) < usd_cap,
+        "pricing_pending_t1": catalog_credits == 0,
+    }
+
+
+def get_workspace_billing_summary(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+) -> Dict[str, Any]:
+    """Return workspace subscription tier, per-report catalog prices, and first-free status (E6)."""
+    tenant = db.fetch_one(
+        "SELECT subscription_tier FROM tenants WHERE tenant_id = ? AND workspace_id = ?",
+        (tenant_id, workspace_id),
+    )
+    current_tier_key = str((tenant or {}).get("subscription_tier") or "starter").strip().lower()
+    if current_tier_key not in SUBSCRIPTION_TIER_SPECS:
+        current_tier_key = "starter"
+
+    catalog_by_sku = {row["sku_code"]: row for row in get_price_catalog(db)}
+    first_free, published_count = is_first_report_free_available(db, tenant_id, workspace_id)
+
+    ledger_rows = db.tenant_select(
+        "cost_ledger",
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        where="circuit_breaker_tripped = 0",
+    )
+    total_credits_charged = sum(int(r.get("credits_charged") or 0) for r in ledger_rows)
+
+    subscription_tiers: List[Dict[str, Any]] = []
+    current_sub_price = 0
+    for key in ("starter", "growth", "enterprise"):
+        spec = SUBSCRIPTION_TIER_SPECS[key]
+        cat_row = catalog_by_sku.get(spec["sku_code"])
+        credits_price = int(cat_row["credits_price"]) if cat_row else 0
+        if key == current_tier_key:
+            current_sub_price = credits_price
+        subscription_tiers.append(
+            {
+                "tier_key": key,
+                "sku_code": spec["sku_code"],
+                "name_cn": spec["name_cn"],
+                "max_own_products": spec["max_own_products"],
+                "max_competitors_per_own": spec["max_competitors_per_own"],
+                "credits_price": credits_price,
+                "pricing_pending_t1": credits_price == 0,
+                "is_current": key == current_tier_key,
+            }
+        )
+
+    report_prices: List[Dict[str, Any]] = []
+    for code, tpl in sorted(REPORT_TEMPLATES.items()):
+        cat_row = catalog_by_sku.get(tpl["sku_code"])
+        catalog_credits = int(cat_row["credits_price"]) if cat_row else 0
+        report_prices.append(
+            {
+                "template_code": code,
+                "sku_code": tpl["sku_code"],
+                "name_cn": tpl["name_cn"],
+                "catalog_credits_price": catalog_credits,
+                "effective_credits_price": 0 if first_free else catalog_credits,
+                "is_first_free": first_free,
+                "usd_cost_cap": float(cat_row["usd_cost_cap"]) if cat_row else 5.0,
+                "pricing_pending_t1": catalog_credits == 0,
+            }
+        )
+
+    all_zero = all(t["credits_price"] == 0 for t in subscription_tiers) and all(
+        r["catalog_credits_price"] == 0 for r in report_prices
+    )
+    return {
+        "current_subscription_tier": current_tier_key,
+        "current_subscription_name_cn": SUBSCRIPTION_TIER_SPECS[current_tier_key]["name_cn"],
+        "current_subscription_credits_price": current_sub_price,
+        "first_report_free_available": first_free,
+        "published_reports_count": published_count,
+        "total_credits_charged": total_credits_charged,
+        "subscription_tiers": subscription_tiers,
+        "report_prices": report_prices,
+        "pricing_pending_t1": all_zero,
+        "pricing_note": PRICING_PENDING_NOTE,
+    }
+
+
+def _refund_ledger_credits(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    ledger_id: str,
+) -> None:
+    """Zero out credits_charged if report generation fails after passing the N11 gate."""
+    with db.transaction():
+        db.execute(
+            """
+            UPDATE cost_ledger
+            SET credits_charged = 0
+            WHERE ledger_id = ? AND tenant_id = ? AND workspace_id = ?
+            """,
+            (ledger_id, tenant_id, workspace_id),
+        )
 
 
 def check_and_consume_daily_quota(
@@ -253,12 +449,19 @@ def evaluate_n11_budget_gate(
     budget_limit_usd: Optional[float] = None,
     sku_code: Optional[str] = None,
     cache_hit: bool = False,
+    is_first_free: bool = False,
 ) -> Dict[str, Any]:
-    """N11 Dual-Layer Budget Gate: 3 user tiers + internal USD 80% warning & 100% circuit breaker."""
+    """N11 Dual-Layer Budget Gate: 3 user tiers + internal USD 80% warning & 100% circuit breaker.
+
+    Billing invariants (E6):
+    - Prices come strictly from price_catalog (never hardcoded).
+    - Budget circuit breaker tripped -> credits_charged is ALWAYS 0.
+    - First published report per workspace (is_first_free=True) -> credits_charged is ALWAYS 0.
+    """
     tier_cfg = BUDGET_TIERS.get(tier, BUDGET_TIERS["标准"])
-    catalog_rows = get_price_catalog(db, sku_code) if sku_code else []
-    credits_price = int(catalog_rows[0]["credits_price"]) if catalog_rows else 0
-    catalog_cap = float(catalog_rows[0]["usd_cost_cap"]) if catalog_rows else 5.0
+    catalog_entry = _lookup_report_catalog_entry(db, sku_code, tier_cfg["tier_key"])
+    catalog_credits_price = int(catalog_entry["credits_price"]) if catalog_entry else 0
+    catalog_cap = float(catalog_entry["usd_cost_cap"]) if catalog_entry else 5.0
 
     limit_usd = float(budget_limit_usd) if budget_limit_usd is not None else catalog_cap
     cost_usd = (
@@ -275,6 +478,7 @@ def evaluate_n11_budget_gate(
     tripped = utilization >= 1.0
     warning = (not tripped) and (utilization >= 0.80)
     gate_status = "CIRCUIT_BREAKER" if tripped else ("WARNING_80PCT" if warning else "OK")
+    credits_charged = 0 if (tripped or is_first_free or cache_hit) else catalog_credits_price
 
     ledger_id = f"led_{uuid.uuid4().hex[:12]}"
     with db.transaction():
@@ -296,7 +500,7 @@ def evaluate_n11_budget_gate(
                 round(cost_usd, 4),
                 round(limit_usd, 4),
                 1 if tripped else 0,
-                credits_price,
+                credits_charged,
             ),
         )
 
@@ -309,6 +513,7 @@ def evaluate_n11_budget_gate(
 
     return {
         "ledger_id": ledger_id,
+        "sku_code": str(catalog_entry["sku_code"]) if catalog_entry else sku_code,
         "tier": tier_cfg["label_cn"],
         "tier_key": tier_cfg["tier_key"],
         "cost_usd": round(cost_usd, 4),
@@ -316,7 +521,9 @@ def evaluate_n11_budget_gate(
         "utilization": round(utilization, 4),
         "gate_status": gate_status,
         "warning_80pct": warning,
-        "credits_charged": credits_price,
+        "catalog_credits_price": catalog_credits_price,
+        "is_first_free": bool(is_first_free),
+        "credits_charged": credits_charged,
     }
 
 
@@ -445,7 +652,8 @@ def generate_and_publish_report(
     p_ver = param_version or tpl["default_param_version"]
     job_id = f"job_{uuid.uuid4().hex[:12]}"
 
-    # 1. N11 Dual-Layer Budget Gate
+    # 1. N11 Dual-Layer Budget Gate + E6 First-Report-Free check
+    is_first_free, _ = is_first_report_free_available(db, tenant_id, workspace_id)
     budget_info = evaluate_n11_budget_gate(
         db,
         tenant_id=tenant_id,
@@ -457,8 +665,41 @@ def generate_and_publish_report(
         budget_limit_usd=budget_limit_usd,
         sku_code=tpl["sku_code"],
         cache_hit=bool(payload.get("cache_hit", False)),
+        is_first_free=is_first_free,
     )
 
+    try:
+        return _execute_and_publish_report(
+            db,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            template_code=template_code,
+            tpl=tpl,
+            p_ver=p_ver,
+            tier=tier,
+            payload=payload,
+            budget_info=budget_info,
+            artifact_sync_hook=artifact_sync_hook,
+        )
+    except Exception:
+        # Never charge credits when self-check HARD_BLOCK or publish gate fails.
+        _refund_ledger_credits(db, tenant_id, workspace_id, budget_info["ledger_id"])
+        raise
+
+
+def _execute_and_publish_report(
+    db: Database,
+    *,
+    tenant_id: str,
+    workspace_id: str,
+    template_code: int,
+    tpl: Mapping[str, Any],
+    p_ver: str,
+    tier: str,
+    payload: Mapping[str, Any],
+    budget_info: Dict[str, Any],
+    artifact_sync_hook: Optional[Callable[[Dict[str, Any]], None]] = None,
+) -> Dict[str, Any]:
     # 2. X1-X6 Self-Checks
     dataset_stats = payload.get("dataset_stats") or {
         "sample_size": max(30, len(payload.get("quotes") or [])),

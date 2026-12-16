@@ -73,6 +73,8 @@ from ..reports.engine import (
     REPORT_TEMPLATES,
     generate_and_publish_report,
     get_price_catalog,
+    get_workspace_billing_summary,
+    quote_report_billing,
 )
 
 
@@ -1090,28 +1092,42 @@ class VocApiRouter:
             report_id = clean_path[len("/api/v1/workbench/reports/") : -len("/appeal")]
             return self._submit_report_appeal(tenant_id, workspace_id, user_id, report_id, params)
 
+        if m == "GET" and clean_path == "/api/v1/workbench/billing":
+            return 200, get_workspace_billing_summary(self.db, tenant_id, workspace_id)
+
         if m == "GET" and clean_path == "/api/v1/workbench/reports/templates":
-            caps = {
-                row["sku_code"]: float(row["usd_cost_cap"]) for row in get_price_catalog(self.db)
-            }
+            billing = get_workspace_billing_summary(self.db, tenant_id, workspace_id)
             tiers = [("标准", "标准"), ("深度", "深度"), ("全量", "全量")]
-            return 200, {
-                "templates": [
+            templates_out = []
+            for code, tpl in sorted(REPORT_TEMPLATES.items()):
+                tier_rows = []
+                for key, label in tiers:
+                    q = quote_report_billing(self.db, tenant_id, workspace_id, code, tier=key)
+                    tier_rows.append(
+                        {
+                            "tier": key,
+                            "label_cn": label,
+                            "available": q["available"],
+                            "catalog_credits_price": q["catalog_credits_price"],
+                            "effective_credits_price": q["effective_credits_price"],
+                            "is_first_free": q["is_first_free"],
+                            "pricing_pending_t1": q["pricing_pending_t1"],
+                        }
+                    )
+                templates_out.append(
                     {
                         "template_code": code,
                         "name_cn": tpl["name_cn"],
-                        "tiers": [
-                            {
-                                "tier": key,
-                                "label_cn": label,
-                                "available": float(BUDGET_TIERS[key]["estimated_usd"])
-                                < caps.get(tpl["sku_code"], 5.0),
-                            }
-                            for key, label in tiers
-                        ],
+                        "tiers": tier_rows,
                     }
-                    for code, tpl in sorted(REPORT_TEMPLATES.items())
-                ]
+                )
+            return 200, {
+                "first_report_free_available": billing["first_report_free_available"],
+                "published_reports_count": billing["published_reports_count"],
+                "subscription_tier": billing["current_subscription_tier"],
+                "subscription_name_cn": billing["current_subscription_name_cn"],
+                "pricing_pending_t1": billing["pricing_pending_t1"],
+                "templates": templates_out,
             }
 
         if m == "GET" and clean_path.startswith("/api/v1/workbench/reports/"):

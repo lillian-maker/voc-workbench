@@ -89,6 +89,7 @@ class CrossTenantIsolationTest(unittest.TestCase):
             ("GET", "/api/v1/workbench/products/prod_ws_01", None),
             ("GET", "/api/v1/workbench/products/prod_comp_01", None),
             ("GET", "/api/v1/workbench/reports", None),
+            ("GET", "/api/v1/workbench/billing", None),
             ("GET", f"/api/v1/workbench/reports/{rid}", None),
             ("GET", "/api/v1/workbench/connections", None),
             ("GET", "/api/v1/workbench/uploads", None),

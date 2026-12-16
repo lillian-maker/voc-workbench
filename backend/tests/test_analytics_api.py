@@ -534,9 +534,9 @@ class TestReportsV21AndApiV29(unittest.TestCase):
 
     def test_v21_end_to_end_template1_and_template3_reports(self) -> None:
         self.assertEqual(len(REPORT_TEMPLATES), 8)
-        catalog = get_price_catalog(self.db)
+        catalog = get_price_catalog(self.db, item_category="report")
         self.assertEqual(len(catalog), 8)
-        self.assertTrue(all(c["credits_price"] == 0 for c in catalog))
+        self.assertTrue(all(c["credits_price"] == 0 for c in get_price_catalog(self.db)))
 
         # Template 1: New Product Opportunity List (with raw PII injected in quotes to prove redaction)
         r1 = generate_and_publish_report(

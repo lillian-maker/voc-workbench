@@ -158,10 +158,60 @@ export const getQueryQuota = () =>
 
 export type ReportTier = '标准' | '深度' | '全量';
 
+export interface TemplateTierQuote {
+  tier: ReportTier;
+  label_cn: string;
+  available: boolean;
+  catalog_credits_price?: number;
+  effective_credits_price?: number;
+  is_first_free?: boolean;
+  pricing_pending_t1?: boolean;
+}
+
 export interface TemplateTierInfo {
   template_code: number;
   name_cn: string;
-  tiers: { tier: ReportTier; label_cn: string; available: boolean }[];
+  tiers: TemplateTierQuote[];
+}
+
+export interface ReportTemplatesResponse {
+  first_report_free_available?: boolean;
+  published_reports_count?: number;
+  subscription_tier?: string;
+  subscription_name_cn?: string;
+  pricing_pending_t1?: boolean;
+  templates: TemplateTierInfo[];
+}
+
+export interface BillingSummary {
+  current_subscription_tier: string;
+  current_subscription_name_cn: string;
+  current_subscription_credits_price: number;
+  first_report_free_available: boolean;
+  published_reports_count: number;
+  total_credits_charged: number;
+  pricing_pending_t1: boolean;
+  pricing_note: string;
+  subscription_tiers: {
+    tier_key: string;
+    sku_code: string;
+    name_cn: string;
+    max_own_products: number | null;
+    max_competitors_per_own: number | null;
+    credits_price: number;
+    pricing_pending_t1: boolean;
+    is_current: boolean;
+  }[];
+  report_prices: {
+    template_code: number;
+    sku_code: string;
+    name_cn: string;
+    catalog_credits_price: number;
+    effective_credits_price: number;
+    is_first_free: boolean;
+    usd_cost_cap: number;
+    pricing_pending_t1: boolean;
+  }[];
 }
 
 export interface ReportSummary {
@@ -275,7 +325,10 @@ export async function postSsoExchange(ticket: string): Promise<ApiResult<Exchang
 }
 
 export const getReportTemplates = () =>
-  getJson<{ templates: TemplateTierInfo[] }>('/api/v1/workbench/reports/templates');
+  getJson<ReportTemplatesResponse>('/api/v1/workbench/reports/templates');
+
+export const getBillingSummary = () =>
+  getJson<BillingSummary>('/api/v1/workbench/billing');
 
 export const getReports = () => getJson<{ reports: ReportSummary[] }>('/api/v1/workbench/reports');
 
@@ -283,7 +336,16 @@ export const getReport = (reportId: string) =>
   getJson<ReportDetail>(`/api/v1/workbench/reports/${encodeURIComponent(reportId)}`);
 
 export const postGenerateReport = (templateCode: number, tier: ReportTier) =>
-  postJson<{ report_id: string; template_name_cn: string; publish_status: string }>(
+  postJson<{
+    report_id: string;
+    template_name_cn: string;
+    publish_status: string;
+    budget?: {
+      is_first_free?: boolean;
+      credits_charged?: number;
+      catalog_credits_price?: number;
+    };
+  }>(
     '/api/v1/workbench/reports/generate',
     { template_code: templateCode, tier }
   );
