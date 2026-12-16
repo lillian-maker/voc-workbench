@@ -347,6 +347,17 @@ class TestPIIBlacklistAndRedaction(unittest.TestCase):
         with self.assertRaises(PIILeakError):
             assert_zero_pii("Contact me at leak@example.com")
 
+    def test_generated_ids_are_not_read_as_phones(self) -> None:
+        # uuid-hex IDs can hold 11 digits that look like a China mobile number.
+        for text in ('"snapshot_id": "snp_18481345734d"', "clm_13812345678a", "rpt_x13912345678"):
+            self.assertTrue(assert_zero_pii(text), text)
+        for text in ("电话13812345678联系", "call 138 1234 5678 now", "(13812345678)"):
+            with self.assertRaises(PIILeakError, msg=text):
+                assert_zero_pii(text)
+            redacted, count = redact_pii(text)
+            self.assertGreater(count, 0, text)
+            self.assertNotIn("1234", redacted.replace(" ", ""), text)
+
 
 class TestPublishGatesCR14(unittest.TestCase):
     def setUp(self) -> None:

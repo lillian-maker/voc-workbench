@@ -63,8 +63,10 @@ _AMAZON_ORDER_RE: Pattern[str] = re.compile(r"\b\d{3}-\d{7}-\d{7}\b")
 _PHONE_PATTERNS: Tuple[Pattern[str], ...] = (
     # International E.164 / spaced (+1-415-555-0199, +86 138-1234-5678, +33 6 12 34 56 78)
     re.compile(r"(?<!\w)\+\d{1,3}[\s.-]?(?:\(?\d{1,4}\)?[\s.-]?){2,5}\d{2,4}\b"),
-    # China mobile (11 digits starting with 13-19)
-    re.compile(r"(?<!\d)1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}(?!\d)"),
+    # China mobile (11 digits starting with 13-19). ASCII letters and "_" also bound the match so
+    # generated hex IDs such as snp_18481345734d are not read as phones; CJK text around a
+    # number still counts as a boundary.
+    re.compile(r"(?<![A-Za-z0-9_])1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}(?![A-Za-z0-9_])"),
     # China landline (e.g., 010-88886666, 0755-26668888)
     re.compile(r"(?<!\d)0\d{2,3}-\d{7,8}(?!\d)"),
     # US/CA 10-digit with separators: (415) 555-0199, 415-555-0199, 415.555.0199

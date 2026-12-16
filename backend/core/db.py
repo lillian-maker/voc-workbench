@@ -103,26 +103,40 @@ class Database:
                     self.conn.execute("ROLLBACK;")
                 raise
 
+    # Each cursor is closed while the lock is held. The connection is shared across
+    # request threads, and a cursor finalised after the lock is released races with
+    # another thread's statement inside SQLite and can crash the process.
     def execute(
         self, sql: str, params: Sequence[Any] = ()
-    ) -> sqlite3.Cursor:
+    ) -> int:
+        """Run one statement and return the number of affected rows."""
         with self._lock:
-            return self.conn.execute(sql, tuple(params))
+            cur = self.conn.execute(sql, tuple(params))
+            try:
+                return cur.rowcount
+            finally:
+                cur.close()
 
     def fetch_all(
         self, sql: str, params: Sequence[Any] = ()
     ) -> List[Dict[str, Any]]:
         with self._lock:
             cur = self.conn.execute(sql, tuple(params))
-            return [dict(row) for row in cur.fetchall()]
+            try:
+                return [dict(row) for row in cur.fetchall()]
+            finally:
+                cur.close()
 
     def fetch_one(
         self, sql: str, params: Sequence[Any] = ()
     ) -> Optional[Dict[str, Any]]:
         with self._lock:
             cur = self.conn.execute(sql, tuple(params))
-            row = cur.fetchone()
-            return dict(row) if row is not None else None
+            try:
+                row = cur.fetchone()
+                return dict(row) if row is not None else None
+            finally:
+                cur.close()
 
     def tenant_select(
         self,
