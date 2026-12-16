@@ -33,6 +33,13 @@ cd frontend && npm run build && npm run check:words
 
 `check:words` 检查卖家界面不出现内部编号与禁用词。
 
+无障碍与界面状态（需先启动后端与 `npx vite --port 5179 --strictPort`，并安装 Python Playwright 与 Chromium）：
+
+```bash
+cd frontend && npm run check:contrast          # 配色对比度按 WCAG AA 计算
+python3 frontend/scripts/a11y_check.py         # axe-core 扫描、键盘与焦点、目标尺寸、十种界面状态
+```
+
 ## 进度
 
 见 [docs/BACKLOG.md](docs/BACKLOG.md) 与仓库 Issues。

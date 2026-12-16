@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { RolePerspective, ROLES } from '../data/mockData';
+import { StateView } from '../components/StateView';
 
 interface Props {
   onNavigate: (path: string) => void;
@@ -22,7 +23,8 @@ const STORE_CARDS = [
 export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
   const [stage, setStage] = useState<1 | 2>(1);
   const [stores, setStores] = useState(STORE_CARDS);
-  const [progress, setProgress] = useState(72);
+  const [lastReady, setLastReady] = useState(false);
+  const readyCount = lastReady ? 4 : 3;
   const [goals, setGoals] = useState(INITIAL_GOALS);
   const [defaultRole, setDefaultRole] = useState<RolePerspective>('老板');
 
@@ -58,6 +60,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
         <button
           type="button"
           className="card"
+          aria-pressed={stage === 1}
           style={{
             textAlign: 'left',
             cursor: 'pointer',
@@ -79,6 +82,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
         <button
           type="button"
           className="card"
+          aria-pressed={stage === 2}
           style={{
             textAlign: 'left',
             cursor: 'pointer',
@@ -109,46 +113,56 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
                 </div>
               </div>
               <div className="row">
-                <strong className="mono" style={{ color: 'var(--chart-blue-1)', fontSize: 'var(--text-lg)' }}>
-                  {progress}%
-                </strong>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
-                    const next = progress >= 100 ? 72 : 100;
-                    setProgress(next);
-                    if (next === 100) onToast('首批 1+3 商品与竞品已就绪，可进入阶段 2！');
+                    setLastReady(!lastReady);
+                    if (!lastReady) onToast('首批 1+3 商品与竞品已就绪，可进入阶段 2！');
                   }}
                 >
-                  {progress >= 100 ? '重置演示进度' : '模拟完成拉取'}
+                  {lastReady ? '重置演示进度' : '模拟完成拉取'}
                 </button>
               </div>
             </div>
-            <div className="progress-track" style={{ marginBottom: 12 }}>
-              <div className="progress-fill" style={{ width: `${progress}%` }} />
+            <div style={{ marginBottom: 12 }}>
+              {lastReady ? (
+                <div className="card-subtle row-between" style={{ padding: '10px 12px' }}>
+                  <span style={{ fontSize: 'var(--text-sm)' }}>
+                    <strong style={{ color: 'var(--status-success)' }}>✓ 已完成</strong> 已处理 4 / 4 款商品，首批全部就绪。
+                  </span>
+                </div>
+              ) : (
+                <StateView
+                  kind="computing"
+                  variant="inline"
+                  title="首批「1+3」建档计算中"
+                  message="诺贝安 NorCare 德国站语料归类中，其余 3 款已可查看。"
+                  progress={{ done: readyCount, total: 4, unit: ' 款商品' }}
+                />
+              )}
             </div>
             <div className="grid-4" style={{ fontSize: 'var(--text-xs)' }}>
               <div className="card-subtle" style={{ padding: 10 }}>
                 <div className="muted">本品 (1)</div>
                 <strong>暖芽 Pro</strong>
-                <div style={{ color: 'var(--status-success)', marginTop: 4 }}>2,840 条已就绪</div>
+                <div style={{ color: 'var(--status-success)', marginTop: 4 }}>✓ 2,840 条已就绪</div>
               </div>
               <div className="card-subtle" style={{ padding: 10 }}>
                 <div className="muted">核心竞品 1</div>
                 <strong>星护宝 StarCare</strong>
-                <div style={{ color: 'var(--status-success)', marginTop: 4 }}>3,420 条已就绪</div>
+                <div style={{ color: 'var(--status-success)', marginTop: 4 }}>✓ 3,420 条已就绪</div>
               </div>
               <div className="card-subtle" style={{ padding: 10 }}>
                 <div className="muted">核心竞品 2</div>
                 <strong>贝暖家 BabyNest</strong>
-                <div style={{ color: 'var(--status-success)', marginTop: 4 }}>1,980 条已就绪</div>
+                <div style={{ color: 'var(--status-success)', marginTop: 4 }}>✓ 1,980 条已就绪</div>
               </div>
               <div className="card-subtle" style={{ padding: 10 }}>
                 <div className="muted">核心竞品 3</div>
                 <strong>诺贝安 NorCare</strong>
-                <div style={{ color: progress >= 100 ? 'var(--status-success)' : 'var(--chart-blue-2)', marginTop: 4 }}>
-                  {progress >= 100 ? '890 条已就绪' : '德国站语料归类中…'}
+                <div style={{ color: lastReady ? 'var(--status-success)' : 'var(--chart-blue-2)', marginTop: 4 }}>
+                  {lastReady ? '✓ 890 条已就绪' : '◴ 德国站语料归类中…'}
                 </div>
               </div>
             </div>
@@ -162,7 +176,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
                   <div className="row-between">
                     <strong style={{ fontSize: 'var(--text-sm)' }}>{s.name}</strong>
                     <span className={`badge ${s.connected ? 'badge-success' : 'badge-neutral'}`}>
-                      {s.connected ? '已连接' : '未连接'}
+                      {s.connected ? '✓ 已连接' : '⊘ 未接入'}
                     </span>
                   </div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{s.desc}</div>
@@ -170,6 +184,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
                     type="button"
                     className={`btn btn-sm ${s.connected ? 'btn-secondary' : 'btn-primary'}`}
                     onClick={() => toggleStore(s.id)}
+                    aria-label={`${s.connected ? '管理授权' : '一键连接'}：${s.name}`}
                   >
                     {s.connected ? '管理授权' : '一键连接'}
                   </button>
@@ -206,6 +221,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={idx === 0}
+                      aria-label={`上移：${g}`}
                       onClick={() => moveGoal(idx, -1)}
                     >
                       上移
@@ -214,6 +230,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
                       type="button"
                       className="btn btn-secondary btn-sm"
                       disabled={idx === goals.length - 1}
+                      aria-label={`下移：${g}`}
                       onClick={() => moveGoal(idx, 1)}
                     >
                       下移
@@ -226,11 +243,12 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
 
           <div className="card">
             <h2 className="section-title" style={{ marginBottom: 10 }}>默认角色视角</h2>
-            <div className="segmented">
+            <div className="segmented" role="group" aria-label="默认角色视角">
               {ROLES.map((r) => (
                 <button
                   key={r}
                   type="button"
+                  aria-pressed={defaultRole === r}
                   className={`segmented-btn ${defaultRole === r ? 'active' : ''}`}
                   onClick={() => setDefaultRole(r)}
                 >

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  FailureKind,
   getReport,
   getReports,
   postActionHandoff,
@@ -10,13 +11,16 @@ import {
   ReportSummary,
 } from '../api/client';
 import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data/reportCatalog';
+import { Dialog } from '../components/Dialog';
+import { FailureState, failureToastMessage, StateView } from '../components/StateView';
+import { announce } from '../a11y/announce';
 
 interface Props {
   onToast: (msg: string) => void;
   onNavigate: (path: string, query?: string) => void;
 }
 
-type LoadState = 'loading' | 'ready' | 'offline';
+type LoadState = 'loading' | 'ready' | 'failed';
 
 const METRIC_LABELS: Record<string, string> = {
   calibrated_nps: '推荐意愿（估算）',
@@ -79,9 +83,12 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
   const [group, setGroup] = useState<'全部' | ReportGroup>('全部');
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [listState, setListState] = useState<LoadState>('loading');
+  const [listFailure, setListFailure] = useState<FailureKind>('network');
   const [activeId, setActiveId] = useState<string | null>(readHashParam('id'));
   const [detail, setDetail] = useState<ReportDetail | null>(null);
-  const [detailState, setDetailState] = useState<LoadState | 'empty'>('empty');
+  const [detailState, setDetailState] = useState<LoadState | 'empty' | 'missing'>('empty');
+  const [detailFailure, setDetailFailure] = useState<FailureKind>('network');
+  const [detailNonce, setDetailNonce] = useState(0);
   const [appealOpen, setAppealOpen] = useState(false);
   const [appealText, setAppealText] = useState('');
   const [appealSubmitting, setAppealSubmitting] = useState(false);
@@ -89,8 +96,9 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
   const loadList = useCallback(async () => {
     setListState('loading');
     const res = await getReports();
-    if (!res.data) {
-      setListState('offline');
+    if (!res.data || res.kind) {
+      setListFailure(res.kind ?? 'network');
+      setListState('failed');
       return;
     }
     setReports(res.data.reports);
@@ -112,18 +120,20 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
     setDetailState('loading');
     void getReport(activeId).then((res) => {
       if (cancelled) return;
-      if (res.data) {
+      if (res.data && !res.kind) {
         setDetail(res.data);
         setDetailState('ready');
+        announce(`报告已打开：${res.data.body.title}`);
       } else {
         setDetail(null);
-        setDetailState(res.status === 404 ? 'empty' : 'offline');
+        setDetailFailure(res.kind ?? 'network');
+        setDetailState(res.kind === 'not_found' ? 'missing' : 'failed');
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [activeId]);
+  }, [activeId, detailNonce]);
 
   const latestByCode = useMemo(() => {
     const map = new Map<number, ReportSummary[]>();
@@ -172,7 +182,11 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
       onToast('该报告发布已超过 72 小时，申诉通道已关闭。');
       return;
     }
-    onToast(res.live ? '申诉未提交成功，请检查内容后重试。' : '服务暂不可用，申诉未提交，请稍后重试。');
+    if (res.kind === 'unauthorized' || res.kind === 'forbidden' || !res.live) {
+      onToast(failureToastMessage(res.kind, '申诉未提交。'));
+      return;
+    }
+    onToast('申诉未提交成功，请检查内容后重试。');
   };
 
   const handleHandoffAction = async (title: string, priority?: string) => {
@@ -186,7 +200,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
     onToast(
       res.live && res.data
         ? `已交给 Sage App 专家，当前状态：${res.data.status_cn}。`
-        : '服务暂不可用，本次未能交接，请稍后重试。'
+        : failureToastMessage(res.kind, '本次未能交接。')
     );
   };
 
@@ -306,7 +320,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
                 <div key={a.title} className="row-between report-action">
                   <div>
                     <span className="badge badge-warning" style={{ marginRight: 8 }}>
-                      {a.priority ?? 'P2'}
+                      优先级 {a.priority ?? 'P2'}
                     </span>
                     <span className="report-text">{a.title}</span>
                     {a.target_owner && OWNER_LABELS[a.target_owner] && (
@@ -318,6 +332,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
+                    aria-label={`交给 Sage App 专家：${a.title}`}
                     onClick={() => void handleHandoffAction(a.title, a.priority)}
                   >
                     交给 Sage App 专家
@@ -354,13 +369,12 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
         </button>
       </div>
 
-      <div className="row" style={{ gap: 8 }} role="tablist" aria-label="报告分组">
+      <div className="row" style={{ gap: 8 }} role="group" aria-label="报告分组">
         {(['全部', ...REPORT_GROUPS] as const).map((g) => (
           <button
             key={g}
             type="button"
-            role="tab"
-            aria-selected={group === g}
+            aria-pressed={group === g}
             className={`btn btn-sm ${group === g ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setGroup(g)}
           >
@@ -369,26 +383,21 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
         ))}
       </div>
 
-      {listState === 'offline' && (
-        <div className="handoff-notice" role="alert">
-          <span>服务暂不可用，无法读取报告。</span>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadList()}>
-            重试
-          </button>
-        </div>
+      {listState === 'failed' && (
+        <FailureState kind={listFailure} what="报告列表" onRetry={() => void loadList()} variant="bar" />
       )}
 
       <div className="overview-grid" style={{ gridTemplateColumns: '360px minmax(0, 1fr)' }}>
-        <div className="stack-sm" aria-label="报告列表">
-          {listState === 'loading' && <div className="card muted">正在读取报告…</div>}
-          {visibleCatalog.map((c) => {
+        <section className="stack-sm" aria-label="报告列表">
+          {listState === 'loading' && <StateView kind="loading" skeletonRows={5} loadingLabel="正在读取报告…" />}
+          {listState === 'ready' && visibleCatalog.map((c) => {
             const list = latestByCode.get(c.code) ?? [];
             if (list.length === 0) {
               return (
                 <div key={c.code} className="card" style={{ padding: 14 }}>
                   <div className="row-between" style={{ marginBottom: 6 }}>
                     <span className="badge badge-neutral">{c.group}</span>
-                    <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>未生成</span>
+                    <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>未生成</span>
                   </div>
                   <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: 4 }}>{c.title}</div>
                   <div className="row-between" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
@@ -396,6 +405,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
+                      aria-label={`去生成：${c.title}`}
                       onClick={() => onNavigate(`/workbench/new?template=${c.code}`)}
                     >
                       去生成
@@ -433,16 +443,34 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
               );
             });
           })}
-        </div>
+        </section>
 
-        <article className="card stack-md" aria-live="polite">
-          {detailState === 'loading' && <div className="muted">正在读取报告正文…</div>}
-          {detailState === 'offline' && <div className="muted">服务暂不可用，无法读取报告正文。</div>}
-          {detailState === 'empty' && (
-            <div className="stack-sm">
-              <h2 className="section-title">还没有选中的报告</h2>
-              <p className="muted report-text">从左侧选择一份已生成的报告，或去查数页新建深度分析。</p>
-            </div>
+        <article className="card stack-md" aria-label="报告正文">
+          {detailState === 'loading' && <StateView kind="loading" skeletonRows={8} loadingLabel="正在读取报告正文…" />}
+          {detailState === 'failed' && (
+            <FailureState kind={detailFailure} what="报告正文" onRetry={() => setDetailNonce((n) => n + 1)} />
+          )}
+          {detailState === 'missing' && (
+            <StateView
+              kind="empty"
+              title="没有找到这份报告"
+              message="它可能已被删除或链接有误。可以从左侧选择其他报告。"
+              actionLabel="新建深度分析"
+              onAction={() => onNavigate('/workbench/new')}
+            />
+          )}
+          {detailState === 'empty' && listState !== 'failed' && (
+            <StateView
+              kind="empty"
+              title={listState === 'ready' && reports.length === 0 ? '还没有生成过报告' : '还没有选中的报告'}
+              message={
+                listState === 'ready' && reports.length === 0
+                  ? '先在查数页确认规划并生成第一份报告，生成后会出现在左侧列表。'
+                  : '从左侧选择一份已生成的报告，或去查数页新建深度分析。'
+              }
+              actionLabel="新建深度分析"
+              onAction={() => onNavigate('/workbench/new')}
+            />
           )}
           {detailState === 'ready' && detail && (
             <>
@@ -493,16 +521,15 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
       </div>
 
       {appealOpen && detail && (
-        <div className="modal-overlay" onClick={() => setAppealOpen(false)} role="dialog" aria-modal="true" aria-labelledby="appeal-title">
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <Dialog onClose={() => setAppealOpen(false)} labelledBy="appeal-title">
             <div className="drawer-header">
               <div>
-                <h3 className="section-title" id="appeal-title">
+                <h2 className="section-title" id="appeal-title">
                   提交数据异议申诉
-                </h3>
+                </h2>
                 <p className="page-subtitle">针对《{detail.body.title}》，发布后 72 小时内有效</p>
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAppealOpen(false)}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAppealOpen(false)} aria-label="关闭申诉（Esc）">
                 关闭
               </button>
             </div>
@@ -520,7 +547,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
                   width: '100%',
                   padding: 10,
                   borderRadius: 'var(--radius-sm)',
-                  border: '1px solid var(--border-strong)',
+                  border: '1px solid var(--border-control)',
                   resize: 'vertical',
                 }}
               />
@@ -538,8 +565,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
                 {appealSubmitting ? '提交中…' : '提交申诉'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

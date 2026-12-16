@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId, useState } from 'react';
 
 export interface BarDatum {
   label: string;
@@ -6,6 +6,75 @@ export interface BarDatum {
   displayValue?: string;
   highlight?: boolean;
 }
+
+interface DataTableSpec {
+  caption: string;
+  columns: string[];
+  rows: (string | number)[][];
+}
+
+/** Wraps a chart with a "查看数据" switch that replaces the graphic with an equivalent table. */
+const ChartFrame: React.FC<{ title?: string; table: DataTableSpec; children: React.ReactNode }> = ({
+  title,
+  table,
+  children,
+}) => {
+  const [showTable, setShowTable] = useState(false);
+  const regionId = useId();
+  return (
+    <div className="chart-frame">
+      <div className="chart-frame-head">
+        {title ? <div className="chart-title">{title}</div> : <span />}
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm chart-toggle"
+          aria-expanded={showTable}
+          aria-controls={regionId}
+          onClick={() => setShowTable((v) => !v)}
+        >
+          {showTable ? '查看图表' : '查看数据'}
+        </button>
+      </div>
+      <div id={regionId}>
+        {showTable ? (
+          <div className="table-wrap">
+            <table className="data-table">
+              <caption className="sr-only">{table.caption}</caption>
+              <thead>
+                <tr>
+                  {table.columns.map((c) => (
+                    <th key={c} scope="col">
+                      {c}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {table.rows.map((r, i) => (
+                  <tr key={i}>
+                    {r.map((cell, j) =>
+                      j === 0 ? (
+                        <th key={j} scope="row" style={{ fontWeight: 500, background: 'transparent' }}>
+                          {cell}
+                        </th>
+                      ) : (
+                        <td key={j} className="mono">
+                          {cell}
+                        </td>
+                      )
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          children
+        )}
+      </div>
+    </div>
+  );
+};
 
 export const HorizontalBarChart: React.FC<{
   title?: string;
@@ -15,62 +84,62 @@ export const HorizontalBarChart: React.FC<{
   const max = maxVal ?? Math.max(...data.map((d) => d.value), 1);
   const rowH = 34;
   const height = data.length * rowH + 16;
+  const label = title || '横向柱状图';
+  const hatchId = `bar-hatch-${useId().replace(/:/g, '')}`;
 
   return (
-    <div>
-      {title && (
-        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: 8, color: 'var(--ink-primary)' }}>
-          {title}
-        </div>
-      )}
+    <ChartFrame
+      title={title}
+      table={{
+        caption: label,
+        columns: ['项目', '数值'],
+        rows: data.map((d) => [d.highlight ? `${d.label}（重点）` : d.label, d.displayValue ?? `${d.value}%`]),
+      }}
+    >
       <svg
         viewBox={`0 0 520 ${height}`}
         style={{ width: '100%', height: 'auto', display: 'block' }}
         role="img"
-        aria-label={title || '横向柱状图'}
+        aria-label={`${label}：${data.map((d) => `${d.label} ${d.displayValue ?? `${d.value}%`}`).join('；')}`}
       >
         {data.map((d, idx) => {
           const y = idx * rowH + 8;
           const barW = Math.max(4, (d.value / max) * 280);
-          const fill = d.highlight
-            ? 'var(--chart-blue-1)'
-            : idx % 2 === 0
-              ? 'var(--chart-blue-3)'
-              : 'var(--chart-blue-4)';
+          const fill = d.highlight ? 'var(--chart-blue-1)' : 'var(--chart-blue-3)';
           return (
             <g key={d.label} transform={`translate(0, ${y})`}>
-              <text
-                x={0}
-                y={16}
-                fontSize={12}
-                fill="var(--ink-secondary)"
-                fontWeight={d.highlight ? 700 : 500}
-              >
-                {d.label.length > 14 ? `${d.label.slice(0, 13)}…` : d.label}
+              <text x={0} y={16} fontSize={12} fill="var(--ink-secondary)" fontWeight={d.highlight ? 700 : 500}>
+                {d.highlight ? '▶ ' : ''}
+                {d.label.length > 13 ? `${d.label.slice(0, 12)}…` : d.label}
               </text>
+              <rect x={148} y={4} width={280} height={16} rx={4} fill="var(--bg-surface-hover)" />
               <rect
                 x={148}
                 y={4}
-                width={280}
+                width={barW}
                 height={16}
                 rx={4}
-                fill="var(--bg-surface-hover)"
+                fill={fill}
+                stroke={d.highlight ? 'var(--chart-blue-6)' : 'none'}
+                strokeWidth={d.highlight ? 1.5 : 0}
               />
-              <rect x={148} y={4} width={barW} height={16} rx={4} fill={fill} />
-              <text
-                x={438}
-                y={16}
-                fontSize={12}
-                fontWeight={600}
-                fill="var(--ink-primary)"
-              >
+              {!d.highlight && (
+                // Diagonal hatching gives non-highlighted bars a pattern, so emphasis does not rely on colour alone.
+                <rect x={148} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
+              )}
+              <text x={438} y={16} fontSize={12} fontWeight={600} fill="var(--ink-primary)">
                 {d.displayValue ?? `${d.value}%`}
               </text>
             </g>
           );
         })}
+        <defs>
+          <pattern id={hatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="6" stroke="rgba(255,255,255,0.55)" strokeWidth="2" />
+          </pattern>
+        </defs>
       </svg>
-    </div>
+    </ChartFrame>
   );
 };
 
@@ -89,6 +158,7 @@ export const TrendLineChart: React.FC<{
   const minV = Math.min(...values) - 5;
   const maxV = Math.max(...values) + 5;
   const span = Math.max(maxV - minV, 1);
+  const label = title || '趋势折线图';
 
   const pts = values.map((v, i) => {
     const x = padL + (i / Math.max(values.length - 1, 1)) * (width - padL - padR);
@@ -100,13 +170,16 @@ export const TrendLineChart: React.FC<{
   const areaD = `${pathD} L ${pts[pts.length - 1].x.toFixed(1)} ${height - padB} L ${pts[0].x.toFixed(1)} ${height - padB} Z`;
 
   return (
-    <div>
-      {title && (
-        <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginBottom: 8, color: 'var(--ink-primary)' }}>
-          {title}
-        </div>
-      )}
-      <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label={title || '趋势折线图'}>
+    <ChartFrame
+      title={title}
+      table={{ caption: label, columns: ['时间', '数值'], rows: pts.map((p) => [p.label, `${p.v}${unit}`]) }}
+    >
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        style={{ width: '100%', height: 'auto', display: 'block' }}
+        role="img"
+        aria-label={`${label}：${pts.map((p) => `${p.label} ${p.v}${unit}`).join('；')}`}
+      >
         {[0, 0.5, 1].map((t) => {
           const y = padT + t * (height - padT - padB);
           const val = Math.round(maxV - t * span);
@@ -134,7 +207,7 @@ export const TrendLineChart: React.FC<{
           </g>
         ))}
       </svg>
-    </div>
+    </ChartFrame>
   );
 };
 
@@ -166,25 +239,47 @@ export const BeforeAfterEffectChart: React.FC<{
   const tPath = tPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
   const cPath = cPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
 
+  const columns = showControl ? ['时间点', '本品口碑指数', '同品类对照基线', '备注'] : ['时间点', '本品口碑指数', '备注'];
+  const rows = series.map((s) =>
+    showControl
+      ? [s.label, s.treatment, s.control, s.isIntervention ? '专家动作落地' : '']
+      : [s.label, s.treatment, s.isIntervention ? '专家动作落地' : '']
+  );
+
   return (
-    <div>
-      <div className="row" style={{ marginBottom: 8, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+    <ChartFrame title="干预前后口碑指数" table={{ caption: '干预前后效果对比数据', columns, rows }}>
+      <div className="row chart-legend" style={{ marginBottom: 8 }}>
         <span className="row" style={{ gap: 6 }}>
-          <span style={{ width: 12, height: 3, background: 'var(--chart-blue-1)', display: 'inline-block' }} />
-          本品口碑指数
+          <svg width="22" height="10" aria-hidden="true">
+            <line x1="0" y1="5" x2="22" y2="5" stroke="var(--chart-blue-1)" strokeWidth="2.6" />
+            <circle cx="11" cy="5" r="3.5" fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth="2" />
+          </svg>
+          本品口碑指数（实线 · 圆点）
         </span>
         {showControl && (
           <span className="row" style={{ gap: 6 }}>
-            <span style={{ width: 12, height: 2, background: 'var(--chart-blue-4)', display: 'inline-block', borderTop: '1px dashed var(--chart-blue-4)' }} />
-            同品类对照基线
+            <svg width="22" height="10" aria-hidden="true">
+              <line x1="0" y1="5" x2="22" y2="5" stroke="var(--chart-blue-3)" strokeWidth="2" strokeDasharray="5 3" />
+              <rect x="8" y="2" width="6" height="6" fill="var(--bg-canvas)" stroke="var(--chart-blue-3)" strokeWidth="1.6" />
+            </svg>
+            同品类对照基线（虚线 · 方点）
           </span>
         )}
         <span className="row" style={{ gap: 6 }}>
-          <span style={{ width: 10, height: 10, borderLeft: '2px dashed var(--status-warning)', display: 'inline-block' }} />
-          专家动作落地节点
+          <svg width="10" height="12" aria-hidden="true">
+            <line x1="5" y1="0" x2="5" y2="12" stroke="var(--status-warning)" strokeWidth="2" strokeDasharray="3 2" />
+          </svg>
+          专家动作落地节点（竖虚线 · 文字标注）
         </span>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="干预前后效果对比图">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        style={{ width: '100%', height: 'auto', display: 'block' }}
+        role="img"
+        aria-label={`干预前后效果对比图：${series
+          .map((s) => `${s.label} 本品 ${s.treatment}${showControl ? `，对照 ${s.control}` : ''}${s.isIntervention ? '（专家落地）' : ''}`)
+          .join('；')}`}
+      >
         {[0, 0.5, 1].map((t) => {
           const y = padT + t * (height - padT - padB);
           const val = Math.round(maxV - t * span);
@@ -214,7 +309,21 @@ export const BeforeAfterEffectChart: React.FC<{
           </g>
         )}
         {showControl && (
-          <path d={cPath} fill="none" stroke="var(--chart-blue-4)" strokeWidth={2} strokeDasharray="5 4" />
+          <>
+            <path d={cPath} fill="none" stroke="var(--chart-blue-3)" strokeWidth={2} strokeDasharray="5 4" />
+            {cPts.map((p) => (
+              <rect
+                key={`c-${p.label}`}
+                x={p.x - 3.5}
+                y={p.y - 3.5}
+                width={7}
+                height={7}
+                fill="var(--bg-canvas)"
+                stroke="var(--chart-blue-3)"
+                strokeWidth={1.6}
+              />
+            ))}
+          </>
         )}
         <path d={tPath} fill="none" stroke="var(--chart-blue-1)" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
         {tPts.map((p) => (
@@ -229,6 +338,6 @@ export const BeforeAfterEffectChart: React.FC<{
           </g>
         ))}
       </svg>
-    </div>
+    </ChartFrame>
   );
 };

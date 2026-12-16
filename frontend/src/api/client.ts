@@ -25,8 +25,41 @@ export interface QueryQuote {
   content_redacted: string;
 }
 
+/**
+ * Why a request did not return data. Pages map this to the seller-facing interface
+ * states (401 → 未授权, 403 → 无权限, 429 → 已达今日上限, network/5xx → 读取失败).
+ */
+export type FailureKind =
+  | 'unauthorized'
+  | 'forbidden'
+  | 'rate_limited'
+  | 'not_found'
+  | 'bad_request'
+  | 'server_error'
+  | 'timeout'
+  | 'offline'
+  | 'network';
+
+export function failureKindFromStatus(status: number): FailureKind | undefined {
+  if (status < 400) return undefined;
+  if (status === 401) return 'unauthorized';
+  if (status === 403) return 'forbidden';
+  if (status === 429) return 'rate_limited';
+  if (status === 404) return 'not_found';
+  if (status >= 500) return 'server_error';
+  return 'bad_request';
+}
+
+export interface ApiResult<T> {
+  live: boolean;
+  status?: number;
+  data?: T;
+  kind?: FailureKind;
+}
+
 export interface SmartQueryResult {
   live: boolean;
+  kind?: FailureKind;
   quotaExceeded?: boolean;
   remaining?: number;
   dailyLimit?: number;
@@ -35,6 +68,27 @@ export interface SmartQueryResult {
 }
 
 const DEFAULT_TOKEN = 'sage_internal_dev_token';
+
+/** Reads give up after this long so a hung request shows 超时 instead of an endless skeleton. */
+export const READ_TIMEOUT_MS = 20_000;
+/** Writes include report generation, which computes synchronously on the server. */
+export const WRITE_TIMEOUT_MS = 90_000;
+
+async function fetchWithTimeout(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(path, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+export function failureKindFromError(err: unknown): FailureKind {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
+  if (err instanceof DOMException && err.name === 'AbortError') return 'timeout';
+  return 'network';
+}
 
 function authHeaders(): Record<string, string> {
   return {
@@ -45,18 +99,18 @@ function authHeaders(): Record<string, string> {
 
 export async function postActionHandoff(
   payload: HandoffPayload
-): Promise<{ live: boolean; data?: HandoffResponse }> {
+): Promise<{ live: boolean; data?: HandoffResponse; kind?: FailureKind }> {
   try {
-    const res = await fetch('/api/v1/workbench/actions/handoff', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) return { live: false };
+    const res = await fetchWithTimeout(
+      '/api/v1/workbench/actions/handoff',
+      { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) },
+      WRITE_TIMEOUT_MS
+    );
+    if (!res.ok) return { live: false, kind: failureKindFromStatus(res.status) };
     const data = (await res.json()) as HandoffResponse;
     return { live: true, data };
-  } catch {
-    return { live: false };
+  } catch (err) {
+    return { live: false, kind: failureKindFromError(err) };
   }
 }
 
@@ -65,16 +119,16 @@ export async function postSmartQuery(
   productId: string = PRIMARY_PRODUCT_ID
 ): Promise<SmartQueryResult> {
   try {
-    const res = await fetch('/api/v1/workbench/query', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ query, product_id: productId }),
-    });
+    const res = await fetchWithTimeout(
+      '/api/v1/workbench/query',
+      { method: 'POST', headers: authHeaders(), body: JSON.stringify({ query, product_id: productId }) },
+      READ_TIMEOUT_MS
+    );
     if (res.status === 429) {
-      const body = (await res.json()) as { daily_limit?: number };
-      return { live: true, quotaExceeded: true, remaining: 0, dailyLimit: body.daily_limit };
+      const body = (await res.json().catch(() => ({}))) as { daily_limit?: number };
+      return { live: true, kind: 'rate_limited', quotaExceeded: true, remaining: 0, dailyLimit: body.daily_limit };
     }
-    if (!res.ok) return { live: false };
+    if (!res.ok) return { live: false, kind: failureKindFromStatus(res.status) };
     const data = (await res.json()) as {
       quota?: { remaining?: number; daily_limit?: number };
       total_returned?: number;
@@ -87,8 +141,8 @@ export async function postSmartQuery(
       totalReturned: data.total_returned,
       quotes: Array.isArray(data.quotes) ? data.quotes : [],
     };
-  } catch {
-    return { live: false };
+  } catch (err) {
+    return { live: false, kind: failureKindFromError(err) };
   }
 }
 
@@ -155,30 +209,34 @@ export interface ReportDetail {
   body: ReportBody;
 }
 
-async function getJson<T>(path: string): Promise<{ live: boolean; status?: number; data?: T }> {
+async function getJson<T>(path: string): Promise<ApiResult<T>> {
   try {
-    const res = await fetch(path, { headers: authHeaders() });
-    if (!res.ok) return { live: res.status !== 500 && res.status < 502, status: res.status };
-    return { live: true, status: res.status, data: (await res.json()) as T };
-  } catch {
-    return { live: false };
+    const res = await fetchWithTimeout(path, { headers: authHeaders() }, READ_TIMEOUT_MS);
+    if (!res.ok) {
+      return { live: res.status !== 500 && res.status < 502, status: res.status, kind: failureKindFromStatus(res.status) };
+    }
+    const data = (await res.json().catch(() => undefined)) as T | undefined;
+    if (data === undefined) return { live: true, status: res.status, kind: 'server_error' };
+    return { live: true, status: res.status, data };
+  } catch (err) {
+    return { live: false, kind: failureKindFromError(err) };
   }
 }
 
 async function postJson<T>(
   path: string,
   body: unknown
-): Promise<{ live: boolean; status?: number; data?: T }> {
+): Promise<ApiResult<T>> {
   try {
-    const res = await fetch(path, {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify(body),
-    });
+    const res = await fetchWithTimeout(
+      path,
+      { method: 'POST', headers: authHeaders(), body: JSON.stringify(body) },
+      WRITE_TIMEOUT_MS
+    );
     const parsed = (await res.json().catch(() => undefined)) as T | undefined;
-    return { live: res.status < 500, status: res.status, data: parsed };
-  } catch {
-    return { live: false };
+    return { live: res.status < 500, status: res.status, data: parsed, kind: failureKindFromStatus(res.status) };
+  } catch (err) {
+    return { live: false, kind: failureKindFromError(err) };
   }
 }
 
@@ -219,7 +277,16 @@ export const getActions = () =>
     '/api/v1/workbench/actions'
   );
 
+export interface DataFreshness {
+  updated_at: string | null;
+  age_hours: number | null;
+  stale_after_hours: number;
+  is_stale: boolean;
+  stale_sources: { platform: string; name_cn: string; last_refreshed_at: string | null; age_hours: number | null }[];
+}
+
 export interface OverviewStats {
+  data_freshness?: DataFreshness;
   monitored_products_count: number;
   competitor_products_count: number;
   total_voices: number;
@@ -275,10 +342,12 @@ export interface MatrixCell {
   negative_rate_pct?: number;
   ci_pct?: [number, number];
   tone?: 'ok' | 'warn' | 'bad';
+  insufficient?: boolean;
   quotes?: ProductQuote[];
 }
 
 export interface ProductsView {
+  data_freshness?: DataFreshness;
   own_products: ProductSummary[];
   competitor_products: ProductSummary[];
   matrix: {

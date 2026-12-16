@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ConnectExpertModal, ExpertAuthLevels } from './components/ConnectExpertModal';
 import { FindingDrawer } from './components/FindingDrawer';
+import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { TopNav } from './components/TopNav';
+import { NavigateContext } from './a11y/navigate';
 import { postActionHandoff, PRIMARY_PRODUCT_ID } from './api/client';
+import { failureToastMessage, OfflineBanner } from './components/StateView';
 import { FindingItem } from './data/mockData';
 import { ActionsPage } from './pages/ActionsPage';
 import { ConnectorsPage } from './pages/ConnectorsPage';
@@ -32,9 +35,15 @@ export const App: React.FC = () => {
   });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    const onHashChange = () => setCurrentPath(parseHashPath());
+    const onHashChange = () => {
+      setCurrentPath(parseHashPath());
+      // Back/forward while a dialog is open must not leave it covering the new page.
+      setSelectedFinding(null);
+      setConnectModalOpen(false);
+    };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
@@ -71,9 +80,7 @@ export const App: React.FC = () => {
       );
       return;
     }
-    showToast(
-      `服务暂不可用，本次未能交接（PKG-${finding.id.toUpperCase()}）。请稍后重新提交给 Sage App「${finding.handoffTarget}」。`
-    );
+    showToast(failureToastMessage(result.kind, '本次未能交接。', `请稍后重新提交给 Sage App「${finding.handoffTarget}」。`));
   };
 
   const activeAuthCount = Object.values(authLevels).filter(Boolean).length;
@@ -121,7 +128,19 @@ export const App: React.FC = () => {
   };
 
   return (
+    <NavigateContext.Provider value={navigate}>
     <div className="app-shell">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(e) => {
+          // Hash routing owns location.hash, so move focus without changing the URL.
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        跳到主内容
+      </a>
       <TopNav
         currentPath={currentPath}
         onNavigate={(p) => navigate(p)}
@@ -129,7 +148,10 @@ export const App: React.FC = () => {
         activeAuthCount={activeAuthCount}
       />
 
-      <main className="page-container">{renderPage()}</main>
+      <main id="main-content" ref={mainRef} tabIndex={-1} className="page-container">
+        <OfflineBanner />
+        {renderPage()}
+      </main>
 
       <FindingDrawer
         finding={selectedFinding}
@@ -153,12 +175,16 @@ export const App: React.FC = () => {
         onClose={() => setConnectModalOpen(false)}
       />
 
-      {toastMsg && (
-        <div className="toast" role="status" aria-live="polite">
-          <span>{toastMsg}</span>
-        </div>
-      )}
+      <div aria-live="polite" aria-atomic="true">
+        {toastMsg && (
+          <div className="toast" role="status">
+            <span>{toastMsg}</span>
+          </div>
+        )}
+      </div>
+      <LiveAnnouncer />
     </div>
+    </NavigateContext.Provider>
   );
 };
 

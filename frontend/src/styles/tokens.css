@@ -9,13 +9,15 @@
   /* Borders & Hairlines */
   --border-hairline: #E2E8F0;
   --border-strong: #CBD5E1;
-  --border-focus: #2563EB;
+  --border-focus: #1D4ED8;
+  /* Form-control outlines need 3:1 against white (WCAG 1.4.11). */
+  --border-control: #7C8BA1;
 
   /* Ink & Typography Colors */
   --ink-primary: #0F172A;
   --ink-secondary: #334155;
-  --ink-muted: #64748B;
-  --ink-subtle: #94A3B8;
+  --ink-muted: #556377;
+  --ink-subtle: #5B6B80;
   --ink-inverse: #FFFFFF;
 
   /* Business-Blue Chart & Brand Palette */
@@ -31,13 +33,13 @@
   --brand-soft: #DBEAFE;
 
   /* Semantic Status Colors */
-  --status-danger: #DC2626;
+  --status-danger: #B91C1C;
   --status-danger-bg: #FEF2F2;
   --status-danger-border: #FECACA;
-  --status-warning: #D97706;
+  --status-warning: #B45309;
   --status-warning-bg: #FFFBEB;
   --status-warning-border: #FDE68A;
-  --status-success: #059669;
+  --status-success: #047857;
   --status-success-bg: #ECFDF5;
   --status-success-border: #A7F3D0;
   --status-info: #1D4ED8;

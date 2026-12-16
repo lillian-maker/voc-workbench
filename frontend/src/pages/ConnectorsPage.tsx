@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  FailureKind,
   getConnections,
   getUploads,
   PlatformConnection,
@@ -10,6 +11,8 @@ import {
   UploadRecord,
   UploadResult,
 } from '../api/client';
+import { Dialog } from '../components/Dialog';
+import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
 
 interface Props {
   onToast: (msg: string) => void;
@@ -18,6 +21,14 @@ interface Props {
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 
 const fmtTime = (v: string | null) => (v ? v.replace('T', ' ').replace('Z', '').slice(0, 16) : '—');
+
+const STALE_AFTER_HOURS = 48;
+
+function hoursSince(ts: string | null): number | null {
+  if (!ts) return null;
+  const ms = Date.parse(ts);
+  return Number.isNaN(ms) ? null : Math.max(0, (Date.now() - ms) / 3_600_000);
+}
 
 const badgeFor = (state: string) =>
   state === '已连接'
@@ -30,9 +41,10 @@ const badgeFor = (state: string) =>
 
 export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
   const [platforms, setPlatforms] = useState<PlatformConnection[] | null>(null);
-  const [offline, setOffline] = useState(false);
+  const [failure, setFailure] = useState<FailureKind | null>(null);
   const [datasets, setDatasets] = useState<UploadDataset[]>([]);
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
+  const [uploadsFailure, setUploadsFailure] = useState<FailureKind | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [disconnectTarget, setDisconnectTarget] = useState<PlatformConnection | null>(null);
   const [deleteData, setDeleteData] = useState(false);
@@ -45,18 +57,26 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
-    setOffline(false);
+    setFailure(null);
     const [c, u] = await Promise.all([getConnections(), getUploads()]);
-    if (!c.live || !c.data) {
-      setOffline(true);
+    if (!c.data || c.kind) {
+      setFailure(c.kind ?? 'network');
       return;
     }
     setPlatforms(c.data.platforms);
-    if (u.live && u.data) {
+    if (u.data && !u.kind) {
+      setUploadsFailure(null);
       setDatasets(u.data.datasets);
       setUploads(u.data.uploads);
+    } else {
+      setUploadsFailure(u.kind ?? 'network');
     }
   }, []);
+
+  const refreshSource = (p: PlatformConnection) => {
+    void load();
+    onToast(`已重新读取「${p.name_cn}」的同步状态，不扣费。若仍显示过期，请断开后重新连接。`);
+  };
 
   useEffect(() => {
     void load();
@@ -77,11 +97,11 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
           : `已断开「${disconnectTarget.name_cn}」，已同步的脱敏数据继续保留。`
       );
     } else if (res.status === 403) {
-      onToast('只有工作区管理员可以断开数据源。');
+      onToast('无权限：只有工作区管理员可以断开数据源，可向管理员申请。');
     } else if (res.status === 409) {
       onToast('这个数据源已经断开。');
     } else {
-      onToast('服务暂不可用，本次未能断开，请稍后重试。');
+      onToast(failureToastMessage(res.kind, '本次未能断开。'));
     }
     void load();
   };
@@ -96,9 +116,9 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
     const text = await file.text();
     const res = await postUpload(datasetCode, file.name, text);
     setUploading(false);
-    if (!res.live) {
+    if (!res.live || res.kind === 'unauthorized' || res.kind === 'forbidden') {
       setUploadResult(null);
-      onToast('服务暂不可用，文件未上传，请稍后重试。');
+      onToast(failureToastMessage(res.kind, '文件未上传。'));
       return;
     }
     setUploadResult(res.status === 413 ? { error: 'too_large' } : res.data ?? { error: 'unknown' });
@@ -115,29 +135,22 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
     onToast(
       res.status === 200
         ? `已撤回「${u.filename}」，删除 ${res.data?.removed_rows ?? 0} 行数据。`
-        : res.live
+        : res.live && res.kind !== 'unauthorized' && res.kind !== 'forbidden'
           ? '这次上传无法撤回。'
-          : '服务暂不可用，请稍后重试。'
+          : failureToastMessage(res.kind, '本次未能撤回。')
     );
     void load();
   };
 
-  if (offline) {
+  if (failure || !platforms) {
     return (
-      <div className="card stack-sm" role="status">
-        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>服务暂不可用，连接状态稍后再试。</div>
-        <div>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>
-            重新加载
-          </button>
-        </div>
-      </div>
-    );
-  }
-  if (!platforms) {
-    return (
-      <div className="card" role="status">
-        正在读取连接状态…
+      <div className="stack-md">
+        <h1 className="page-title">连接与设置</h1>
+        {failure ? (
+          <FailureState kind={failure} what="连接状态" onRetry={() => void load()} />
+        ) : (
+          <StateView kind="loading" skeletonRows={6} loadingLabel="正在读取连接状态…" />
+        )}
       </div>
     );
   }
@@ -161,6 +174,10 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
           {platforms.map((p) => {
             const c = p.connection;
             const connected = c?.status === 'connected';
+            const expired = c?.status === 'expired';
+            const age = connected ? hoursSince(c?.last_refreshed_at ?? null) : null;
+            const stale = connected && (age === null || age > STALE_AFTER_HOURS);
+            const hasOwnedSource = p.mode !== 'public';
             return (
               <div key={p.platform} className="card stack-sm" style={{ padding: 16 }}>
                 <div className="row-between">
@@ -171,10 +188,33 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{p.note_cn}</div>
                 <div className="row-between" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                   <span>
-                    本店数据 {p.owned_records} 条{p.public_reviews > 0 ? ` · 公开评论 ${p.public_reviews} 条` : ''}
+                    {!hasOwnedSource
+                      ? '公开数据，无需授权'
+                      : connected || p.owned_records > 0
+                        ? `本店数据 ${p.owned_records} 条`
+                        : '未接入 · 暂无本店数据'}
+                    {p.public_reviews > 0 ? ` · 公开评论 ${p.public_reviews} 条` : ''}
                   </span>
                   {c && <span>{connected ? `同步：${fmtTime(c.last_refreshed_at)}` : `断开：${fmtTime(c.disconnected_at)}`}</span>}
                 </div>
+                {stale && (
+                  <StateView
+                    kind="stale"
+                    variant="inline"
+                    title={`数据更新于 ${formatAge(age)}`}
+                    message={`超过 ${STALE_AFTER_HOURS} 小时未同步。`}
+                    onAction={() => refreshSource(p)}
+                  />
+                )}
+                {expired && (
+                  <StateView
+                    kind="unauthorized"
+                    variant="inline"
+                    title="店铺授权已过期"
+                    message="重新授权后恢复同步，已同步的数据仍保留。"
+                    onAction={() => onToast(`「${p.name_cn}」正式授权需要平台应用审核通过，开放后可在这里重新授权。`)}
+                  />
+                )}
                 {c && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                     账号：{c.account_masked}
@@ -191,11 +231,13 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                         setDeleteData(false);
                         setDisconnectTarget(p);
                       }}
+                      aria-haspopup="dialog"
+                      aria-label={`断开连接：${p.name_cn}`}
                     >
                       断开连接
                     </button>
                   )}
-                  {p.mode === 'oauth' && !connected && (
+                  {p.mode === 'oauth' && !connected && !expired && (
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
@@ -224,6 +266,7 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                       className="btn btn-ghost btn-sm"
                       style={{ color: 'var(--brand-primary)' }}
                       aria-expanded={expanded === p.platform}
+                      aria-label={`${p.name_cn}：能补齐哪些结论`}
                       onClick={() => setExpanded(expanded === p.platform ? null : p.platform)}
                     >
                       能补齐哪些结论
@@ -262,7 +305,7 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                 setDatasetCode(e.target.value);
                 setUploadResult(null);
               }}
-              style={{ padding: 8, borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-strong)' }}
+              style={{ padding: 8, borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-control)' }}
             >
               <optgroup label="Amazon 过渡期报告">
                 {datasets
@@ -313,6 +356,15 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
             </div>
           </div>
           <div className="stack-sm" aria-live="polite">
+            {uploading && (
+              <StateView
+                kind="computing"
+                variant="inline"
+                title={`正在脱敏导入「${file?.name ?? ''}」`}
+                message="先剔除隐私列，再逐行校验；完成后显示导入与未导入行数。"
+                progress={{ done: 0, total: 1, unit: ' 个文件' }}
+              />
+            )}
             {uploadResult?.error === 'too_large' && (
               <div className="card-subtle" role="alert">文件超过 2 MB，请拆分后再上传。</div>
             )}
@@ -363,8 +415,17 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
 
         <div className="stack-sm">
           <strong style={{ fontSize: 'var(--text-sm)' }}>上传记录</strong>
-          {uploads.length === 0 ? (
-            <div className="sample-note">还没有上传过文件。</div>
+          {uploadsFailure ? (
+            <FailureState kind={uploadsFailure} what="上传记录" onRetry={() => void load()} variant="inline" />
+          ) : uploads.length === 0 ? (
+            <StateView
+              kind="empty"
+              variant="inline"
+              title="还没有上传过文件"
+              message="上传后台导出的订单、退货或反馈报告后，这里显示导入记录，并可随时撤回。"
+              actionLabel="选择 CSV 文件"
+              onAction={() => fileInputRef.current?.click()}
+            />
           ) : (
             <div className="table-wrap">
               <table className="data-table">
@@ -390,7 +451,12 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                         {u.status === 'withdrawn' ? (
                           <span className="badge badge-neutral">已撤回</span>
                         ) : (
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleWithdraw(u)}>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            aria-label={`撤回并删除：${u.filename}`}
+                            onClick={() => void handleWithdraw(u)}
+                          >
                             撤回并删除
                           </button>
                         )}
@@ -405,22 +471,15 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
       </section>
 
       {disconnectTarget && (
-        <div
-          className="modal-overlay"
-          onClick={() => setDisconnectTarget(null)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="disconnect-title"
-        >
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+        <Dialog onClose={() => setDisconnectTarget(null)} labelledBy="disconnect-title">
             <div className="drawer-header">
               <div>
-                <h3 className="section-title" id="disconnect-title">
+                <h2 className="section-title" id="disconnect-title">
                   断开「{disconnectTarget.name_cn}」
-                </h3>
+                </h2>
                 <p className="page-subtitle">断开后停止同步并作废授权。请选择如何处理已同步的数据：</p>
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDisconnectTarget(null)}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDisconnectTarget(null)} aria-label="关闭断开设置（Esc）">
                 关闭
               </button>
             </div>
@@ -451,8 +510,7 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
                 {disconnecting ? '处理中…' : deleteData ? '断开并删除数据' : '断开并保留数据'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

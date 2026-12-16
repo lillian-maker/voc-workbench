@@ -35,3 +35,6 @@ jobs:
       - name: Seller-facing forbidden words
         working-directory: frontend
         run: npm run check:words
+      - name: Colour contrast (WCAG AA)
+        working-directory: frontend
+        run: npm run check:contrast

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { FindingItem } from '../data/mockData';
+import { Dialog } from './Dialog';
 
 interface Props {
   finding: FindingItem | null;
@@ -17,8 +18,7 @@ export const FindingDrawer: React.FC<Props> = ({ finding, onClose, onHandoff }) 
     langFilter === 'ALL' ? finding.quotes : finding.quotes.filter((q) => q.lang === langFilter);
 
   return (
-    <div className="overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label="发现详情抽屉">
-      <div className="drawer-panel" onClick={(e) => e.stopPropagation()}>
+    <Dialog variant="drawer" onClose={onClose} labelledBy="finding-drawer-title">
         <div className="drawer-header">
           <div style={{ flex: 1 }}>
             <div className="row" style={{ gap: 8, marginBottom: 8 }}>
@@ -30,9 +30,11 @@ export const FindingDrawer: React.FC<Props> = ({ finding, onClose, onHandoff }) 
               )}
               <span className="badge badge-neutral">{finding.sku}</span>
             </div>
-            <h2 style={{ margin: 0, fontSize: 'var(--text-lg)', lineHeight: 1.4 }}>{finding.title}</h2>
+            <h2 id="finding-drawer-title" style={{ margin: 0, fontSize: 'var(--text-lg)', lineHeight: 1.4 }}>
+              {finding.title}
+            </h2>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭发现详情（Esc）">
             关闭
           </button>
         </div>
@@ -87,20 +89,21 @@ export const FindingDrawer: React.FC<Props> = ({ finding, onClose, onHandoff }) 
                 多语种原始评论抽样（已匿名脱敏）
               </span>
               <div className="row" style={{ gap: 8 }}>
-                <div className="segmented">
+                <div className="segmented" role="group" aria-label="按语种筛选原话">
                   {(['ALL', 'EN', 'DE', 'JA'] as const).map((code) => (
                     <button
                       key={code}
                       type="button"
                       className={`segmented-btn ${langFilter === code ? 'active' : ''}`}
-                      style={{ padding: '2px 8px', fontSize: 11 }}
+                      aria-pressed={langFilter === code}
+                      style={{ padding: '2px 8px', fontSize: 12 }}
                       onClick={() => setLangFilter(code)}
                     >
                       {code === 'ALL' ? '全部' : code}
                     </button>
                   ))}
                 </div>
-                <label style={{ fontSize: 11, color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}>
+                <label className="check-label" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
                   <input
                     type="checkbox"
                     checked={showTranslation}
@@ -120,8 +123,11 @@ export const FindingDrawer: React.FC<Props> = ({ finding, onClose, onHandoff }) 
                       <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
                     </span>
                     <span>
-                      {'★'.repeat(q.rating)}
-                      {'☆'.repeat(5 - q.rating)} · {q.date}
+                      <span aria-hidden="true">
+                        {'★'.repeat(q.rating)}
+                        {'☆'.repeat(5 - q.rating)}
+                      </span>
+                      <span className="sr-only">{q.rating} 星</span> · {q.date}
                     </span>
                   </div>
                   <p className="quote-original">{q.original}</p>
@@ -149,7 +155,6 @@ export const FindingDrawer: React.FC<Props> = ({ finding, onClose, onHandoff }) 
             打包交给 Sage App 的专家
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 };

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "check:words": "node scripts/check_forbidden_words.mjs"
+    "check:words": "node scripts/check_forbidden_words.mjs",
+    "check:contrast": "node scripts/contrast_check.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -17,6 +18,7 @@
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
+    "axe-core": "^4.14.1",
     "typescript": "^5.5.4",
     "vite": "^5.4.6"
   }

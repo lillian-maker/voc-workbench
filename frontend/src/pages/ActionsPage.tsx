@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import { BeforeAfterEffectChart } from '../components/Charts';
 import { EFFECT_REVIEW_ITEMS, FindingItem, OVERVIEW_FINDINGS } from '../data/mockData';
 import { LiveActionList } from '../components/LiveActionList';
+import { useNavigate } from '../a11y/navigate';
 
 interface Props {
   onSelectFinding: (finding: FindingItem) => void;
 }
 
 export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
+  const navigate = useNavigate();
   const [selectedId, setSelectedId] = useState(EFFECT_REVIEW_ITEMS[0].id);
   const [chartMethod, setChartMethod] = useState<'DiD 双重差分' | 'ITS 中断时间序列' | '前后对比'>('DiD 双重差分');
 
@@ -37,7 +39,7 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
           <h2 className="section-title">已交给 Sage App 专家的动作</h2>
           <span className="badge badge-neutral">实时同步</span>
         </div>
-        <LiveActionList />
+        <LiveActionList emptyActionLabel="去总览挑选问题" onEmptyAction={() => navigate('/workbench')} />
       </section>
 
       <div className="row-between">
@@ -78,13 +80,15 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
 
       <div className="overview-grid" style={{ gridTemplateColumns: '360px minmax(0, 1fr)' }}>
         {/* Left List */}
-        <div className="stack-sm">
+        <div className="stack-sm" role="group" aria-label="追踪中的专家动作">
           {EFFECT_REVIEW_ITEMS.map((item) => {
             const selected = item.id === activeItem.id;
             return (
-              <div
+              <button
                 key={item.id}
-                className="card card-clickable"
+                type="button"
+                aria-pressed={selected}
+                className="card card-clickable card-button"
                 style={{
                   padding: 14,
                   borderColor: selected
@@ -124,7 +128,7 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
                   </strong>
                   <span className="mono">{item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★</span>
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -168,11 +172,12 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
           <div className="card-subtle stack-sm">
             <div className="row-between">
               <strong style={{ fontSize: 'var(--text-sm)' }}>归因效果曲线</strong>
-              <div className="segmented">
+              <div className="segmented" role="group" aria-label="归因方法">
                 {(['DiD 双重差分', 'ITS 中断时间序列', '前后对比'] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={chartMethod === m}
                     className={`segmented-btn ${chartMethod === m ? 'active' : ''}`}
                     style={{ fontSize: 12, padding: '4px 10px' }}
                     onClick={() => setChartMethod(m)}

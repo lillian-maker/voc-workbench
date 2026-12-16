@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  FailureKind,
   getReportTemplates,
   postActionHandoff,
   postGenerateReport,
@@ -7,9 +8,10 @@ import {
   PRIMARY_PRODUCT_ID,
   QueryQuote,
   ReportTier,
-  TemplateTierInfo,
 } from '../api/client';
+import { useResource } from '../api/useResource';
 import { HorizontalBarChart } from '../components/Charts';
+import { FailureState, failureToastMessage, rateLimitMessage, StateView } from '../components/StateView';
 import { isExecutionCommand, SAMPLE_QUOTES } from '../data/mockData';
 import { catalogItem, REPORT_CATALOG } from '../data/reportCatalog';
 
@@ -60,37 +62,48 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
   const [remainingToday, setRemainingToday] = useState(100);
   const [dailyLimit, setDailyLimit] = useState(100);
   const [liveQuotes, setLiveQuotes] = useState<QueryQuote[] | null>(null);
+  const [querying, setQuerying] = useState(false);
+  const [queryFailure, setQueryFailure] = useState<{ kind: FailureKind; text: string } | null>(null);
   // Each query consumes daily quota, so StrictMode's double effect run must not send it twice.
   const lastAutoQuery = useRef<string | null>(null);
+  const queryInputRef = useRef<HTMLInputElement>(null);
+  const planRef = useRef<HTMLHeadingElement>(null);
 
   const runLiveQuery = async (text: string) => {
+    setQuerying(true);
+    setQueryFailure(null);
     const result = await postSmartQuery(text);
-    if (!result.live) {
-      setLiveQuotes(null);
-      onToast(`服务暂不可用，先展示示例结果：「${text}」`);
-      return;
-    }
+    setQuerying(false);
     if (result.dailyLimit !== undefined) setDailyLimit(result.dailyLimit);
     if (result.quotaExceeded) {
       setRemainingToday(0);
-      onToast('今日即时查数次数已用完，明天自动恢复。');
+      setLiveQuotes(null);
+      setQueryFailure({ kind: 'rate_limited', text });
+      return;
+    }
+    if (!result.live || result.kind) {
+      setLiveQuotes(null);
+      setQueryFailure({ kind: result.kind ?? 'network', text });
       return;
     }
     if (result.remaining !== undefined) setRemainingToday(result.remaining);
     setLiveQuotes(result.quotes ?? []);
     onToast(`已完成即时查数：「${text}」，命中 ${result.totalReturned ?? 0} 条原话`);
   };
+
+  const goToPlan = () => {
+    planRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    planRef.current?.focus();
+  };
   const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
   const [activeQueryTitle, setActiveQueryTitle] = useState('对比暖芽 Pro 与星护宝续航评价');
   const [selectedCode, setSelectedCode] = useState<number>(initialTemplateCode);
   const [budgetTier, setBudgetTier] = useState<ReportTier>('标准');
-  const [tierInfo, setTierInfo] = useState<TemplateTierInfo[] | null>(null);
+  const [templatesRes, reloadTemplates] = useResource(getReportTemplates);
+  const tierInfo = templatesRes.state === 'ready' ? templatesRes.data.templates : null;
   const [generating, setGenerating] = useState(false);
   const [generatedId, setGeneratedId] = useState<string | null>(null);
-
-  useEffect(() => {
-    void getReportTemplates().then((res) => setTierInfo(res.data?.templates ?? null));
-  }, []);
+  const [generateFailure, setGenerateFailure] = useState<FailureKind | null>(null);
 
   const tierAvailable = (code: number, tier: ReportTier): boolean => {
     const info = tierInfo?.find((t) => t.template_code === code);
@@ -99,6 +112,7 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
 
   const handleGenerate = async () => {
     setGenerating(true);
+    setGenerateFailure(null);
     const res = await postGenerateReport(selectedCode, budgetTier);
     setGenerating(false);
     if (res.status === 200 && res.data) {
@@ -114,6 +128,11 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
       onToast('数据自检未通过，报告未发布。请补充数据后重试。');
       return;
     }
+    if (res.kind === 'unauthorized' || res.kind === 'forbidden') {
+      setGenerateFailure(res.kind);
+      return;
+    }
+    if (!res.live) setGenerateFailure('server_error');
     onToast(res.live ? '报告生成失败，请稍后重试。' : '服务暂不可用，报告未生成。');
   };
 
@@ -161,18 +180,23 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
             即时查数支持跨站指标与多语种原话检索；如需生成 8 类标准深度报告，请在下方确认 5 关规划卡与三档预算闸门。
           </p>
         </div>
-        <div className="badge badge-info" style={{ padding: '6px 12px', fontSize: 'var(--text-xs)' }}>
-          今日即时查数剩余：{remainingToday} / {dailyLimit} 次
+        <div
+          className={`badge ${remainingToday === 0 ? 'badge-warning' : 'badge-info'}`}
+          style={{ padding: '6px 12px', fontSize: 'var(--text-xs)' }}
+        >
+          {remainingToday === 0 ? '已达今日上限 · ' : ''}今日即时查数剩余：{remainingToday} / {dailyLimit} 次
         </div>
       </div>
 
       {/* Instant Smart Query */}
       <section className="card stack-md">
-        <form className="query-bar" onSubmit={handleRunQuery}>
-          <span className="badge badge-info">智能查数</span>
+        <form className="query-bar" onSubmit={handleRunQuery} role="search" aria-label="即时查数">
+          <span className="badge badge-info" aria-hidden="true">智能查数</span>
           <input
+            ref={queryInputRef}
             type="text"
             className="query-input"
+            aria-label="输入查数问题"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -180,10 +204,27 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
             }}
             placeholder="输入查数问题（如：暖芽 Pro 德国站渗漏占比、对比星护宝续航）"
           />
-          <button type="submit" className="btn btn-primary btn-sm">
-            立即查数
+          <button type="submit" className="btn btn-primary btn-sm" disabled={querying}>
+            {querying ? '查数中…' : '立即查数'}
           </button>
         </form>
+
+        {queryFailure?.kind === 'rate_limited' && (
+          <StateView
+            kind="rate_limited"
+            variant="bar"
+            message={rateLimitMessage(dailyLimit)}
+            onAction={goToPlan}
+          />
+        )}
+        {queryFailure && queryFailure.kind !== 'rate_limited' && (
+          <FailureState
+            kind={queryFailure.kind}
+            what={`实时查数「${queryFailure.text}」`}
+            onRetry={() => void runLiveQuery(queryFailure.text)}
+            variant="bar"
+          />
+        )}
 
         {handoffPrompt && (
           <div className="handoff-notice">
@@ -210,7 +251,7 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
                 onToast(
                   result.live && result.data
                     ? `已将查数上下文交给 Sage App 专家，当前状态：${result.data.status_cn}。`
-                    : '服务暂不可用，请稍后重新交给 Sage App 专家。'
+                    : failureToastMessage(result.kind, '本次未能交接。', '请稍后重新交给 Sage App 专家。')
                 );
               }}
             >
@@ -224,7 +265,7 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
           <div className="card-subtle stack-md">
             <div className="row-between">
               <strong style={{ fontSize: 'var(--text-sm)' }}>即时查数结果：{activeQueryTitle}</strong>
-              <span className="badge badge-neutral">样本 857 条</span>
+              <span className="badge badge-neutral">示例 · 样本 857 条</span>
             </div>
 
             <HorizontalBarChart
@@ -254,9 +295,9 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
                 <span className="muted">轻量情绪分布（当前命中样本）</span>
                 <span className="mono">正向 76% · 中性 15% · 负向 9%</span>
               </div>
-              <div style={{ display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', gap: 2 }}>
+              <div aria-hidden="true" style={{ display: 'flex', height: 8, borderRadius: 999, overflow: 'hidden', gap: 2 }}>
                 <div style={{ width: '76%', background: 'var(--chart-blue-1)' }} />
-                <div style={{ width: '15%', background: 'var(--chart-blue-4)' }} />
+                <div style={{ width: '15%', background: 'var(--ink-muted)' }} />
                 <div style={{ width: '9%', background: 'var(--status-danger)' }} />
               </div>
             </div>
@@ -266,33 +307,41 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
             <div className="row-between">
               <strong style={{ fontSize: 'var(--text-sm)' }}>命中原话抽样（匿名三语）</strong>
               <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                {liveQuotes ? `实时命中 ${liveQuotes.length} 条 · 已脱敏` : '含中文对照'}
+                {liveQuotes ? `实时命中 ${liveQuotes.length} 条 · 已脱敏` : '示例原话 · 含中文对照'}
               </span>
             </div>
-            {liveQuotes && liveQuotes.length === 0 && (
-              <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>
-                当前条件没有命中原话，可换个说法再查。
-              </div>
+            {querying && <StateView kind="loading" variant="inline" skeletonRows={3} loadingLabel="正在查数…" />}
+            {!querying && liveQuotes && liveQuotes.length === 0 && (
+              <StateView
+                kind="empty"
+                variant="inline"
+                title="当前条件没有命中原话"
+                message="可以换个说法，或去掉站点、语种等限定条件再查。"
+                actionLabel="换个问法"
+                onAction={() => queryInputRef.current?.focus()}
+              />
             )}
-            {liveQuotes &&
+            {!querying && liveQuotes &&
               liveQuotes.map((lq) => (
                 <div key={lq.voice_id} className="quote-card" style={{ background: 'var(--bg-canvas)' }}>
                   <div className="quote-meta">
                     <span>
                       <strong>匿名买家</strong> · {lq.source_domain}
                     </span>
-                    <span>{lq.rating ? '★'.repeat(Math.round(lq.rating)) : '未评分'}</span>
+                    <span>{lq.rating ? `${Math.round(lq.rating)} 星` : '未评分'}</span>
                   </div>
                   <p className="quote-original">{lq.content_redacted}</p>
                 </div>
               ))}
-            {!liveQuotes && quotesToShow.map((q) => (
+            {!querying && !liveQuotes && quotesToShow.map((q) => (
               <div key={q.id} className="quote-card" style={{ background: 'var(--bg-canvas)' }}>
                 <div className="quote-meta">
                   <span>
                     <strong>{q.buyerTag}</strong> · {q.platform}
                   </span>
-                  <span>{'★'.repeat(q.rating)} · {q.date}</span>
+                  <span>
+                    {q.rating} 星 · {q.date}
+                  </span>
                 </div>
                 <p className="quote-original">{q.original}</p>
                 <p className="quote-zh">{q.zh}</p>
@@ -306,7 +355,9 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
       <section className="card stack-md">
         <div className="row-between">
           <div>
-            <h2 className="section-title">深度分析 5 关规划卡（覆盖全部 8 类标准报告）</h2>
+            <h2 className="section-title" ref={planRef} tabIndex={-1} id="deep-plan-heading">
+              深度分析 5 关规划卡（覆盖全部 8 类标准报告）
+            </h2>
             <p className="page-subtitle">
               启动深度分析前先确认主题模板、样本范围、统计口径、预算档位与输出交接边界，避免盲目跑数。
             </p>
@@ -319,11 +370,12 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
           <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--chart-blue-6)' }}>
             第 1 关 · 选择标准报告模板（8 选 1）
           </div>
-          <div className="grid-4">
+          <div className="grid-4" role="group" aria-label="报告模板">
             {REPORT_CATALOG.map((rep) => (
               <button
                 key={rep.code}
                 type="button"
+                aria-pressed={selectedCode === rep.code}
                 className="btn btn-secondary btn-sm"
                 style={{
                   justifyContent: 'flex-start',
@@ -341,7 +393,10 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
                 }}
               >
                 <div>
-                  <div style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{rep.group}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    {selectedCode === rep.code ? '✓ 已选 · ' : ''}
+                    {rep.group}
+                  </div>
                   <div style={{ fontWeight: 600 }}>{rep.title}</div>
                 </div>
               </button>
@@ -385,6 +440,12 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
           <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--chart-blue-6)' }}>
             第 4 关 · 选择档位（标准 / 深度 / 全量）
           </div>
+          {templatesRes.state === 'loading' && (
+            <StateView kind="loading" variant="inline" skeletonRows={1} loadingLabel="正在读取档位可用性…" />
+          )}
+          {templatesRes.state === 'failed' && (
+            <FailureState kind={templatesRes.kind} what="档位可用性" onRetry={reloadTemplates} variant="inline" />
+          )}
           <div className="grid-3">
             {BUDGET_TIERS.map((tier) => {
               const active = budgetTier === tier.id;
@@ -410,7 +471,10 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
                   }}
                 >
                   <div className="row-between" style={{ marginBottom: 4 }}>
-                    <strong>{tier.id}</strong>
+                    <strong>
+                      {active ? '✓ ' : ''}
+                      {tier.id}
+                    </strong>
                     <span className="badge badge-neutral">{tier.eta}</span>
                   </div>
                   <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--chart-blue-1)', marginBottom: 4 }}>
@@ -428,6 +492,26 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
           </div>
         </div>
 
+        {generating && (
+          <StateView
+            kind="computing"
+            title={`正在生成《${selectedTemplate.title}》（${selectedBudget.id}档，${selectedBudget.eta}）`}
+            message="六段报告逐段计算，完成后自动发布；可离开本页，稍后在报告中心查看。"
+            progress={{ done: 0, total: 1, unit: ' 份报告' }}
+          />
+        )}
+        {!generating && (generateFailure === 'unauthorized' || generateFailure === 'forbidden') && (
+          <FailureState kind={generateFailure} what="报告生成" variant="inline" />
+        )}
+        {!generating && generateFailure && generateFailure !== 'unauthorized' && generateFailure !== 'forbidden' && (
+          <StateView
+            kind="error"
+            variant="inline"
+            title="报告未生成：服务暂不可用"
+            message="报告没有生成成功，请稍后重试。"
+            onAction={() => void handleGenerate()}
+          />
+        )}
         <div className="row-between">
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
             当前规划：<strong>{selectedTemplate.title}</strong> · 档位：<strong>{selectedBudget.id}</strong>（{selectedBudget.eta}）

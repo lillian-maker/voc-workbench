@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
-import { getActions, LiveAction } from '../api/client';
+import React from 'react';
+import { getActions } from '../api/client';
+import { useResource } from '../api/useResource';
+import { FailureState, StateView } from './StateView';
 
 const TYPE_CN: Record<string, string> = {
   risk: '风险处理',
@@ -8,71 +10,45 @@ const TYPE_CN: Record<string, string> = {
   action: '经营动作',
 };
 
-type LoadState = 'loading' | 'ready' | 'offline' | 'error';
-
 interface Props {
   limit?: number;
   compact?: boolean;
   refreshKey?: number;
+  emptyActionLabel: string;
+  onEmptyAction: () => void;
 }
 
 function formatTime(value: string): string {
   return value ? value.replace('T', ' ').slice(0, 16) : '';
 }
 
-export const LiveActionList: React.FC<Props> = ({ limit, compact = false, refreshKey = 0 }) => {
-  const [state, setState] = useState<LoadState>('loading');
-  const [actions, setActions] = useState<LiveAction[]>([]);
-  const [relapsed, setRelapsed] = useState(0);
+export const LiveActionList: React.FC<Props> = ({
+  limit,
+  compact = false,
+  refreshKey = 0,
+  emptyActionLabel,
+  onEmptyAction,
+}) => {
+  const [resource, reload] = useResource(getActions, [refreshKey]);
 
-  useEffect(() => {
-    let cancelled = false;
-    setState('loading');
-    getActions().then((res) => {
-      if (cancelled) return;
-      if (!res.live) {
-        setState('offline');
-        return;
-      }
-      if (!res.data) {
-        setState('error');
-        return;
-      }
-      setActions(res.data.actions ?? []);
-      setRelapsed(res.data.relapsed_count ?? 0);
-      setState('ready');
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [refreshKey]);
-
-  if (state === 'loading') {
-    return (
-      <div className="live-actions-state" role="status">
-        正在读取交接记录…
-      </div>
-    );
+  if (resource.state === 'loading') {
+    return <StateView kind="loading" variant="inline" loadingLabel="正在读取交接记录…" />;
   }
-  if (state === 'offline') {
-    return (
-      <div className="live-actions-state" role="status">
-        服务暂不可用，交接记录稍后自动显示。
-      </div>
-    );
+  if (resource.state === 'failed') {
+    return <FailureState kind={resource.kind} what="交接记录" onRetry={reload} variant="inline" />;
   }
-  if (state === 'error') {
-    return (
-      <div className="live-actions-state" role="alert">
-        交接记录读取失败，请刷新页面重试。
-      </div>
-    );
-  }
+  const actions = resource.data.actions ?? [];
+  const relapsed = resource.data.relapsed_count ?? 0;
   if (actions.length === 0) {
     return (
-      <div className="live-actions-state">
-        还没有交给 Sage App 专家的动作。在发现卡片中点击“交给专家”后，这里会显示进度。
-      </div>
+      <StateView
+        kind="empty"
+        variant="inline"
+        title="还没有交给 Sage App 专家的动作"
+        message="在发现卡片中点击“交给专家”后，这里会显示进度。"
+        actionLabel={emptyActionLabel}
+        onAction={onEmptyAction}
+      />
     );
   }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   EFFECT_REVIEW_ITEMS,
   FindingItem,
@@ -8,8 +8,10 @@ import {
   RolePerspective,
   ROLES,
 } from '../data/mockData';
-import { getOverview, OverviewStats, postActionHandoff, PRIMARY_PRODUCT_ID } from '../api/client';
+import { getOverview, postActionHandoff, PRIMARY_PRODUCT_ID } from '../api/client';
+import { useResource } from '../api/useResource';
 import { LiveActionList } from '../components/LiveActionList';
+import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
 
 interface Props {
   onSelectFinding: (finding: FindingItem) => void;
@@ -22,18 +24,18 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
   const [query, setQuery] = useState('');
   const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
   const [otherExpanded, setOtherExpanded] = useState(false);
-  const [stats, setStats] = useState<OverviewStats | null>(null);
   const [handoffCount, setHandoffCount] = useState(0);
+  const [statsRes, reloadStats] = useResource(getOverview, [handoffCount]);
+  const stats = statsRes.state === 'ready' ? statsRes.data : null;
+  const [refreshRequested, setRefreshRequested] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    getOverview().then((res) => {
-      if (!cancelled && res.live && res.data) setStats(res.data);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [handoffCount]);
+  const handleRefresh = () => {
+    setRefreshRequested(true);
+    reloadStats();
+    onToast('已重新读取最新数据，不扣费。若仍显示过期，请到「连接与设置」检查对应数据源的同步。');
+  };
+
+  const focusUrgent = () => document.getElementById('urgent-heading')?.focus();
 
   const urgentItems = useMemo(() => {
     return [...OVERVIEW_FINDINGS.filter((f) => f.layer === 'urgent')].sort((a, b) => {
@@ -70,7 +72,9 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
           <p className="page-subtitle">
             {stats
               ? `监测 ${stats.monitored_products_count} 个商品（含竞品 ${stats.competitor_products_count} 个）· 已收集 ${stats.total_voices.toLocaleString()} 条评论与脱敏工单，其中差评 ${stats.negative_voices} 条 · `
-              : '覆盖美 / 德 / 日三站近期评论与脱敏工单 · '}
+              : statsRes.state === 'loading'
+                ? '正在读取监测范围 · '
+                : '监测范围暂未读取成功 · '}
             视角切换仅调整排序与解读重点，不隐藏任何数据，安全项始终置顶。
           </p>
         </div>
@@ -82,13 +86,12 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
           >
             查看冷启动引导预览
           </button>
-          <div className="segmented" role="tablist" aria-label="角色视角切换">
+          <div className="segmented" role="group" aria-label="角色视角切换">
             {ROLES.map((r) => (
               <button
                 key={r}
                 type="button"
-                role="tab"
-                aria-selected={role === r}
+                aria-pressed={role === r}
                 className={`segmented-btn ${role === r ? 'active' : ''}`}
                 onClick={() => setRole(r)}
               >
@@ -99,13 +102,22 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
         </div>
       </div>
 
+      {statsRes.state === 'failed' && (
+        <FailureState kind={statsRes.kind} what="总览统计" onRetry={reloadStats} variant="bar" />
+      )}
+      {statsRes.state === 'loading' && refreshRequested && (
+        <StateView kind="loading" variant="bar" skeletonRows={1} loadingLabel="正在重新读取总览数据…" />
+      )}
+      <StaleBanner freshness={stats?.data_freshness} onRefresh={handleRefresh} />
+
       {/* Smart Query Bar */}
       <div className="stack-sm">
-        <form className="query-bar" onSubmit={handleQuerySubmit}>
-          <span className="badge badge-info">智能查数</span>
+        <form className="query-bar" onSubmit={handleQuerySubmit} role="search" aria-label="智能查数">
+          <span className="badge badge-info" aria-hidden="true">智能查数</span>
           <input
             type="text"
             className="query-input"
+            aria-label="输入数据问题"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -172,7 +184,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                   onToast(
                     result.live && result.data
                       ? `已将相关原话与指标交给 Sage App 专家，当前状态：${result.data.status_cn}。请在 Sage App 中继续起草。`
-                      : '服务暂不可用，请稍后重新交给 Sage App 专家。'
+                      : failureToastMessage(result.kind, '本次未能交接。', '请稍后重新交给 Sage App 专家。')
                   );
                 }}
               >
@@ -196,7 +208,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
           {/* Layer 1: 现在要你处理 */}
           <section>
             <div className="section-heading">
-              <h2 className="section-title">
+              <h2 className="section-title" id="urgent-heading" tabIndex={-1}>
                 <span>1. 现在要你处理</span>
                 <span className="badge badge-danger">{urgentItems.length} 项紧急</span>
               </h2>
@@ -226,9 +238,17 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                       )}
                       <span className="badge badge-neutral">{item.sku}</span>
                     </div>
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--brand-primary)', fontWeight: 600 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm card-link-btn"
+                      aria-label={`查看原话与打包交接：${item.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectFinding(item);
+                      }}
+                    >
                       查看原话与打包交接 →
-                    </span>
+                    </button>
                   </div>
 
                   <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-md)', fontWeight: 700 }}>
@@ -317,9 +337,20 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                       <span className="tuple-value">{item.metric.range95}</span>
                     </div>
                   </div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 8 }}>
                     [{role}关注] {item.roleNote[role]}
                   </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm card-link-btn"
+                    aria-label={`查看原话：${item.title}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectFinding(item);
+                    }}
+                  >
+                    查看原话 →
+                  </button>
                 </article>
               ))}
             </div>
@@ -359,9 +390,10 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
             ) : (
               <div className="grid-2">
                 {OTHER_SCENARIO_TILES.map((tile) => (
-                  <div
+                  <button
                     key={tile.id}
-                    className="card card-clickable"
+                    type="button"
+                    className="card card-clickable card-button"
                     style={{ padding: 14 }}
                     onClick={() => onNavigate(tile.targetRoute)}
                   >
@@ -388,7 +420,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                       {tile.detail}
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -422,7 +454,13 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                 </span>
               )}
             </div>
-            <LiveActionList compact limit={3} refreshKey={handoffCount} />
+            <LiveActionList
+              compact
+              limit={3}
+              refreshKey={handoffCount}
+              emptyActionLabel="去挑选要处理的问题"
+              onEmptyAction={focusUrgent}
+            />
           </div>
 
           <div className="row-between">
@@ -432,9 +470,10 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
 
           <div className="stack-sm">
             {EFFECT_REVIEW_ITEMS.map((item) => (
-              <div
+              <button
                 key={item.id}
-                className="card-subtle card-clickable"
+                type="button"
+                className="card-subtle card-clickable card-button"
                 style={{
                   padding: 12,
                   borderColor: item.isRelapsed ? 'var(--status-danger-border)' : 'var(--border-hairline)',
@@ -476,7 +515,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                     {item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★
                   </span>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Dialog } from './Dialog';
 
 export interface ExpertAuthLevels {
   l1Summary: boolean;
@@ -66,18 +67,17 @@ export const ConnectExpertModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose} role="dialog" aria-modal="true" aria-label="连接 Sage App 专家授权管理">
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+    <Dialog onClose={onClose} labelledBy="connect-expert-title">
         <div className="drawer-header">
           <div>
-            <h2 className="section-title" style={{ fontSize: 'var(--text-lg)' }}>
+            <h2 id="connect-expert-title" className="section-title" style={{ fontSize: 'var(--text-lg)' }}>
               连接 Sage App 专家（4 级授权管理）
             </h2>
             <p className="page-subtitle">
               本工作台专注客户声音洞察与效果回看；所有文案起草、详情页修改与对外执行均在 Sage App 完成。
             </p>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭授权设置（Esc）">
             关闭
           </button>
         </div>
@@ -90,7 +90,7 @@ export const ConnectExpertModal: React.FC<Props> = ({
                 key={item.key}
                 className="card-subtle"
                 style={{
-                  borderColor: enabled ? 'var(--chart-blue-4)' : 'var(--border-hairline)',
+                  borderColor: enabled ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
                   background: enabled ? 'var(--bg-subtle-blue)' : 'var(--bg-surface)',
                 }}
               >
@@ -107,14 +107,15 @@ export const ConnectExpertModal: React.FC<Props> = ({
                       数据边界：{item.scope}
                     </div>
                   </div>
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 'var(--text-xs)', fontWeight: 600 }}>
+                  <label className="check-label" style={{ fontSize: 'var(--text-xs)', fontWeight: 600 }}>
                     <input
                       type="checkbox"
                       checked={enabled}
                       onChange={() => toggle(item.key)}
-                      style={{ width: 16, height: 16, accentColor: 'var(--chart-blue-1)' }}
+                      aria-label={`${item.code} ${item.title}`}
+                      style={{ accentColor: 'var(--chart-blue-1)' }}
                     />
-                    {enabled ? '已开启' : '未开启'}
+                    <span aria-hidden="true">{enabled ? '已开启' : '未开启'}</span>
                   </label>
                 </div>
               </div>
@@ -135,7 +136,6 @@ export const ConnectExpertModal: React.FC<Props> = ({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 };
