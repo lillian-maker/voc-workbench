@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { trackEvent } from '../api/events';
-import { OVERVIEW_FINDINGS, RolePerspective, ROLES } from '../data/mockData';
+import { RolePerspective, ROLES } from '../data/mockData';
 import { StateView } from '../components/StateView';
 
 interface Props {
@@ -132,7 +132,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
                         trackEvent('wb_onboard_first_paint', {
                           elapsed_sec: Math.round((performance.now() - startedAt.current) / 100) / 10,
                           voice_count: FIRST_BATCH_VOICES,
-                          has_p0_safety: OVERVIEW_FINDINGS.some((f) => f.isSafety),
+                          has_p0_safety: false,
                         });
                       }
                     }

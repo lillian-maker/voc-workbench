@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   FailureKind,
+  getOverview,
   getQueryQuota,
   getReportTemplates,
   postActionHandoff,
   postGenerateReport,
   postSmartQuery,
-  PRIMARY_PRODUCT_ID,
   QueryQuote,
   ReportTier,
 } from '../api/client';
@@ -114,6 +114,8 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
   const [activeQueryTitle, setActiveQueryTitle] = useState('对比暖芽 Pro 与星护宝续航评价');
   const [selectedCode, setSelectedCode] = useState<number>(initialTemplateCode);
   const [budgetTier, setBudgetTier] = useState<ReportTier>('标准');
+  const [overviewRes] = useResource(getOverview);
+  const primaryProductId = overviewRes.state === 'ready' ? overviewRes.data.primary_product_id ?? null : null;
   const [templatesRes, reloadTemplates] = useResource(getReportTemplates);
   const tierInfo = templatesRes.state === 'ready' ? templatesRes.data.templates : null;
   const [generating, setGenerating] = useState(false);
@@ -257,8 +259,12 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
               onClick={async () => {
                 const prompt = handoffPrompt;
                 setHandoffPrompt(null);
+                if (!primaryProductId) {
+                  onToast('当前工作区还没有监测商品，请先添加商品后再交接给专家。');
+                  return;
+                }
                 const result = await postActionHandoff({
-                  product_id: PRIMARY_PRODUCT_ID,
+                  product_id: primaryProductId,
                   title: prompt,
                   severity: 'P2',
                   item_type: 'action',

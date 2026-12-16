@@ -2,15 +2,60 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
-from .applications import compute_calibrated_nps, compute_product_health
+from .applications import _P0_SAFETY_RE, _parse_iso, compute_calibrated_nps, compute_product_health
 from .sound_base import wilson_ci
+
+_CORE_THEMES_PATH = Path(__file__).resolve().parent.parent / "nlp" / "themes_60_core.json"
+
+
+def _load_core_themes() -> Dict[str, Dict[str, Any]]:
+    raw = json.loads(_CORE_THEMES_PATH.read_text(encoding="utf-8"))
+    items = raw["themes"] if isinstance(raw, dict) else raw
+    return {str(t["theme_id"]): dict(t) for t in items}
+
+
+_CORE_THEMES_BY_ID: Dict[str, Dict[str, Any]] = _load_core_themes()
 
 MATRIX_MIN_SAMPLES = 3
 MATRIX_DIMENSIONS = 6
-_LANG_CN = {"en": "英语", "de": "德语", "ja": "日语", "fr": "法语", "es": "西班牙语", "it": "意大利语"}
+FINDING_MIN_SAMPLES = 10
+_LANG_CN = {"en": "英语", "de": "德语", "ja": "日语", "fr": "法语", "es": "西班牙语", "it": "意大利语", "zh": "中文"}
+_PLATFORM_CN = {
+    "amazon": "Amazon",
+    "shopify": "Shopify",
+    "walmart": "Walmart",
+    "zendesk": "Zendesk",
+    "edesk": "eDesk",
+    "tiktok": "TikTok Shop",
+}
+_SAFETY_THEME_IDS = {"THM-PQ-01", "THM-PQ-02", "THM-PQ-03"}
+_ROLES = ("老板", "产品", "品牌", "运营", "客服")
+_DEPT_EXPERT_URGENT = {
+    "Quality & Compliance": "品控与产品改良专家",
+    "Product & R&D": "产品研发与体验改良专家",
+    "Supply Chain & Fulfillment": "供应链与物流履约专家",
+    "Customer Support": "客服体验与退货减损专家",
+    "Pricing & Merchandising": "定价与转化优化专家",
+    "Brand & Growth": "商品运营与详情页专家",
+}
+_DEPT_EXPERT_OPP = {
+    "Product & R&D": "商品卖点与内容策划专家",
+    "Brand & Growth": "品牌增长与详情页专家",
+    "Pricing & Merchandising": "定价与转化优化专家",
+}
+_ROLE_DEPT_PRIORITY = {
+    "老板": ("Quality & Compliance", "Product & R&D", "Supply Chain & Fulfillment", "Pricing & Merchandising", "Brand & Growth", "Customer Support"),
+    "产品": ("Product & R&D", "Quality & Compliance", "Customer Support", "Brand & Growth", "Supply Chain & Fulfillment", "Pricing & Merchandising"),
+    "品牌": ("Brand & Growth", "Product & R&D", "Quality & Compliance", "Pricing & Merchandising", "Customer Support", "Supply Chain & Fulfillment"),
+    "运营": ("Pricing & Merchandising", "Brand & Growth", "Supply Chain & Fulfillment", "Quality & Compliance", "Product & R&D", "Customer Support"),
+    "客服": ("Customer Support", "Quality & Compliance", "Supply Chain & Fulfillment", "Product & R&D", "Brand & Growth", "Pricing & Merchandising"),
+}
 
 
 def countable_labels(labels: Iterable[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
@@ -96,8 +141,10 @@ class _Index:
         self.voices_by_product: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
         for v in voices:
             self.voices_by_product[str(v["product_id"])].append(v)
-        self.theme_names = {str(t["theme_id"]): str(t["name_cn"]) for t in themes}
-        self.theme_risk = {str(t["theme_id"]): str(t.get("risk_level") or "P2") for t in themes}
+        merged_themes = {**_CORE_THEMES_BY_ID, **{str(t["theme_id"]): t for t in themes}}
+        self.theme_meta = merged_themes
+        self.theme_names = {tid: str(t["name_cn"]) for tid, t in merged_themes.items()}
+        self.theme_risk = {tid: str(t.get("risk_level") or "P2") for tid, t in merged_themes.items()}
         self.labels = countable_labels(labels)
         self.labels_by_product: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
         for lb in self.labels:
@@ -364,4 +411,377 @@ def build_product_detail(
             for k, c in sorted(langs.items(), key=lambda kv: (-kv[1], kv[0]))
         ],
         "quotes": [_quote(v, label_theme.get(v["voice_id"])) for v in _sort_quotes(product_voices)[:20]],
+    }
+
+
+def _is_safety_group(
+    theme_info: Mapping[str, Any], voices_with_sentiment: Sequence[Tuple[Mapping[str, Any], str]]
+) -> bool:
+    """Safety themes come from theme metadata (P0 / safety catalog) or D20 safety keyword fallback."""
+    tid = str(theme_info.get("theme_id") or "")
+    risk = str(theme_info.get("risk_level") or "P2").upper()
+    name_cn = str(theme_info.get("name_cn") or "")
+    has_non_positive = any(sent != "positive" for _, sent in voices_with_sentiment)
+    if has_non_positive and (tid in _SAFETY_THEME_IDS or risk == "P0" or "安全" in name_cn):
+        return True
+    for voice, sent in voices_with_sentiment:
+        if sent == "positive":
+            continue
+        text = f"{voice.get('content_redacted') or ''} {voice.get('translated_zh') or ''}"
+        if _P0_SAFETY_RE.search(text):
+            return True
+    return False
+
+
+def _pick_multilingual_quotes(
+    voices: Sequence[Mapping[str, Any]], *, prefer_positive: bool, limit: int = 6
+) -> List[Mapping[str, Any]]:
+    ordered = sorted(
+        voices,
+        key=lambda v: (
+            -(float(v["rating"]) if v.get("rating") is not None else 3.0)
+            if prefer_positive
+            else (float(v["rating"]) if v.get("rating") is not None else 3.0),
+            str(v.get("occurred_at") or ""),
+            str(v.get("voice_id") or ""),
+        ),
+    )
+    chosen: List[Mapping[str, Any]] = []
+    seen_ids = set()
+    seen_langs = set()
+    # First pass picks one quote per language so top 2-3 quotes cover multilingual voices when present.
+    for v in ordered:
+        lang = str(v.get("source_lang") or "en").lower()
+        if lang not in seen_langs:
+            seen_langs.add(lang)
+            seen_ids.add(v["voice_id"])
+            chosen.append(v)
+            if len(chosen) >= limit:
+                return chosen
+    for v in ordered:
+        if v["voice_id"] not in seen_ids:
+            seen_ids.add(v["voice_id"])
+            chosen.append(v)
+            if len(chosen) >= limit:
+                break
+    return chosen
+
+
+def _recommended_expert(dept_owner: str, is_safety: bool, layer: str) -> str:
+    if is_safety:
+        return "产品安全与客诉响应专家"
+    if layer == "opportunity":
+        return _DEPT_EXPERT_OPP.get(dept_owner, "品牌增长与详情页专家")
+    return _DEPT_EXPERT_URGENT.get(dept_owner, "品控与产品改良专家")
+
+
+def _role_order(dept_owner: str, is_safety: bool, tie_rank: int) -> Dict[str, int]:
+    if is_safety:
+        return {role: 0 for role in _ROLES}
+    order: Dict[str, int] = {}
+    for role in _ROLES:
+        pri = _ROLE_DEPT_PRIORITY[role]
+        dept_rank = pri.index(dept_owner) if dept_owner in pri else len(pri)
+        order[role] = (dept_rank + 1) * 100 + tie_rank
+    return order
+
+
+def _role_notes(
+    *,
+    theme_name: str,
+    product_title: str,
+    layer: str,
+    is_safety: bool,
+    insufficient: bool,
+    numerator: int,
+    denominator: int,
+    rate_pct: Optional[float],
+    handoff_target: str,
+) -> Dict[str, str]:
+    if is_safety:
+        return {
+            "老板": f"安全置顶项：涉及「{theme_name}」，建议立即交给{handoff_target}排查批次与响应。",
+            "产品": f"安全置顶项：优先核查「{product_title}」在「{theme_name}」上的结构与来料公差。",
+            "品牌": f"安全置顶项：已出现 {numerator} 条相关原话，建议提前准备透明关怀说明以防扩散。",
+            "运营": f"安全置顶项：风险直接影响星级与上架安全，需同步关注退货与差评走势。",
+            "客服": f"安全置顶项：建议立刻统一针对「{theme_name}」的安抚与换新指引。",
+        }
+    if insufficient:
+        base = f"当前仅 {denominator} 条可计数评价（命中 {numerator} 条），暂不出比例，建议先逐条核阅原话。"
+        return {role: base for role in _ROLES}
+    rate_str = f"{rate_pct:.2f}%" if rate_pct is not None else "样本不足"
+    if layer == "opportunity":
+        return {
+            "老板": f"「{theme_name}」好评占比 {rate_str}（{numerator}/{denominator}），适合放大为本品核心卖点。",
+            "产品": f"买家持续认可「{theme_name}」，下一代迭代建议保持并强化这一优势体验。",
+            "品牌": f"多语种原话高频提及「{theme_name}」，可直接提炼用于品牌故事与社媒素材。",
+            "运营": f"建议交给{handoff_target}，把「{theme_name}」前置到主图与五点首行。",
+            "客服": f"售前咨询中可主动突出「{theme_name}」真实好评，提升下单信心。",
+        }
+    return {
+        "老板": f"「{theme_name}」负面提及率 {rate_str}（{numerator}/{denominator}），建议安排{handoff_target}跟进止损。",
+        "产品": f"「{product_title}」在「{theme_name}」集中出现 {numerator} 条负面原话，建议定位共性缺陷。",
+        "品牌": f"该问题影响开箱与长期口碑，修复后可在效果回看中跟踪 21 天情绪变化。",
+        "运营": f"建议结合详情页说明与附图提前管理预期，降低无故障差评与退货。",
+        "客服": f"建议将「{theme_name}」的常见排查步骤沉淀为回复卡片，减少重复进线。",
+    }
+
+
+def _period_delta(
+    product_labels: Sequence[Tuple[Mapping[str, Any], Mapping[str, Any]]],
+    theme_id: str,
+    target_sentiment: str,
+    *,
+    insufficient: bool,
+    window_days: int = 21,
+) -> Tuple[Optional[float], str, str]:
+    if insufficient:
+        return None, "样本不足", "样本不足，暂不计算环比"
+    dated: List[Tuple[Any, Mapping[str, Any], Mapping[str, Any]]] = []
+    for lb, v in product_labels:
+        raw_ts = v.get("occurred_at")
+        if raw_ts:
+            dated.append((_parse_iso(raw_ts), lb, v))
+    if not dated:
+        return None, "暂无上期对照", "缺少评价时间，暂不计算环比"
+    max_dt = max(dt for dt, _, _ in dated)
+    cur_start = max_dt - timedelta(days=window_days)
+    prev_start = max_dt - timedelta(days=window_days * 2)
+
+    cur_total = prev_total = cur_num = prev_num = 0
+    for dt, lb, _ in dated:
+        if dt > cur_start:
+            cur_total += 1
+            if str(lb["theme_id"]) == theme_id and str(lb.get("sentiment")) == target_sentiment:
+                cur_num += 1
+        elif dt > prev_start:
+            prev_total += 1
+            if str(lb["theme_id"]) == theme_id and str(lb.get("sentiment")) == target_sentiment:
+                prev_num += 1
+
+    if cur_total == 0 or prev_total == 0:
+        return None, "暂无上期对照", "上一周期无样本，暂不计算环比"
+    cur_rate = (cur_num / cur_total) * 100.0
+    prev_rate = (prev_num / prev_total) * 100.0
+    delta_pp = round(cur_rate - prev_rate, 2)
+    delta_text = f"{delta_pp:+.2f}pp" if delta_pp != 0 else "0.00pp"
+    baseline_text = f"对比前 {window_days} 天（{prev_rate:.2f}%，{prev_num}/{prev_total}）"
+    return delta_pp, delta_text, baseline_text
+
+
+def _format_finding_quote(
+    v: Mapping[str, Any], theme_name: str, product: Mapping[str, Any]
+) -> Dict[str, Any]:
+    q = _quote(v, theme_name)
+    lang_upper = str(q["lang"]).upper()
+    platform_raw = str(v.get("platform") or "amazon").lower()
+    country = str(v.get("country_code") or "").upper()
+    platform_label = _PLATFORM_CN.get(platform_raw, platform_raw.title())
+    if country:
+        platform_label = f"{platform_label} {country}"
+    q["lang_code"] = lang_upper
+    q["lang_label"] = f"{q['lang_cn']} ({country})" if country else q["lang_cn"]
+    q["platform_label"] = platform_label
+    q["product_id"] = product["product_id"]
+    q["product_title"] = product["title"]
+    q["sku"] = product["external_sku_or_asin"]
+    return q
+
+
+def build_overview_findings(
+    products: Sequence[Mapping[str, Any]],
+    voices: Sequence[Mapping[str, Any]],
+    labels: Sequence[Mapping[str, Any]],
+    themes: Sequence[Mapping[str, Any]],
+    actions: Sequence[Mapping[str, Any]],
+) -> Dict[str, Any]:
+    """Build real Layer-1 (urgent) and Layer-2 (opportunity) findings strictly from countable workspace labels."""
+    idx = _Index(products, voices, labels, themes, actions)
+    theme_meta = idx.theme_meta
+    product_by_id = {str(p["product_id"]): p for p in idx.products}
+
+    own_products = [p for p in idx.products if int(p["is_own_product"]) == 1]
+    primary_product_id = (
+        str(own_products[0]["product_id"])
+        if own_products
+        else (str(idx.products[0]["product_id"]) if idx.products else None)
+    )
+
+    # Prefer own products; if none have countable labels yet, fall back to monitored products with labels.
+    candidate_products = [p for p in own_products if idx.labels_by_product.get(str(p["product_id"]))]
+    if not candidate_products:
+        candidate_products = [p for p in idx.products if idx.labels_by_product.get(str(p["product_id"]))]
+
+    urgent_candidates: List[Dict[str, Any]] = []
+    opp_candidates: List[Dict[str, Any]] = []
+
+    for product in candidate_products:
+        pid = str(product["product_id"])
+        prod_labels = [
+            (lb, idx.voice_by_id[lb["voice_id"]])
+            for lb in idx.labels_by_product.get(pid, [])
+            if lb["voice_id"] in idx.voice_by_id
+        ]
+        denominator = len(prod_labels)
+        if denominator == 0:
+            continue
+        insufficient = denominator < FINDING_MIN_SAMPLES
+
+        by_theme: Dict[str, List[Tuple[Mapping[str, Any], Mapping[str, Any]]]] = defaultdict(list)
+        for lb, v in prod_labels:
+            by_theme[str(lb["theme_id"])].append((lb, v))
+
+        for tid, items in by_theme.items():
+            tmeta = theme_meta.get(tid, {"theme_id": tid, "name_cn": idx.theme_names.get(tid, "未命名主题"), "risk_level": "P2", "dept_owner": "Quality & Compliance"})
+            tname = str(tmeta.get("name_cn") or idx.theme_names.get(tid, "未命名主题"))
+            dept_owner = str(tmeta.get("dept_owner") or "Quality & Compliance")
+            risk_level = str(tmeta.get("risk_level") or "P2").upper()
+
+            neg_items = [(lb, v) for lb, v in items if str(lb.get("sentiment")) == "negative"]
+            pos_items = [(lb, v) for lb, v in items if str(lb.get("sentiment")) == "positive"]
+            voices_with_sent = [(v, str(lb.get("sentiment") or "neutral")) for lb, v in items]
+            is_safety = _is_safety_group(tmeta, voices_with_sent)
+
+            # Urgent candidate: safety (even single non-positive voice) or negative mentions
+            if is_safety or neg_items:
+                urgent_voices = [v for _, v in neg_items] or [v for v, s in voices_with_sent if s != "positive"]
+                num = len(neg_items) if neg_items else len(urgent_voices)
+                if num > 0:
+                    if insufficient:
+                        rate_pct, ci_pct = None, None
+                    else:
+                        rate, lo, hi = wilson_ci(num, denominator)
+                        rate_pct = _pct(rate)
+                        ci_pct = [_pct(lo), _pct(hi)]
+                    delta_pp, delta_text, baseline_text = _period_delta(
+                        prod_labels, tid, "negative", insufficient=insufficient
+                    )
+                    priority = "P0" if is_safety else ("P1" if risk_level in ("P0", "P1") else "P2")
+                    expert = _recommended_expert(dept_owner, is_safety, "urgent")
+                    picked = _pick_multilingual_quotes(urgent_voices, prefer_positive=False, limit=6)
+                    langs_cn = " / ".join(dict.fromkeys(_LANG_CN.get(str(v.get("source_lang") or "en"), str(v.get("source_lang") or "en")) for v in urgent_voices))
+                    summary = (
+                        f"「{product['title']}」在「{tname}」下共有 {num} 条相关原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
+                        if insufficient
+                        else f"「{product['title']}」在「{tname}」下发现 {num} 条负面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
+                    )
+                    urgent_candidates.append(
+                        {
+                            "finding_id": f"f_urgent_{pid}_{tid}",
+                            "layer": "urgent",
+                            "priority": priority,
+                            "is_safety": is_safety,
+                            "product_id": pid,
+                            "product_title": product["title"],
+                            "sku": product["external_sku_or_asin"],
+                            "is_own": int(product["is_own_product"]) == 1,
+                            "theme_id": tid,
+                            "theme_name": tname,
+                            "dept_owner": dept_owner,
+                            "category": "安全风险" if is_safety else tname,
+                            "title": f"{product['title']}：{tname}",
+                            "summary": summary,
+                            "insufficient_sample": insufficient,
+                            "rate_label": "安全提及率" if is_safety else "负面提及率",
+                            "rate_pct": rate_pct,
+                            "numerator": num,
+                            "denominator": denominator,
+                            "ci_pct": ci_pct,
+                            "delta_pp": delta_pp,
+                            "delta_text": delta_text,
+                            "baseline_text": baseline_text,
+                            "quotes": [_format_finding_quote(v, tname, product) for v in picked],
+                            "handoff_target": expert,
+                            "_sort_key": (
+                                0 if is_safety else 1,
+                                {"P0": 0, "P1": 1, "P2": 2, "P3": 3}.get(priority, 3),
+                                -num,
+                                pid,
+                                tid,
+                            ),
+                        }
+                    )
+
+            # Opportunity candidate: positive theme without safety risk and net-positive
+            if pos_items and not is_safety and len(pos_items) >= len(neg_items):
+                pos_voices = [v for _, v in pos_items]
+                num = len(pos_items)
+                if insufficient:
+                    rate_pct, ci_pct = None, None
+                else:
+                    rate, lo, hi = wilson_ci(num, denominator)
+                    rate_pct = _pct(rate)
+                    ci_pct = [_pct(lo), _pct(hi)]
+                delta_pp, delta_text, baseline_text = _period_delta(
+                    prod_labels, tid, "positive", insufficient=insufficient
+                )
+                expert = _recommended_expert(dept_owner, False, "opportunity")
+                picked = _pick_multilingual_quotes(pos_voices, prefer_positive=True, limit=6)
+                langs_cn = " / ".join(dict.fromkeys(_LANG_CN.get(str(v.get("source_lang") or "en"), str(v.get("source_lang") or "en")) for v in pos_voices))
+                summary = (
+                    f"「{product['title']}」在「{tname}」下收到 {num} 条正面原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
+                    if insufficient
+                    else f"「{product['title']}」在「{tname}」下收获 {num} 条正面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
+                )
+                opp_candidates.append(
+                    {
+                        "finding_id": f"f_opp_{pid}_{tid}",
+                        "layer": "opportunity",
+                        "priority": "P2",
+                        "is_safety": False,
+                        "product_id": pid,
+                        "product_title": product["title"],
+                        "sku": product["external_sku_or_asin"],
+                        "is_own": int(product["is_own_product"]) == 1,
+                        "theme_id": tid,
+                        "theme_name": tname,
+                        "dept_owner": dept_owner,
+                        "category": "核心卖点机会",
+                        "title": f"{product['title']}：{tname}好评突出",
+                        "summary": summary,
+                        "insufficient_sample": insufficient,
+                        "rate_label": "好评提及率",
+                        "rate_pct": rate_pct,
+                        "numerator": num,
+                        "denominator": denominator,
+                        "ci_pct": ci_pct,
+                        "delta_pp": delta_pp,
+                        "delta_text": delta_text,
+                        "baseline_text": baseline_text,
+                        "quotes": [_format_finding_quote(v, tname, product) for v in picked],
+                        "handoff_target": expert,
+                        "_sort_key": (-num, pid, tid),
+                    }
+                )
+
+    urgent_candidates.sort(key=lambda x: x["_sort_key"])
+    opp_candidates.sort(key=lambda x: x["_sort_key"])
+
+    safety_urgent = [c for c in urgent_candidates if c["is_safety"]]
+    other_urgent = [c for c in urgent_candidates if not c["is_safety"]]
+    selected_urgent = safety_urgent + other_urgent[: max(0, 3 - len(safety_urgent))]
+    selected_opp = opp_candidates[:2]
+
+    findings: List[Dict[str, Any]] = []
+    for rank, item in enumerate(selected_urgent + selected_opp, start=1):
+        dept_owner = item.pop("dept_owner")
+        item.pop("_sort_key", None)
+        item["role_order"] = _role_order(dept_owner, item["is_safety"], rank)
+        item["role_note"] = _role_notes(
+            theme_name=item["theme_name"],
+            product_title=item["product_title"],
+            layer=item["layer"],
+            is_safety=item["is_safety"],
+            insufficient=item["insufficient_sample"],
+            numerator=item["numerator"],
+            denominator=item["denominator"],
+            rate_pct=item["rate_pct"],
+            handoff_target=item["handoff_target"],
+        )
+        findings.append(item)
+
+    return {
+        "primary_product_id": primary_product_id,
+        "min_samples": FINDING_MIN_SAMPLES,
+        "findings": findings,
     }

@@ -14,10 +14,10 @@ export interface FiveTupleMetric {
 
 export interface OriginalQuote {
   id: string;
-  lang: 'EN' | 'DE' | 'JA';
+  lang: string;
   langLabel: string;
   platform: string;
-  rating: number;
+  rating: number | null;
   date: string;
   buyerTag: string;
   original: string;
@@ -27,9 +27,13 @@ export interface OriginalQuote {
 
 export interface FindingItem {
   id: string;
+  productId: string;
+  themeId?: string;
   layer: 'urgent' | 'opportunity';
   priority: 'P0' | 'P1' | 'P2';
   isSafety?: boolean;
+  insufficientSample?: boolean;
+  isSample?: boolean;
   category: string;
   title: string;
   summary: string;
@@ -275,17 +279,23 @@ export const SAMPLE_QUOTES: Record<string, OriginalQuote[]> = {
   ],
 };
 
-export const OVERVIEW_FINDINGS: FindingItem[] = [
+/**
+ * Illustrative-only preview cards shown strictly when a not-yet-connected seller
+ * explicitly clicks "先看示例总览". Never rendered for connected workspaces and never handed off.
+ */
+export const DEMO_PREVIEW_FINDINGS: FindingItem[] = [
   {
-    id: 'f-safety-01',
+    id: 'demo-safety-01',
+    productId: '',
     layer: 'urgent',
     priority: 'P0',
     isSafety: true,
+    isSample: true,
     category: '安全与渗漏',
     title: '便携温奶器硅胶密封圈在 45°C 频繁拧合后出现轻微渗漏并波及充电口',
     summary:
-      '近 14 天在美/德/日三站集中出现 38 条相关差评，集中在第 3 周之后的硅胶圈位移，触发热液接触充电接口的高风险安全提醒。',
-    sku: '暖芽 Pro 便携恒温调奶器',
+      '示例商家 WarmSprout 近 14 天在美/德/日三站集中出现 38 条相关差评，触发热液接触充电口的安全置顶提醒。',
+    sku: '示例商品 · WarmSprout Pro',
     metric: {
       rateLabel: '安全渗漏提及率',
       rate: '3.12%',
@@ -307,43 +317,16 @@ export const OVERVIEW_FINDINGS: FindingItem[] = [
     handoffTarget: '产品安全与客诉响应专家',
   },
   {
-    id: 'f-urgent-02',
-    layer: 'urgent',
-    priority: 'P1',
-    category: '安装指引与退货',
-    title: '宽口径奶瓶转接环适配说明不清，导致 14 天内无故障退货上升',
-    summary:
-      '购买暖芽 Mini 的新客中，因无法快速匹配转接环而误判“不兼容”的评价占比达 6.8%，在北美与德国站尤为明显。',
-    sku: '暖芽 Mini 轻享温奶杯',
-    metric: {
-      rateLabel: '适配困惑提及率',
-      rate: '6.82%',
-      numerator: 52,
-      denominator: 762,
-      range95: '5.14% – 8.85%',
-      delta: '+2.10pp',
-      baseline: '对比上月均值 (4.72%)',
-    },
-    roleOrder: { 老板: 3, 产品: 2, 品牌: 3, 运营: 2, 客服: 2 },
-    roleNote: {
-      老板: '无故障退货拉低毛利约 1.8%，投入产出比极高。',
-      产品: '建议外盒与瓶身增加二维码图示对照表。',
-      品牌: '开箱第一印象受损，影响口碑推荐意愿。',
-      运营: 'Listing 附图第 3 张补充常见奶瓶口径适配图可快速止损。',
-      客服: '高频重复咨询项，建议在自动回复置顶适配对照卡片。',
-    },
-    quotes: SAMPLE_QUOTES.adapterGuide,
-    handoffTarget: '商品运营与详情页专家',
-  },
-  {
-    id: 'f-opp-01',
+    id: 'demo-opp-01',
+    productId: '',
     layer: 'opportunity',
-    priority: 'P1',
+    priority: 'P2',
+    isSample: true,
     category: '核心卖点放大',
-    title: '“单次充电 6 小时航班温奶 5 次”成为压倒头部竞品星护宝的第一好评点',
+    title: '单次充电续航与便携收纳成为买家主动提及的高频好评点',
     summary:
-      '相比主要竞品星护宝（平均 2.8 次续航），暖芽 Pro 的长续航与婴儿车杯架适配在 5 星评价中被主动对比提及 164 次，但当前主图尚未突出。',
-    sku: '暖芽 Pro 便携恒温调奶器',
+      '示例商家 WarmSprout 在 5 星评价中被高频称赞续航与便携，可提炼为主图与详情页首屏卖点。',
+    sku: '示例商品 · WarmSprout Pro',
     metric: {
       rateLabel: '长续航好评占比',
       rate: '18.45%',
@@ -351,47 +334,18 @@ export const OVERVIEW_FINDINGS: FindingItem[] = [
       denominator: 889,
       range95: '15.95% – 21.16%',
       delta: '+4.30pp',
-      baseline: '领先星护宝 +9.7pp',
+      baseline: '对比上周期 (14.15%)',
     },
-    roleOrder: { 老板: 2, 产品: 4, 品牌: 2, 运营: 2, 客服: 4 },
+    roleOrder: { 老板: 2, 产品: 2, 品牌: 2, 运营: 2, 客服: 2 },
     roleNote: {
-      老板: '高溢价差异化抓手，适合暑期出行季重点放大。',
-      产品: '下一代可保持电芯规格，继续强化杯架直径兼容。',
-      品牌: '极具传播力的“一次充电飞完全程”真实用户场景。',
+      老板: '差异化抓手，适合出行季重点放大。',
+      产品: '下一代可保持电芯规格并延续杯架兼容设计。',
+      品牌: '极具传播力的真实用户外出场景。',
       运营: '建议移至详情页首屏对比图与广告核心标题。',
-      客服: '售前咨询续航时可直接引用真实多站买家口碑。',
+      客服: '售前咨询续航时可直接引用真实买家口碑。',
     },
     quotes: SAMPLE_QUOTES.batteryTravel,
-    handoffTarget: '品牌增长与投放专家',
-  },
-  {
-    id: 'f-opp-02',
-    layer: 'opportunity',
-    priority: 'P2',
-    category: '细分人群破圈',
-    title: '“琥珀柔光 + 静音夜奶模式”在卧室场景口碑极佳，竞品普遍存在蓝光刺眼痛点',
-    summary:
-      '暖芽 Air 的夜间静音与柔光体验收获 94.2% 正向反馈，而 3 个头部竞品的夜间屏幕刺眼差评合计超过 210 条，具备明显切入窗口。',
-    sku: '暖芽 Air 车载双模式暖奶器',
-    metric: {
-      rateLabel: '夜奶静音正向率',
-      rate: '13.90%',
-      numerator: 91,
-      denominator: 655,
-      range95: '11.34% – 16.79%',
-      delta: '+3.15pp',
-      baseline: '对比上月 (10.75%)',
-    },
-    roleOrder: { 老板: 4, 产品: 3, 品牌: 2, 运营: 3, 客服: 3 },
-    roleNote: {
-      老板: '可拓宽“车载+卧室夜奶”双场景客单覆盖。',
-      产品: '柔光档位记忆功能呼声较高，可纳入迭代清单。',
-      品牌: '适合达人实测“凌晨两点不吵醒宝宝”短视频素材。',
-      运营: '建议新增“卧室夜奶静音”关键词投放组。',
-      客服: '针对夜间使用顾虑的买家，重点强调无提示音模式。',
-    },
-    quotes: SAMPLE_QUOTES.nightFeedOpp,
-    handoffTarget: '内容种草与社媒专家',
+    handoffTarget: '品牌增长与详情页专家',
   },
 ];
 

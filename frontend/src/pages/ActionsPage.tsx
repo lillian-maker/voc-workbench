@@ -1,6 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { getOverview } from '../api/client';
+import { useResource } from '../api/useResource';
 import { BeforeAfterEffectChart } from '../components/Charts';
-import { EFFECT_REVIEW_ITEMS, FindingItem, OVERVIEW_FINDINGS } from '../data/mockData';
+import { findingFromApi } from '../data/findings';
+import { EFFECT_REVIEW_ITEMS, FindingItem } from '../data/mockData';
 import { LiveActionList } from '../components/LiveActionList';
 import { useNavigate } from '../a11y/navigate';
 
@@ -13,12 +16,18 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
   const [selectedId, setSelectedId] = useState(EFFECT_REVIEW_ITEMS[0].id);
   const [chartMethod, setChartMethod] = useState<'DiD 双重差分' | 'ITS 中断时间序列' | '前后对比'>('DiD 双重差分');
 
+  const [overviewRes] = useResource(getOverview);
+  const liveFindings = useMemo(
+    () => (overviewRes.state === 'ready' && overviewRes.data.findings ? overviewRes.data.findings.map(findingFromApi) : []),
+    [overviewRes]
+  );
+
   const activeItem =
     EFFECT_REVIEW_ITEMS.find((i) => i.id === selectedId) ?? EFFECT_REVIEW_ITEMS[0];
 
   const handleOpenSourceFinding = () => {
-    const f = OVERVIEW_FINDINGS.find((x) => x.id === activeItem.findingId) ?? OVERVIEW_FINDINGS[0];
-    onSelectFinding(f);
+    const f = liveFindings.find((x) => x.id === activeItem.findingId) ?? liveFindings[0];
+    if (f) onSelectFinding(f);
   };
 
   return (

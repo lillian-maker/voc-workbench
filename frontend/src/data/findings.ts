@@ -1,0 +1,55 @@
+import { OverviewFinding } from '../api/client';
+import { FindingItem, RolePerspective, ROLES } from './mockData';
+
+function roleRecord<T>(src: Record<string, T> | undefined, fallback: T): Record<RolePerspective, T> {
+  const out = {} as Record<RolePerspective, T>;
+  for (const r of ROLES) {
+    out[r] = src && src[r] !== undefined ? src[r] : fallback;
+  }
+  return out;
+}
+
+export function findingFromApi(item: OverviewFinding): FindingItem {
+  const insufficient = Boolean(item.insufficient_sample);
+  return {
+    id: item.finding_id,
+    productId: item.product_id,
+    themeId: item.theme_id,
+    layer: item.layer,
+    priority: item.priority,
+    isSafety: item.is_safety,
+    insufficientSample: insufficient,
+    isSample: false,
+    category: item.category,
+    title: item.title,
+    summary: item.summary,
+    sku: `${item.product_title} · ${item.sku}`,
+    metric: {
+      rateLabel: item.rate_label,
+      rate: insufficient || item.rate_pct === null ? '样本不足' : `${item.rate_pct.toFixed(2)}%`,
+      numerator: item.numerator,
+      denominator: item.denominator,
+      range95:
+        insufficient || !item.ci_pct
+          ? '样本不足（不出区间）'
+          : `${item.ci_pct[0].toFixed(2)}% – ${item.ci_pct[1].toFixed(2)}%`,
+      delta: item.delta_text,
+      baseline: item.baseline_text,
+    },
+    roleOrder: roleRecord(item.role_order, item.is_safety ? 0 : 99),
+    roleNote: roleRecord(item.role_note, item.summary),
+    quotes: item.quotes.map((q) => ({
+      id: q.voice_id,
+      lang: q.lang_code || q.lang.toUpperCase(),
+      langLabel: q.lang_label || q.lang_cn,
+      platform: q.platform_label || q.platform || '公开评论',
+      rating: q.rating,
+      date: q.occurred_at,
+      buyerTag: `匿名买家 · ${q.lang_cn}`,
+      original: q.original,
+      zh: q.zh,
+      sku: q.product_title || item.product_title,
+    })),
+    handoffTarget: item.handoff_target,
+  };
+}

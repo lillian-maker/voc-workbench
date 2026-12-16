@@ -5,7 +5,7 @@ import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { TopNav } from './components/TopNav';
 import { NavigateContext } from './a11y/navigate';
 import { pageKey } from './api/events';
-import { postActionHandoff, PRIMARY_PRODUCT_ID } from './api/client';
+import { postActionHandoff } from './api/client';
 import { failureToastMessage, OfflineBanner } from './components/StateView';
 import { FindingItem } from './data/mockData';
 import { ActionsPage } from './pages/ActionsPage';
@@ -69,9 +69,14 @@ export const App: React.FC = () => {
       setConnectModalOpen(true);
       return;
     }
+    if (finding.isSample || !finding.productId) {
+      showToast('这是示例数据。接入你的商品后，才能交给 Sage App 的专家。');
+      return;
+    }
     setSelectedFinding(null);
     const result = await postActionHandoff({
-      product_id: PRIMARY_PRODUCT_ID,
+      product_id: finding.productId,
+      theme_id: finding.themeId,
       title: finding.title,
       severity: finding.priority,
       item_type: finding.isSafety ? 'risk' : 'improve',

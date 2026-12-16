@@ -19,8 +19,10 @@ from ..analytics.effect_review import (
 )
 from ..analytics.sound_base import dual_sort_themes
 from ..analytics.workspace_views import (
+    build_overview_findings,
     build_product_detail,
     build_products_view,
+    countable_labels,
     product_health,
     product_nps,
     product_nps_inputs,
@@ -227,11 +229,13 @@ class VocApiRouter:
     def _cap_list_findings(
         self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
     ) -> Dict[str, Any]:
-        labels = self.db.tenant_select(
-            "label_results",
-            tenant_id=tenant_id,
-            workspace_id=workspace_id,
-            where="is_countable = 1",
+        labels = countable_labels(
+            self.db.tenant_select(
+                "label_results",
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                where="is_countable = 1",
+            )
         )
         voices = self.db.tenant_select(
             "voices", tenant_id=tenant_id, workspace_id=workspace_id
@@ -361,6 +365,10 @@ class VocApiRouter:
             bind_params.append(str(params["source_domain"]))
 
         limit = int(params.get("limit", 20))
+        theme_id = str(params.get("theme_id") or "").strip()
+        sentiment = str(params.get("sentiment") or "").strip().lower()
+        keyword = str(params.get("keyword") or "").strip().lower()
+        needs_post_filter = bool(theme_id or sentiment or keyword)
         voices = self.db.tenant_select(
             "voices",
             tenant_id=tenant_id,
@@ -368,27 +376,50 @@ class VocApiRouter:
             where=" AND ".join(where_parts) if where_parts else None,
             params=bind_params,
             order_by="occurred_at DESC",
-            limit=limit,
+            limit=None if needs_post_filter else limit,
         )
-        keyword = str(params.get("keyword") or "").strip().lower()
+        if theme_id or sentiment:
+            lbls = countable_labels(
+                self.db.tenant_select(
+                    "label_results",
+                    tenant_id=tenant_id,
+                    workspace_id=workspace_id,
+                    where="is_countable = 1",
+                )
+            )
+            matched_ids = {
+                str(lb["voice_id"])
+                for lb in lbls
+                if (not theme_id or str(lb["theme_id"]) == theme_id)
+                and (not sentiment or str(lb.get("sentiment") or "").lower() == sentiment)
+            }
+            voices = [v for v in voices if str(v["voice_id"]) in matched_ids]
         if keyword:
             voices = [
-                v for v in voices if keyword in str(v.get("content_redacted") or "").lower()
+                v
+                for v in voices
+                if keyword in str(v.get("content_redacted") or "").lower()
+                or keyword in str(v.get("translated_zh") or "").lower()
             ]
+        total_matched = len(voices)
+        voices = voices[:limit]
 
         return {
             "capability": "voc.query_voices",
             "product_id": params.get("product_id"),
             "quota": quota_info,
             "total_returned": len(voices),
+            "total_matched": total_matched,
             "voices_count": len(voices),
             "quotes": [
                 {
                     "voice_id": v["voice_id"],
                     "product_id": v["product_id"],
                     "source_domain": v["source_domain"],
+                    "source_lang": v.get("source_lang"),
                     "rating": v["rating"],
                     "content_redacted": v["content_redacted"],
+                    "translated_zh": v.get("translated_zh"),
                 }
                 for v in voices
             ],
@@ -954,7 +985,14 @@ class VocApiRouter:
             overview["price_catalog"] = get_price_catalog(self.db)
             overview["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
             overview.update(self._setup_status(tenant_id, workspace_id, overview))
+            findings_view = build_overview_findings(*self._product_tables(tenant_id, workspace_id))
+            overview["primary_product_id"] = findings_view["primary_product_id"]
+            overview["min_samples"] = findings_view["min_samples"]
+            overview["findings"] = findings_view["findings"]
             return 200, overview
+
+        if m == "GET" and clean_path == "/api/v1/workbench/findings":
+            return 200, build_overview_findings(*self._product_tables(tenant_id, workspace_id))
 
         if m == "GET" and clean_path == "/api/v1/workbench/query/quota":
             return 200, read_daily_quota(self.db, tenant_id, workspace_id)

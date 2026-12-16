@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FailureKind,
+  getOverview,
   getReport,
   getReports,
   postActionHandoff,
   postReportAppeal,
-  PRIMARY_PRODUCT_ID,
   ReportBody,
   ReportDetail,
   ReportSummary,
 } from '../api/client';
+import { useResource } from '../api/useResource';
 import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data/reportCatalog';
 import { fmtNps } from '../data/format';
 import { Dialog } from '../components/Dialog';
@@ -190,10 +191,21 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
     onToast('申诉未提交成功，请检查内容后重试。');
   };
 
+  const [overviewRes] = useResource(getOverview);
+  const primaryProductId = overviewRes.state === 'ready' ? overviewRes.data.primary_product_id ?? null : null;
+
   const handleHandoffAction = async (title: string, priority?: string) => {
     const severity = priority && /^P[0-3]$/.test(priority) ? priority : 'P2';
+    const findings = detail?.body.sections.关键发现与数据口径.findings ?? [];
+    const reportObjId = findings.find((f) => f.five_tuple)?.five_tuple?.object_id;
+    const targetProductId =
+      (reportObjId && reportObjId !== 'workspace_overall' ? reportObjId : null) ?? primaryProductId;
+    if (!targetProductId) {
+      onToast('当前工作区还没有监测商品，请先添加商品后再交接给专家。');
+      return;
+    }
     const res = await postActionHandoff({
-      product_id: PRIMARY_PRODUCT_ID,
+      product_id: targetProductId,
       title,
       severity,
       item_type: 'action',

@@ -82,6 +82,7 @@ class CrossTenantIsolationTest(unittest.TestCase):
         rid, aid, uid = self.report_id, self.action_id, self.upload_id
         reqs = [
             ("GET", "/api/v1/workbench/overview", None),
+            ("GET", "/api/v1/workbench/findings", None),
             ("GET", "/api/v1/workbench/products", None),
             ("GET", "/api/v1/workbench/products/prod_ws_01", None),
             ("GET", "/api/v1/workbench/products/prod_comp_01", None),

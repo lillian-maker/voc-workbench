@@ -1,7 +1,5 @@
 import { handleUnauthorized, sessionToken } from './session';
 
-export const PRIMARY_PRODUCT_ID = 'prod_ws_01';
-
 export type HandoffItemType = 'risk' | 'improve' | 'logistics' | 'action';
 
 export interface HandoffPayload {
@@ -121,12 +119,14 @@ export async function postActionHandoff(
 
 export async function postSmartQuery(
   query: string,
-  productId: string = PRIMARY_PRODUCT_ID
+  productId?: string
 ): Promise<SmartQueryResult> {
   try {
+    const bodyPayload: Record<string, string> = { query };
+    if (productId) bodyPayload.product_id = productId;
     const res = await fetchWithTimeout(
       '/api/v1/workbench/query',
-      { method: 'POST', headers: authHeaders(), body: JSON.stringify({ query, product_id: productId }) },
+      { method: 'POST', headers: authHeaders(), body: JSON.stringify(bodyPayload) },
       READ_TIMEOUT_MS
     );
     if (res.status === 429) {
@@ -180,6 +180,7 @@ export interface FiveTuple {
   denominator: number;
   ci_low: number;
   ci_high: number;
+  object_id?: string;
   time_window?: string;
 }
 
@@ -316,6 +317,54 @@ export interface DataFreshness {
   stale_sources: { platform: string; name_cn: string; last_refreshed_at: string | null; age_hours: number | null }[];
 }
 
+export interface OverviewQuote {
+  voice_id: string;
+  lang: string;
+  lang_cn: string;
+  lang_code: string;
+  lang_label: string;
+  rating: number | null;
+  original: string;
+  zh: string;
+  occurred_at: string;
+  source_domain: string | null;
+  platform: string | null;
+  platform_label: string;
+  theme_name: string | null;
+  product_id: string;
+  product_title: string;
+  sku: string;
+}
+
+export interface OverviewFinding {
+  finding_id: string;
+  layer: 'urgent' | 'opportunity';
+  priority: 'P0' | 'P1' | 'P2';
+  is_safety: boolean;
+  product_id: string;
+  product_title: string;
+  sku: string;
+  is_own: boolean;
+  theme_id: string;
+  theme_name: string;
+  category: string;
+  title: string;
+  summary: string;
+  insufficient_sample: boolean;
+  rate_label: string;
+  rate_pct: number | null;
+  numerator: number;
+  denominator: number;
+  ci_pct: [number, number] | null;
+  delta_pp: number | null;
+  delta_text: string;
+  baseline_text: string;
+  quotes: OverviewQuote[];
+  handoff_target: string;
+  role_order: Record<string, number>;
+  role_note: Record<string, string>;
+}
+
 export interface OverviewStats {
   data_freshness?: DataFreshness;
   monitored_products_count: number;
@@ -327,9 +376,17 @@ export interface OverviewStats {
   workspace_name?: string;
   connected_sources_count?: number;
   setup_stage?: 'not_started' | 'collecting' | 'ready';
+  primary_product_id?: string | null;
+  min_samples?: number;
+  findings?: OverviewFinding[];
 }
 
 export const getOverview = () => getJson<OverviewStats>('/api/v1/workbench/overview');
+
+export const getFindings = () =>
+  getJson<{ primary_product_id: string | null; min_samples: number; findings: OverviewFinding[] }>(
+    '/api/v1/workbench/findings'
+  );
 
 export interface ProductSummary {
   product_id: string;
