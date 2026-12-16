@@ -805,7 +805,8 @@ class VocApiRouter:
         try:
             tenant_id, user_id, role = authenticate_request(hdrs, self.token_store)
         except UnauthorizedError as exc:
-            return 401, {"error": "unauthorized", "message": str(exc)}
+            login_url = self.sso_config.login_url if self.sso_config else SsoConfig.login_url
+            return 401, {"error": "unauthorized", "message": str(exc), "login_url": login_url}
 
         params: Dict[str, Any] = {}
         if query_params:

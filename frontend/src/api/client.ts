@@ -1,3 +1,5 @@
+import { handleUnauthorized, sessionToken } from './session';
+
 export const PRIMARY_PRODUCT_ID = 'prod_ws_01';
 
 export type HandoffItemType = 'risk' | 'improve' | 'logistics' | 'action';
@@ -67,18 +69,21 @@ export interface SmartQueryResult {
   quotes?: QueryQuote[];
 }
 
-const DEFAULT_TOKEN = 'sage_internal_dev_token';
-
 /** Reads give up after this long so a hung request shows 超时 instead of an endless skeleton. */
 export const READ_TIMEOUT_MS = 20_000;
 /** Writes include report generation, which computes synchronously on the server. */
 export const WRITE_TIMEOUT_MS = 90_000;
 
-async function fetchWithTimeout(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+export async function fetchWithTimeout(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(path, { ...init, signal: controller.signal });
+    const res = await fetch(path, { ...init, signal: controller.signal });
+    if (res.status === 401) {
+      const body = (await res.clone().json().catch(() => ({}))) as { login_url?: string };
+      handleUnauthorized(body.login_url);
+    }
+    return res;
   } finally {
     window.clearTimeout(timer);
   }
@@ -91,10 +96,10 @@ export function failureKindFromError(err: unknown): FailureKind {
 }
 
 export function authHeaders(): Record<string, string> {
-  return {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${DEFAULT_TOKEN}`,
-  };
+  const token = sessionToken();
+  return token
+    ? { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+    : { 'Content-Type': 'application/json' };
 }
 
 export async function postActionHandoff(
@@ -235,6 +240,29 @@ async function postJson<T>(
     );
     const parsed = (await res.json().catch(() => undefined)) as T | undefined;
     return { live: res.status < 500, status: res.status, data: parsed, kind: failureKindFromStatus(res.status) };
+  } catch (err) {
+    return { live: false, kind: failureKindFromError(err) };
+  }
+}
+
+export interface ExchangeResult {
+  token?: string;
+  expires_at?: string;
+  role?: string;
+  login_url?: string;
+  message?: string;
+}
+
+/** Sends no session header: the ticket is the only credential on this call. */
+export async function postSsoExchange(ticket: string): Promise<ApiResult<ExchangeResult>> {
+  try {
+    const res = await fetchWithTimeout(
+      '/api/v1/auth/exchange',
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket }) },
+      READ_TIMEOUT_MS
+    );
+    const data = (await res.json().catch(() => undefined)) as ExchangeResult | undefined;
+    return { live: res.status < 500, status: res.status, data, kind: failureKindFromStatus(res.status) };
   } catch (err) {
     return { live: false, kind: failureKindFromError(err) };
   }

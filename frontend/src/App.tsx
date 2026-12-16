@@ -15,6 +15,7 @@ import { OverviewPage } from './pages/OverviewPage';
 import { ProductsPage } from './pages/ProductsPage';
 import { QueryPage } from './pages/QueryPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { SsoPage } from './pages/SsoPage';
 
 function parseHashPath(): string {
   const raw = window.location.hash.replace(/^#/, '');
@@ -85,6 +86,18 @@ export const App: React.FC = () => {
   };
 
   const activeAuthCount = Object.values(authLevels).filter(Boolean).length;
+
+  if (currentPath === '/sso') {
+    // Sign-in runs before any workbench data loads, so no navigation or page requests here.
+    return (
+      <NavigateContext.Provider value={navigate}>
+        <main id="main-content" className="page-container">
+          <SsoPage />
+        </main>
+        <LiveAnnouncer />
+      </NavigateContext.Provider>
+    );
+  }
 
   const renderPage = () => {
     if (currentPath === '/onboarding') {

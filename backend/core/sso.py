@@ -144,7 +144,7 @@ def exchange_ticket(
     except sqlite3.IntegrityError:
         return 401, {"error": "unauthorized", "message": "登录链接已使用，请重新登录", "login_url": cfg.login_url}
     except TicketError:
-        return 403, {"error": "forbidden", "message": "该账号无法进入此工作台"}
+        return 403, {"error": "forbidden", "message": "该账号无法进入此工作台", "login_url": cfg.login_url}
     return 200, {"token": token, "expires_at": _iso(expires), "role": role, "workspace_id": workspace_id}
 
 

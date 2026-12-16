@@ -80,7 +80,15 @@ class SageSignOnTest(unittest.TestCase):
         _, res = self._exchange(sign_ticket(claims(), SECRET))
         st, out = self.router.handle_request("POST", "/api/v1/auth/logout", headers={"Authorization": f"Bearer {res['token']}"})
         self.assertEqual((st, out["session_revoked"]), (200, True))
-        self.assertEqual(self._get(res["token"], "/api/v1/workbench/overview")[0], 401)
+        st, body = self._get(res["token"], "/api/v1/workbench/overview")
+        self.assertEqual((st, body["login_url"]), (401, "/login?next=customer-voice"))
+
+    def test_unauthorized_points_to_configured_login(self) -> None:
+        router = VocApiRouter(self.db, self.store, sso_config=SsoConfig(secret=SECRET, login_url="https://sage.example/login"))
+        st, body = router.handle_request("GET", "/api/v1/workbench/overview", headers={})
+        self.assertEqual((st, body["login_url"]), (401, "https://sage.example/login"))
+        st, body = VocApiRouter(self.db, self.store).handle_request("GET", "/api/v1/workbench/overview", headers={})
+        self.assertEqual((st, body["login_url"]), (401, "/login?next=customer-voice"))
 
     def test_expired_session_rejected(self) -> None:
         _, res = self._exchange(sign_ticket(claims(), SECRET))
@@ -94,8 +102,8 @@ class SageSignOnTest(unittest.TestCase):
 
     def test_same_user_cannot_hop_accounts(self) -> None:
         self.assertEqual(self._exchange(sign_ticket(claims(acct="acct_one11"), SECRET))[0], 200)
-        st, _ = self._exchange(sign_ticket(claims(acct="acct_two22"), SECRET))
-        self.assertEqual(st, 403)
+        st, res = self._exchange(sign_ticket(claims(acct="acct_two22"), SECRET))
+        self.assertEqual((st, res["login_url"]), (403, "/login?next=customer-voice"))
 
     def test_role_matrix(self) -> None:
         tokens = {}
