@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Cross-page numeric consistency browser check (D11, 11 checks)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import urllib.request
+
+from playwright.sync_api import sync_playwright
+
+from _common import CheckRunner, DEFAULT_API_URL, DEFAULT_BASE_URL, DEV_TOKEN
+
+
+def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int:
+    headers = {"Authorization": f"Bearer {DEV_TOKEN}", "Content-Type": "application/json"}
+
+    def api(path: str, body=None):
+        req = urllib.request.Request(
+            api_url + path,
+            data=json.dumps(body).encode("utf-8") if body is not None else None,
+            headers=headers,
+            method="POST" if body is not None else "GET",
+        )
+        return json.load(urllib.request.urlopen(req))
+
+    fmt = lambda v: "0.0" if v == 0 else f"{v:+.1f}"
+    view = api("/api/v1/workbench/products")
+    own = next(p for p in view["own_products"] if p["product_id"] == "prod_ws_01")
+    nps_str = fmt(own["nps_estimate"])
+    lo_str = fmt(own["nps_ci"][0])
+    hi_str = fmt(own["nps_ci"][1])
+    hs_str = str(own["health_score"])
+    print("API:", "NPS", nps_str, "CI", lo_str, hi_str, "health", hs_str, "samples", own["samples"], flush=True)
+
+    runner = CheckRunner()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        pg = browser.new_page()
+        pg.goto(f"{base_url}/#/workbench")
+        pg.wait_for_timeout(1500)
+        pg.get_by_role("button", name="展开全部 4 项").click()
+        sec = pg.locator("section", has=pg.get_by_role("heading", name="3. 其他经营场景"))
+        tiles = sec.inner_text()
+        runner.check(
+            "overview NPS tile = API",
+            f"估算净推荐值 {nps_str}" in tiles and f"95% 区间 {lo_str} 至 {hi_str}" in tiles,
+            tiles.replace("\n", " ")[:200],
+        )
+        runner.check("overview logistics tile = 未接入", "物流与包装破损\n未接入" in tiles or "未接入\n未接入" in tiles)
+        runner.check("sample tiles labelled", tiles.count("示例数据") == 2)
+
+        pg.get_by_role("button", name=re.compile("推荐意愿")).click()
+        pg.wait_for_timeout(1500)
+        runner.check(
+            "NPS tile opens own product",
+            pg.url.endswith("#/products/prod_ws_01") and "健康分" in pg.locator("main").inner_text(),
+            pg.url,
+        )
+        main_text = pg.locator("main").inner_text()
+        runner.check("product header health = API", f"健康分 {hs_str}" in main_text)
+
+        pg.get_by_role("tab", name="NPS").click()
+        pg.wait_for_timeout(400)
+        main_text = pg.locator("main").inner_text()
+        runner.check("product NPS tab = API", nps_str in main_text and f"95% 区间 {lo_str} 至 {hi_str}" in main_text)
+
+        pg.get_by_role("tab", name="物流矩阵").click()
+        pg.wait_for_timeout(300)
+        runner.check("product logistics tab = 未接入", "未接入" in pg.locator("main").inner_text())
+
+        pg.goto(f"{base_url}/#/products")
+        pg.wait_for_timeout(1500)
+        row = pg.locator("tr", has_text=own["title"]).first.inner_text()
+        runner.check("products list row health & NPS = API", hs_str in row and nps_str in row, row.replace("\n", " | ")[:160])
+
+        rep = api("/api/v1/workbench/reports/generate", {"template_code": 3, "tier": "标准"})
+        pg.goto(f"{base_url}/#/reports?report={rep['report_id']}")
+        pg.wait_for_timeout(2000)
+        main_text = pg.locator("main").inner_text()
+        runner.check("report summary NPS = API", f"推荐意愿估算为 {nps_str}（95% 区间 {lo_str} 至 {hi_str}）" in main_text)
+        runner.check("report finding NPS = API", nps_str in main_text)
+        browser.close()
+
+    return runner.summary()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run cross-page numeric consistency browser check.")
+    parser.add_argument("--base", default=DEFAULT_BASE_URL)
+    parser.add_argument("--api", default=DEFAULT_API_URL)
+    args = parser.parse_args()
+    return run(args.base.rstrip("/"), args.api.rstrip("/"))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
