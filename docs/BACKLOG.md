@@ -13,7 +13,7 @@
 | A4 | X1–X6 数据自检，按工作区真实样本量运行 | 完成 | 报告生成不再使用默认样本量 |
 | A5 | 六段式报告渲染，卖家可见文本无内部编号 | 完成 | 单测覆盖 8 个模板 |
 | A6 | 60 个跨品类主题 + 打标路由与三层门禁；规则兜底标签永不计数 | 完成 | P15 已闭环 |
-| A7 | 接入真实打标模型并过 246 条金标 | 阻塞 | A7-① 已完成：新增 OpenAI 兼容打标适配器 `backend/nlp/openai_predictor.py`（支持 DeepSeek/Kimi、60 主题闭集提示词、密钥只读环境变量、超时与美元预算熔断）并接入 `backend/nlp/golden_eval.py`，模拟单测全部通过，拿到密钥后一条命令可跑基线（见 `docs/engineering/A7_金标基线.md`）。A7-② 仍阻塞：需一把模型密钥或 ZJ 提供正式模型端点/完整代码（T2），以及 246 条分层金标过门禁后再切计数来源 |
+| A7 | 接入真实打标模型并过 246 条金标 | 阻塞 | A7-① 与 6 项验收合同修复及 Serving 绑定已完成：`golden_eval.py` 补齐主题层全分母、默认 `min_tag_support=30`、零预测显式失败与 `unverified`、PRD 8.1 首要主题说中率与双人仲裁前 Cohen κ、输入校验、顶层 `passed` 与 CLI 非零退出码、`--out` 自动建目录；`tagger_router.py` 删除关键词默认打分改为 fail-closed；新增 `backend/nlp/serving.py` 与 `POST /api/v1/workbench/tagging/run`（须独立审批 + 匹配的 PRD 三层通过回执方写计数）；`A7_金标基线.md` 补齐源提交/文件 SHA/去 Zendesk 规则。A7-② 仍阻塞：LL 已拍板路径 A 自备测试账号，等待周健侧确认合同冻结后交付 246 条 60 主题分层金标（5–8 个工作日） |
 | A8 | 跨租户隔离渗透测试（0 越权） | 完成 | `backend/tests/test_tenant_isolation.py`：全部路由与 9 个能力 0 越权；修复工作区参数可篡改、交接可引用他人商品、查询日期可重置日上限 |
 
 ## B. 数据采集与平台直连
@@ -25,7 +25,7 @@
 | B3 | Amazon SP-API 5 个非个人信息角色与 Ads API 申请 | 待做 | 材料已备（`docs/engineering/D17_*`），需 LL 用开发者账号提交 |
 | B4 | Amazon 消息邮件中继、Amazon Ads、eDesk 适配器 | 完成 | 代码、接口、连接页与 27 项回放测试已完成，见 `docs/engineering/B4_连接器.md`。真实联调待凭证：广告依赖 B3 审核，邮件中继依赖 F3 部署与收信域名，eDesk 需一个试点卖家令牌 |
 | B5 | Walmart 适配器 | 阻塞 | 等方案商确认（T4） |
-| B6 | 公开采集 D01–D34 接入真实运行 | 阻塞 | 需 ZJ 答复问答端点与 AD-Growth 取数（T2） |
+| B6 | 公开采集 D01–D34 接入真实运行 | 阻塞 | 已补齐工作台侧消费骨架（`0009_collection_jobs.sql`、`collection_jobs`、`/api/v1/workbench/collections/jobs` 与 `/ingest` 脱敏去重入库）与统一数据集注册表 `backend/core/dataset_registry.py`（消除 D13/D15/D16 编号歧义）。LL 已拍板：测试期 D08 竞品页 Q&A 不采；AD-Growth（D13/D26）接受「字段差距表 + 一次性单店脱敏快照」降级方案。仍阻塞：等 DIH Owner 2 工作日四态表与单 ASIN 受控实测回执 |
 | B7 | 断开连接即删数状态机 | 完成 | 撤销令牌、保留或删除数据、审计记录；卖家 CSV 支持撤回删除 |
 
 ## C. 核心应用与扩展场景

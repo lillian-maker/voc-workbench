@@ -13,8 +13,10 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from backend.nlp.golden_eval import (
+    DEFAULT_MIN_TAG_SUPPORT,
     MISSING,
     GoldItem,
+    GoldValidationError,
     Prediction,
     agreement_kappa,
     evaluate,
@@ -83,14 +85,214 @@ class GoldEvalUnitTest(unittest.TestCase):
                 _row("b", "negative", "detractor", ["T2"]),  # model returned nothing for this row
             ]
         )
-        report = evaluate(load_gold(path, tags_trusted=True), stored_predictor(path, "m"))
+        report = evaluate(load_gold(path, tags_trusted=True), stored_predictor(path, "m"), min_tag_support=1)
         self.assertEqual(report["items"], 2)
         self.assertEqual(report["predicted"], 1)
+        self.assertEqual(report["coverage"], 0.5)
         self.assertEqual(report["sentiment"]["n"], 2)
         self.assertEqual(report["sentiment"]["hit_rate"], 0.5)
         self.assertEqual(report["sentiment"]["missing_predictions"], 1)
         self.assertFalse(report["sentiment"]["passed"])
-        self.assertEqual(report["tags"]["n"], 1)
+        # §3.1: theme layer keeps ALL gold-tagged rows in denominator (no shrinkage on failed calls)
+        self.assertEqual(report["tags"]["n"], 2)
+        self.assertEqual(report["tags"]["missing_predictions"], 1)
+        self.assertEqual(report["tags"]["micro_recall"], 0.5)
+        self.assertEqual(report["tags"]["exact_match"], 0.5)
+        self.assertEqual(report["tags"]["per_tag"]["T2"]["gate_status"], "failed_zero_prediction")
+        self.assertFalse(report["tags"]["passed"])
+        self.assertFalse(report["passed"])
+
+    def test_246_row_contract_recalculation_never_inflates_theme_recall(self) -> None:
+        """§3.1 exact arithmetic check: 246 rows (3x82), 67 correct + 15 failed calls per class."""
+        classes = [
+            ("positive", "promoter", "THM-UD-08"),
+            ("neutral", "passive", "THM-VP-01"),
+            ("negative", "detractor", "THM-PQ-10"),
+        ]
+        items = []
+        preds = {}
+        idx = 0
+        for sent, nps, tid in classes:
+            for k in range(82):
+                rid = f"r_{idx:03d}"
+                items.append(
+                    GoldItem(
+                        rid,
+                        f"review {rid}",
+                        "en",
+                        sent,
+                        nps,
+                        frozenset({tid}),
+                        first_theme=tid,
+                        annotator_a=tid,
+                        annotator_b=tid,
+                    )
+                )
+                if k < 67:
+                    preds[rid] = Prediction(sent, nps, frozenset({tid}), first_theme=tid)
+                else:
+                    preds[rid] = Prediction(None, None, frozenset(), first_theme=None)
+                idx += 1
+
+        report = evaluate(items, lambda it: preds[it.item_id], min_tag_support=30)
+        self.assertEqual(report["items"], 246)
+        self.assertEqual(report["predicted"], 201)
+        self.assertAlmostEqual(report["sentiment"]["hit_rate"], 0.8171, places=4)
+        self.assertEqual(report["tags"]["n"], 246)
+        self.assertEqual(report["tags"]["missing_predictions"], 45)
+        # True recall is 201/246 = 0.8171, NEVER inflated to 1.0
+        self.assertAlmostEqual(report["tags"]["micro_recall"], 0.8171, places=4)
+        self.assertAlmostEqual(report["first_theme"]["hit_rate"], 0.8171, places=4)
+        self.assertFalse(report["passed"])  # coverage 201/246 = 0.8171 < 0.90
+
+    def test_zero_prediction_required_themes_fail_and_low_support_marked_unverified(self) -> None:
+        self.assertEqual(DEFAULT_MIN_TAG_SUPPORT, 30)
+        items = [GoldItem(f"a_{i}", "", "en", "negative", "detractor", frozenset({"THM-PQ-01"})) for i in range(35)]
+        items += [GoldItem(f"b_{i}", "", "en", "positive", "promoter", frozenset({"THM-UD-08"})) for i in range(35)]
+        items += [GoldItem(f"c_{i}", "", "en", "neutral", "passive", frozenset({"THM-VP-02"})) for i in range(6)]
+
+        # Model predicts THM-PQ-01 accurately, completely misses THM-UD-08 (0 predictions!), and predicts 6 of THM-VP-02
+        def pred(it: GoldItem) -> Prediction:
+            if "THM-PQ-01" in (it.tags or ()):
+                return Prediction("negative", "detractor", frozenset({"THM-PQ-01"}), first_theme="THM-PQ-01")
+            if "THM-VP-02" in (it.tags or ()):
+                return Prediction("neutral", "passive", frozenset({"THM-VP-02"}), first_theme="THM-VP-02")
+            return Prediction("positive", "promoter", frozenset(), first_theme=None)
+
+        report = evaluate(items, pred, min_tag_support=30, required_themes=["THM-PQ-01", "THM-UD-08"])
+        tags = report["tags"]
+        self.assertEqual(tags["per_tag"]["THM-PQ-01"]["gate_status"], "passed")
+        self.assertEqual(tags["per_tag"]["THM-UD-08"]["gate_status"], "failed_zero_prediction")
+        self.assertIn("THM-UD-08", tags["failed_tags"])
+        # Under-supported theme stays visible as `unverified` instead of vanishing
+        self.assertEqual(tags["per_tag"]["THM-VP-02"]["gate_status"], "unverified")
+        self.assertIn("THM-VP-02", tags["unverified_tags"])
+        self.assertFalse(tags["passed"])
+        self.assertFalse(report["passed"])
+
+    def test_prd_three_layer_gate_measures_first_theme_and_dual_annotator_kappa(self) -> None:
+        # 1) Gold missing first_theme / dual annotators -> prd_three_layer_gate CANNOT claim PASS
+        no_prd_items = [
+            GoldItem(f"s_{i}", "", "en", "positive", "promoter", frozenset({"THM-UD-08"}))
+            for i in range(32)
+        ]
+        r_incomplete = evaluate(
+            no_prd_items,
+            lambda _i: Prediction("positive", "promoter", frozenset({"THM-UD-08"}), first_theme="THM-UD-08"),
+            require_prd_three_layer=True,
+        )
+        self.assertEqual(r_incomplete["prd_three_layer_gate"]["status"], "incomplete_gold_schema")
+        self.assertFalse(r_incomplete["prd_three_layer_gate"]["passed"])
+        self.assertFalse(r_incomplete["passed"])
+
+        # 2) Full PRD 8.1 gold schema (3 themes x 32 = 96 rows, high annotator agreement & primary hit rate)
+        themes = ("THM-PQ-01", "THM-LP-03", "THM-UD-08")
+        full_items = []
+        preds = {}
+        idx = 0
+        for t_idx, tid in enumerate(themes):
+            for k in range(32):
+                rid = f"p_{idx:03d}"
+                # Pre-adjudication annotators agree on 30/32 rows -> kappa >> 0.61
+                ann_b = tid if k < 30 else themes[(t_idx + 1) % 3]
+                full_items.append(
+                    GoldItem(
+                        rid,
+                        f"text {rid}",
+                        "en",
+                        "negative" if t_idx < 2 else "positive",
+                        "detractor" if t_idx < 2 else "promoter",
+                        frozenset({tid}),
+                        first_theme=tid,
+                        annotator_a=tid,
+                        annotator_b=ann_b,
+                    )
+                )
+                # Model hits 30/32 per theme -> Wilson lower ~0.799 >= 0.70, primary hit rate 93.75% >= 80%
+                pred_tid = tid if k < 30 else themes[(t_idx + 1) % 3]
+                preds[rid] = Prediction(
+                    "negative" if t_idx < 2 else "positive",
+                    "detractor" if t_idx < 2 else "promoter",
+                    frozenset({pred_tid}),
+                    first_theme=pred_tid,
+                )
+                idx += 1
+
+        r_pass = evaluate(
+            full_items,
+            lambda it: preds[it.item_id],
+            min_tag_support=30,
+            required_themes=themes,
+            require_prd_three_layer=True,
+        )
+        self.assertTrue(r_pass["first_theme"]["passed"])
+        self.assertFalse(r_pass["first_theme"]["vetoed"])
+        self.assertGreaterEqual(r_pass["first_theme"]["hit_rate"], 0.90)
+        self.assertTrue(r_pass["inter_annotator"]["passed"])
+        self.assertGreaterEqual(r_pass["inter_annotator"]["kappa"], 0.85)
+        self.assertTrue(r_pass["tags"]["passed"])
+        self.assertEqual(r_pass["prd_three_layer_gate"]["status"], "passed")
+        self.assertTrue(r_pass["prd_three_layer_gate"]["passed"])
+        self.assertTrue(r_pass["passed"])
+
+        # 3) Primary theme hit rate < 0.60 triggers explicit veto
+        r_veto = evaluate(
+            full_items,
+            lambda _it: Prediction("negative", "detractor", frozenset({"THM-PQ-01"}), first_theme="THM-PQ-01"),
+            min_tag_support=30,
+            require_prd_three_layer=True,
+        )
+        self.assertTrue(r_veto["first_theme"]["vetoed"])
+        self.assertFalse(r_veto["prd_three_layer_gate"]["passed"])
+        self.assertFalse(r_veto["passed"])
+
+    def test_input_validation_and_cli_exit_codes_and_out_parent_creation(self) -> None:
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        # Empty file rejected
+        empty = Path(self.tmp.name) / "empty.jsonl"
+        empty.write_text("\n\n", encoding="utf-8")
+        with self.assertRaises(GoldValidationError):
+            load_gold(empty, tags_trusted=True)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(main([str(empty)]), 2)
+
+        # Duplicate review_id rejected
+        dup = self._write([
+            _row("dup_1", "positive", "promoter", ["THM-UD-08"]),
+            _row("dup_1", "negative", "detractor", ["THM-PQ-01"]),
+        ])
+        with self.assertRaises(GoldValidationError):
+            load_gold(dup, tags_trusted=True)
+
+        # Invalid sentiment/NPS enum rejected
+        bad_enum = self._write([_row("e1", "angry", "detractor", ["THM-PQ-01"])])
+        with self.assertRaises(GoldValidationError):
+            load_gold(bad_enum, tags_trusted=True)
+
+        # Out-of-catalog tag rejected under validate_closed_set=True
+        bad_tag = self._write([_row("c1", "negative", "detractor", ["TAG_OLD_MUMMY"])])
+        with self.assertRaises(GoldValidationError):
+            load_gold(bad_tag, tags_trusted=True, validate_closed_set=True)
+
+        # All-failed predictions and zero-theme predictions return non-zero CLI exit code 1
+        all_fail = self._write([_row("f1", "negative", "detractor", ["THM-PQ-01"])])
+        nested_out = Path(self.tmp.name) / "nested" / "artifacts" / "fail_report.json"
+        with redirect_stdout(io.StringIO()):
+            rc_fail = main([str(all_fail), "--prefix", "m", "--tags-trusted", "--out", str(nested_out)])
+        self.assertEqual(rc_fail, 1)
+        self.assertTrue(nested_out.exists())
+        saved = json.loads(nested_out.read_text(encoding="utf-8"))
+        self.assertFalse(saved["passed"])
+
+        # Zero theme predictions returned when gold expects themes -> fails explicitly
+        zero_pred = self._write([
+            _row("z1", "negative", "detractor", ["THM-PQ-01"], m_pred=[], m_overall_sentiment="negative", m_proxy_nps="detractor"),
+        ])
+        with redirect_stdout(io.StringIO()):
+            rc_zero = main([str(zero_pred), "--prefix", "m", "--tags-trusted", "--min-tag-support", "1"])
+        self.assertEqual(rc_zero, 1)
 
     def test_rows_without_gold_judgement_are_not_scored(self) -> None:
         items = [
@@ -109,10 +311,12 @@ class GoldEvalUnitTest(unittest.TestCase):
         self.assertEqual(tags["micro_precision"], 0.9)
         self.assertEqual(tags["micro_recall"], 0.9)
         self.assertEqual(tags["exact_match"], 0.9)
-        self.assertEqual(set(tags["per_tag"]), {"T1"})  # T2 has support 1, below the floor
+        self.assertEqual(tags["per_tag"]["T1"]["gate_status"], "passed")
+        self.assertEqual(tags["per_tag"]["T2"]["gate_status"], "unverified")
         self.assertEqual(tags["per_tag"]["T1"]["precision"], 1.0)
         self.assertAlmostEqual(tags["per_tag"]["T1"]["precision_wilson_lower_95"], 0.7009, places=3)
         self.assertEqual(tags["tags_passing_wilson"], 1)
+        self.assertTrue(tags["passed"])
 
     def test_sentiment_gate_fails_on_low_kappa_and_wilson(self) -> None:
         items = [GoldItem(str(n), "", "en", "positive" if n % 2 else "negative", None, None) for n in range(20)]
@@ -128,12 +332,14 @@ class GoldEvalUnitTest(unittest.TestCase):
 
     def test_cli_writes_report_file(self) -> None:
         path = self._write([_row("a", "positive", "promoter", [], m_pred=[], m_overall_sentiment="positive", m_proxy_nps="promoter")])
-        out = Path(self.tmp.name) / "report.json"
+        out = Path(self.tmp.name) / "sub" / "report.json"
         import io
         from contextlib import redirect_stdout
 
         with redirect_stdout(io.StringIO()):
-            main([str(path), "--prefix", "m", "--out", str(out)])
+            rc = main([str(path), "--prefix", "m", "--out", str(out)])
+        # Single-row sentiment Wilson lower bound < 0.70 -> non-zero exit code
+        self.assertEqual(rc, 1)
         self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["sentiment"]["hit_rate"], 1.0)
         self.assertEqual(MISSING, "__missing__")
 
@@ -310,7 +516,7 @@ class OpenAIPredictorAdapterTest(unittest.TestCase):
             + "\n",
             encoding="utf-8",
         )
-        out = Path(self.tmp.name) / "live_report.json"
+        out = Path(self.tmp.name) / "auto_created" / "live_report.json"
 
         def mock_transport(url, headers, body, timeout_s):
             return self._ok_resp("negative", "detractor", ["THM-PQ-01"])
@@ -318,11 +524,32 @@ class OpenAIPredictorAdapterTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"DEEPSEEK_API_KEY": "sk-cli-mock"}, clear=False):
             with mock.patch("backend.nlp.openai_predictor.stdlib_http_transport", side_effect=mock_transport):
                 with redirect_stdout(io.StringIO()):
-                    main([str(path), "--provider", "deepseek", "--tags-trusted", "--max-budget-usd", "1.0", "--out", str(out)])
+                    rc = main(
+                        [
+                            str(path),
+                            "--provider",
+                            "deepseek",
+                            "--model",
+                            "custom-deepseek-v3",
+                            "--api-key-env",
+                            "DEEPSEEK_API_KEY",
+                            "--strict-closed-set",
+                            "--tags-trusted",
+                            "--max-budget-usd",
+                            "1.0",
+                            "--out",
+                            str(out),
+                        ]
+                    )
 
+        # Single row cannot clear min_tag_support=30 -> CLI returns exit code 1 (explicit verdict)
+        self.assertEqual(rc, 1)
         saved = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(saved["sentiment"]["hit_rate"], 1.0)
         self.assertEqual(saved["adapter_stats"]["provider"], "deepseek")
+        self.assertEqual(saved["adapter_stats"]["budget_guard_mode"], "stop_before_next_call_after_cap")
+        self.assertTrue(saved["adapter_stats"]["pricing_is_estimated"])
+        self.assertTrue(saved["adapter_stats"]["prompt_sha256"])
         self.assertEqual(saved["adapter_stats"]["succeeded_calls"], 1)
         self.assertNotIn("sk-cli-mock", out.read_text(encoding="utf-8"))
 

@@ -48,6 +48,10 @@ class RuleLabelCountingViolation(ValueError):
     """Raised when code attempts to persist or count a rule-based label (P15 invariant)."""
 
 
+class ModelScorerNotConfiguredError(RuntimeError):
+    """Fail-closed guard: TaggerRouter refuses to count labels without a real model scorer."""
+
+
 @dataclass(frozen=True)
 class ThemeDefinition:
     """Single theme entry from the 60 Cross-Category General Core Themes catalog."""
@@ -160,26 +164,16 @@ def deterministic_review_sample(
     return bucket < rate_percent
 
 
-def _default_model_scorer(
+def _fail_closed_model_scorer(
     voice_id: str,
     text: str,
     candidate_theme_ids: Sequence[str],
     catalog: Mapping[str, ThemeDefinition],
 ) -> List[Tuple[str, float, str]]:
-    """Deterministic stdlib fallback model scorer for offline / unit-test execution."""
-    text_lower = text.lower()
-    scored: List[Tuple[str, float, str]] = []
-    search_pool = list(candidate_theme_ids) if candidate_theme_ids else list(catalog.keys())
-    for tid in search_pool:
-        theme = catalog.get(tid)
-        if theme is None:
-            continue
-        hits = sum(1 for kw in theme.keywords if kw in text_lower)
-        if hits > 0:
-            conf = min(0.96, 0.76 + 0.06 * (hits - 1))
-            scored.append((tid, round(conf, 4), "model_closed_set"))
-    scored.sort(key=lambda item: (-item[1], item[0]))
-    return scored[:MAX_THEMES_PER_VOICE]
+    """Fail-closed default: never impersonate a model with keyword rules."""
+    raise ModelScorerNotConfiguredError(
+        "No real model_scorer configured for TaggerRouter; keyword fallback is forbidden from counting (P15)."
+    )
 
 
 class TaggerRouter:
@@ -200,7 +194,7 @@ class TaggerRouter:
         self.themes: Dict[str, ThemeDefinition] = (
             dict(themes) if themes is not None else load_core_themes()
         )
-        self._model_scorer: ModelScorerFn = model_scorer or _default_model_scorer
+        self._model_scorer: ModelScorerFn = model_scorer if model_scorer is not None else _fail_closed_model_scorer
         self._api2_concurrency = api2_concurrency
         self._api2_semaphore = threading.Semaphore(api2_concurrency)
         self._review_sample_rate_percent = review_sample_rate_percent

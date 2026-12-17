@@ -1,11 +1,15 @@
-"""OpenAI-compatible tagging Predictor adapter for A7 gold-set evaluation.
+"""OpenAI-compatible tagging Predictor adapter for A7 gold-set evaluation & serving (shared contract).
 
 Works with DeepSeek, Kimi (Moonshot), and any OpenAI-compatible /chat/completions endpoint.
-API keys are read strictly from environment variables and are never logged, returned, or accepted on CLI.
+API keys are read strictly from environment variables (never CLI args, logs, or reports).
+Budget guard semantics: tracks estimated USD after each call and stops before sending the next
+request once the cap is reached (`stop_before_next_call_after_cap`); always pair with a provider-side
+account spend limit for a hard billing ceiling.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -14,7 +18,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 from .golden_eval import GoldItem, Prediction
 
@@ -30,7 +34,7 @@ class MissingApiKeyError(RuntimeError):
 
 
 class EvalBudgetExceededError(RuntimeError):
-    """Raised when on_budget_exceeded='raise' and cumulative USD cost hits the budget cap."""
+    """Raised when on_budget_exceeded='raise' and cumulative estimated USD hits the budget cap."""
 
     def __init__(self, message: str, *, spent_usd: float, max_budget_usd: float) -> None:
         super().__init__(message)
@@ -123,9 +127,11 @@ def build_60_theme_system_prompt(themes_path: Path = THEMES_60_PATH) -> Tuple[st
         "Classify each customer review into:\n"
         '1. "overall_sentiment": strictly one of "positive", "neutral", "negative".\n'
         '2. "proxy_nps": strictly one of "promoter", "passive", "detractor".\n'
-        '3. "theme_ids": array of 1 to 5 theme IDs chosen ONLY from the closed 60-theme catalog below.\n'
+        '3. "first_theme": the single primary theme ID (from the 60-theme catalog below), or null if none applies.\n'
+        '4. "theme_ids": array of 1 to 5 theme IDs (primary theme first) chosen ONLY from the closed 60-theme catalog below.\n'
+        '5. "theme_confidences": optional object mapping each selected theme_id to a confidence score in [0.0, 1.0].\n'
         "Never invent new theme IDs. Never include personal data. Return ONLY a single valid JSON object "
-        'with keys "overall_sentiment", "proxy_nps", "theme_ids".\n\n'
+        'with keys "overall_sentiment", "proxy_nps", "first_theme", "theme_ids", "theme_confidences".\n\n'
         "60 Core Themes Catalog:\n"
         + "\n".join(lines)
     )
@@ -142,8 +148,9 @@ class PredictorConfig:
     max_budget_usd: Optional[float] = 5.0
     input_usd_per_1m: float = 0.27
     output_usd_per_1m: float = 1.10
+    pricing_is_estimated: bool = False
     temperature: float = 0.0
-    max_tokens: int = 256
+    max_tokens: int = 320
     on_budget_exceeded: str = "stop_as_missing"  # "stop_as_missing" or "raise"
 
 
@@ -211,7 +218,7 @@ def _is_timeout_error(exc: BaseException) -> bool:
 
 
 class OpenAICompatiblePredictor:
-    """OpenAI Chat Completions Predictor adapter with 60-theme prompt, timeout, and USD budget breaker."""
+    """OpenAI Chat Completions Predictor adapter shared by gold-set eval and serving pipeline."""
 
     def __init__(
         self,
@@ -227,8 +234,14 @@ class OpenAICompatiblePredictor:
         self.config = config
         self._api_key = api_key
         self.transport = transport if transport is not None else stdlib_http_transport
-        system_prompt, default_ids = build_60_theme_system_prompt(themes_path)
+        self.themes_path = Path(themes_path)
+        raw_catalog = self.themes_path.read_bytes()
+        parsed_cat = json.loads(raw_catalog.decode("utf-8"))
+        self.catalog_version = str(parsed_cat.get("version") or "unknown") if isinstance(parsed_cat, dict) else "unknown"
+        self.catalog_sha256 = hashlib.sha256(raw_catalog).hexdigest()[:16]
+        system_prompt, default_ids = build_60_theme_system_prompt(self.themes_path)
         self.system_prompt = system_prompt
+        self.prompt_sha256 = hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:16]
         self.allowed_theme_ids = allowed_theme_ids if allowed_theme_ids is not None else default_ids
         self.stats = AdapterStats()
 
@@ -243,6 +256,8 @@ class OpenAICompatiblePredictor:
         api_key_env: Optional[str] = None,
         timeout_s: float = 20.0,
         max_budget_usd: Optional[float] = 5.0,
+        input_usd_per_1m: Optional[float] = None,
+        output_usd_per_1m: Optional[float] = None,
         on_budget_exceeded: str = "stop_as_missing",
         transport: Optional[HttpTransport] = None,
         themes_path: Path = THEMES_60_PATH,
@@ -270,6 +285,10 @@ class OpenAICompatiblePredictor:
 
         resolved_base = (base_url or env_map.get("VOC_LLM_BASE_URL") or preset.base_url).rstrip("/")
         resolved_model = model or env_map.get("VOC_LLM_MODEL") or preset.default_model
+        custom_endpoint = resolved_base != preset.base_url.rstrip("/") or resolved_model != preset.default_model
+        explicit_rates = input_usd_per_1m is not None or output_usd_per_1m is not None
+        in_rate = float(input_usd_per_1m) if input_usd_per_1m is not None else preset.input_usd_per_1m
+        out_rate = float(output_usd_per_1m) if output_usd_per_1m is not None else preset.output_usd_per_1m
         cfg = PredictorConfig(
             provider=preset.name,
             base_url=resolved_base,
@@ -277,8 +296,9 @@ class OpenAICompatiblePredictor:
             api_key_env=chosen_env,
             timeout_s=float(timeout_s),
             max_budget_usd=max_budget_usd,
-            input_usd_per_1m=preset.input_usd_per_1m,
-            output_usd_per_1m=preset.output_usd_per_1m,
+            input_usd_per_1m=in_rate,
+            output_usd_per_1m=out_rate,
+            pricing_is_estimated=bool(custom_endpoint and not explicit_rates),
             on_budget_exceeded=on_budget_exceeded,
         )
         return cls(cfg, api_key=api_key, transport=transport, themes_path=themes_path)
@@ -309,11 +329,11 @@ class OpenAICompatiblePredictor:
             self.stats.budget_skipped_calls += 1
             if self.config.on_budget_exceeded == "raise":
                 raise EvalBudgetExceededError(
-                    f"Evaluation budget cap reached (${self.stats.spent_usd:.4f} >= ${cap:.4f})",
+                    f"Estimated budget cap reached (${self.stats.spent_usd:.4f} >= ${cap:.4f}); stopping before next request",
                     spent_usd=self.stats.spent_usd,
                     max_budget_usd=cap,
                 )
-            return Prediction(sentiment=None, nps_class=None, tags=frozenset())
+            return Prediction(sentiment=None, nps_class=None, tags=frozenset(), first_theme=None)
 
         user_msg = (
             f"review_id: {item.item_id}\n"
@@ -347,19 +367,19 @@ class OpenAICompatiblePredictor:
                 self._record_error(f"{item.item_id}: timeout")
             else:
                 self._record_error(f"{item.item_id}: {exc.__class__.__name__}")
-            return Prediction(sentiment=None, nps_class=None, tags=frozenset())
+            return Prediction(sentiment=None, nps_class=None, tags=frozenset(), first_theme=None)
 
         if status < 200 or status >= 300:
             self.stats.failed_calls += 1
             self._record_error(f"{item.item_id}: HTTP {status}")
-            return Prediction(sentiment=None, nps_class=None, tags=frozenset())
+            return Prediction(sentiment=None, nps_class=None, tags=frozenset(), first_theme=None)
 
         try:
             envelope = json.loads(raw_resp.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             self.stats.failed_calls += 1
             self._record_error(f"{item.item_id}: invalid_json_envelope")
-            return Prediction(sentiment=None, nps_class=None, tags=frozenset())
+            return Prediction(sentiment=None, nps_class=None, tags=frozenset(), first_theme=None)
 
         content = ""
         choices = envelope.get("choices")
@@ -380,7 +400,7 @@ class OpenAICompatiblePredictor:
         if parsed is None:
             self.stats.failed_calls += 1
             self._record_error(f"{item.item_id}: invalid_model_json")
-            return Prediction(sentiment=None, nps_class=None, tags=frozenset())
+            return Prediction(sentiment=None, nps_class=None, tags=frozenset(), first_theme=None)
 
         sentiment = str(parsed.get("overall_sentiment") or "").strip().lower()
         nps_class = str(parsed.get("proxy_nps") or "").strip().lower()
@@ -390,7 +410,7 @@ class OpenAICompatiblePredictor:
             nps_class = ""
 
         raw_tags = parsed.get("theme_ids") or parsed.get("tags") or []
-        clean_tags = []
+        clean_tags: List[str] = []
         if isinstance(raw_tags, list):
             for t in raw_tags:
                 tid = str(t.get("theme_id") or t.get("tag_id") or "") if isinstance(t, Mapping) else str(t or "")
@@ -400,17 +420,50 @@ class OpenAICompatiblePredictor:
                 if len(clean_tags) >= MAX_TAGS_PER_ITEM:
                     break
 
-        if not sentiment and not nps_class:
+        raw_first = str(parsed.get("first_theme") or "").strip()
+        if raw_first in self.allowed_theme_ids:
+            first_theme: Optional[str] = raw_first
+            if raw_first not in clean_tags and len(clean_tags) < MAX_TAGS_PER_ITEM:
+                clean_tags.insert(0, raw_first)
+        else:
+            first_theme = clean_tags[0] if clean_tags else None
+
+        conf_map: Dict[str, float] = {}
+        raw_conf = parsed.get("theme_confidences")
+        if isinstance(raw_conf, Mapping):
+            for tid, val in raw_conf.items():
+                key = str(tid).strip()
+                if key in clean_tags:
+                    try:
+                        score = float(val)
+                    except (TypeError, ValueError):
+                        continue
+                    if 0.0 <= score <= 1.0:
+                        conf_map[key] = round(score, 4)
+
+        if not sentiment and not nps_class and not clean_tags:
             self.stats.failed_calls += 1
             self._record_error(f"{item.item_id}: empty_prediction")
-            return Prediction(sentiment=None, nps_class=None, tags=frozenset())
+            return Prediction(sentiment=None, nps_class=None, tags=frozenset(), first_theme=None)
 
         self.stats.succeeded_calls += 1
         return Prediction(
             sentiment=sentiment or None,
             nps_class=nps_class or None,
             tags=frozenset(clean_tags),
+            first_theme=first_theme,
+            confidences=conf_map,
         )
+
+    def binding_fingerprint(self) -> Dict[str, str]:
+        """Version tuple shared by evaluation receipts and production serving gate."""
+        return {
+            "provider": self.config.provider,
+            "model": self.config.model,
+            "prompt_sha256": self.prompt_sha256,
+            "catalog_version": self.catalog_version,
+            "catalog_sha256": self.catalog_sha256,
+        }
 
     def stats_dict(self) -> Dict[str, Any]:
         info = self.stats.to_dict()
@@ -420,7 +473,14 @@ class OpenAICompatiblePredictor:
                 "model": self.config.model,
                 "api_key_env": self.config.api_key_env,
                 "max_budget_usd": self.config.max_budget_usd,
+                "budget_guard_mode": "stop_before_next_call_after_cap",
+                "input_usd_per_1m": self.config.input_usd_per_1m,
+                "output_usd_per_1m": self.config.output_usd_per_1m,
+                "pricing_is_estimated": self.config.pricing_is_estimated,
                 "timeout_s": self.config.timeout_s,
+                "prompt_sha256": self.prompt_sha256,
+                "catalog_version": self.catalog_version,
+                "catalog_sha256": self.catalog_sha256,
             }
         )
         return info

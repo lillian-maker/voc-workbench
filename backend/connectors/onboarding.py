@@ -4,14 +4,17 @@ competitor suggestions, primary goal persistence, and real review-count progress
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import urlparse
 
 from ..core.auth_rbac import write_audit_log
 from ..core.db import Database
-from ..core.pii import redact_pii
+from ..core.pii import PIILeakError, assert_zero_pii, redact_pii
 
 PRIMARY_GOALS: Tuple[Dict[str, str], ...] = (
     {
@@ -190,20 +193,267 @@ def trigger_public_collection(
     workspace_id: str,
     product_ids: Sequence[str],
     platform: str,
+    *,
+    db: Optional[Database] = None,
+    source_system: str = "dih",
 ) -> Dict[str, Any]:
-    """Reserved public-collection trigger hook (pending B6 / T2 confirmation).
+    """Create a tenant-scoped public-collection job record (pending DIH test integration, B6/T2).
 
-    【待确认】公开采集端点待 B6（ZJ 答复 T2）后接入真实任务队列；当前返回排队占位结果，不伪造评论数据。
+    When `db` is supplied, persists a real `collection_jobs` row ready for DIH submission or
+    controlled-test batch ingestion via `ingest_collection_batch`. Never fabricates review rows.
     """
+    job_id = f"cjob_{uuid.uuid4().hex[:12]}"
+    clean_ids = [str(pid) for pid in product_ids if str(pid).strip()]
+    status = "queued_pending_dih"
+    if db is not None:
+        with db.transaction():
+            db.execute(
+                """
+                INSERT INTO collection_jobs (
+                    job_id, tenant_id, workspace_id, platform, source_system,
+                    product_ids_json, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    job_id,
+                    tenant_id,
+                    workspace_id,
+                    platform,
+                    source_system,
+                    json.dumps(clean_ids, ensure_ascii=False),
+                    status,
+                ),
+            )
     return {
-        "status": "queued_pending_b6",
+        "job_id": job_id,
+        "status": status,
+        "source_system": source_system,
         "confirmed": False,
         "confirmation_tag": "【待确认】",
         "platform": platform,
         "tenant_id": tenant_id,
         "workspace_id": workspace_id,
-        "queued_product_ids": list(product_ids),
+        "queued_product_ids": clean_ids,
         "note": COLLECTION_TRIGGER_NOTE,
+    }
+
+
+def list_collection_jobs(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+) -> Dict[str, Any]:
+    """Return this workspace's public-collection jobs ordered by newest first."""
+    rows = db.tenant_select(
+        "collection_jobs",
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        order_by="created_at DESC",
+    )
+    jobs = []
+    for r in rows:
+        try:
+            pids = json.loads(r.get("product_ids_json") or "[]")
+        except json.JSONDecodeError:
+            pids = []
+        jobs.append(
+            {
+                "job_id": r["job_id"],
+                "platform": r["platform"],
+                "source_system": r["source_system"],
+                "product_ids": pids,
+                "status": r["status"],
+                "ingested_count": int(r.get("ingested_count") or 0),
+                "duplicate_skipped_count": int(r.get("duplicate_skipped_count") or 0),
+                "pii_rejected_count": int(r.get("pii_rejected_count") or 0),
+                "error_message": r.get("error_message"),
+                "created_at": r.get("created_at"),
+                "updated_at": r.get("updated_at"),
+            }
+        )
+    return {"jobs": jobs}
+
+
+def ingest_collection_batch(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    actor_id: str,
+    params: Mapping[str, Any],
+) -> Tuple[int, Dict[str, Any]]:
+    """Consume a redacted/raw public-collection batch (DIH or controlled test) into `voices`.
+
+    Enforces:
+    - Strict tenant/workspace ownership of `job_id` and every `product_id`.
+    - Mandatory PII-first redaction + zero-PII assertion (rejects items that still trip PII checks).
+    - Idempotent deduplication by tenant-scoped `dedup_hash`.
+    - Marks no fake labels: ingested rows remain unlabelled until an approved model tags them.
+    """
+    raw_items = params.get("items")
+    if not isinstance(raw_items, list) or not raw_items:
+        return 400, {"error": "bad_request", "message": "items must be a non-empty list of collected reviews"}
+
+    job_id = str(params.get("job_id") or "").strip() or None
+    if job_id is not None:
+        job_rows = db.tenant_select(
+            "collection_jobs",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="job_id = ?",
+            params=(job_id,),
+        )
+        if not job_rows:
+            return 404, {"error": "not_found", "message": f"Collection job '{job_id}' not found"}
+
+    products = db.tenant_select("monitored_products", tenant_id=tenant_id, workspace_id=workspace_id)
+    prod_by_id = {str(p["product_id"]): p for p in products}
+    prod_by_sku = {str(p.get("external_sku_or_asin") or "").upper(): p for p in products if p.get("external_sku_or_asin")}
+
+    existing_voices = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+    seen_hashes = {str(v.get("dedup_hash") or "") for v in existing_voices if v.get("dedup_hash")}
+
+    ingested = 0
+    dup_skipped = 0
+    pii_rejected = 0
+    invalid_product = 0
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    with db.transaction():
+        for entry in raw_items:
+            if not isinstance(entry, Mapping):
+                continue
+            pid = str(entry.get("product_id") or "").strip()
+            sku = str(entry.get("sku") or entry.get("asin") or "").strip().upper()
+            prod = prod_by_id.get(pid) if pid else prod_by_sku.get(sku)
+            if prod is None:
+                invalid_product += 1
+                continue
+
+            raw_text = str(entry.get("text") or entry.get("content") or "").strip()
+            if not raw_text:
+                continue
+            redacted, findings_cnt = redact_pii(raw_text)
+            try:
+                assert_zero_pii(redacted)
+            except PIILeakError:
+                pii_rejected += 1
+                continue
+
+            zh_raw = str(entry.get("translated_zh") or "").strip()
+            if zh_raw:
+                zh_redacted, _ = redact_pii(zh_raw)
+                try:
+                    assert_zero_pii(zh_redacted)
+                except PIILeakError:
+                    zh_redacted = None
+            else:
+                zh_redacted = None
+
+            platform = str(entry.get("platform") or prod.get("platform") or "amazon").strip().lower()
+            ext_id = str(entry.get("external_review_id") or entry.get("review_id") or "").strip()
+            dedup_seed = f"{tenant_id}|{prod['product_id']}|{platform}|{ext_id or redacted.lower()}"
+            dedup_hash = hashlib.sha256(dedup_seed.encode("utf-8")).hexdigest()[:32]
+            if dedup_hash in seen_hashes:
+                dup_skipped += 1
+                continue
+            seen_hashes.add(dedup_hash)
+
+            rating_val = entry.get("rating")
+            rating: Optional[float] = None
+            if rating_val is not None:
+                try:
+                    rv = float(rating_val)
+                    if 1.0 <= rv <= 5.0:
+                        rating = rv
+                except (TypeError, ValueError):
+                    rating = None
+
+            source_domain = str(entry.get("source_domain") or "review").strip().lower()
+            if source_domain not in ("review", "social", "qa", "order", "return", "buyer_message", "service_ticket"):
+                source_domain = "review"
+            lang = str(entry.get("language") or entry.get("source_lang") or "en").strip().lower()[:8]
+            occurred_at = str(entry.get("occurred_at") or now_iso).strip()
+            voice_id = f"v_col_{uuid.uuid4().hex[:12]}"
+
+            db.execute(
+                """
+                INSERT INTO voices (
+                    voice_id, tenant_id, workspace_id, product_id, source_domain,
+                    platform, site, country_code, source_lang, locale,
+                    occurred_at, rating, is_own_product, is_vine,
+                    content_redacted, translated_zh, translated_en,
+                    pii_redacted_at, pii_findings_count, dedup_hash
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    voice_id,
+                    tenant_id,
+                    workspace_id,
+                    prod["product_id"],
+                    source_domain,
+                    platform,
+                    str(entry.get("site") or prod.get("site") or "amazon.com"),
+                    str(entry.get("country_code") or prod.get("country_code") or "US"),
+                    lang,
+                    f"{lang}-{str(entry.get('country_code') or prod.get('country_code') or 'US')}",
+                    occurred_at,
+                    rating,
+                    int(prod.get("is_own_product") or 0),
+                    1 if entry.get("is_vine") else 0,
+                    redacted,
+                    zh_redacted,
+                    redacted if lang == "en" else zh_redacted,
+                    now_iso,
+                    findings_cnt,
+                    dedup_hash,
+                ),
+            )
+            ingested += 1
+
+        if invalid_product == len(raw_items) and ingested == 0:
+            return 403, {
+                "error": "forbidden",
+                "message": "None of the supplied product_id/sku values belong to this workspace",
+            }
+
+        if job_id is not None:
+            new_status = "completed" if bool(params.get("mark_completed", True)) else "running"
+            db.execute(
+                """
+                UPDATE collection_jobs
+                SET status = ?,
+                    ingested_count = ingested_count + ?,
+                    duplicate_skipped_count = duplicate_skipped_count + ?,
+                    pii_rejected_count = pii_rejected_count + ?,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE job_id = ? AND tenant_id = ? AND workspace_id = ?
+                """,
+                (new_status, ingested, dup_skipped, pii_rejected, job_id, tenant_id, workspace_id),
+            )
+
+    write_audit_log(
+        db,
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        actor_id=actor_id,
+        actor_type="user",
+        action="workbench_collection_ingest",
+        resource_type="collection_jobs",
+        resource_id=job_id or "ad_hoc",
+        status="allowed",
+        details={
+            "ingested_count": ingested,
+            "duplicate_skipped_count": dup_skipped,
+            "pii_rejected_count": pii_rejected,
+            "invalid_product_count": invalid_product,
+        },
+    )
+    return 201, {
+        "job_id": job_id,
+        "ingested_count": ingested,
+        "duplicate_skipped_count": dup_skipped,
+        "pii_rejected_count": pii_rejected,
+        "invalid_product_count": invalid_product,
     }
 
 
@@ -582,7 +832,7 @@ def submit_onboarding(
             saved_comps.append({**comp, "product_id": cid, "slot_index": slot})
 
         trigger = trigger_public_collection(
-            tenant_id, workspace_id, queued_ids, own_parsed["platform"]
+            tenant_id, workspace_id, queued_ids, own_parsed["platform"], db=db
         )
 
         # 3) Save primary goal & default role for this workspace

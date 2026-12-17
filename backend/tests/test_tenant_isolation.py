@@ -84,6 +84,9 @@ class CrossTenantIsolationTest(unittest.TestCase):
             ("GET", "/api/v1/workbench/overview", None),
             ("GET", "/api/v1/workbench/findings", None),
             ("GET", "/api/v1/workbench/onboarding", None),
+            ("GET", "/api/v1/workbench/collections/jobs", None),
+            ("POST", "/api/v1/workbench/collections/ingest", {"items": [{"product_id": "prod_ws_01", "text": "leak"}]}),
+            ("POST", "/api/v1/workbench/tagging/run", {"voice_ids": ["v_01"]}),
             ("POST", "/api/v1/workbench/onboarding/parse", {"url": "https://www.amazon.com/dp/B0TEST1234", "category": "母婴喂养"}),
             ("GET", "/api/v1/workbench/products", None),
             ("GET", "/api/v1/workbench/products/prod_ws_01", None),
@@ -120,7 +123,7 @@ class CrossTenantIsolationTest(unittest.TestCase):
 
     def test_rival_cannot_read_or_change_victim_data(self) -> None:
         before = self._victim_snapshot()
-        allowed_statuses = {200, 201, 400, 403, 404, 409, 422}
+        allowed_statuses = {200, 201, 400, 403, 404, 409, 422, 503}
         for who in ("rival", "rival_nows"):
             for method, path, body in self._attack_requests():
                 label = f"{who} {method} {path}"

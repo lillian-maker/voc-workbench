@@ -48,9 +48,14 @@ from ..connectors.b4_service import (
 )
 from ..connectors.onboarding import (
     get_onboarding_status,
+    ingest_collection_batch,
+    list_collection_jobs,
     parse_and_recommend,
     submit_onboarding,
 )
+from ..core.dataset_registry import list_datasets
+from ..nlp.openai_predictor import OpenAICompatiblePredictor
+from ..nlp.serving import ServingGateError, tag_workspace_voices
 from ..connectors.workspace_connections import (
     build_data_freshness,
     disconnect_connection,
@@ -112,7 +117,10 @@ def _required_roles(method: str, path: str) -> Optional[frozenset]:
         path.startswith(wb + "reports/") and path.endswith("/appeal")
     ):
         return _OPERATOR_ROLES
-    if path.startswith(wb + "connections/") or path == wb + "uploads" or path.startswith(wb + "uploads/"):
+    if path.startswith(wb + "connections/") or path == wb + "uploads" or path.startswith(wb + "uploads/") or path in (
+        wb + "collections/ingest",
+        wb + "tagging/run",
+    ):
         return _ADMIN_ROLES
     if path.startswith(wb + "actions/") and path.endswith(("/status", "/retest")):
         return _ADMIN_ROLES | {"expert"}
@@ -139,6 +147,7 @@ class VocApiRouter:
         sso_config: Optional[SsoConfig] = None,
         connector_config: Optional[ConnectorConfig] = None,
         runtime_env: Optional[str] = None,
+        tagger_predictor: Optional[OpenAICompatiblePredictor] = None,
     ) -> None:
         self.sso_config = sso_config
         self.connector_config = connector_config
@@ -148,6 +157,7 @@ class VocApiRouter:
         # Only test harnesses may pin the quota day; otherwise a client could reset its daily limit.
         self.trust_client_quota_date = trust_client_quota_date
         self.runtime_env = (runtime_env or "development").strip().lower()
+        self.tagger_predictor = tagger_predictor
 
     def _resolve_workspace(
         self,
@@ -1067,6 +1077,30 @@ class VocApiRouter:
 
         if m == "POST" and clean_path == "/api/v1/workbench/onboarding/submit":
             return submit_onboarding(self.db, tenant_id, workspace_id, user_id, params)
+
+        if m == "GET" and clean_path == "/api/v1/workbench/collections/jobs":
+            return 200, list_collection_jobs(self.db, tenant_id, workspace_id)
+
+        if m == "POST" and clean_path == "/api/v1/workbench/collections/ingest":
+            return ingest_collection_batch(self.db, tenant_id, workspace_id, user_id, params)
+
+        if m == "GET" and clean_path == "/api/v1/workbench/datasets":
+            return 200, {"datasets": list_datasets()}
+
+        if m == "POST" and clean_path == "/api/v1/workbench/tagging/run":
+            try:
+                res = tag_workspace_voices(
+                    self.db,
+                    tenant_id=tenant_id,
+                    workspace_id=workspace_id,
+                    actor_id=user_id,
+                    predictor=self.tagger_predictor,
+                    voice_ids=params.get("voice_ids"),
+                    limit=int(params.get("limit") or 50),
+                )
+                return 200, res
+            except ServingGateError as exc:
+                return 503, {"error": "real_tagger_not_approved", "message": str(exc)}
 
         if m == "GET" and clean_path == "/api/v1/workbench/query/quota":
             return 200, read_daily_quota(self.db, tenant_id, workspace_id)
