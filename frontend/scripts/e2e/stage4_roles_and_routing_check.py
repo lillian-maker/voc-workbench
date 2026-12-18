@@ -335,7 +335,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             urgent_sec = pg.locator("section", has=pg.locator("#urgent-heading"))
             urgent_sec.locator("article").first.locator("button.card-link-btn").click()
             pg.wait_for_timeout(350)
-            pg.get_by_role("button", name="打包交给专家").click()
+            pg.locator("[data-testid='drawer-next-handoff-btn']").click()
+            pg.wait_for_timeout(200)
+            pg.locator("[data-testid='drawer-confirm-handoff-btn']").click()
             pg.wait_for_timeout(1200)
 
             kpi4_text = pg.locator(".kpi-pulse-tile").nth(3).inner_text()
@@ -355,7 +357,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             dlg = pg.get_by_role("dialog")
             runner.check(
                 "任务 5（冒烟·防重拦截）：重复打开同一 P0 触发防重提示且无直接建单按钮",
-                "该议题已于" in dlg.inner_text() and dlg.get_by_role("button", name="打包交给专家", exact=True).count() == 0,
+                "该议题已于" in dlg.inner_text()
+                and dlg.locator("[data-testid='drawer-confirm-handoff-btn'], [data-testid='drawer-next-handoff-btn']").count() == 0,
             )
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)

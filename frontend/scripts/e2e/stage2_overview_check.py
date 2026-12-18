@@ -85,9 +85,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 p0_text.replace("\n", " ")[:220],
             )
 
-            # Confirm 95% CI still lives in FindingDrawer Tab 1
+            # Confirm 95% CI still lives in FindingDrawer Tab 1 (expandable on Boss lens)
             p0_card.locator("button.card-link-btn").click()
             pg.wait_for_timeout(400)
+            pg.get_by_role("dialog").locator("[data-testid=drawer-stat-toggle]").click()
+            pg.wait_for_timeout(150)
             dlg_text = pg.get_by_role("dialog").inner_text()
             runner.check(
                 "任务 1：95% 置信区间与近 21 天环比明细完整保留在原话抽屉中",
@@ -141,7 +143,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(400)
             runner.check(
                 "口径 3：抽屉核验页签真实展示全部 8 条原话",
-                "② 原话核验（8）" in pg.get_by_role("dialog").inner_text(),
+                "原话核验（8）" in pg.get_by_role("dialog").inner_text(),
             )
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)
@@ -178,7 +180,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # Trigger handoff via drawer -> State B (live action appears immediately, NO '还没有交给' contradiction!)
             p0_card.locator("button.card-link-btn").click()
             pg.wait_for_timeout(350)
-            pg.get_by_role("button", name="打包交给专家").click()
+            pg.locator("[data-testid='drawer-next-handoff-btn']").click()
+            pg.wait_for_timeout(200)
+            pg.locator("[data-testid='drawer-confirm-handoff-btn']").click()
             pg.wait_for_timeout(1200)
             eff_b = eff.inner_text()
             runner.check(

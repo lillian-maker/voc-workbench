@@ -32,6 +32,7 @@ import d13_e2e
 import d15_check
 import d16_check
 import db_stress
+import drawer_refinement_check
 import e6_check
 import e7_check
 import first_use_check
@@ -87,6 +88,7 @@ def main() -> int:
         "stage5": lambda: stage5_structural_roles_check.run(base),
         "stage6": lambda: stage6_overview_polish_check.run(base),
         "full_closure": lambda: full_closure_ae_check.run(base),
+        "drawer_refinement": lambda: drawer_refinement_check.run(base),
         "db_stress": lambda: db_stress.run(args.stress_seconds),
         "a11y": lambda: _run_a11y(base),
     }

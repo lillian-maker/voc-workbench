@@ -658,12 +658,12 @@ def build_product_detail(
     nps = s["_nps"]
 
     label_meta_by_vid: Dict[str, Mapping[str, Any]] = {}
-    voices_by_theme: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
+    neg_voices_by_theme: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
     for lb in idx.labels_by_product.get(product_id, []):
         vid = lb["voice_id"]
         label_meta_by_vid.setdefault(vid, lb)
-        if vid in idx.voice_by_id:
-            voices_by_theme[str(lb["theme_id"])].append(idx.voice_by_id[vid])
+        if vid in idx.voice_by_id and str(lb.get("sentiment") or "").lower() == "negative":
+            neg_voices_by_theme[str(lb["theme_id"])].append(idx.voice_by_id[vid])
     product_voices = idx.voices_by_product.get(product_id, [])
     langs = Counter(str(v.get("source_lang") or "en") for v in product_voices)
 
@@ -685,7 +685,12 @@ def build_product_detail(
                 "ci_pct": [_pct(lo), _pct(hi)],
                 "positive_rate_pct": _pct(t["positive_count"] / t["total_count"]) if t["total_count"] else 0.0,
                 "recommendation": recs.get(tid),
-                "sub_issues": _extract_sub_issues(voices_by_theme.get(tid, []), limit=3),
+                "sub_issues": _extract_sub_issues(
+                    neg_voices_by_theme.get(tid, []),
+                    sentiment="negative",
+                    theme_id=tid,
+                    limit=3,
+                ),
             }
         )
 
@@ -1224,31 +1229,110 @@ def build_kpi_pulse(
     }
 
 
-_SUB_ISSUE_RULES: Tuple[Tuple[str, re.Pattern], ...] = (
-    ("接口 / 充电发烫", re.compile(r"(hot|overheat|warm\s+cable|usb-?c|发烫|过热|冒烟|smoke|burnt|烫手)", re.I)),
-    ("密封圈漏水 / 渗漏", re.compile(r"(leak|seal|gasket|drip|spill|漏水|渗漏|密封|洒)", re.I)),
-    ("温控偏差 / 加热偏慢", re.compile(r"(cold|temp|37|slow|heat|显示|偏凉|加热慢|温度|不准)", re.I)),
-    ("转接环 / 奶瓶不适配", re.compile(r"(adapter|wide-?neck|fit|glass\s+bottle|转接环|不适配|宽口|玻璃奶瓶)", re.I)),
-    ("电池续航 / 充电故障", re.compile(r"(battery|charge|drain|power|续航|电量|充不进|掉电)", re.I)),
-    ("材质单薄 / 做工瑕疵", re.compile(r"(plastic|cheap|thin|flimsy|crack|塑料|单薄|做工|廉价|破损)", re.I)),
-    ("清洗不便 / 异味残留", re.compile(r"(clean|wash|smell|odor|mold|清洗|异味|难洗|发霉)", re.I)),
-    ("便携小巧 / 夜间喂奶省心", re.compile(r"(compact|travel|light|night|car|portable|轻便|旅行|便携|夜奶|车载)", re.I)),
-    ("恒温精准 / 升温迅速", re.compile(r"(accurate|fast|quick|right\s+temp|精准|恒温|升温快|很快)", re.I)),
+# Sub-issue / selling-point extraction rules strictly separated by sentiment polarity
+# and scoped by theme_id so cross-theme or opposite-polarity labels can never leak.
+_NEGATIVE_SUB_ISSUE_RULES: Tuple[Tuple[str, re.Pattern, frozenset], ...] = (
+    (
+        "接口 / 充电发烫",
+        re.compile(r"(overheat\w*|warm\s+cable|usb-?c|very\s+hot|\bhot\b|发烫|过热|冒烟|\bsmoke\b|\bburnt?\b|烫手|灼热)", re.I),
+        frozenset({"THM-PQ-01", "THM-PQ-02", "THM-PQ-03", "THM-PQ-04"}),
+    ),
+    (
+        "密封圈漏水 / 渗漏",
+        re.compile(r"(\bleak\w*|\bseal\b|\bgasket\b|\bdrip\w*|\bspill\w*|漏水|渗漏|密封|洒)", re.I),
+        frozenset({"THM-PQ-10", "THM-PQ-08", "THM-PQ-09"}),
+    ),
+    (
+        "温控偏差 / 加热偏慢",
+        re.compile(r"(\bcold\b|\btemp\w*|37|\bslow\b|\bheat\w*|\bwarm\b|显示|偏凉|加热慢|温度|不准|ten\s+minutes)", re.I),
+        frozenset({"THM-PQ-05", "THM-PQ-06"}),
+    ),
+    (
+        "转接环 / 奶瓶不适配",
+        re.compile(r"(\badapter\b|wide-?neck|\bfit\b|glass\s+bottle|glasflaschen|passt\s+nicht|转接环|不适配|宽口|玻璃奶瓶)", re.I),
+        frozenset({"THM-UD-06", "THM-PQ-10"}),
+    ),
+    (
+        "电池续航 / 充电故障",
+        re.compile(r"(\bbattery\b|\bdrain\w*|\bpower\b|recharg\w*|充電の持ち|续航|电量|充不进|掉电)", re.I),
+        frozenset({"THM-PQ-07"}),
+    ),
+    (
+        "包装破损 / 运输防护不足",
+        re.compile(r"(verpackung|beschädigt|\bdamag\w*|\bcrush\w*|\bbox\b|包装|破损|压扁)", re.I),
+        frozenset({"THM-LP-01", "THM-LP-02", "THM-LP-03"}),
+    ),
+    (
+        "屏幕 / 按键交互不便",
+        re.compile(r"(\bdisplay\b|\bscreen\b|\bbutton\b|hard\s+to\s+read|屏幕|按键|看不清)", re.I),
+        frozenset({"THM-UD-04", "THM-UD-05"}),
+    ),
+    (
+        "材质单薄 / 做工瑕疵",
+        re.compile(r"(\bplastic\b|\bcheap\b|\bthin\b|\bflimsy\b|\bcrack\w*|塑料|单薄|做工|廉价)", re.I),
+        frozenset({"THM-PQ-08", "THM-PQ-09", "THM-PQ-11"}),
+    ),
+    (
+        "清洗不便 / 异味残留",
+        re.compile(r"(\bclean\w*|\bwash\w*|\bsmell\w*|\bodor\b|\bmold\b|清洗|异味|难洗|发霉)", re.I),
+        frozenset({"THM-UD-07", "THM-PQ-12"}),
+    ),
+)
+
+_POSITIVE_SUB_SELLING_POINT_RULES: Tuple[Tuple[str, re.Pattern, frozenset], ...] = (
+    (
+        "便携小巧 / 外出夜奶省心",
+        re.compile(r"(\bcompact\b|\btravel\b|\blight\w*|\bcar\s+ride\b|\bportable\b|旅行バッグ|軽くて|轻便|旅行|便携|夜奶|车载)", re.I),
+        frozenset({"THM-UD-08", "THM-ME-10"}),
+    ),
+    (
+        "续航持久 / 多次夜奶不断电",
+        re.compile(r"(\bbattery\b|without\s+recharging|\blasted\b|night\s+feeds|不充电|撑过|续航|电量)", re.I),
+        frozenset({"THM-PQ-07"}),
+    ),
+    (
+        "恒温稳定 / 喂奶轻松",
+        re.compile(r"(\baccurate\b|\bfast\b|\bquick\b|right\s+temp|温度が安定|精准|恒温|温度稳定|升温快|夜间喂奶轻松)", re.I),
+        frozenset({"THM-ME-10", "THM-UD-08", "THM-PQ-05"}),
+    ),
+    (
+        "密封防漏 / 放包安心",
+        re.compile(r"(no\s+leak|leak-?proof|tight\s+seal|不漏|防漏|密封好)", re.I),
+        frozenset({"THM-PQ-10"}),
+    ),
+    (
+        "材质安心 / 易于清洗",
+        re.compile(r"(easy\s+to\s+clean|bpa-?free|safe\s+material|好清洗|易洗|材质安心)", re.I),
+        frozenset({"THM-UD-07", "THM-PQ-08"}),
+    ),
 )
 
 
-def _extract_sub_issues(voices: Sequence[Mapping[str, Any]], limit: int = 3) -> List[Dict[str, Any]]:
-    """Deterministically group concrete sub-issues from redacted voice text (zero fabricated claims)."""
+def _extract_sub_issues(
+    voices: Sequence[Mapping[str, Any]],
+    *,
+    sentiment: str = "negative",
+    theme_id: Optional[str] = None,
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    """Deterministically group concrete sub-issues (negative) or selling points (positive)
+    strictly filtered by sentiment polarity and current theme_id."""
+    is_positive = str(sentiment or "").lower() == "positive"
+    rule_pool = _POSITIVE_SUB_SELLING_POINT_RULES if is_positive else _NEGATIVE_SUB_ISSUE_RULES
+    scoped_rules = [r for r in rule_pool if theme_id and theme_id in r[2]]
+    active_rules = scoped_rules if scoped_rules else list(rule_pool)
+    fallback_label = "其他正向卖点反馈" if is_positive else "其他具体问题反馈"
+
     counts: Counter = Counter()
     for v in voices:
         blob = f"{v.get('content_redacted') or ''} {v.get('translated_zh') or ''}"
         matched = False
-        for label, pat in _SUB_ISSUE_RULES:
+        for label, pat, _ in active_rules:
             if pat.search(blob):
                 counts[label] += 1
                 matched = True
         if not matched and blob.strip():
-            counts["其他细节反馈"] += 1
+            counts[fallback_label] += 1
     return [
         {"label": lbl, "count": cnt}
         for lbl, cnt in counts.most_common(limit)
@@ -1770,7 +1854,7 @@ def build_overview_findings(
                             "competitor_count": comp_count_for_urgent,
                             "competitor_median_rate_pct": comp_med_mention_neg,
                             "delta_vs_comp_pp": delta_vs_comp,
-                            "sub_issues": _extract_sub_issues(urgent_voices),
+                            "sub_issues": _extract_sub_issues(urgent_voices, sentiment="negative", theme_id=tid),
                             "total_quotes_count": len(urgent_voices),
                             "quotes": [_format_finding_quote(v, tname, product) for v in picked],
                             "counter_quotes": _counter_quotes(
@@ -1877,7 +1961,7 @@ def build_overview_findings(
                         "competitor_count": comp_base["competitor_count"] if comp_base else None,
                         "competitor_pain_rate_pct": comp_base["median_negative_rate_pct"] if comp_base else None,
                         "competitor_pain_quotes": comp_base["pain_quotes"] if (is_comp_counter and comp_base) else [],
-                        "sub_issues": _extract_sub_issues(pos_voices),
+                        "sub_issues": _extract_sub_issues(pos_voices, sentiment="positive", theme_id=tid),
                         "total_quotes_count": len(pos_voices),
                         "quotes": [_format_finding_quote(v, pos_tname, product) for v in picked],
                         "counter_quotes": _counter_quotes(

@@ -32,12 +32,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             stepper = dlg.locator(".drawer-stepper li")
             runner.check(
-                "抽屉：显示 4 步进度条（发现 → 确认原因 → 交给 Sage App → 口碑回看）",
+                "抽屉：显示 4 步进度条（1. 发现 → 2. 核验判断 → 3. 交给专家 → 4. 口碑回看）",
                 stepper.count() == 4
-                and "① 发现" in dlg_text
-                and "② 确认原因" in dlg_text
-                and "③ 交给 Sage App" in dlg_text
-                and "④ 口碑回看" in dlg_text,
+                and "1. 发现" in dlg_text
+                and "2. 核验判断" in dlg_text
+                and "3. 交给专家" in dlg_text
+                and "4. 口碑回看" in dlg_text,
             )
 
             # Confirm cause updates step 2 to 已完成 live
@@ -53,12 +53,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             trend_rows = dlg.locator(".chart-frame table tbody tr").count()
             runner.check("抽屉：12 周趋势切换数据表包含 12 周数据", trend_rows == 12, f"rows={trend_rows}")
 
-            # Counter-quotes live in Tab 2 (原话核验); source breakdown & labeling method live on Tab 1
+            # Expand stat details (collapsed by default for Boss lens) to verify source breakdown & labeling method
+            dlg.locator("[data-testid='drawer-stat-toggle']").click()
+            pg.wait_for_timeout(200)
+            dlg_text_expanded = dlg.inner_text()
             runner.check(
                 "抽屉：展示来源构成与打标方式（已排除规则兜底）",
-                "来源构成：" in dlg_text and "模型打标" in dlg_text,
+                "来源构成：" in dlg_text_expanded and "模型打标" in dlg_text_expanded,
             )
-            dlg.get_by_role("tab", name="② 原话核验", exact=False).click()
+            dlg.get_by_role("tab", name="原话核验", exact=False).click()
             pg.wait_for_timeout(300)
             counter_sec = dlg.locator("section[aria-label='反面原话']").inner_text()
             runner.check(

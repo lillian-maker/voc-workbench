@@ -149,7 +149,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # Trigger handoff from P0 drawer -> Effect Review automatically expands
             pg.locator("button.card-link-btn").first.click()
             pg.wait_for_timeout(400)
-            pg.get_by_role("button", name="打包交给专家").click()
+            pg.locator("[data-testid='drawer-next-handoff-btn']").click()
+            pg.wait_for_timeout(200)
+            pg.locator("[data-testid='drawer-confirm-handoff-btn']").click()
             pg.wait_for_timeout(1200)
             eff_after = pg.locator("section[aria-label='口碑效果回看']")
             runner.check(

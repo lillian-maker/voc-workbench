@@ -18,7 +18,7 @@ function mapQuote(q: OverviewQuote, fallbackTitle: string): OriginalQuote {
     sourceDomain: q.source_domain ?? undefined,
     rating: q.rating,
     date: q.occurred_at,
-    buyerTag: `匿名买家 · ${q.lang_cn}`,
+    buyerTag: '匿名买家',
     original: q.original,
     zh: q.zh,
     sku: q.product_title || fallbackTitle,

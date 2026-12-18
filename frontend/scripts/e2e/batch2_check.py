@@ -58,15 +58,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "抽屉：升级为 3 页签并展示高频子问题拆解",
                 len(tab_labels) == 3
-                and tab_labels[0] == "① 结论与趋势"
-                and tab_labels[1].startswith("② 原话核验")
-                and tab_labels[2] == "③ 交接上下文"
+                and tab_labels[0] == "概览与趋势"
+                and tab_labels[1].startswith("原话核验")
+                and tab_labels[2] == "交接任务包"
                 and "高频具体子问题拆解" in dlg_text,
                 tab_labels,
             )
 
             # Switch to Tab 2 -> real human label correction write-back
-            dlg.get_by_role("tab", name=re.compile("② 原话核验")).click()
+            dlg.get_by_role("tab", name=re.compile("^原话核验")).click()
             pg.wait_for_timeout(300)
             dlg.get_by_role("button", name="人工纠正标签").first.click()
             pg.wait_for_timeout(500)
@@ -82,11 +82,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # Switch to Tab 3 -> enter cause memo and handoff
-            dlg.get_by_role("tab", name="③ 交接上下文").click()
+            dlg.get_by_role("tab", name="交接任务包").click()
             pg.wait_for_timeout(200)
             memo = "已核对 11 月生产批次，确认硅胶垫圈硬度偏差"
             dlg.locator("#cause-note-input").fill(memo)
-            dlg.get_by_role("button", name="打包交给专家").click()
+            dlg.get_by_role("button", name="确认交给专家").click()
             pg.wait_for_timeout(1200)
             snaps = db.fetch_all("SELECT confirmed_cause_note FROM action_handoff_snapshots")
             runner.check(

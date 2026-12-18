@@ -156,7 +156,9 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
                 urgent_api[0]["quotes"][0]["original"] in dlg_text
                 and urgent_api[0]["quotes"][0]["zh"] in dlg_text,
             )
-            pg.get_by_role("button", name="打包交给专家").click()
+            pg.locator("[data-testid='drawer-next-handoff-btn']").click()
+            pg.wait_for_timeout(200)
+            pg.locator("[data-testid='drawer-confirm-handoff-btn']").click()
             pg.wait_for_timeout(1000)
             runner.check(
                 "已就绪：交接请求携带卡片自身 product_id 与 theme_id",
@@ -194,7 +196,9 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             runner.check("样本不足：D20 安全关键词置顶 P0", "安全置顶 · P0" in first_card)
             pg.locator("button.card-link-btn").first.click()
             pg.wait_for_timeout(400)
-            pg.get_by_role("button", name="打包交给专家").click()
+            pg.locator("[data-testid='drawer-next-handoff-btn']").click()
+            pg.wait_for_timeout(200)
+            pg.locator("[data-testid='drawer-confirm-handoff-btn']").click()
             pg.wait_for_timeout(1000)
             runner.check(
                 "样本不足：多租户交接携带本工作区 prod_sm_99（非硬编码）",

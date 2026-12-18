@@ -73,6 +73,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 p0_card.locator("button.card-link-btn").click()
                 pg.wait_for_selector("[role=dialog]", timeout=5000)
                 dlg = pg.get_by_role("dialog")
+                dlg.locator("[data-testid=drawer-stat-toggle]").click()
+                pg.wait_for_timeout(150)
                 stat_details_text = dlg.locator("[data-testid=drawer-stat-details]").inner_text()
                 runner.check(
                     "旅程 1.1（抽屉统计明细）：展开统计口径明细含 95% 置信区间且零「稳定区间」",
@@ -80,7 +82,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 )
 
                 # Tab 2: multi-dim filter + quote checkboxes
-                dlg.get_by_role("tab", name=re.compile("② 原话核验")).click()
+                dlg.get_by_role("tab", name=re.compile("^原话核验")).click()
                 pg.wait_for_timeout(200)
                 sel_badge = dlg.locator("[data-testid=drawer-selected-quotes-count]").inner_text()
                 has_channel_filter = dlg.get_by_label("按渠道筛选抽屉原话").count() == 1
@@ -92,12 +94,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 )
 
                 # Tab 3: expert selector + structured preview + handoff
-                dlg.get_by_role("tab", name="③ 交接上下文").click()
+                dlg.get_by_role("tab", name="交接任务包").click()
                 pg.wait_for_timeout(200)
                 has_expert_select = dlg.get_by_label("选择目标 Sage App 专家").count() == 1
                 pkg_preview = dlg.locator("[data-testid=handoff-package-preview]").inner_text()
                 dlg.locator("#cause-note-input").fill("已核实 US 站 USB-C 充电发热批次，需优先排查")
-                dlg.get_by_role("button", name="打包交给专家").click()
+                dlg.get_by_role("button", name="确认交给专家").click()
                 pg.wait_for_selector("[data-testid=handoff-success-toast]", timeout=6000)
                 toast_text = pg.locator("[data-testid=handoff-success-toast]").inner_text()
                 runner.check(
@@ -113,7 +115,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.wait_for_selector("[role=dialog]", timeout=5000)
                 dlg2 = pg.get_by_role("dialog")
                 dlg2_text = dlg2.inner_text()
-                no_dup_submit = dlg2.get_by_role("button", name="打包交给专家", exact=True).count() == 0
+                no_dup_submit = dlg2.locator("[data-testid='drawer-confirm-handoff-btn'], [data-testid='drawer-next-handoff-btn']").count() == 0
                 runner.check(
                     "旅程 1.4（防重拦截）：重复打开同一 P0 触发防重提示且禁止直接重复建单",
                     "该议题已于" in dlg2_text and no_dup_submit,
@@ -189,7 +191,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.wait_for_selector("[role=dialog]", timeout=5000)
                 m_dlg = pg.get_by_role("dialog")
                 m_dlg_text = m_dlg.inner_text()
-                m_dlg.get_by_role("button", name="打包交给专家").click()
+                m_dlg.locator("[data-testid='drawer-next-handoff-btn']").click()
+                pg.wait_for_timeout(200)
+                m_dlg.locator("[data-testid='drawer-confirm-handoff-btn']").click()
                 pg.wait_for_selector("[data-testid=handoff-success-toast]", timeout=6000)
                 m_toast = pg.locator("[data-testid=handoff-success-toast]").inner_text()
                 runner.check(

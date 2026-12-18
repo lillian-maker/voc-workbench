@@ -394,7 +394,9 @@ class Checker:
         self.open(page, "#/workbench", 1200)
         page.locator("button.card-link-btn:has-text('核验并交给专家')").first.click()
         page.wait_for_selector("[role=dialog]")
-        page.locator("[role=dialog] button:has-text('打包交给专家')").last.click()
+        page.locator("[role=dialog] [data-testid='drawer-next-handoff-btn']").click()
+        page.wait_for_selector("[role=dialog] [data-testid='drawer-confirm-handoff-btn']")
+        page.locator("[role=dialog] [data-testid='drawer-confirm-handoff-btn']").click()
         try:
             page.locator(".toast[role=status]").wait_for(timeout=4000)
             toast = page.locator(".toast[role=status]").inner_text()

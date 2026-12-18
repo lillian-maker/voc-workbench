@@ -14,8 +14,9 @@ interface DataTableSpec {
 }
 
 /** Wraps a chart with a "查看数据" switch that replaces the graphic with an equivalent table. */
-const ChartFrame: React.FC<{ title?: string; table: DataTableSpec; children: React.ReactNode }> = ({
+const ChartFrame: React.FC<{ title?: string; subtitle?: string; table: DataTableSpec; children: React.ReactNode }> = ({
   title,
+  subtitle,
   table,
   children,
 }) => {
@@ -24,7 +25,12 @@ const ChartFrame: React.FC<{ title?: string; table: DataTableSpec; children: Rea
   return (
     <div className="chart-frame">
       <div className="chart-frame-head">
-        {title ? <div className="chart-title">{title}</div> : <span />}
+        <div>
+          {title ? <div className="chart-title">{title}</div> : <span />}
+          {subtitle && (
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>{subtitle}</div>
+          )}
+        </div>
         <button
           type="button"
           className="btn btn-ghost btn-sm chart-toggle"
@@ -143,51 +149,117 @@ export const HorizontalBarChart: React.FC<{
   );
 };
 
+function computeCleanZeroAxis(values: number[], unit: string): { minV: number; maxV: number; ticks: number[] } {
+  const rawMax = Math.max(0, ...values.filter((v) => Number.isFinite(v)));
+  const rawMin = values.length > 0 ? Math.min(...values.filter((v) => Number.isFinite(v))) : 0;
+  // Percentages and counts must always anchor at 0 (never show negative ticks like -5).
+  const lockZero = unit === '%' || unit === '条' || rawMin >= 0;
+  if (lockZero) {
+    if (unit === '%') {
+      if (rawMax === 0) return { minV: 0, maxV: 20, ticks: [0, 10, 20] };
+      if (rawMax <= 15) {
+        const top = Math.max(15, Math.ceil(rawMax / 5) * 5);
+        const ticks: number[] = [];
+        for (let v = 0; v <= top; v += 5) ticks.push(v);
+        return { minV: 0, maxV: top, ticks };
+      }
+      if (rawMax <= 30) {
+        const top = Math.ceil(rawMax / 10) * 10;
+        const ticks: number[] = [];
+        for (let v = 0; v <= top; v += 10) ticks.push(v);
+        return { minV: 0, maxV: top, ticks };
+      }
+      if (rawMax <= 60) {
+        const top = Math.ceil(rawMax / 20) * 20;
+        const ticks: number[] = [];
+        for (let v = 0; v <= top; v += 20) ticks.push(v);
+        return { minV: 0, maxV: top, ticks };
+      }
+      const top = Math.min(100, Math.ceil(rawMax / 25) * 25);
+      const ticks: number[] = [];
+      for (let v = 0; v <= top; v += 25) ticks.push(v);
+      return { minV: 0, maxV: top, ticks };
+    }
+    // Count or non-negative series: clean integer ticks anchored at 0.
+    const step = rawMax <= 3 ? 1 : rawMax <= 8 ? 2 : rawMax <= 15 ? 5 : Math.ceil(rawMax / 3 / 5) * 5;
+    const top = Math.max(step * 3, Math.ceil(rawMax / step) * step);
+    const ticks: number[] = [];
+    for (let v = 0; v <= top; v += step) ticks.push(v);
+    return { minV: 0, maxV: top, ticks };
+  }
+  const minV = Math.floor(rawMin / 5) * 5;
+  const maxV = Math.ceil(rawMax / 5) * 5;
+  const mid = Math.round((minV + maxV) / 2);
+  return { minV, maxV: Math.max(maxV, minV + 5), ticks: [minV, mid, Math.max(maxV, minV + 5)] };
+}
+
 export const TrendLineChart: React.FC<{
   title?: string;
+  subtitle?: string;
   labels: string[];
   values: number[];
+  details?: { numerator: number; denominator: number }[];
   unit?: string;
-}> = ({ title, labels, values, unit = '' }) => {
+}> = ({ title, subtitle, labels, values, details, unit = '' }) => {
   const width = 460;
-  const height = 160;
-  const padL = 36;
+  const height = 166;
+  const padL = 42;
   const padR = 18;
-  const padT = 18;
+  const padT = 20;
   const padB = 28;
-  const minV = Math.min(...values) - 5;
-  const maxV = Math.max(...values) + 5;
+  const { minV, maxV, ticks } = computeCleanZeroAxis(values, unit);
   const span = Math.max(maxV - minV, 1);
   const label = title || '趋势折线图';
 
   const pts = values.map((v, i) => {
     const x = padL + (i / Math.max(values.length - 1, 1)) * (width - padL - padR);
     const y = padT + (1 - (v - minV) / span) * (height - padT - padB);
-    return { x, y, v, label: labels[i] };
+    const det = details?.[i];
+    return { x, y, v, label: labels[i], numerator: det?.numerator, denominator: det?.denominator };
   });
 
   const pathD = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
   const areaD = `${pathD} L ${pts[pts.length - 1].x.toFixed(1)} ${height - padB} L ${pts[0].x.toFixed(1)} ${height - padB} Z`;
+  const hasDetails = Boolean(details && details.length === values.length);
 
   return (
     <ChartFrame
       title={title}
-      table={{ caption: label, columns: ['时间', '数值'], rows: pts.map((p) => [p.label, `${p.v}${unit}`]) }}
+      subtitle={subtitle}
+      table={{
+        caption: label,
+        columns: hasDetails ? ['周次', '当周分子 / 分母', unit === '条' ? '当周条数' : '当周提及占比'] : ['时间', '数值'],
+        rows: pts.map((p) =>
+          hasDetails
+            ? [
+                p.label,
+                p.denominator && p.denominator > 0 ? `${p.numerator ?? 0} / ${p.denominator} 条` : '0 / 0 条（无样本）',
+                `${p.v}${unit}`,
+              ]
+            : [p.label, `${p.v}${unit}`]
+        ),
+      }}
     >
       <svg
         viewBox={`0 0 ${width} ${height}`}
         style={{ width: '100%', height: 'auto', display: 'block' }}
         role="img"
-        aria-label={`${label}：${pts.map((p) => `${p.label} ${p.v}${unit}`).join('；')}`}
+        aria-label={`${label}：${pts
+          .map((p) =>
+            hasDetails && p.denominator !== undefined
+              ? `${p.label} ${p.numerator}/${p.denominator} 条（${p.v}${unit}）`
+              : `${p.label} ${p.v}${unit}`
+          )
+          .join('；')}`}
       >
-        {[0, 0.5, 1].map((t) => {
-          const y = padT + t * (height - padT - padB);
-          const val = Math.round(maxV - t * span);
+        {ticks.map((tickVal) => {
+          const y = padT + (1 - (tickVal - minV) / span) * (height - padT - padB);
           return (
-            <g key={t}>
+            <g key={tickVal}>
               <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="var(--border-hairline)" strokeDasharray="3 3" />
               <text x={padL - 6} y={y + 4} textAnchor="end" fontSize={10} fill="var(--ink-muted)">
-                {val}
+                {tickVal}
+                {unit}
               </text>
             </g>
           );
@@ -196,7 +268,13 @@ export const TrendLineChart: React.FC<{
         <path d={pathD} fill="none" stroke="var(--chart-blue-1)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
         {pts.map((p) => (
           <g key={p.label}>
-            <circle cx={p.x} cy={p.y} r={3.8} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2} />
+            <circle cx={p.x} cy={p.y} r={3.8} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2}>
+              <title>
+                {hasDetails && p.denominator !== undefined
+                  ? `${p.label} 当周：${p.numerator} / ${p.denominator} 条（${p.v}${unit}）`
+                  : `${p.label}：${p.v}${unit}`}
+              </title>
+            </circle>
             <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={10} fontWeight={600} fill="var(--chart-blue-6)">
               {p.v}
               {unit}

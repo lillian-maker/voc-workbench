@@ -67,6 +67,15 @@ function quoteChannelLabel(q: OriginalQuote): string {
   return q.platform || '公开评论';
 }
 
+function cleanBuyerTag(q: OriginalQuote): string {
+  const raw = (q.buyerTag || '匿名买家').trim();
+  const parts = raw.split('·').map((s) => s.trim()).filter(Boolean);
+  if (parts.length >= 2 && q.langLabel && q.langLabel.includes(parts[parts.length - 1])) {
+    return parts.slice(0, -1).join(' · ') || '匿名买家';
+  }
+  return raw || '匿名买家';
+}
+
 function renderQuoteRatingAndDate(q: OriginalQuote) {
   const priv = isPrivateQuote(q);
   if (q.rating !== null) {
@@ -90,16 +99,16 @@ function renderQuoteRatingAndDate(q: OriginalQuote) {
 type DrawerTab = 'summary' | 'quotes' | 'handoff';
 
 const DRAWER_TABS: { key: DrawerTab; label: string }[] = [
-  { key: 'summary', label: '① 结论与趋势' },
-  { key: 'quotes', label: '② 原话核验' },
-  { key: 'handoff', label: '③ 交接上下文' },
+  { key: 'summary', label: '概览与趋势' },
+  { key: 'quotes', label: '原话核验' },
+  { key: 'handoff', label: '交接任务包' },
 ];
 
 const WORKFLOW_STEPS = [
-  { step: 1, label: '① 发现' },
-  { step: 2, label: '② 确认原因' },
-  { step: 3, label: '③ 交给 Sage App' },
-  { step: 4, label: '④ 口碑回看' },
+  { step: 1, label: '1. 发现' },
+  { step: 2, label: '2. 核验判断' },
+  { step: 3, label: '3. 交给专家' },
+  { step: 4, label: '4. 口碑回看' },
 ];
 
 export const FindingDrawer: React.FC<Props> = ({
@@ -115,7 +124,7 @@ export const FindingDrawer: React.FC<Props> = ({
   onLabelCorrected,
 }) => {
   const [activeTab, setActiveTab] = useState<DrawerTab>('summary');
-  const [statDetailsOpen, setStatDetailsOpen] = useState(true);
+  const [statDetailsOpen, setStatDetailsOpen] = useState(activeRole === '产品');
   const [domainFilter, setDomainFilter] = useState<string>('ALL');
   const [langFilter, setLangFilter] = useState<string>('ALL');
   const [ratingFilter, setRatingFilter] = useState<string>('ALL');
@@ -123,6 +132,7 @@ export const FindingDrawer: React.FC<Props> = ({
   const [selectedQuoteIds, setSelectedQuoteIds] = useState<string[]>([]);
   const [selectedExpert, setSelectedExpert] = useState<string>('');
   const [confirmedCause, setConfirmedCause] = useState(Boolean(finding?.causeConfirmed));
+  const [rejectedCause, setRejectedCause] = useState(false);
   const [confirmingQuick, setConfirmingQuick] = useState(false);
   const [causeNote, setCauseNote] = useState('');
   const [appendingNote, setAppendingNote] = useState(false);
@@ -131,10 +141,11 @@ export const FindingDrawer: React.FC<Props> = ({
   const [duplicateReason, setDuplicateReason] = useState('');
   const trackedId = useRef<string | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setActiveTab('summary');
-    setStatDetailsOpen(true);
+    setStatDetailsOpen(activeRole === '产品');
     setDomainFilter('ALL');
     setLangFilter('ALL');
     setRatingFilter('ALL');
@@ -143,6 +154,7 @@ export const FindingDrawer: React.FC<Props> = ({
     setShowForceReopen(false);
     setDuplicateReason('');
     setConfirmedCause(Boolean(finding?.causeConfirmed));
+    setRejectedCause(false);
     if (!finding) {
       trackedId.current = null;
       setSelectedQuoteIds([]);
@@ -160,7 +172,7 @@ export const FindingDrawer: React.FC<Props> = ({
       is_translated: showTranslation,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finding?.id, finding?.causeConfirmed]);
+  }, [finding?.id, finding?.causeConfirmed, activeRole]);
 
   const availableDomains = useMemo(() => {
     if (!finding) return [];
@@ -185,7 +197,12 @@ export const FindingDrawer: React.FC<Props> = ({
 
   if (!finding) return null;
 
-  const currentStep = Math.max(finding.workflowStep ?? 1, confirmedCause ? 2 : 1);
+  const isActiveHandedOff = finding.handoffState === 'in_progress' && Boolean(finding.activeAction);
+  const isClosedImproved = finding.handoffState === 'closed_improved';
+  const currentStep = Math.max(
+    finding.workflowStep ?? 1,
+    isClosedImproved ? 4 : isActiveHandedOff ? 3 : confirmedCause ? 2 : 1
+  );
   const langOptions = ['ALL', ...availableLangs];
   const filteredQuotes = finding.quotes.filter((q) => {
     if (domainFilter !== 'ALL' && (q.sourceDomain || 'review') !== domainFilter) return false;
@@ -199,12 +216,37 @@ export const FindingDrawer: React.FC<Props> = ({
   const sources = finding.sourceBreakdown ?? [];
   const subIssues = finding.subIssues ?? [];
   const compPainQuotes = finding.competitorPainQuotes ?? [];
-  const isActiveHandedOff = finding.handoffState === 'in_progress' && Boolean(finding.activeAction);
-  const isClosedImproved = finding.handoffState === 'closed_improved';
+  const totalQuotes = finding.totalQuotesCount ?? finding.quotes.length;
+  const isOpportunity = finding.layer === 'opportunity';
   const effectiveExpert = selectedExpert || finding.handoffTarget;
   const actionsTargetRoute = finding.activeAction?.action_id
     ? `/actions?action_id=${encodeURIComponent(finding.activeAction.action_id)}`
     : '/actions';
+
+  const trendSubtitle = (() => {
+    if (trend.length === 0) return undefined;
+    if (finding.insufficientSample) {
+      return `按单周样本条数统计；全周期合计 ${finding.metric.numerator}/${finding.metric.denominator} 条（样本不足，不展示占比）`;
+    }
+    // Highlight the most recent non-zero peak week so users see why weekly % differs from full-period %.
+    const nonZero = trend.filter((pt) => pt.numerator > 0 && pt.denominator > 0);
+    if (nonZero.length === 0) {
+      return `按单周样本计算；全周期合计 ${finding.metric.numerator}/${finding.metric.denominator} = ${finding.metric.rate}`;
+    }
+    const peak = nonZero.reduce((best, pt) => (pt.ratePct >= best.ratePct ? pt : best), nonZero[0]);
+    return `按单周样本计算；${peak.label} 当周 ${peak.numerator}/${peak.denominator} 条 = ${peak.ratePct}%，全周期合计 ${finding.metric.numerator}/${finding.metric.denominator} = ${finding.metric.rate}`;
+  })();
+
+  const showBaselineDeltaDetail = Boolean(
+    finding.metric.deltaDetail &&
+      finding.metric.deltaDetail.trim() &&
+      finding.metric.deltaDetail.trim() !== finding.metric.baseline.trim()
+  );
+
+  const switchTab = (next: DrawerTab) => {
+    setActiveTab(next);
+    bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const toggleQuoteSelection = (quoteId: string) => {
     setSelectedQuoteIds((prev) =>
@@ -235,7 +277,11 @@ export const FindingDrawer: React.FC<Props> = ({
   const handleFeedback = (type: FeedbackType) => {
     if (type === 'confirm_cause') {
       setConfirmedCause(true);
+      setRejectedCause(false);
       onCauseConfirmed?.(finding.id);
+    } else if (type === 'wrong_cause') {
+      setConfirmedCause(false);
+      setRejectedCause(true);
     }
   };
 
@@ -249,6 +295,7 @@ export const FindingDrawer: React.FC<Props> = ({
     setConfirmingQuick(false);
     if (res.accepted) {
       setConfirmedCause(true);
+      setRejectedCause(false);
       onCauseConfirmed?.(finding.id);
     }
   };
@@ -263,17 +310,21 @@ export const FindingDrawer: React.FC<Props> = ({
     if (next < 0) return;
     e.preventDefault();
     const key = DRAWER_TABS[next].key;
-    setActiveTab(key);
+    switchTab(key);
     tabRefs.current[key]?.focus();
   };
 
   const submitPrimaryHandoff = (extra?: { forceDuplicate?: boolean; duplicateReason?: string }) => {
+    if (rejectedCause && !extra?.forceDuplicate) return;
     onHandoff(finding, causeNote.trim() || undefined, {
       ...extra,
       selectedQuoteIds: selectedQuoteIds.length > 0 ? selectedQuoteIds : finding.quotes.slice(0, 3).map((q) => q.id),
       expertName: effectiveExpert,
     });
   };
+
+  const firstQuote = finding.quotes[0];
+  const firstQuoteChecked = firstQuote ? selectedQuoteIds.includes(firstQuote.id) : false;
 
   return (
     <Dialog variant="drawer" onClose={onClose} labelledBy="finding-drawer-title">
@@ -284,11 +335,15 @@ export const FindingDrawer: React.FC<Props> = ({
               <span className="badge badge-danger">安全置顶 · P0</span>
             ) : (
               <span className={`badge ${finding.layer === 'urgent' ? 'badge-warning' : 'badge-info'}`}>
-                {finding.layer === 'opportunity' ? `机会 · ${finding.opportunityType ?? finding.category}` : `${finding.priority} · ${finding.category}`}
+                {isOpportunity ? `机会 · ${finding.opportunityType ?? finding.category}` : `${finding.priority} · ${finding.category}`}
               </span>
             )}
             <span className="badge badge-neutral">{finding.sku}</span>
-            {finding.actionStatusLabel && <span className="badge badge-info">{finding.actionStatusLabel}</span>}
+            {rejectedCause && !isActiveHandedOff ? (
+              <span className="badge badge-warning">已标记判断有误</span>
+            ) : (
+              finding.actionStatusLabel && <span className="badge badge-info">{finding.actionStatusLabel}</span>
+            )}
           </div>
           <h2 id="finding-drawer-title" style={{ margin: 0, fontSize: 'var(--text-lg)', lineHeight: 1.4 }}>
             {finding.title}
@@ -305,16 +360,28 @@ export const FindingDrawer: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Pinned 4-step workflow bar + 3-tab navigation */}
+      {/* Pinned 4-step lifecycle progress bar + unnumbered 3-view tabs */}
       <div className="drawer-subbar">
         <nav aria-label="发现处理 4 步进度">
           <ol className="drawer-stepper">
             {WORKFLOW_STEPS.map((s) => {
+              const isStep2Rejected = s.step === 2 && rejectedCause && !isActiveHandedOff && !isClosedImproved;
               const done =
-                s.step < currentStep ||
-                (s.step === 2 && confirmedCause) ||
-                (s.step === 4 && currentStep === 4 && finding.actionStatusLabel === '口碑已改善');
-              const active = s.step === currentStep && !done;
+                (s.step === 1 && (currentStep > 1 || confirmedCause || rejectedCause)) ||
+                (s.step === 2 && (confirmedCause || currentStep >= 3) && !isStep2Rejected) ||
+                (s.step === 3 && (currentStep >= 4 || isClosedImproved)) ||
+                (s.step === 4 && isClosedImproved);
+              const active = !done && (isStep2Rejected || s.step === currentStep);
+              let stateText = '待进行';
+              if (isStep2Rejected) {
+                stateText = '已标记有误';
+              } else if (done) {
+                stateText = s.step === 2 ? '已确认（已完成）' : s.step === 4 ? '口碑已改善' : '已完成';
+              } else if (s.step === 3 && (isActiveHandedOff || currentStep === 3)) {
+                stateText = finding.actionStatusLabel ? `已交接 · ${finding.actionStatusLabel}` : '已交接';
+              } else if (active) {
+                stateText = s.step === 4 && finding.actionStatusLabel ? finding.actionStatusLabel : '当前步骤';
+              }
               return (
                 <li
                   key={s.step}
@@ -322,14 +389,11 @@ export const FindingDrawer: React.FC<Props> = ({
                   aria-current={active ? 'step' : undefined}
                 >
                   <span className="drawer-step-label">{s.label}</span>
-                  <span className="drawer-step-state">
-                    {done
-                      ? '已完成'
-                      : active
-                        ? s.step >= 3 && finding.actionStatusLabel
-                          ? finding.actionStatusLabel
-                          : '当前步骤'
-                        : '待进行'}
+                  <span
+                    className="drawer-step-state"
+                    style={isStep2Rejected ? { color: 'var(--status-warning)', fontWeight: 600 } : undefined}
+                  >
+                    {stateText}
                   </span>
                 </li>
               );
@@ -351,18 +415,22 @@ export const FindingDrawer: React.FC<Props> = ({
               aria-controls="drawer-tabpanel"
               tabIndex={activeTab === t.key ? 0 : -1}
               className={`tab-btn ${activeTab === t.key ? 'active' : ''}`}
-              onClick={() => setActiveTab(t.key)}
+              onClick={() => switchTab(t.key)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
             >
-              {t.key === 'quotes'
-                ? `${t.label}（${finding.totalQuotesCount ?? finding.quotes.length}）`
-                : t.label}
+              {t.key === 'quotes' ? `${t.label}（${totalQuotes}）` : t.label}
             </button>
           ))}
         </div>
       </div>
 
-      <div id="drawer-tabpanel" role="tabpanel" aria-labelledby={`drawer-tab-${activeTab}`} className="drawer-body stack-md">
+      <div
+        ref={bodyRef}
+        id="drawer-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`drawer-tab-${activeTab}`}
+        className="drawer-body stack-md"
+      >
         {isActiveHandedOff && finding.activeAction && activeTab !== 'handoff' && (
           <div
             className="card-subtle row-between"
@@ -381,30 +449,21 @@ export const FindingDrawer: React.FC<Props> = ({
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={() => {
-                setActiveTab('handoff');
+                switchTab('handoff');
                 window.setTimeout(() => document.getElementById('cause-note-input')?.focus(), 60);
               }}
             >
-              补充新原话/追加说明 →
+              追加补充说明 / 新原话 →
             </button>
           </div>
         )}
 
         {activeTab === 'summary' && (
           <>
-            <div>
-              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                洞察结论摘要
-              </div>
-              <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
-                {finding.summary}
-              </p>
-            </div>
-
             {subIssues.length > 0 && (
-              <div>
+              <div data-testid="drawer-sub-issues">
                 <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                  高频具体子问题拆解
+                  {isOpportunity ? '高频具体卖点拆解' : '高频具体子问题拆解'}
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                   {subIssues.map((si) => (
@@ -416,21 +475,26 @@ export const FindingDrawer: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Collapsible Statistical Caliber Details (95% CI, sample breakdown, window) */}
+            {/* Role-aware Collapsible Statistical Caliber Details */}
             <div className="card-subtle stack-xs" style={{ padding: 12 }} data-testid="drawer-stat-details">
-              <div className="row-between" style={{ gap: 8 }}>
+              <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
                   {finding.insufficientSample
                     ? '统计口径明细（当前样本不足，仅展示条数与原话，不出比例）'
-                    : '统计口径明细（含 95% 置信区间 · 样本拆分 · 统计时间窗）'}
+                    : '统计口径明细（样本拆分 · 统计时间窗 · 95% 置信区间）'}
                 </span>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
                   aria-expanded={statDetailsOpen}
+                  data-testid="drawer-stat-toggle"
                   onClick={() => setStatDetailsOpen((v) => !v)}
                 >
-                  {statDetailsOpen ? '收起统计明细' : '展开统计明细'}
+                  {statDetailsOpen
+                    ? '收起统计口径明细'
+                    : finding.insufficientSample
+                      ? '展开统计口径明细'
+                      : '展开统计口径与 95% 置信区间'}
                 </button>
               </div>
               {statDetailsOpen && (
@@ -472,7 +536,7 @@ export const FindingDrawer: React.FC<Props> = ({
                       <strong>来源构成：</strong>
                       {sources.length > 0 ? sources.map((s) => `${s.labelCn} ${s.count} 条`).join(' · ') : '公开评论'}
                     </span>
-                    {finding.metric.deltaDetail && <span>{finding.metric.deltaDetail}</span>}
+                    {showBaselineDeltaDetail && <span>{finding.metric.deltaDetail}</span>}
                     <span>
                       <strong>打标方式：</strong>
                       {finding.labelMethodNote ?? '模型打标（已排除规则兜底，支持人工纠正回写）'}
@@ -483,54 +547,101 @@ export const FindingDrawer: React.FC<Props> = ({
             </div>
 
             {trend.length > 0 && (
-              <div className="card-subtle" style={{ padding: 12 }}>
+              <div className="card-subtle" style={{ padding: 12 }} data-testid="drawer-trend-chart">
                 <TrendLineChart
                   title={
                     finding.insufficientSample
                       ? '近 12 周相关原话条数趋势（样本不足，不展示占比）'
                       : '近 12 周提及占比趋势'
                   }
+                  subtitle={trendSubtitle}
                   labels={trend.map((pt) => pt.label)}
                   values={trend.map((pt) => (finding.insufficientSample ? pt.numerator : pt.ratePct))}
+                  details={trend.map((pt) => ({ numerator: pt.numerator, denominator: pt.denominator }))}
                   unit={finding.insufficientSample ? '条' : '%'}
                 />
               </div>
             )}
 
-            {finding.quotes.length > 0 && (
-              <div className="stack-xs">
-                <div className="row-between">
+            {firstQuote && (
+              <div className="stack-xs" data-testid="drawer-preview-quote">
+                <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)' }}>
-                    代表原话预览（已匿名脱敏 · 已默认勾选 {selectedQuoteIds.length} 条随包附带）
+                    {totalQuotes <= 1
+                      ? '代表原话（共 1 条 · 已匿名脱敏）'
+                      : `代表原话预览（已匿名脱敏 · 已勾选 ${selectedQuoteIds.length} 条随包附带）`}
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setActiveTab('quotes')}
-                  >
-                    核验全部 {finding.totalQuotesCount ?? finding.quotes.length} 条并勾选原话 →
-                  </button>
+                  {totalQuotes >= 2 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => switchTab('quotes')}
+                    >
+                      查看并筛选全部 {totalQuotes} 条原话 →
+                    </button>
+                  )}
                 </div>
-                <div className="quote-card">
+                <div
+                  className="quote-card"
+                  style={totalQuotes <= 1 && firstQuoteChecked ? { borderColor: 'var(--chart-blue-3)' } : undefined}
+                >
                   <div className="quote-meta">
-                    <span>
-                      <strong>{finding.quotes[0].buyerTag}</strong> · {quoteChannelLabel(finding.quotes[0])} ·{' '}
-                      {finding.quotes[0].langLabel}
+                    <span className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      {totalQuotes <= 1 && (
+                        <label
+                          className="check-label"
+                          style={{ fontSize: 12, color: 'var(--chart-blue-6)', fontWeight: 600 }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={firstQuoteChecked}
+                            onChange={() => toggleQuoteSelection(firstQuote.id)}
+                            aria-label={`勾选随包附带原话：${firstQuote.date}`}
+                            style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                          />
+                          <span>随包附带</span>
+                        </label>
+                      )}
+                      {isPrivateQuote(firstQuote) ? (
+                        <>
+                          <span className="badge badge-warning">{quoteChannelLabel(firstQuote)}</span>
+                          <span>
+                            <strong>{cleanBuyerTag(firstQuote)}</strong> · {firstQuote.langLabel}
+                          </span>
+                        </>
+                      ) : (
+                        <span>
+                          <strong>{cleanBuyerTag(firstQuote)}</strong> · {quoteChannelLabel(firstQuote)} ·{' '}
+                          {firstQuote.langLabel}
+                        </span>
+                      )}
                     </span>
-                    {renderQuoteRatingAndDate(finding.quotes[0])}
+                    {renderQuoteRatingAndDate(firstQuote)}
                   </div>
-                  <p className="quote-original">{finding.quotes[0].original}</p>
-                  {finding.quotes[0].zh && (
+                  <p className="quote-original">{firstQuote.original}</p>
+                  {firstQuote.zh && (
                     <p className="quote-zh">
                       <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[机器翻译]</span>
-                      {finding.quotes[0].zh}
+                      {firstQuote.zh}
                     </p>
                   )}
                 </div>
               </div>
             )}
 
-            <LabelFeedback key={finding.id} claimId={finding.id} themeId={finding.themeId} onSubmitted={handleFeedback} />
+            <LabelFeedback
+              key={finding.id}
+              claimId={finding.id}
+              themeId={finding.themeId}
+              voiceId={!finding.isSample ? firstQuote?.id : undefined}
+              currentSentiment={isOpportunity ? 'positive' : 'negative'}
+              initialState={rejectedCause ? 'wrong_cause' : confirmedCause ? 'confirm_cause' : 'none'}
+              onSubmitted={handleFeedback}
+              onLabelCorrected={() => {
+                setRejectedCause(false);
+                onLabelCorrected?.();
+              }}
+            />
           </>
         )}
 
@@ -562,7 +673,7 @@ export const FindingDrawer: React.FC<Props> = ({
                   ))}
                 </select>
 
-                <div className="segmented" role="group" aria-label="按语种筛选原话">
+                <div className="segmented" role="group" aria-label="按语种与站点筛选原话">
                   {langOptions.map((code) => (
                     <button
                       key={code}
@@ -643,8 +754,18 @@ export const FindingDrawer: React.FC<Props> = ({
                               />
                               <span>随包附带</span>
                             </label>
-                            {priv && <span className="badge badge-warning">{quoteChannelLabel(q)}</span>}
-                            <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
+                            {priv ? (
+                              <>
+                                <span className="badge badge-warning">{quoteChannelLabel(q)}</span>
+                                <span>
+                                  <strong>{cleanBuyerTag(q)}</strong> · {q.langLabel}
+                                </span>
+                              </>
+                            ) : (
+                              <span>
+                                <strong>{cleanBuyerTag(q)}</strong> · {quoteChannelLabel(q)} · {q.langLabel}
+                              </span>
+                            )}
                           </span>
                           {renderQuoteRatingAndDate(q)}
                         </div>
@@ -659,9 +780,12 @@ export const FindingDrawer: React.FC<Props> = ({
                           <InlineLabelCorrector
                             voiceId={q.id}
                             currentThemeId={finding.themeId}
-                            currentSentiment={finding.layer === 'urgent' ? 'negative' : 'positive'}
+                            currentSentiment={isOpportunity ? 'positive' : 'negative'}
                             claimId={finding.id}
-                            onCorrected={() => onLabelCorrected?.()}
+                            onCorrected={() => {
+                              setRejectedCause(false);
+                              onLabelCorrected?.();
+                            }}
                           />
                         )}
                       </div>
@@ -681,7 +805,7 @@ export const FindingDrawer: React.FC<Props> = ({
                     <div key={`comp-${q.id}`} className="quote-card" style={{ borderLeft: '3px solid var(--status-warning)' }}>
                       <div className="quote-meta">
                         <span>
-                          <strong>{q.sku}</strong> · {q.platform} · {q.langLabel}
+                          <strong>{q.sku}</strong> · {quoteChannelLabel(q)} · {q.langLabel}
                         </span>
                         {renderQuoteRatingAndDate(q)}
                       </div>
@@ -712,7 +836,7 @@ export const FindingDrawer: React.FC<Props> = ({
                     <div key={`counter-${q.id}`} className="quote-card" style={{ borderLeft: '3px solid var(--chart-blue-3)' }}>
                       <div className="quote-meta">
                         <span>
-                          <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
+                          <strong>{cleanBuyerTag(q)}</strong> · {quoteChannelLabel(q)} · {q.langLabel}
                           {q.relationNote ? ` · ${q.relationNote}` : ''}
                         </span>
                         {renderQuoteRatingAndDate(q)}
@@ -734,6 +858,42 @@ export const FindingDrawer: React.FC<Props> = ({
 
         {activeTab === 'handoff' && (
           <>
+            {rejectedCause && !isActiveHandedOff && (
+              <div
+                className="card-subtle row-between"
+                role="alert"
+                data-testid="drawer-rejected-handoff-guard"
+                style={{
+                  padding: '10px 12px',
+                  gap: 8,
+                  borderLeft: '4px solid var(--status-warning)',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--status-warning)', fontWeight: 600 }}>
+                  已标记判断有误，纠正标签或恢复确认后方可交接。
+                </span>
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => switchTab('summary')}
+                  >
+                    返回概览纠正标签
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ border: '1px solid var(--border-hairline)' }}
+                    disabled={confirmingQuick}
+                    onClick={() => void handleQuickConfirm()}
+                  >
+                    {confirmingQuick ? '恢复中…' : '恢复确认原因'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {isActiveHandedOff && finding.activeAction ? (
               <div
                 className="card-subtle stack-sm"
@@ -748,7 +908,7 @@ export const FindingDrawer: React.FC<Props> = ({
                   <span className="badge badge-info">防重拦截 · 进行中</span>
                 </div>
                 <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                  同一议题已有进行中的交接单，禁止直接重复建单。你可以在下方追加补充说明与新原话，或通过底部按钮前往效果回看跟踪进展。
+                  同一议题已有进行中的交接单，禁止无提示重复建单。你可以在下方追加补充说明与新原话，或前往效果回看跟踪进展。
                 </p>
                 <div>
                   <button
@@ -801,7 +961,7 @@ export const FindingDrawer: React.FC<Props> = ({
             ) : (
               <div className="card-subtle stack-sm" data-testid="handoff-package-preview">
                 <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: 'var(--text-sm)' }}>交接任务包预览（将冻结当下基线快照）</strong>
+                  <strong style={{ fontSize: 'var(--text-sm)' }}>交接任务包预览（提交后将冻结当下基线快照）</strong>
                   <span className="badge badge-neutral">优先级：{finding.priority}</span>
                 </div>
                 <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -856,7 +1016,7 @@ export const FindingDrawer: React.FC<Props> = ({
             <div className="stack-xs">
               <label htmlFor="cause-note-input" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
                 {isActiveHandedOff
-                  ? '补充新原话/追加说明（写入当前交接单并自动脱敏，不重复建单）：'
+                  ? '追加补充说明 / 新原话（写入当前交接单并自动脱敏，不重复建单）：'
                   : '补充原因核实备注（可选，随交接包发给专家并自动脱敏）：'}
               </label>
               <textarea
@@ -889,7 +1049,7 @@ export const FindingDrawer: React.FC<Props> = ({
                     disabled={appendingNote}
                     onClick={() => void handleAppendNote()}
                   >
-                    {appendingNote ? '提交中…' : '补充新原话/追加说明'}
+                    {appendingNote ? '提交中…' : '追加补充说明 / 新原话'}
                   </button>
                   {noteStatusMsg && (
                     <span role="status" style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)' }}>
@@ -902,7 +1062,7 @@ export const FindingDrawer: React.FC<Props> = ({
 
             <div className="card-subtle" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
               <strong>边界说明：</strong>
-              打包操作会将上述脱敏原话与指标包推送至 Sage App 的「{effectiveExpert}」，由专家在 App 内完成方案起草与审批；本工作台不生成草稿，也不直接执行对外操作。
+              确认交接会将上述脱敏原话与指标包推送至 Sage App 的「{effectiveExpert}」，由专家在 App 内完成方案起草与审批；本工作台不生成草稿，也不直接执行对外操作。
             </div>
           </>
         )}
@@ -910,7 +1070,7 @@ export const FindingDrawer: React.FC<Props> = ({
 
       <div className="drawer-footer">
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          {!confirmedCause && !finding.isSample && activeTab !== 'summary' ? (
+          {!confirmedCause && !rejectedCause && !finding.isSample && activeTab !== 'summary' ? (
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -922,13 +1082,23 @@ export const FindingDrawer: React.FC<Props> = ({
           ) : confirmedCause ? (
             <span className="badge badge-success">原因已确认</span>
           ) : null}
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-            {isActiveHandedOff
-              ? `已交给：${finding.handoffTarget}（${finding.activeAction?.status_cn}）`
-              : isClosedImproved
-                ? `已闭环：${finding.handoffTarget}`
-                : `交给：${effectiveExpert}（附 ${selectedQuoteIds.length} 条原话）`}
-          </span>
+
+          {rejectedCause && !isActiveHandedOff ? (
+            <span
+              style={{ fontSize: 'var(--text-xs)', color: 'var(--status-warning)', fontWeight: 600 }}
+              data-testid="drawer-footer-rejected-hint"
+            >
+              已标记判断有误，纠正标签或恢复确认后方可交接
+            </span>
+          ) : (
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+              {isActiveHandedOff
+                ? `已交给：${finding.handoffTarget}（${finding.activeAction?.status_cn}）`
+                : isClosedImproved
+                  ? `已闭环：${finding.handoffTarget}`
+                  : `交给：${effectiveExpert}（附 ${selectedQuoteIds.length} 条原话）`}
+            </span>
+          )}
         </div>
 
         {isActiveHandedOff ? (
@@ -938,11 +1108,11 @@ export const FindingDrawer: React.FC<Props> = ({
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => {
-                  setActiveTab('handoff');
+                  switchTab('handoff');
                   window.setTimeout(() => document.getElementById('cause-note-input')?.focus(), 60);
                 }}
               >
-                补充新原话/追加说明
+                追加补充说明 / 新原话
               </button>
             )}
             <button
@@ -953,13 +1123,25 @@ export const FindingDrawer: React.FC<Props> = ({
               前往效果回看查看进度
             </button>
           </div>
+        ) : activeTab !== 'handoff' ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={rejectedCause}
+            data-testid="drawer-next-handoff-btn"
+            onClick={() => switchTab('handoff')}
+          >
+            {`下一步：预览交接包（附 ${selectedQuoteIds.length} 条原话）→`}
+          </button>
         ) : (
           <button
             type="button"
             className="btn btn-primary"
+            disabled={rejectedCause}
+            data-testid="drawer-confirm-handoff-btn"
             onClick={() => submitPrimaryHandoff()}
           >
-            打包交给专家
+            确认交给专家
           </button>
         )}
       </div>

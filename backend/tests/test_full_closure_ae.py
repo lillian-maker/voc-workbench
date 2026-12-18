@@ -150,6 +150,27 @@ class FullClosureBackendTest(unittest.TestCase):
         _, ov = self._get("/api/v1/workbench/overview")
         self.assertEqual(ov["own_products_count"], 2)
 
+    def test_sub_issues_strictly_filtered_by_theme_and_sentiment(self) -> None:
+        st, ov = self._get("/api/v1/workbench/overview?all=true")
+        self.assertEqual(st, 200)
+        positive_stems = ("便携小巧", "夜奶省心", "续航持久", "恒温稳定", "密封防漏", "材质安心")
+        negative_stems = ("发烫", "漏水", "渗漏", "故障", "不适配", "破损", "偏差", "异味", "瑕疵")
+        p0_found = False
+        for item in ov["findings"]:
+            labels = [si["label"] for si in item.get("sub_issues") or []]
+            if item["layer"] == "urgent":
+                for lbl in labels:
+                    for stem in positive_stems:
+                        self.assertNotIn(stem, lbl, f"Urgent finding {item['finding_id']} leaked positive sub-issue: {lbl}")
+                if item["theme_id"] == "THM-PQ-01":
+                    p0_found = True
+                    self.assertEqual(labels, ["接口 / 充电发烫"])
+            elif item["layer"] == "opportunity":
+                for lbl in labels:
+                    for stem in negative_stems:
+                        self.assertNotIn(stem, lbl, f"Opportunity finding {item['finding_id']} leaked negative sub-issue: {lbl}")
+        self.assertTrue(p0_found)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -189,7 +189,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p0_card = urgent_sec.locator("article").first
             p0_card.locator("button.card-link-btn").click()
             pg.wait_for_timeout(350)
-            pg.get_by_role("button", name="打包交给专家").click()
+            pg.locator("[data-testid='drawer-next-handoff-btn']").click()
+            pg.wait_for_timeout(200)
+            pg.locator("[data-testid='drawer-confirm-handoff-btn']").click()
             pg.wait_for_timeout(1200)
 
             # Verify instant 3-place sync WITHOUT page reload
@@ -216,7 +218,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(350)
             dlg = pg.get_by_role("dialog")
             dlg_tab1_text = dlg.inner_text()
-            has_direct_handoff_btn = dlg.get_by_role("button", name="打包交给专家", exact=True).count()
+            has_direct_handoff_btn = dlg.locator("[data-testid='drawer-confirm-handoff-btn'], [data-testid='drawer-next-handoff-btn']").count()
             runner.check(
                 "任务 3（防重拦截）：重复打开同一 P0 抽屉立刻展示已交接防重提示并隐藏直接建单按钮",
                 "该议题已于" in dlg_tab1_text
@@ -227,11 +229,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # Append note inside Tab 3 -> no duplicate action created
-            dlg.get_by_role("button", name="补充新原话/追加说明").first.click()
+            dlg.get_by_role("button", name="追加补充说明 / 新原话").first.click()
             pg.wait_for_timeout(300)
             note_text = "补充德站电池充电口发烫原话，建议优先排查温控探头"
             dlg.locator("#cause-note-input").fill(note_text)
-            dlg.locator("#drawer-tabpanel").get_by_role("button", name="补充新原话/追加说明").click()
+            dlg.locator("#drawer-tabpanel").get_by_role("button", name="追加补充说明 / 新原话").click()
             pg.wait_for_timeout(900)
             act_count_after_note = db.fetch_one("SELECT COUNT(*) AS c FROM action_items")["c"]
             snap_note = db.fetch_one("SELECT confirmed_cause_note FROM action_handoff_snapshots LIMIT 1")["confirmed_cause_note"]
@@ -254,7 +256,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             opp_card1 = opp_sec.locator("article").first
             opp_card1.locator("button.card-link-btn").click()
             pg.wait_for_timeout(350)
-            pg.get_by_role("button", name="打包交给专家").click()
+            pg.locator("[data-testid='drawer-next-handoff-btn']").click()
+            pg.wait_for_timeout(200)
+            pg.locator("[data-testid='drawer-confirm-handoff-btn']").click()
             pg.wait_for_timeout(1200)
             kpi4_after_opp = pg.locator(".kpi-pulse-tile").nth(3).inner_text()
             opp1_after = opp_sec.locator("article").first
