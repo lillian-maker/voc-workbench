@@ -86,10 +86,14 @@ export const App: React.FC = () => {
       return;
     }
     setSelectedFinding(null);
+    const handoffTitle =
+      finding.productTitle && !finding.title.includes(finding.productTitle)
+        ? `${finding.productTitle}：${finding.title}`
+        : finding.title;
     const result = await postActionHandoff({
       product_id: finding.productId,
       theme_id: finding.themeId,
-      title: finding.title,
+      title: handoffTitle,
       severity: finding.priority,
       item_type: finding.isSafety ? 'risk' : 'improve',
       confirmed_cause_note: confirmedCauseNote,

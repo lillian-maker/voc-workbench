@@ -30,6 +30,7 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
   return {
     id: item.finding_id,
     productId: item.product_id,
+    productTitle: item.product_title,
     themeId: item.theme_id,
     layer: item.layer,
     opportunityType: item.opportunity_type,
@@ -41,6 +42,7 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
     category: item.category,
     title: item.title,
     summary: item.summary,
+    langsSummary: item.langs_summary,
     sku: `${item.product_title} · ${item.sku}`,
     metric: {
       rateLabel: item.rate_label,
@@ -52,13 +54,18 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
           ? '样本不足（不出区间）'
           : `${item.ci_pct[0].toFixed(2)}% – ${item.ci_pct[1].toFixed(2)}%`,
       delta: item.delta_text,
+      deltaWindowLabel: item.delta_window_label,
+      deltaDetail: item.delta_detail,
       baseline: item.baseline_text,
     },
     roleOrder: roleRecord(item.role_order, item.is_safety ? 0 : 99),
     roleNote: roleRecord(item.role_note, item.summary),
     subIssues: item.sub_issues ?? [],
+    competitorCount: item.competitor_count ?? null,
+    competitorMedianRatePct: item.competitor_median_rate_pct ?? null,
     competitorPainRatePct: item.competitor_pain_rate_pct ?? null,
     competitorPainQuotes: (item.competitor_pain_quotes ?? []).map((q) => mapQuote(q, item.product_title)),
+    totalQuotesCount: item.total_quotes_count ?? item.quotes.length,
     quotes: item.quotes.map((q) => mapQuote(q, item.product_title)),
     counterQuotes: (item.counter_quotes ?? []).map((q) => mapQuote(q, item.product_title)),
     weeklyTrend: (item.weekly_trend ?? []).map((pt) => ({

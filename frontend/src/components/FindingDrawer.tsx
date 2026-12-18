@@ -194,7 +194,9 @@ export const FindingDrawer: React.FC<Props> = ({
               onClick={() => setActiveTab(t.key)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
             >
-              {t.key === 'quotes' ? `${t.label}（${finding.quotes.length}）` : t.label}
+              {t.key === 'quotes'
+                ? `${t.label}（${finding.totalQuotesCount ?? finding.quotes.length}）`
+                : t.label}
             </button>
           ))}
         </div>
@@ -253,7 +255,7 @@ export const FindingDrawer: React.FC<Props> = ({
                       <span className="tuple-value">{finding.metric.range95}</span>
                     </div>
                     <div className="tuple-item">
-                      <span className="tuple-label">变化幅度</span>
+                      <span className="tuple-label">{finding.metric.deltaWindowLabel || '变化幅度'}</span>
                       <span className="tuple-value">{finding.metric.delta}</span>
                     </div>
                   </>
@@ -295,7 +297,7 @@ export const FindingDrawer: React.FC<Props> = ({
                     className="btn btn-ghost btn-sm"
                     onClick={() => setActiveTab('quotes')}
                   >
-                    核验全部 {finding.quotes.length} 条与反面原话 →
+                    核验全部 {finding.totalQuotesCount ?? finding.quotes.length} 条与反面原话 →
                   </button>
                 </div>
                 <div className="quote-card">

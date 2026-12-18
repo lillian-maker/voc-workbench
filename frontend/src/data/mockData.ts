@@ -9,6 +9,8 @@ export interface FiveTupleMetric {
   denominator: number;
   range95: string;
   delta: string;
+  deltaWindowLabel?: string;
+  deltaDetail?: string;
   baseline: string;
 }
 
@@ -42,6 +44,7 @@ export interface FindingSourceItem {
 export interface FindingItem {
   id: string;
   productId: string;
+  productTitle?: string;
   themeId?: string;
   layer: 'urgent' | 'opportunity';
   opportunityType?: '主图卖点放大' | '竞品短板反击';
@@ -53,13 +56,17 @@ export interface FindingItem {
   category: string;
   title: string;
   summary: string;
+  langsSummary?: string;
   sku: string;
   metric: FiveTupleMetric;
   roleOrder: Record<RolePerspective, number>;
   roleNote: Record<RolePerspective, string>;
   subIssues?: { label: string; count: number }[];
+  competitorCount?: number | null;
+  competitorMedianRatePct?: number | null;
   competitorPainRatePct?: number | null;
   competitorPainQuotes?: OriginalQuote[];
+  totalQuotesCount?: number;
   quotes: OriginalQuote[];
   counterQuotes?: OriginalQuote[];
   weeklyTrend?: FindingTrendPoint[];

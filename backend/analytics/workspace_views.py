@@ -46,6 +46,83 @@ _DOMAIN_CN = {
     "qa": "站内问答",
 }
 _SAFETY_THEME_IDS = {"THM-PQ-01", "THM-PQ-02", "THM-PQ-03"}
+# Dual-state positive labels for all 60 core themes so Layer-2 opportunity cards never leak negative stems.
+THEME_POSITIVE_LABELS: Dict[str, str] = {
+    "THM-PQ-01": "温控与用电安全表现",
+    "THM-PQ-02": "结构与边角安全设计",
+    "THM-PQ-03": "材质洁净与安全无味",
+    "THM-PQ-04": "开箱即用与稳定开机",
+    "THM-PQ-05": "核心功能稳定表现",
+    "THM-PQ-06": "坚固耐用与长效品质",
+    "THM-PQ-07": "电池续航与充电表现",
+    "THM-PQ-08": "精细做工与外观品控",
+    "THM-PQ-09": "优质材质与出色手感",
+    "THM-PQ-10": "严密防漏与密封表现",
+    "THM-PQ-11": "静音平稳运行表现",
+    "THM-PQ-12": "稳定品控与批次一致",
+    "THM-UD-01": "安装便捷与上手顺畅",
+    "THM-UD-02": "清晰指引与说明书体验",
+    "THM-UD-03": "人体工学与使用舒适度",
+    "THM-UD-04": "交互控件与界面易用性",
+    "THM-UD-05": "App与稳定连接体验",
+    "THM-UD-06": "尺寸贴合与广泛兼容",
+    "THM-UD-07": "易清洁与省心维护",
+    "THM-UD-08": "便携性与收纳设计",
+    "THM-UD-09": "工业设计与外观审美",
+    "THM-UD-10": "丰富配件与扩展实用性",
+    "THM-VP-01": "高性价比口碑认可",
+    "THM-VP-02": "价格公道与定价透明",
+    "THM-VP-03": "优惠活动与折扣体验",
+    "THM-VP-04": "经济耐用与低耗材成本",
+    "THM-VP-05": "透明付费与权益认可",
+    "THM-VP-06": "包邮与透明结算体验",
+    "THM-VP-07": "同级高质价比优势",
+    "THM-VP-08": "套装组合与规格实用性",
+    "THM-LP-01": "快速配送与准时送达",
+    "THM-LP-02": "可靠履约与安全送达",
+    "THM-LP-03": "稳固包装与运输防护",
+    "THM-LP-04": "精准配货与规格准确",
+    "THM-LP-05": "配件齐全与完整交付",
+    "THM-LP-06": "全新原封与品相完好",
+    "THM-LP-07": "物流轨迹清晰透明",
+    "THM-LP-08": "开箱体验与礼盒包装质感",
+    "THM-LP-09": "现货充足与供应稳定",
+    "THM-LP-10": "贴心派送与履约体验",
+    "THM-CS-01": "客服高效响应体验",
+    "THM-CS-02": "专业友善的客服支持",
+    "THM-CS-03": "省心顺畅的退换保障",
+    "THM-CS-04": "快速透明的退款服务",
+    "THM-CS-05": "可靠质保与售后承诺",
+    "THM-CS-06": "高效换货与补发履约",
+    "THM-CS-07": "贴心售前与选型指导",
+    "THM-CS-08": "灵活便捷的订单服务",
+    "THM-CS-09": "专业高效的技术支持",
+    "THM-CS-10": "优质售后与主动关怀表扬",
+    "THM-ME-01": "实物与描述高度一致",
+    "THM-ME-02": "外观配色与实拍一致",
+    "THM-ME-03": "性能参数扎实达标",
+    "THM-ME-04": "规格尺码标注精准",
+    "THM-ME-05": "场景说明清晰实用",
+    "THM-ME-06": "清单清晰与所见即所得",
+    "THM-ME-07": "正品保障与品牌信赖",
+    "THM-ME-08": "口碑体验不负种草期待",
+    "THM-ME-09": "权威认证与品质背书",
+    "THM-ME-10": "超预期惊喜与口碑推荐",
+}
+_NEG_STEM_SANITIZE_RE = re.compile(
+    r"(安全隐患|风险|异常|失效|故障|破损|渗漏|差评|瑕疵|缺陷|问题|不便|困难|不足|延迟|超期|缺失|不满|劣势|争议|不符|误导|虚标|夸大|不准|歧义|疑虑|落差|不佳)"
+)
+
+
+def positive_theme_label(theme_id: str, fallback_name: str) -> str:
+    """Return a clean positive-polarity display label for a theme (zero negative-stem leakage)."""
+    mapped = THEME_POSITIVE_LABELS.get(str(theme_id))
+    if mapped:
+        return mapped
+    cleaned = _NEG_STEM_SANITIZE_RE.sub("", str(fallback_name or "")).strip("与和及 ")
+    return f"{cleaned}优势表现" if cleaned else "体验优势亮点"
+
+
 _ROLES = ("老板", "产品", "品牌", "运营", "客服")
 _DEPT_EXPERT_URGENT = {
     "Quality & Compliance": "品控与产品改良专家",
@@ -696,33 +773,53 @@ def _role_notes(
     denominator: int,
     rate_pct: Optional[float],
     handoff_target: str,
+    is_comp_counter: bool = False,
+    one_star_high: bool = False,
+    worse_than_comp: bool = False,
 ) -> Dict[str, str]:
+    """Concise action-oriented guidance per role without repeating theme title or rate numbers."""
     if is_safety:
         return {
-            "老板": f"安全置顶项：涉及「{theme_name}」，建议立即交给{handoff_target}排查批次与响应。",
-            "产品": f"安全置顶项：优先核查「{product_title}」在「{theme_name}」上的结构与来料公差。",
-            "品牌": f"安全置顶项：已出现 {numerator} 条相关原话，建议提前准备透明关怀说明以防扩散。",
-            "运营": f"安全置顶项：风险直接影响星级与上架安全，需同步关注退货与差评走势。",
-            "客服": f"安全置顶项：建议立刻统一针对「{theme_name}」的安抚与换新指引。",
+            "老板": f"触及安全红线，建议立即交给{handoff_target}排查批次并启动客诉响应预案。",
+            "产品": "优先核查涉事批次的结构件、电气温控与来料公差，尽快锁定根因。",
+            "品牌": "建议提前准备透明关怀与换新说明，防止风险在站外口碑扩散。",
+            "运营": "安全反馈直接威胁星级与上架状态，需紧盯退货与差评异动。",
+            "客服": "建议立即统一安抚与优先换新指引，缩短高敏客诉响应时长。",
         }
     if insufficient:
-        base = f"当前仅 {denominator} 条可计数评价（命中 {numerator} 条），暂不出比例，建议先逐条核阅原话。"
+        base = "当前样本仍少，暂不依赖占比判断，建议先逐条核阅原话定性。"
         return {role: base for role in _ROLES}
-    rate_str = f"{rate_pct:.2f}%" if rate_pct is not None else "样本不足"
     if layer == "opportunity":
+        if is_comp_counter:
+            return {
+                "老板": f"本品体验占优而竞品差评集中，建议优先交由{handoff_target}做成核心对比卖点抢占转化。",
+                "产品": "本品在此维度已拉开竞品代差，下一代迭代建议守住体验基线并放大差异化。",
+                "品牌": "竞品痛点正好反衬本品优势，适合提炼为对比种草与社媒传播素材。",
+                "运营": f"建议交给{handoff_target}，把实测对比与买家好评前置到主图与五点首行。",
+                "客服": "售前答疑时可主动用真实对比口碑回应顾虑，直接拉升下单转化。",
+            }
         return {
-            "老板": f"「{theme_name}」好评占比 {rate_str}（{numerator}/{denominator}），适合放大为本品核心卖点。",
-            "产品": f"买家持续认可「{theme_name}」，下一代迭代建议保持并强化这一优势体验。",
-            "品牌": f"多语种原话高频提及「{theme_name}」，可直接提炼用于品牌故事与社媒素材。",
-            "运营": f"建议交给{handoff_target}，把「{theme_name}」前置到主图与五点首行。",
-            "客服": f"售前咨询中可主动突出「{theme_name}」真实好评，提升下单信心。",
+            "老板": f"买家主动认可度高，适合交由{handoff_target}前置放大为本品核心卖点。",
+            "产品": "用户持续给出正向口碑，下一代迭代建议保留并进一步打磨这一体验亮点。",
+            "品牌": "多语种真实好评具备传播力，适合提炼进品牌故事与达人种草话术。",
+            "运营": f"建议交给{handoff_target}，将该优势前置至主图首屏与广告标题测试点击率。",
+            "客服": "售前咨询中可引用对应真实好评增强购买信心。",
         }
+    lead = (
+        "高频一星差评且劣于竞品中位"
+        if (one_star_high and worse_than_comp)
+        else "一星差评占比偏高"
+        if one_star_high
+        else "负面表现明显弱于竞品中位"
+        if worse_than_comp
+        else "同类负面反馈持续集中"
+    )
     return {
-        "老板": f"「{theme_name}」负面提及率 {rate_str}（{numerator}/{denominator}），建议安排{handoff_target}跟进止损。",
-        "产品": f"「{product_title}」在「{theme_name}」集中出现 {numerator} 条负面原话，建议定位共性缺陷。",
-        "品牌": f"该问题影响开箱与长期口碑，修复后可在效果回看中跟踪 21 天情绪变化。",
-        "运营": f"建议结合详情页说明与附图提前管理预期，降低无故障差评与退货。",
-        "客服": f"建议将「{theme_name}」的常见排查步骤沉淀为回复卡片，减少重复进线。",
+        "老板": f"{lead}，建议优先交由{handoff_target}排查根因并尽快止损。",
+        "产品": f"{lead}，建议进入抽屉对照具体子问题与多语种原话定位共性缺陷。",
+        "品牌": "直接拉低开箱与长期复购口碑，修复落地后可在效果回看持续追踪 21 天情绪变化。",
+        "运营": "建议在详情页与附图提前管理使用预期，同步减少无故障差评与退货。",
+        "客服": "建议沉淀标准排查步骤与安抚话术卡片，降低同类重复进线率。",
     }
 
 
@@ -733,16 +830,24 @@ def _period_delta(
     *,
     insufficient: bool,
     window_days: int = 21,
-) -> Tuple[Optional[float], str, str]:
+) -> Tuple[Optional[float], str, str, Dict[str, Any]]:
+    meta: Dict[str, Any] = {
+        "delta_window_days": window_days,
+        "delta_window_label": "",
+        "delta_current_numerator": None,
+        "delta_current_denominator": None,
+        "delta_current_rate_pct": None,
+        "delta_detail": "",
+    }
     if insufficient:
-        return None, "样本不足", "样本不足，暂不计算环比"
+        return None, "样本不足", "样本不足，暂不计算环比", meta
     dated: List[Tuple[Any, Mapping[str, Any], Mapping[str, Any]]] = []
     for lb, v in product_labels:
         raw_ts = v.get("occurred_at")
         if raw_ts:
             dated.append((_parse_iso(raw_ts), lb, v))
     if not dated:
-        return None, "暂无上期对照", "缺少评价时间，暂不计算环比"
+        return None, "暂无上期对照", "缺少评价时间，暂不计算环比", meta
     max_dt = max(dt for dt, _, _ in dated)
     cur_start = max_dt - timedelta(days=window_days)
     prev_start = max_dt - timedelta(days=window_days * 2)
@@ -759,13 +864,21 @@ def _period_delta(
                 prev_num += 1
 
     if cur_total == 0 or prev_total == 0:
-        return None, "暂无上期对照", "上一周期无样本，暂不计算环比"
+        return None, "暂无上期对照", "上一周期无样本，暂不计算环比", meta
     cur_rate = (cur_num / cur_total) * 100.0
     prev_rate = (prev_num / prev_total) * 100.0
     delta_pp = round(cur_rate - prev_rate, 2)
     delta_text = f"{delta_pp:+.2f}pp" if delta_pp != 0 else "0.00pp"
-    baseline_text = f"对比前 {window_days} 天（{prev_rate:.2f}%，{prev_num}/{prev_total}）"
-    return delta_pp, delta_text, baseline_text
+    baseline_text = f"近 {window_days} 天 {cur_rate:.2f}%（{cur_num}/{cur_total}）对比前 {window_days} 天 {prev_rate:.2f}%（{prev_num}/{prev_total}）"
+    meta = {
+        "delta_window_days": window_days,
+        "delta_window_label": f"近 {window_days} 天环比",
+        "delta_current_numerator": cur_num,
+        "delta_current_denominator": cur_total,
+        "delta_current_rate_pct": round(cur_rate, 2),
+        "delta_detail": baseline_text,
+    }
+    return delta_pp, delta_text, baseline_text, meta
 
 
 def _format_finding_quote(
@@ -954,6 +1067,12 @@ def build_kpi_pulse(
     active_actions = sum(1 for a in actions if str(a.get("status") or "") not in ("closed", "improved"))
     improved_actions = sum(1 for a in actions if str(a.get("status") or "") == "improved")
     relapsed_actions = sum(1 for a in actions if str(a.get("status") or "") == "relapsed" or int(a.get("is_relapsed") or 0) == 1)
+    launched_actions = sum(
+        1
+        for a in actions
+        if a.get("launched_at")
+        or str(a.get("status") or "") in ("launched_waiting", "improved", "ineffective", "uncertain", "relapsed", "closed")
+    )
 
     return {
         "own_avg_rating": own_avg_rating,
@@ -965,6 +1084,7 @@ def build_kpi_pulse(
         "competitor_nps_median": comp_nps_med,
         "nps_gap_vs_comp": nps_gap,
         "active_actions_count": active_actions,
+        "launched_actions_count": launched_actions,
         "improved_actions_count": improved_actions,
         "relapsed_actions_count": relapsed_actions,
         "total_actions_count": len(actions),
@@ -1393,12 +1513,12 @@ def build_overview_findings(
                         rate, lo, hi = wilson_ci(num, denominator)
                         rate_pct = _pct(rate)
                         ci_pct = [_pct(lo), _pct(hi)]
-                    delta_pp, delta_text, baseline_text = _period_delta(
+                    delta_pp, delta_text, baseline_text, delta_meta = _period_delta(
                         prod_labels, tid, "negative", insufficient=insufficient
                     )
                     priority = "P0" if is_safety else ("P1" if risk_level in ("P0", "P1") else "P2")
                     expert = _recommended_expert(dept_owner, is_safety, "urgent")
-                    picked = _pick_multilingual_quotes(urgent_voices, prefer_positive=False, limit=6)
+                    picked = _pick_multilingual_quotes(urgent_voices, prefer_positive=False, limit=20)
                     langs_cn = " / ".join(dict.fromkeys(_LANG_CN.get(str(v.get("source_lang") or "en"), str(v.get("source_lang") or "en")) for v in urgent_voices))
 
                     # Explainable composite priority: safety always first; else volume + trend + star damage + competitor gap
@@ -1407,12 +1527,14 @@ def build_overview_findings(
                     one_star_ratio = (
                         sum(1 for r in neg_ratings if r <= 1.5) / len(neg_ratings) if neg_ratings else 0.0
                     )
+                    one_star_high = one_star_ratio >= 0.5 and len(neg_ratings) >= 2
                     comp_med_neg = comp_base["median_negative_rate_pct"] if comp_base else None
                     delta_vs_comp = (
                         round(theme_neg_rate_within - comp_med_neg, 1)
                         if (comp_med_neg is not None and len(items) >= MATRIX_MIN_SAMPLES)
                         else None
                     )
+                    worse_than_comp = delta_vs_comp is not None and delta_vs_comp >= 5.0
                     priority_score = round(
                         (1000.0 if is_safety else 0.0)
                         + (rate_pct or 0.0) * 0.6
@@ -1427,10 +1549,10 @@ def build_overview_findings(
                         reasons.append("安全风险置顶")
                     if delta_pp is not None and delta_pp >= 3.0:
                         reasons.append(f"近 21 天上升 +{delta_pp:.1f}pp")
-                    if one_star_ratio >= 0.5 and len(neg_ratings) >= 2:
+                    if one_star_high:
                         reasons.append("一星差评占比高")
-                    if delta_vs_comp is not None and delta_vs_comp >= 5.0:
-                        reasons.append(f"差于竞品中位数 +{delta_vs_comp:.1f}pp")
+                    if worse_than_comp and delta_vs_comp is not None:
+                        reasons.append(f"差于竞品中位 +{delta_vs_comp:.1f}pp")
                     if not reasons:
                         reasons.append(f"高频负面集中（{num} 条）")
 
@@ -1457,10 +1579,13 @@ def build_overview_findings(
                             "is_own": int(product["is_own_product"]) == 1,
                             "theme_id": tid,
                             "theme_name": tname,
+                            "negative_label": tname,
+                            "positive_label": positive_theme_label(tid, tname),
                             "dept_owner": dept_owner,
-                            "category": "安全风险" if is_safety else tname,
-                            "title": f"{product['title']}：{tname}",
+                            "category": "安全风险" if is_safety else f"{priority} 风险",
+                            "title": tname,
                             "summary": summary,
+                            "langs_summary": langs_cn,
                             "insufficient_sample": insufficient,
                             "rate_label": "安全提及率" if is_safety else "负面提及率",
                             "rate_pct": rate_pct,
@@ -1470,9 +1595,12 @@ def build_overview_findings(
                             "delta_pp": delta_pp,
                             "delta_text": delta_text,
                             "baseline_text": baseline_text,
+                            **delta_meta,
+                            "competitor_count": comp_base["competitor_count"] if comp_base else None,
                             "competitor_median_rate_pct": comp_med_neg,
                             "delta_vs_comp_pp": delta_vs_comp,
                             "sub_issues": _extract_sub_issues(urgent_voices),
+                            "total_quotes_count": len(urgent_voices),
                             "quotes": [_format_finding_quote(v, tname, product) for v in picked],
                             "counter_quotes": _counter_quotes(
                                 items,
@@ -1488,6 +1616,11 @@ def build_overview_findings(
                             "cause_confirmed": cause_confirmed,
                             "action_status_cn": wf_status,
                             "handoff_target": expert,
+                            "_note_flags": {
+                                "is_comp_counter": False,
+                                "one_star_high": one_star_high,
+                                "worse_than_comp": worse_than_comp,
+                            },
                             "_sort_key": (
                                 0 if is_safety else 1,
                                 {"P0": 0, "P1": 1, "P2": 2, "P3": 3}.get(priority, 3),
@@ -1502,13 +1635,14 @@ def build_overview_findings(
             if pos_items and not is_safety and len(pos_items) >= len(neg_items):
                 pos_voices = [v for _, v in pos_items]
                 num = len(pos_items)
+                pos_tname = positive_theme_label(tid, tname)
                 if insufficient:
                     rate_pct, ci_pct = None, None
                 else:
                     rate, lo, hi = wilson_ci(num, denominator)
                     rate_pct = _pct(rate)
                     ci_pct = [_pct(lo), _pct(hi)]
-                delta_pp, delta_text, baseline_text = _period_delta(
+                delta_pp, delta_text, baseline_text, delta_meta = _period_delta(
                     prod_labels, tid, "positive", insufficient=insufficient
                 )
                 is_comp_counter = bool(
@@ -1516,17 +1650,17 @@ def build_overview_findings(
                 )
                 opp_type = "竞品短板反击" if is_comp_counter else "主图卖点放大"
                 expert = _recommended_expert(dept_owner, False, "opportunity")
-                picked = _pick_multilingual_quotes(pos_voices, prefer_positive=True, limit=6)
+                picked = _pick_multilingual_quotes(pos_voices, prefer_positive=True, limit=20)
                 langs_cn = " / ".join(dict.fromkeys(_LANG_CN.get(str(v.get("source_lang") or "en"), str(v.get("source_lang") or "en")) for v in pos_voices))
                 if insufficient:
-                    summary = f"「{product['title']}」在「{tname}」下收到 {num} 条正面原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
+                    summary = f"「{product['title']}」在「{pos_tname}」方向收到 {num} 条正面原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
                 elif is_comp_counter and comp_base:
                     summary = (
-                        f"「{product['title']}」在「{tname}」收获 {num} 条正面原话（{rate_pct:.2f}%），"
-                        f"同期 {comp_base['competitor_count']} 款竞品中位负面率达 {comp_base['median_negative_rate_pct']:.1f}%，适合前置对比反击。"
+                        f"本品在「{pos_tname}」收获正面提及 {rate_pct:.2f}%（{num}/{denominator}），"
+                        f"同期 {comp_base['competitor_count']} 款竞品在该维度的负面率中位达 {comp_base['median_negative_rate_pct']:.1f}%，适合前置对比放大。"
                     )
                 else:
-                    summary = f"「{product['title']}」在「{tname}」下收获 {num} 条正面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
+                    summary = f"本品在「{pos_tname}」收获正面提及 {rate_pct:.2f}%（{num}/{denominator}，语种覆盖：{langs_cn}）。"
                 fid_opp = f"f_opp_{pid}_{tid}"
                 wf_step, wf_status, cause_confirmed = _finding_workflow_state(
                     actions, pid, tid, finding_id=fid_opp, confirmed_keys=confirmed_keys
@@ -1539,7 +1673,7 @@ def build_overview_findings(
                         "priority": "P2",
                         "priority_score": round((rate_pct or 0.0) + (20.0 if is_comp_counter else 0.0), 2),
                         "priority_reason": (
-                            f"竞品中位差评 {comp_base['median_negative_rate_pct']:.1f}% · 本品口碑占优"
+                            f"竞品该维度负面中位 {comp_base['median_negative_rate_pct']:.1f}% · 本品口碑占优"
                             if (is_comp_counter and comp_base)
                             else f"高频正面卖点（{num} 条）"
                         ),
@@ -1549,17 +1683,16 @@ def build_overview_findings(
                         "sku": product["external_sku_or_asin"],
                         "is_own": int(product["is_own_product"]) == 1,
                         "theme_id": tid,
-                        "theme_name": tname,
+                        "theme_name": pos_tname,
+                        "negative_label": tname,
+                        "positive_label": pos_tname,
                         "dept_owner": dept_owner,
                         "category": opp_type,
-                        "title": (
-                            f"{product['title']}：{tname}（竞品短板反击）"
-                            if is_comp_counter
-                            else f"{product['title']}：{tname}好评突出"
-                        ),
+                        "title": pos_tname,
                         "summary": summary,
+                        "langs_summary": langs_cn,
                         "insufficient_sample": insufficient,
-                        "rate_label": "好评提及率",
+                        "rate_label": "本品正面提及",
                         "rate_pct": rate_pct,
                         "numerator": num,
                         "denominator": denominator,
@@ -1567,10 +1700,13 @@ def build_overview_findings(
                         "delta_pp": delta_pp,
                         "delta_text": delta_text,
                         "baseline_text": baseline_text,
+                        **delta_meta,
+                        "competitor_count": comp_base["competitor_count"] if comp_base else None,
                         "competitor_pain_rate_pct": comp_base["median_negative_rate_pct"] if comp_base else None,
                         "competitor_pain_quotes": comp_base["pain_quotes"] if (is_comp_counter and comp_base) else [],
                         "sub_issues": _extract_sub_issues(pos_voices),
-                        "quotes": [_format_finding_quote(v, tname, product) for v in picked],
+                        "total_quotes_count": len(pos_voices),
+                        "quotes": [_format_finding_quote(v, pos_tname, product) for v in picked],
                         "counter_quotes": _counter_quotes(
                             items,
                             prod_labels,
@@ -1585,6 +1721,11 @@ def build_overview_findings(
                         "cause_confirmed": cause_confirmed,
                         "action_status_cn": wf_status,
                         "handoff_target": expert,
+                        "_note_flags": {
+                            "is_comp_counter": is_comp_counter,
+                            "one_star_high": False,
+                            "worse_than_comp": False,
+                        },
                         "_sort_key": (0 if is_comp_counter else 1, -num, pid, tid),
                     }
                 )
@@ -1601,7 +1742,8 @@ def build_overview_findings(
             competitor_gap_opportunities.append(
                 {
                     "theme_id": tid,
-                    "theme_name": cb["theme_name"],
+                    "theme_name": positive_theme_label(tid, cb["theme_name"]),
+                    "negative_theme_name": cb["theme_name"],
                     "competitor_count": cb["competitor_count"],
                     "competitor_median_neg_pct": comp_med,
                     "own_neg_pct": own_neg,
@@ -1626,6 +1768,7 @@ def build_overview_findings(
     findings: List[Dict[str, Any]] = []
     for rank, item in enumerate(selected_urgent + selected_opp, start=1):
         dept_owner = item.pop("dept_owner")
+        note_flags = item.pop("_note_flags", {})
         item.pop("_sort_key", None)
         item["role_order"] = _role_order(dept_owner, item["is_safety"], rank)
         item["role_note"] = _role_notes(
@@ -1638,6 +1781,7 @@ def build_overview_findings(
             denominator=item["denominator"],
             rate_pct=item["rate_pct"],
             handoff_target=item["handoff_target"],
+            **note_flags,
         )
         findings.append(item)
 

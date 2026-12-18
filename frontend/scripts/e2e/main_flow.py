@@ -37,7 +37,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="总览").click()
         pg.wait_for_timeout(1500)
         m = pg.locator("main").inner_text()
-        runner.check("总览：三层聚焦与真实统计", "1. 现在要你处理" in m and "已收集" in m and "其他经营场景" in m, m[:80])
+        runner.check("总览：三层聚焦与真实统计", "1. 现在要你处理" in m and "已收集" in m and "可扩展监测场景" in m, m[:80])
         pg.locator("button.card-link-btn").first.click()
         pg.wait_for_timeout(500)
         pg.get_by_role("button", name="打包交给 Sage App 的专家").click()

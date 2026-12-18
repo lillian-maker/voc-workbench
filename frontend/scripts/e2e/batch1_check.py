@@ -135,15 +135,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.get_by_role("button", name="重置筛选").click()
             pg.wait_for_timeout(800)
 
-            # Expand all findings toggle
-            expand_btn = pg.get_by_role("button", name="展开全部发现", exact=False)
+            # Expand remaining urgent findings toggle
+            expand_btn = pg.get_by_role("button", name="展开其余", exact=False)
             if expand_btn.count() > 0:
                 before_cards = pg.locator("article.finding-card-compact").count()
                 expand_btn.first.click()
                 pg.wait_for_timeout(800)
                 after_cards = pg.locator("article.finding-card-compact").count()
                 runner.check(
-                    "总览：支持展开全部发现",
+                    "总览：支持展开其余风险发现",
                     after_cards > before_cards,
                     f"{before_cards} -> {after_cards}",
                 )

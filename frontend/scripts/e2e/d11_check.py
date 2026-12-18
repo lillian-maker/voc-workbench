@@ -48,10 +48,10 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             nps_str in kpi_nps_text and f"95% 区间 {lo_str} 至 {hi_str}" in kpi_nps_text,
             kpi_nps_text.replace("\n", " ")[:200],
         )
-        pg.get_by_role("button", name="展开全部 3 项").click()
-        sec = pg.locator("section", has=pg.get_by_role("heading", name="3. 其他经营场景"))
+        pg.get_by_role("button", name="查看演示示例与开通说明").click()
+        sec = pg.locator("section", has=pg.get_by_role("heading", name="3. 可扩展监测场景（待接入）"))
         tiles = sec.inner_text()
-        runner.check("overview logistics tile = 未接入", "物流与包装破损\n未接入" in tiles or "未接入\n未接入" in tiles)
+        runner.check("overview logistics tile = 未接入", "物流与包装破损" in tiles and "未接入订单与物流数据" in tiles)
         runner.check("sample tiles labelled", tiles.count("示例数据") == 2)
 
         kpi_nps.click()

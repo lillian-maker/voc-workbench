@@ -246,6 +246,12 @@ class VocApiRouter:
         slice_filters = _parse_slice_filters(params)
         voices, filter_meta = filter_voices(raw_voices, **slice_filters)
         neg_voices = [v for v in voices if v.get("rating") is not None and float(v["rating"]) <= 2.0]
+        own_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 1}
+        own_voices = [v for v in voices if str(v.get("product_id")) in own_ids]
+        comp_voices = [v for v in voices if str(v.get("product_id")) not in own_ids]
+        own_review_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() == "review"]
+        own_private_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() != "review"]
+        comp_review_voices = [v for v in comp_voices if str(v.get("source_domain") or "review").lower() == "review"]
         return {
             "capability": "voc.get_overview",
             "tenant_id": tenant_id,
@@ -254,6 +260,11 @@ class VocApiRouter:
             "own_products_count": sum(1 for p in products if int(p["is_own_product"]) == 1),
             "competitor_products_count": sum(1 for p in products if int(p["is_own_product"]) == 0),
             "total_voices": len(voices),
+            "own_voices_count": len(own_voices),
+            "own_review_voices_count": len(own_review_voices),
+            "own_private_voices_count": len(own_private_voices),
+            "competitor_voices_count": len(comp_voices),
+            "competitor_review_voices_count": len(comp_review_voices),
             "raw_total_voices": len(raw_voices),
             "negative_voices": len(neg_voices),
             "open_action_items": sum(1 for a in actions if a["status"] != "closed"),
