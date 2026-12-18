@@ -22,6 +22,7 @@ Verifies all 6 tasks end-to-end:
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -90,16 +91,19 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     f"steps={step_texts} | tabs={tab_texts}",
                 )
 
-                # Task 2: Strict sub-issue filtering (zero positive leak in P0)
+                # Task 2: Strict sub-issue filtering (zero positive leak in P0) + deduplicated P0 header subtitle
                 sub_text = dlg.locator("[data-testid=drawer-sub-issues]").inner_text()
+                header_sub_text = dlg.locator("[data-testid=drawer-header-subtitle]").inner_text()
                 runner.check(
-                    "任务 2.1（子问题防串台）：P0 安全隐患仅显示「接口 / 充电发烫」，绝无「便携小巧 / 夜奶省心」污染",
+                    "任务 2.1（子问题防串台 + 副标题去重）：P0 仅显示「接口 / 充电发烫」，且副标题无重复「安全风险置顶」",
                     "高频具体子问题拆解" in sub_text
                     and "接口 / 充电发烫" in sub_text
                     and "便携小巧" not in sub_text
                     and "夜奶" not in sub_text
-                    and "电池续航" not in sub_text,
-                    sub_text.replace("\n", " "),
+                    and "电池续航" not in sub_text
+                    and "安全风险置顶" not in header_sub_text
+                    and "差于竞品中位 +2.5pp" in header_sub_text,
+                    f"sub={sub_text.replace(chr(10), ' ')} | subtitle={header_sub_text}",
                 )
 
                 # Task 3: Trend chart Y-axis zero floor + clean ticks + weekly denominator subtitle + 3-col table
@@ -290,6 +294,80 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     opp_sub.replace("\n", " "),
                 )
                 pg.keyboard.press("Escape")
+                pg.wait_for_timeout(200)
+
+                # Audit ALL 8 cards (5 urgent + 3 opportunity) in clean fresh page + test frontend defense-in-depth filter
+                pg_audit = browser.new_page(viewport={"width": 1440, "height": 900})
+                pg_audit.on("pageerror", lambda e: page_errors.append(str(e)))
+                pg_audit.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+
+                # Intercept overview API to intentionally inject dirty/cross-theme tags into P0 & Opp1
+                def inject_dirty_and_proxy(route):
+                    url = route.request.url
+                    path_idx = url.find("/api/v1/")
+                    target = f"{ep_origin}{url[path_idx:]}"
+                    headers = dict(route.request.headers)
+                    headers["authorization"] = "Bearer tok_drawer"
+                    resp = route.fetch(url=target, headers=headers)
+                    if "/api/v1/workbench/overview" in url and resp.status == 200:
+                        data = json.loads(resp.text())
+                        for f in data.get("findings", []):
+                            if f.get("theme_id") == "THM-PQ-01" and f.get("layer") == "urgent":
+                                f["sub_issues"] = list(f.get("sub_issues") or []) + [
+                                    {"label": "便携小巧 / 夜间喂奶省心", "count": 1},
+                                    {"label": "电池续航 / 充电故障", "count": 2},
+                                ]
+                            elif f.get("layer") == "opportunity":
+                                f["sub_issues"] = list(f.get("sub_issues") or []) + [
+                                    {"label": "接口 / 充电发烫", "count": 1},
+                                ]
+                        route.fulfill(status=200, content_type="application/json", body=json.dumps(data, ensure_ascii=False))
+                        return
+                    route.fulfill(response=resp)
+
+                pg_audit.route("**/api/v1/**", inject_dirty_and_proxy)
+                pg_audit.goto(f"{base_url}/#/workbench")
+                pg_audit.wait_for_selector("section[data-section='urgent'] article", timeout=10000)
+                pg_audit.get_by_role("group", name="角色视角切换").get_by_role("button", name="老板").click()
+                pg_audit.wait_for_timeout(200)
+                exp_u = pg_audit.locator("section[data-section='urgent'] button:has-text('展开其余')")
+                if exp_u.count() > 0:
+                    exp_u.first.click()
+                    pg_audit.wait_for_timeout(250)
+                exp_o = pg_audit.locator("section[data-section='opportunity'] button:has-text('展开其余')")
+                if exp_o.count() > 0:
+                    exp_o.first.click()
+                    pg_audit.wait_for_timeout(250)
+
+                pos_bad_in_urgent = ("便携小巧", "夜间喂奶", "外出夜奶", "省心", "续航持久", "恒温稳定", "喂奶轻松", "正向卖点")
+                neg_bad_in_opp = ("子问题", "发烫", "漏水", "渗漏", "故障", "不适配", "破损", "偏差")
+                audit_log = []
+                all_clean = True
+                for sec_name, blocked in (("urgent", pos_bad_in_urgent), ("opportunity", neg_bad_in_opp)):
+                    cards = pg_audit.locator(f"section[data-section='{sec_name}'] article")
+                    cnt = cards.count()
+                    for idx in range(cnt):
+                        cards.nth(idx).locator("button.card-link-btn").click()
+                        pg_audit.wait_for_selector("[role=dialog]", timeout=5000)
+                        d = pg_audit.get_by_role("dialog")
+                        title = d.locator("#finding-drawer-title").inner_text().strip()
+                        sub_box = d.locator("[data-testid=drawer-sub-issues]")
+                        tags = [t.strip() for t in sub_box.locator(".badge").all_inner_texts()] if sub_box.count() > 0 else []
+                        sub_full = sub_box.inner_text() if sub_box.count() > 0 else ""
+                        if any(b in sub_full for b in blocked):
+                            all_clean = False
+                        if sec_name == "urgent" and "电气与过热" in title:
+                            if tags != ["接口 / 充电发烫 · 1 条"]:
+                                all_clean = False
+                        audit_log.append(f"[{sec_name}] {title}: {tags}")
+                        pg_audit.keyboard.press("Escape")
+                        pg_audit.wait_for_timeout(150)
+                pg_audit.close()
+                runner.check(
+                    "前端渲染兜底过滤 + 全 8 项抽屉巡检：注入脏标签全部被拦截，全部风险/机会卡零串台",
+                    all_clean and len(audit_log) >= 7,
+                    " | ".join(audit_log),
+                )
 
                 runner.check(
                     "全程零运行时错误：控制台错误 = 0，页面异常 = 0",

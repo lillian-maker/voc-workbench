@@ -22,6 +22,7 @@ import { LabelFeedback } from '../components/LabelFeedback';
 import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
 import { FindingItem, RolePerspective } from '../data/mockData';
+import { filterSubIssuesForFinding } from '../data/subIssueFilter';
 
 interface Props {
   productId?: string;
@@ -588,15 +589,22 @@ export const ProductsPage: React.FC<Props> = ({
                                 {t.is_safety && <span className="badge badge-danger" style={{ marginRight: 6 }}>P0 安全</span>}
                                 {t.name}
                               </div>
-                              {(t.sub_issues?.length ?? 0) > 0 && (
-                                <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                                  {t.sub_issues!.map((si) => (
-                                    <span key={si.label} className="badge badge-neutral" style={{ fontSize: 11 }}>
-                                      {si.label} ({si.count})
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
+                              {(() => {
+                                const safeSubIssues = filterSubIssuesForFinding(t.sub_issues, {
+                                  layer: 'urgent',
+                                  themeId: t.theme_id,
+                                  isSafety: t.is_safety,
+                                });
+                                return safeSubIssues.length > 0 ? (
+                                  <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                                    {safeSubIssues.map((si) => (
+                                      <span key={si.label} className="badge badge-neutral" style={{ fontSize: 11 }}>
+                                        {si.label} ({si.count})
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : null;
+                              })()}
                             </td>
                             <td className="mono">
                               {t.negative_count} / {t.samples}

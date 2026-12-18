@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { postActionNote } from '../api/client';
 import { FeedbackType, postEvent, trackEvent } from '../api/events';
 import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
+import { filterSubIssuesForFinding } from '../data/subIssueFilter';
 import { TrendLineChart } from './Charts';
 import { ExpertAuthLevels } from './ConnectExpertModal';
 import { Dialog } from './Dialog';
@@ -214,10 +215,23 @@ export const FindingDrawer: React.FC<Props> = ({
   const trend = finding.weeklyTrend ?? [];
   const counterQuotes = finding.counterQuotes ?? [];
   const sources = finding.sourceBreakdown ?? [];
-  const subIssues = finding.subIssues ?? [];
+  const subIssues = filterSubIssuesForFinding(finding.subIssues, {
+    layer: finding.layer,
+    themeId: finding.themeId,
+    isSafety: finding.isSafety,
+  });
   const compPainQuotes = finding.competitorPainQuotes ?? [];
   const totalQuotes = finding.totalQuotesCount ?? finding.quotes.length;
   const isOpportunity = finding.layer === 'opportunity';
+  const cleanedPriorityReason = (() => {
+    if (!finding.priorityReason) return '';
+    const parts = finding.priorityReason
+      .split('·')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .filter((s) => !(finding.isSafety && s === '安全风险置顶'));
+    return parts.join(' · ');
+  })();
   const effectiveExpert = selectedExpert || finding.handoffTarget;
   const actionsTargetRoute = finding.activeAction?.action_id
     ? `/actions?action_id=${encodeURIComponent(finding.activeAction.action_id)}`
@@ -348,11 +362,11 @@ export const FindingDrawer: React.FC<Props> = ({
           <h2 id="finding-drawer-title" style={{ margin: 0, fontSize: 'var(--text-lg)', lineHeight: 1.4 }}>
             {finding.title}
           </h2>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }} data-testid="drawer-header-subtitle">
             {finding.insufficientSample ? '样本不足' : `${finding.metric.rateLabel} ${finding.metric.rate}`} ·{' '}
             {finding.metric.numerator} / {finding.metric.denominator} 条可计数样本
             {sources.length > 0 ? ` · ${sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ')}` : ''}
-            {finding.priorityReason ? ` · ${finding.priorityReason}` : ''}
+            {cleanedPriorityReason ? ` · ${cleanedPriorityReason}` : ''}
           </div>
         </div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭发现详情（Esc）">

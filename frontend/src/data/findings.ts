@@ -1,5 +1,6 @@
 import { OverviewFinding, OverviewQuote } from '../api/client';
 import { FindingItem, OriginalQuote, RolePerspective, ROLES } from './mockData';
+import { filterSubIssuesForFinding } from './subIssueFilter';
 
 function roleRecord<T>(src: Record<string, T> | undefined, fallback: T): Record<RolePerspective, T> {
   const out = {} as Record<RolePerspective, T>;
@@ -63,7 +64,11 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
     },
     roleOrder: roleRecord(item.role_order, item.is_safety ? 0 : 99),
     roleNote: roleRecord(item.role_note, item.summary),
-    subIssues: item.sub_issues ?? [],
+    subIssues: filterSubIssuesForFinding(item.sub_issues, {
+      layer: item.layer,
+      themeId: item.theme_id,
+      isSafety: item.is_safety,
+    }),
     competitorCount: item.competitor_count ?? null,
     competitorMedianRatePct: item.competitor_median_rate_pct ?? null,
     competitorPainRatePct: item.competitor_pain_rate_pct ?? null,

@@ -1282,7 +1282,7 @@ _NEGATIVE_SUB_ISSUE_RULES: Tuple[Tuple[str, re.Pattern, frozenset], ...] = (
 _POSITIVE_SUB_SELLING_POINT_RULES: Tuple[Tuple[str, re.Pattern, frozenset], ...] = (
     (
         "便携小巧 / 外出夜奶省心",
-        re.compile(r"(\bcompact\b|\btravel\b|\blight\w*|\bcar\s+ride\b|\bportable\b|旅行バッグ|軽くて|轻便|旅行|便携|夜奶|车载)", re.I),
+        re.compile(r"(\bcompact\b|\btravel\b|\blight\w*|\bcar\s+ride\b|\bportable\b|unterwegs|旅行バッグ|軽くて|轻便|旅行|便携|夜奶|车载|外出)", re.I),
         frozenset({"THM-UD-08", "THM-ME-10"}),
     ),
     (
@@ -1292,7 +1292,7 @@ _POSITIVE_SUB_SELLING_POINT_RULES: Tuple[Tuple[str, re.Pattern, frozenset], ...]
     ),
     (
         "恒温稳定 / 喂奶轻松",
-        re.compile(r"(\baccurate\b|\bfast\b|\bquick\b|right\s+temp|温度が安定|精准|恒温|温度稳定|升温快|夜间喂奶轻松)", re.I),
+        re.compile(r"(\baccurate\b|\bfast\b|\bquick\b|right\s+temp|zuverlässig\s+warm|温度が安定|精准|恒温|温度稳定|稳定保温|升温快|夜间喂奶轻松)", re.I),
         frozenset({"THM-ME-10", "THM-UD-08", "THM-PQ-05"}),
     ),
     (
