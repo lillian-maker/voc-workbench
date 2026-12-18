@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS public_raw_cache (
     platform TEXT NOT NULL,
     site TEXT NOT NULL,
     external_id TEXT NOT NULL,
-    source_domain TEXT NOT NULL CHECK (source_domain IN ('review', 'qa', 'ai_visibility')),
+    source_domain TEXT NOT NULL CHECK (source_domain IN ('review', 'qa', 'ai_visibility', 'social')),
     payload_redacted_json TEXT NOT NULL,
     fetched_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at TIMESTAMP NOT NULL,
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS voices (
     source_domain TEXT NOT NULL CHECK (
         source_domain IN (
             'review', 'order', 'return', 'buyer_message',
-            'service_ticket', 'fulfillment', 'ai_visibility', 'qa'
+            'service_ticket', 'fulfillment', 'ai_visibility', 'qa', 'social'
         )
     ),
     platform TEXT NOT NULL,
@@ -152,7 +152,7 @@ CREATE TABLE IF NOT EXISTS evidences (
     source_domain TEXT NOT NULL CHECK (
         source_domain IN (
             'review', 'order', 'return', 'buyer_message',
-            'service_ticket', 'fulfillment', 'ai_visibility', 'qa'
+            'service_ticket', 'fulfillment', 'ai_visibility', 'qa', 'social'
         )
     ),
     source_platform TEXT NOT NULL,
