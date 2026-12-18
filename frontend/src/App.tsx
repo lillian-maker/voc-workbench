@@ -4,6 +4,7 @@ import { FindingDrawer } from './components/FindingDrawer';
 import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { TopNav } from './components/TopNav';
 import { NavigateContext } from './a11y/navigate';
+import { clearAnnouncements } from './a11y/announce';
 import { pageKey } from './api/events';
 import { postActionHandoff } from './api/client';
 import { failureToastMessage, OfflineBanner } from './components/StateView';
@@ -52,6 +53,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    clearAnnouncements();
     if (currentPath === '/workbench/new') {
       const hashQuery = window.location.hash.split('?')[1] ?? '';
       if (new URLSearchParams(hashQuery).get('template')) {
@@ -75,37 +77,59 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleHandoff = async (finding: FindingItem, confirmedCauseNote?: string) => {
+  const handleHandoff = async (
+    finding: FindingItem,
+    confirmedCauseNote?: string,
+    opts?: { forceDuplicate?: boolean; duplicateReason?: string }
+  ) => {
     if (!authLevels.l1Summary) {
-      showToast('请先在右上角「连接专家」中至少开启 L1 授权，再打包交接给 Sage App 的专家。');
+      showToast('请先在右上角「连接专家」中至少开启 L1 授权，再打包交给专家。');
       setConnectModalOpen(true);
       return;
     }
     if (finding.isSample || !finding.productId) {
-      showToast('这是示例数据。接入你的商品后，才能交给 Sage App 的专家。');
+      showToast('这是示例数据。接入你的商品后，才能交给专家。');
       return;
     }
-    setSelectedFinding(null);
     const handoffTitle =
       finding.productTitle && !finding.title.includes(finding.productTitle)
         ? `${finding.productTitle}：${finding.title}`
         : finding.title;
+    const itemType =
+      finding.layer === 'opportunity' ? 'action' : finding.isSafety ? 'risk' : 'improve';
     const result = await postActionHandoff({
       product_id: finding.productId,
       theme_id: finding.themeId,
       title: handoffTitle,
       severity: finding.priority,
-      item_type: finding.isSafety ? 'risk' : 'improve',
+      item_type: itemType,
       confirmed_cause_note: confirmedCauseNote,
+      force_duplicate: opts?.forceDuplicate,
+      duplicate_reason: opts?.duplicateReason,
     });
+    if (result.duplicate) {
+      setOverviewVersion((v) => v + 1);
+      if (result.existingAction) {
+        setSelectedFinding({
+          ...finding,
+          handoffState: 'in_progress',
+          activeAction: result.existingAction,
+          workflowStep: Math.max(finding.workflowStep ?? 1, 3),
+          actionStatusLabel: result.existingAction.status_cn,
+        });
+      }
+      showToast(result.message ?? '该议题已有进行中的交接记录，无需重复提交。');
+      return;
+    }
+    setSelectedFinding(null);
     if (result.live && result.data) {
       setOverviewVersion((v) => v + 1);
       showToast(
-        `已交给 Sage App「${finding.handoffTarget}」，当前状态：${result.data.status_cn}。执行进度将自动同步到效果回看。`
+        `已打包交给「${finding.handoffTarget}」，当前状态：${result.data.status_cn}。执行进度已实时同步到卡片与效果回看。`
       );
       return;
     }
-    showToast(failureToastMessage(result.kind, '本次未能交接。', `请稍后重新提交给 Sage App「${finding.handoffTarget}」。`));
+    showToast(failureToastMessage(result.kind, '本次未能交给专家。', `请稍后重新提交给「${finding.handoffTarget}」。`));
   };
 
   const activeAuthCount = Object.values(authLevels).filter(Boolean).length;
@@ -200,7 +224,15 @@ export const App: React.FC = () => {
         finding={selectedFinding}
         sourcePage={pageKey(currentPath)}
         onClose={() => setSelectedFinding(null)}
+        onNavigate={(path) => {
+          setSelectedFinding(null);
+          navigate(path);
+        }}
         onHandoff={handleHandoff}
+        onNoteAppended={() => {
+          setOverviewVersion((v) => v + 1);
+          showToast('已将补充原话与说明追加到当前交接单，未重复建单。');
+        }}
         onCauseConfirmed={() => setOverviewVersion((v) => v + 1)}
         onLabelCorrected={() => {
           setOverviewVersion((v) => v + 1);

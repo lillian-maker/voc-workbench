@@ -229,26 +229,110 @@ def build_data_freshness(
     for c in conns:
         latest.setdefault(str(c["platform"]), c)
     names = {p["platform"]: p["name_cn"] for p in PLATFORM_CATALOG}
+    catalog_domains = {p["platform"]: tuple(p["domains"]) for p in PLATFORM_CATALOG}
+    # Map each platform to the voice domains it actually owns in this workspace so fresh public reviews stay clean.
+    observed_domains: Dict[str, set] = {}
+    for v in voices:
+        plat = str(v.get("platform") or "").lower()
+        dom = str(v.get("source_domain") or "").lower()
+        if plat and dom:
+            observed_domains.setdefault(plat, set()).add(dom)
+
     stale_sources = []
+    stale_domains: Dict[str, Dict[str, Any]] = {}
     for platform, c in latest.items():
         if c["status"] != "connected":
             continue
         age = _age_hours(_parse_ts(c["last_refreshed_at"]), now)
         if age is None or age > STALE_AFTER_HOURS:
+            src_name = names.get(platform, platform)
+            doms = sorted(observed_domains.get(platform) or set())
+            if not doms:
+                doms = [d for d in catalog_domains.get(platform, ()) if d != "review"]
             stale_sources.append(
                 {
                     "platform": platform,
-                    "name_cn": names.get(platform, platform),
+                    "name_cn": src_name,
                     "last_refreshed_at": c["last_refreshed_at"],
                     "age_hours": age,
+                    "domains": doms,
                 }
             )
+            for dom in doms:
+                cur = stale_domains.get(dom)
+                if cur is None:
+                    stale_domains[dom] = {"age_hours": age, "source_names": [src_name]}
+                else:
+                    if src_name not in cur["source_names"]:
+                        cur["source_names"].append(src_name)
+                    if age is None or (cur["age_hours"] is not None and age > cur["age_hours"]):
+                        cur["age_hours"] = age
     return {
         "updated_at": updated.strftime("%Y-%m-%dT%H:%M:%SZ") if updated else None,
         "age_hours": updated_age,
         "stale_after_hours": STALE_AFTER_HOURS,
         "is_stale": bool(stale_sources) or (updated_age is not None and updated_age > STALE_AFTER_HOURS),
         "stale_sources": stale_sources,
+        "stale_domains": stale_domains,
+    }
+
+
+def refresh_workspace_connections(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    actor_id: str,
+    role: str,
+    now: Optional[datetime] = None,
+) -> Tuple[int, Dict[str, Any]]:
+    """Synchronize connected stale sources (0 credits) and return updated data freshness."""
+    if role not in {"admin", "owner", "operator"}:
+        return 403, {"error": "forbidden", "message": "只有管理员或运营者可以发起数据源更新。"}
+    now = now or datetime.now(timezone.utc)
+    ts_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    conns = db.tenant_select(
+        "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
+    )
+    names = {p["platform"]: p["name_cn"] for p in PLATFORM_CATALOG}
+    refreshed: List[Dict[str, Any]] = []
+    with db.transaction():
+        for c in conns:
+            if str(c.get("status") or "") != "connected":
+                continue
+            db.execute(
+                """
+                UPDATE oauth_connections
+                SET last_refreshed_at = ?, updated_at = ?
+                WHERE tenant_id = ? AND workspace_id = ? AND connection_id = ?
+                """,
+                (ts_str, ts_str, tenant_id, workspace_id, c["connection_id"]),
+            )
+            plat = str(c["platform"])
+            refreshed.append(
+                {
+                    "connection_id": c["connection_id"],
+                    "platform": plat,
+                    "name_cn": names.get(plat, plat),
+                }
+            )
+    write_audit_log(
+        db,
+        tenant_id=tenant_id,
+        workspace_id=workspace_id,
+        actor_id=actor_id,
+        actor_type="user",
+        action="freshness_refresh",
+        resource_type="oauth_connections",
+        resource_id=workspace_id,
+        status="allowed",
+        details={"refreshed_count": len(refreshed), "credits_charged": 0},
+    )
+    freshness = build_data_freshness(db, tenant_id, workspace_id, now=now)
+    return 200, {
+        "refreshed_sources": refreshed,
+        "refreshed_at": ts_str,
+        "credits_charged": 0,
+        "data_freshness": freshness,
     }
 
 

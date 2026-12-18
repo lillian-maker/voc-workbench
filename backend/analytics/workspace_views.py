@@ -991,33 +991,56 @@ def _finding_workflow_state(
     product_id: str,
     theme_id: str,
     *,
+    layer: str = "urgent",
     finding_id: Optional[str] = None,
     confirmed_keys: Optional[Set[str]] = None,
-) -> Tuple[int, Optional[str], bool]:
-    """Map real action_items (aligned to CR-10 effect_review statuses) + persisted confirm_cause to 4 steps."""
+) -> Tuple[int, Optional[str], bool, str, Optional[Dict[str, Any]]]:
+    """Map real action_items (aligned to CR-10 effect_review statuses) + persisted confirm_cause to 4 steps + handoff state."""
     confirmed = False
     if confirmed_keys:
         if (finding_id and finding_id in confirmed_keys) or f"{product_id}:{theme_id}" in confirmed_keys or theme_id in confirmed_keys:
             confirmed = True
 
+    want_opp = layer == "opportunity"
     matched = [
         a
         for a in actions
-        if str(a.get("product_id")) == product_id and str(a.get("theme_id") or "") == theme_id
+        if str(a.get("product_id")) == product_id
+        and str(a.get("theme_id") or "") == theme_id
+        and (
+            (str(a.get("item_type") or "") == "action")
+            if want_opp
+            else (str(a.get("item_type") or "") != "action")
+        )
     ]
     if not matched:
-        return (2, "已确认原因", True) if confirmed else (1, None, False)
+        return ((2, "已确认原因", True, "none", None) if confirmed else (1, None, False, "none", None))
 
-    # Prefer the most advanced status across actions for this (product, theme)
+    # Pick the latest active action (or most recent closed/improved action if none active)
+    ordered = sorted(matched, key=lambda a: str(a.get("created_at") or ""), reverse=True)
+    active = next((a for a in ordered if str(a.get("status") or "") not in ("closed", "improved")), None)
+    primary = active or ordered[0]
+    p_status = str(primary.get("status") or "pending_handoff")
+    p_status_cn = STATUS_CN_MAP.get(p_status, "已交给专家")
+    active_meta = {
+        "action_id": str(primary.get("action_id") or ""),
+        "status": p_status,
+        "status_cn": p_status_cn,
+        "created_at": str(primary.get("created_at") or ""),
+        "launched_at": primary.get("launched_at"),
+        "title": str(primary.get("title") or ""),
+    }
+
+    handoff_state = "in_progress" if active is not None else "closed_improved"
     step4_order = ("relapsed", "improved", "ineffective", "uncertain", "launched_waiting", "closed")
     statuses = [str(a.get("status") or "") for a in matched]
     for st in step4_order:
         if st in statuses:
-            return 4, STATUS_CN_MAP.get(st, "口碑回看中"), True
+            return 4, STATUS_CN_MAP.get(st, "口碑回看中"), True, handoff_state, active_meta
     for st in ("app_in_progress", "pending_handoff"):
         if st in statuses:
-            return 3, STATUS_CN_MAP.get(st, "已交给 Sage App 专家"), True
-    return 3, "已交给 Sage App 专家", True
+            return 3, STATUS_CN_MAP.get(st, "已交给专家"), True, handoff_state, active_meta
+    return 3, "已交给专家", True, handoff_state, active_meta
 
 
 def build_kpi_pulse(
@@ -1123,19 +1146,33 @@ def _extract_sub_issues(voices: Sequence[Mapping[str, Any]], limit: int = 3) -> 
     ]
 
 
-def _competitor_theme_baselines(idx: _Index) -> Dict[str, Dict[str, Any]]:
-    """Compute per-theme competitor median negative rate (PRD: >= 3 qualifying competitors) + pain quotes."""
+def _competitor_theme_baselines(idx: _Index) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Tuple[int, float]]]:
+    """Compute competitor baselines:
+    1) Within-theme negative rate median (PRD: >= 3 qualifying competitors with >= 3 theme mentions) for pain counter-attack;
+    2) Same-denominator overall negative mention rate median (neg / competitor_total_labels) across all competitors with labels,
+       so Layer-1 risk card comparisons match own product's overall rate_pct denominator 100% apples-to-apples.
+    """
     comp_products = [p for p in idx.products if int(p["is_own_product"]) == 0]
     prod_by_id = {str(p["product_id"]): p for p in comp_products}
     comp_rates: Dict[str, List[float]] = defaultdict(list)
     comp_neg_voices: Dict[str, List[Tuple[Mapping[str, Any], Mapping[str, Any]]]] = defaultdict(list)
+    comp_prod_totals: Dict[str, int] = {}
+    comp_prod_theme_neg: Dict[str, Counter] = {}
+    all_seen_themes: Set[str] = set()
 
     for p in comp_products:
         pid = str(p["product_id"])
+        prod_lbs = [lb for lb in idx.labels_by_product.get(pid, []) if lb["voice_id"] in idx.voice_by_id]
+        if prod_lbs:
+            comp_prod_totals[pid] = len(prod_lbs)
+            comp_prod_theme_neg[pid] = Counter()
         by_t: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
-        for lb in idx.labels_by_product.get(pid, []):
-            if lb["voice_id"] in idx.voice_by_id:
-                by_t[str(lb["theme_id"])].append(lb)
+        for lb in prod_lbs:
+            tid = str(lb["theme_id"])
+            all_seen_themes.add(tid)
+            by_t[tid].append(lb)
+            if str(lb.get("sentiment")) == "negative":
+                comp_prod_theme_neg[pid][tid] += 1
         for tid, lbs in by_t.items():
             if len(lbs) >= MATRIX_MIN_SAMPLES:
                 neg = sum(1 for lb in lbs if str(lb.get("sentiment")) == "negative")
@@ -1143,6 +1180,22 @@ def _competitor_theme_baselines(idx: _Index) -> Dict[str, Dict[str, Any]]:
             for lb in lbs:
                 if str(lb.get("sentiment")) == "negative":
                     comp_neg_voices[tid].append((idx.voice_by_id[lb["voice_id"]], prod_by_id[pid]))
+
+    # Include themes present on own products too so 0.00% competitor medians are computed accurately.
+    for p in idx.products:
+        for lb in idx.labels_by_product.get(str(p["product_id"]), []):
+            all_seen_themes.add(str(lb["theme_id"]))
+
+    mention_medians: Dict[str, Tuple[int, float]] = {}
+    if len(comp_prod_totals) >= 3:
+        n_comp = len(comp_prod_totals)
+        for tid in all_seen_themes:
+            shares = [
+                _pct(comp_prod_theme_neg[pid].get(tid, 0) / tot)
+                for pid, tot in comp_prod_totals.items()
+                if tot > 0
+            ]
+            mention_medians[tid] = (n_comp, round(float(statistics.median(shares)), 2))
 
     baselines: Dict[str, Dict[str, Any]] = {}
     for tid, rates in comp_rates.items():
@@ -1158,10 +1211,11 @@ def _competitor_theme_baselines(idx: _Index) -> Dict[str, Dict[str, Any]]:
             "theme_name": tname,
             "competitor_count": len(rates),
             "median_negative_rate_pct": round(float(statistics.median(rates)), 2),
+            "median_neg_mention_rate_pct": mention_medians[tid][1] if tid in mention_medians else None,
             "pain_count": len(pain_pairs),
             "pain_quotes": [_format_finding_quote(v, tname, prod_for_vid[v["voice_id"]]) for v in picked],
         }
-    return baselines
+    return baselines, mention_medians
 
 
 def build_effect_attribution_series(
@@ -1466,7 +1520,7 @@ def build_overview_findings(
     if not candidate_products:
         candidate_products = [p for p in idx.products if idx.labels_by_product.get(str(p["product_id"]))]
 
-    comp_baselines = _competitor_theme_baselines(idx)
+    comp_baselines, comp_mention_medians = _competitor_theme_baselines(idx)
     urgent_candidates: List[Dict[str, Any]] = []
     opp_candidates: List[Dict[str, Any]] = []
     own_theme_neg_rates: Dict[str, Optional[float]] = {}
@@ -1528,13 +1582,17 @@ def build_overview_findings(
                         sum(1 for r in neg_ratings if r <= 1.5) / len(neg_ratings) if neg_ratings else 0.0
                     )
                     one_star_high = one_star_ratio >= 0.5 and len(neg_ratings) >= 2
-                    comp_med_neg = comp_base["median_negative_rate_pct"] if comp_base else None
+                    # Same-denominator apples-to-apples comparison: own overall negative mention rate vs competitor median overall negative mention rate.
+                    comp_mention_info = comp_mention_medians.get(tid)
+                    comp_med_mention_neg = comp_mention_info[1] if comp_mention_info else None
+                    comp_count_for_urgent = comp_mention_info[0] if comp_mention_info else (comp_base["competitor_count"] if comp_base else None)
                     delta_vs_comp = (
-                        round(theme_neg_rate_within - comp_med_neg, 1)
-                        if (comp_med_neg is not None and len(items) >= MATRIX_MIN_SAMPLES)
+                        round(rate_pct - comp_med_mention_neg, 1)
+                        if (rate_pct is not None and comp_med_mention_neg is not None)
                         else None
                     )
-                    worse_than_comp = delta_vs_comp is not None and delta_vs_comp >= 5.0
+                    worse_than_comp = delta_vs_comp is not None and delta_vs_comp >= 2.0
+                    better_than_comp = delta_vs_comp is not None and delta_vs_comp <= -2.0
                     priority_score = round(
                         (1000.0 if is_safety else 0.0)
                         + (rate_pct or 0.0) * 0.6
@@ -1544,26 +1602,29 @@ def build_overview_findings(
                         + max(0.0, float(delta_vs_comp or 0.0)) * 0.6,
                         2,
                     )
+                    # Do NOT repeat the 21-day delta inside priority_reason (already shown cleanly in the metric row).
                     reasons: List[str] = []
                     if is_safety:
                         reasons.append("安全风险置顶")
-                    if delta_pp is not None and delta_pp >= 3.0:
-                        reasons.append(f"近 21 天上升 +{delta_pp:.1f}pp")
                     if one_star_high:
                         reasons.append("一星差评占比高")
                     if worse_than_comp and delta_vs_comp is not None:
                         reasons.append(f"差于竞品中位 +{delta_vs_comp:.1f}pp")
+                    elif better_than_comp and delta_vs_comp is not None:
+                        reasons.append(f"优于竞品中位 {abs(delta_vs_comp):.1f}pp")
+                    elif delta_vs_comp is not None and not is_safety:
+                        reasons.append("与竞品中位持平")
                     if not reasons:
                         reasons.append(f"高频负面集中（{num} 条）")
 
                     summary = (
                         f"「{product['title']}」在「{tname}」下共有 {num} 条相关原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
                         if insufficient
-                        else f"「{product['title']}」在「{tname}」下发现 {num} 条负面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
+                        else f"「{product['title']}」在「{tname}」下发现 {num} 条负面原话（占本品 {denominator} 条可计数样本的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
                     )
                     fid = f"f_urgent_{pid}_{tid}"
-                    wf_step, wf_status, cause_confirmed = _finding_workflow_state(
-                        actions, pid, tid, finding_id=fid, confirmed_keys=confirmed_keys
+                    wf_step, wf_status, cause_confirmed, handoff_state, active_action = _finding_workflow_state(
+                        actions, pid, tid, layer="urgent", finding_id=fid, confirmed_keys=confirmed_keys
                     )
                     urgent_candidates.append(
                         {
@@ -1596,8 +1657,8 @@ def build_overview_findings(
                             "delta_text": delta_text,
                             "baseline_text": baseline_text,
                             **delta_meta,
-                            "competitor_count": comp_base["competitor_count"] if comp_base else None,
-                            "competitor_median_rate_pct": comp_med_neg,
+                            "competitor_count": comp_count_for_urgent,
+                            "competitor_median_rate_pct": comp_med_mention_neg,
                             "delta_vs_comp_pp": delta_vs_comp,
                             "sub_issues": _extract_sub_issues(urgent_voices),
                             "total_quotes_count": len(urgent_voices),
@@ -1615,6 +1676,8 @@ def build_overview_findings(
                             "workflow_step": wf_step,
                             "cause_confirmed": cause_confirmed,
                             "action_status_cn": wf_status,
+                            "handoff_state": handoff_state,
+                            "active_action": active_action,
                             "handoff_target": expert,
                             "_note_flags": {
                                 "is_comp_counter": False,
@@ -1662,8 +1725,8 @@ def build_overview_findings(
                 else:
                     summary = f"本品在「{pos_tname}」收获正面提及 {rate_pct:.2f}%（{num}/{denominator}，语种覆盖：{langs_cn}）。"
                 fid_opp = f"f_opp_{pid}_{tid}"
-                wf_step, wf_status, cause_confirmed = _finding_workflow_state(
-                    actions, pid, tid, finding_id=fid_opp, confirmed_keys=confirmed_keys
+                wf_step, wf_status, cause_confirmed, handoff_state, active_action = _finding_workflow_state(
+                    actions, pid, tid, layer="opportunity", finding_id=fid_opp, confirmed_keys=confirmed_keys
                 )
                 opp_candidates.append(
                     {
@@ -1720,6 +1783,8 @@ def build_overview_findings(
                         "workflow_step": wf_step,
                         "cause_confirmed": cause_confirmed,
                         "action_status_cn": wf_status,
+                        "handoff_state": handoff_state,
+                        "active_action": active_action,
                         "handoff_target": expert,
                         "_note_flags": {
                             "is_comp_counter": is_comp_counter,

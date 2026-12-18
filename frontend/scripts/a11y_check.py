@@ -392,13 +392,13 @@ class Checker:
         self.check("states", "恢复网络 → 离线条消失", page.locator(".offline-banner").count() == 0)
 
         self.open(page, "#/workbench", 1200)
-        page.locator("button.card-link-btn").first.click()
+        page.locator("button.card-link-btn:has-text('核验并交给专家')").first.click()
         page.wait_for_selector("[role=dialog]")
-        page.locator("[role=dialog] button:has-text('交给')").last.click()
+        page.locator("[role=dialog] button:has-text('打包交给专家')").last.click()
         try:
             page.locator(".toast[role=status]").wait_for(timeout=4000)
             toast = page.locator(".toast[role=status]").inner_text()
-            self.check("states", "交接成功 → 状态提示（role=status）", "已交给" in toast, toast[:60])
+            self.check("states", "交接成功 → 状态提示（role=status）", "已打包交给" in toast or "已交给" in toast, toast[:60])
         except Exception as exc:  # noqa: BLE001
             self.check("states", "交接成功 → 状态提示（role=status）", False, exc.__class__.__name__)
 

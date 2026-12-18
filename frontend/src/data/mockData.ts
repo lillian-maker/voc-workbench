@@ -75,6 +75,15 @@ export interface FindingItem {
   workflowStep?: number;
   causeConfirmed?: boolean;
   actionStatusLabel?: string | null;
+  handoffState?: 'none' | 'in_progress' | 'closed_improved';
+  activeAction?: {
+    action_id: string;
+    status: string;
+    status_cn: string;
+    created_at: string;
+    launched_at?: string | null;
+    title: string;
+  } | null;
   handoffTarget: string;
 }
 

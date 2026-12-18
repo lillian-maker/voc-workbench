@@ -9,6 +9,17 @@ export interface HandoffPayload {
   item_type?: HandoffItemType;
   theme_id?: string;
   confirmed_cause_note?: string;
+  force_duplicate?: boolean;
+  duplicate_reason?: string;
+}
+
+export interface ActiveActionSummary {
+  action_id: string;
+  status: string;
+  status_cn: string;
+  created_at: string;
+  launched_at?: string | null;
+  title: string;
 }
 
 export interface BaselineSnapshot {
@@ -137,13 +148,34 @@ export function authHeaders(): Record<string, string> {
 
 export async function postActionHandoff(
   payload: HandoffPayload
-): Promise<{ live: boolean; data?: HandoffResponse; kind?: FailureKind }> {
+): Promise<{
+  live: boolean;
+  data?: HandoffResponse;
+  kind?: FailureKind;
+  duplicate?: boolean;
+  existingAction?: ActiveActionSummary;
+  message?: string;
+}> {
   try {
     const res = await fetchWithTimeout(
       '/api/v1/workbench/actions/handoff',
       { method: 'POST', headers: authHeaders(), body: JSON.stringify(payload) },
       WRITE_TIMEOUT_MS
     );
+    if (res.status === 409) {
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        message?: string;
+        existing_action?: ActiveActionSummary;
+      };
+      return {
+        live: true,
+        duplicate: body.error === 'duplicate_active_handoff',
+        existingAction: body.existing_action,
+        message: body.message,
+        kind: 'bad_request',
+      };
+    }
     if (!res.ok) return { live: false, kind: failureKindFromStatus(res.status) };
     const data = (await res.json()) as HandoffResponse;
     return { live: true, data };
@@ -151,6 +183,20 @@ export async function postActionHandoff(
     return { live: false, kind: failureKindFromError(err) };
   }
 }
+
+export const postActionNote = (actionId: string, note: string) =>
+  postJson<{ action_id: string; confirmed_cause_note: string; updated: boolean; message?: string }>(
+    `/api/v1/workbench/actions/${encodeURIComponent(actionId)}/note`,
+    { note }
+  );
+
+export const postRefreshFreshness = () =>
+  postJson<{
+    refreshed_sources: { connection_id: string; platform: string; name_cn: string }[];
+    refreshed_at: string;
+    credits_charged: number;
+    data_freshness: DataFreshness;
+  }>('/api/v1/workbench/freshness/refresh', {});
 
 export async function postSmartQuery(
   query: string,
@@ -499,12 +545,24 @@ export const postCorrectLabel = (payload: {
     updated: boolean;
   }>('/api/v1/workbench/labels/correct', payload);
 
+export interface StaleDomainInfo {
+  age_hours: number | null;
+  source_names: string[];
+}
+
 export interface DataFreshness {
   updated_at: string | null;
   age_hours: number | null;
   stale_after_hours: number;
   is_stale: boolean;
-  stale_sources: { platform: string; name_cn: string; last_refreshed_at: string | null; age_hours: number | null }[];
+  stale_sources: {
+    platform: string;
+    name_cn: string;
+    last_refreshed_at: string | null;
+    age_hours: number | null;
+    domains?: string[];
+  }[];
+  stale_domains?: Record<string, StaleDomainInfo>;
 }
 
 export interface WeeklyTrendPoint {
@@ -652,6 +710,8 @@ export interface OverviewFinding {
   workflow_step?: number;
   cause_confirmed?: boolean;
   action_status_cn?: string | null;
+  handoff_state?: 'none' | 'in_progress' | 'closed_improved';
+  active_action?: ActiveActionSummary | null;
   handoff_target: string;
   role_order: Record<string, number>;
   role_note: Record<string, string>;
@@ -666,6 +726,8 @@ export interface OverviewStats {
   own_voices_count?: number;
   own_review_voices_count?: number;
   own_private_voices_count?: number;
+  own_countable_voices_count?: number;
+  own_countable_private_count?: number;
   competitor_voices_count?: number;
   competitor_review_voices_count?: number;
   raw_total_voices?: number;

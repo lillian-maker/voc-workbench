@@ -83,6 +83,8 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
     workflowStep: item.workflow_step ?? 1,
     causeConfirmed: Boolean(item.cause_confirmed),
     actionStatusLabel: item.action_status_cn ?? null,
+    handoffState: item.handoff_state ?? 'none',
+    activeAction: item.active_action ?? null,
     handoffTarget: item.handoff_target,
   };
 }

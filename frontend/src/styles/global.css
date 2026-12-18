@@ -1571,3 +1571,8 @@ input[type='radio'] {
   gap: 8px 12px;
   flex-wrap: wrap;
 }
+
+.finding-card-spotlight {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}

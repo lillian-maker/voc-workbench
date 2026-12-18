@@ -11,9 +11,16 @@ import {
 } from '../data/mockData';
 import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
-import { getOverview, getProducts, postActionHandoff, SliceFilters } from '../api/client';
+import {
+  getOverview,
+  getProducts,
+  postActionHandoff,
+  postRefreshFreshness,
+  SliceFilters,
+} from '../api/client';
 import { useResource } from '../api/useResource';
 import { LENS_KEY, trackEvent } from '../api/events';
+import { clearAnnouncements } from '../a11y/announce';
 import { LiveActionList } from '../components/LiveActionList';
 import { hasActiveSliceFilters, SliceFilterBar } from '../components/SliceFilterBar';
 import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
@@ -23,6 +30,15 @@ interface Props {
   onSelectFinding: (finding: FindingItem) => void;
   onNavigate: (path: string, query?: string) => void;
   onToast: (msg: string) => void;
+}
+
+function fmtShortTime(iso?: string | null): string {
+  if (!iso) return '刚刚';
+  return iso.replace('T', ' ').slice(5, 16);
+}
+
+function compactSourceName(name: string): string {
+  return name.replace(/\s*(独立站|客服工单)$/, '').trim() || name;
 }
 
 export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFinding, onNavigate, onToast }) => {
@@ -40,6 +56,13 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     include_vine: false,
   });
   const [handoffCount, setHandoffCount] = useState(0);
+  const [syncingFreshness, setSyncingFreshness] = useState(false);
+  const [freshnessSyncedMsg, setFreshnessSyncedMsg] = useState<string | null>(null);
+  const [highlightedFindingId, setHighlightedFindingId] = useState<string | null>(null);
+  const [pendingJumpP0, setPendingJumpP0] = useState(false);
+  const spotlightTimer = useRef<number | null>(null);
+  const syncedTimer = useRef<number | null>(null);
+
   const filtersKey = JSON.stringify(filters);
   const needAllFindings = showAllUrgent || showAllOpportunities;
   const [statsRes, reloadStats] = useResource(
@@ -47,7 +70,6 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     [handoffCount, refreshVersion, filtersKey, needAllFindings]
   );
   const stats = statsRes.state === 'ready' ? statsRes.data : null;
-  const [refreshRequested, setRefreshRequested] = useState(false);
   const [productsRes] = useResource(() => getProducts(filters), [filtersKey]);
   const [showSample, setShowSample] = useState(false);
   const setupStage = stats?.setup_stage;
@@ -56,10 +78,24 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     productsRes.state === 'ready' ? productsRes.data.own_products[0] ?? null : null;
   const primaryProductId = stats?.primary_product_id ?? primaryOwn?.product_id ?? null;
 
+  // Clear any prior transient error announcements once overview data loads cleanly.
+  useEffect(() => {
+    if (statsRes.state === 'ready') {
+      clearAnnouncements();
+    }
+  }, [statsRes.state]);
+
+  useEffect(() => {
+    return () => {
+      if (spotlightTimer.current) window.clearTimeout(spotlightTimer.current);
+      if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
+    };
+  }, []);
+
   // Sample cards belong to the demo seller, so they must not open a drawer that hands off to this workspace.
   const selectFinding = (item: FindingItem): void =>
     firstUse || item.isSample
-      ? onToast('这是示例数据。接入你的商品后，就能查看原话并交给 Sage App 的专家。')
+      ? onToast('这是示例数据。接入你的商品后，就能核验原话并交给专家。')
       : onSelectFinding(item);
 
   // Section 3 holds only not-yet-connected extensible capabilities (never peer NPS or real KPIs).
@@ -76,7 +112,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     return [logistics, ...SAMPLE_SCENARIO_TILES];
   }, []);
 
-  // Header split strictly matches the channel filter totals (review + private channels = total_voices).
+  // Header split strictly matches BOTH channel filter totals (158 + 10 = 168) AND countable denominator (40).
   const headerSubtitle = useMemo(() => {
     if (stats && setupStage === 'not_started') {
       return '还没有监测商品 · 接入数据后，这里按你的角色排序问题，安全项始终置顶。';
@@ -108,8 +144,12 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
       if (stats.own_private_voices_count > 0) {
         ownParts.push(`${stats.own_private_voices_count} 条退货/工单/消息`);
       }
+      const countableSuffix =
+        typeof stats.own_countable_voices_count === 'number'
+          ? `，其中 ${stats.own_countable_voices_count} 条已打标可计数`
+          : '';
       const compReviews = stats.competitor_review_voices_count ?? stats.competitor_voices_count;
-      return `本品 ${ownProductCount} 款（已收集 ${ownParts.join(' + ')}）· 对比竞品 ${compProductCount} 款（${compReviews} 条公开评论）· 视角切换仅调整优先级，安全项始终置顶`;
+      return `本品 ${ownProductCount} 款（已收集 ${ownParts.join(' + ')}${countableSuffix}）· 对比竞品 ${compProductCount} 款（${compReviews} 条公开评论）· 视角切换仅调整优先级，安全项始终置顶`;
     }
 
     return `本品 ${ownProductCount} 款 · 对比竞品 ${compProductCount} 款（已收集 ${stats.total_voices.toLocaleString()} 条声音）· 视角切换仅调整优先级，安全项始终置顶`;
@@ -123,14 +163,6 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
       { label: '近 30 天渗漏原话', query: `${productName} 近 30 天退货与渗漏原话` },
     ];
   }, [primaryOwn?.title]);
-
-  const handleRefresh = () => {
-    setRefreshRequested(true);
-    reloadStats();
-    onToast('已重新读取最新数据，不扣费。若仍显示过期，请到「连接与设置」检查对应数据源的同步。');
-  };
-
-  const focusUrgent = () => document.getElementById('urgent-heading')?.focus();
 
   const activeFindings = useMemo<FindingItem[]>(() => {
     if (firstUse && showSample) return DEMO_PREVIEW_FINDINGS;
@@ -158,6 +190,72 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     return sorted.slice(0, 2);
   }, [activeFindings, role, firstUse, showAllOpportunities]);
 
+  const spotlightFinding = (findingId: string) => {
+    setHighlightedFindingId(findingId);
+    if (spotlightTimer.current) window.clearTimeout(spotlightTimer.current);
+    spotlightTimer.current = window.setTimeout(() => setHighlightedFindingId(null), 2600);
+    window.requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(`[data-finding-id="${findingId}"]`);
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const cta = el.querySelector<HTMLButtonElement>('button.card-link-btn');
+      if (cta) cta.focus({ preventScroll: true });
+    });
+  };
+
+  const jumpToP0 = () => {
+    const target = urgentItems.find((f) => f.isSafety) ?? urgentItems[0];
+    if (target) {
+      spotlightFinding(target.id);
+      return;
+    }
+    if (hasActiveSliceFilters(filters)) {
+      setFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
+      setShowAllUrgent(true);
+      setPendingJumpP0(true);
+      onToast('已重置筛选以定位 P0 安全项。');
+      return;
+    }
+    if (!showAllUrgent) {
+      setShowAllUrgent(true);
+      setPendingJumpP0(true);
+      return;
+    }
+    document.getElementById('urgent-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('urgent-heading')?.focus();
+  };
+
+  useEffect(() => {
+    if (!pendingJumpP0 || statsRes.state !== 'ready') return;
+    const target = urgentItems.find((f) => f.isSafety) ?? urgentItems[0];
+    if (target) {
+      setPendingJumpP0(false);
+      spotlightFinding(target.id);
+    }
+  }, [pendingJumpP0, statsRes.state, urgentItems]);
+
+  const handleRefresh = async () => {
+    if (syncingFreshness) return;
+    setSyncingFreshness(true);
+    setFreshnessSyncedMsg(null);
+    const prevNames =
+      stats?.data_freshness?.stale_sources?.map((s) => compactSourceName(s.name_cn)).join('、') || '已连接数据源';
+    const res = await postRefreshFreshness();
+    setSyncingFreshness(false);
+    if (res.live && res.data) {
+      reloadStats();
+      const syncedNames =
+        res.data.refreshed_sources.length > 0
+          ? res.data.refreshed_sources.map((s) => compactSourceName(s.name_cn)).join('、')
+          : prevNames;
+      setFreshnessSyncedMsg(`已同步至最新（刚刚更新）· ${syncedNames} 数据已刷新，不扣费`);
+      if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
+      syncedTimer.current = window.setTimeout(() => setFreshnessSyncedMsg(null), 4500);
+      return;
+    }
+    onToast(failureToastMessage(res.kind, '本次未能同步数据源。', '请稍后重试或前往「连接与设置」检查授权状态。'));
+  };
+
   // Pick a single leading competitor-gap takeaway for the matrix entry bar without repeating the cards.
   const leadingGap = useMemo(() => {
     const gaps = stats?.competitor_gap_opportunities ?? [];
@@ -176,6 +274,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
   const launchedActionsCount = stats?.kpi_pulse?.launched_actions_count ?? 0;
   const improvedActionsCount = stats?.kpi_pulse?.improved_actions_count ?? 0;
   const relapsedActionsCount = stats?.kpi_pulse?.relapsed_actions_count ?? 0;
+
   // 3-state Effect Review: A (0 actions) -> compact empty bar; B (>0 handed off, 0 launched); C (>0 launched or sample)
   const effectState: 'empty' | 'waiting_launch' | 'active_attribution' =
     firstUse && showSample
@@ -240,6 +339,37 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
       </div>
     </div>
   );
+
+  const countableHint =
+    typeof stats?.own_review_voices_count === 'number' && typeof stats?.own_countable_private_count === 'number'
+      ? `本品可计数样本 = ${stats.own_review_voices_count} 条公开评论 + ${stats.own_countable_private_count} 条退货/买家消息`
+      : '本品已打标可计数样本';
+
+  const cardCtaLabel = (item: FindingItem): string => {
+    if (item.handoffState === 'in_progress') return '查看交接进度与原话 →';
+    if (item.handoffState === 'closed_improved') return '查看复测结果与原话 →';
+    return '核验并交给专家 →';
+  };
+
+  const cardFooterTarget = (item: FindingItem): string => {
+    if (item.handoffState === 'in_progress') return `已交给：${item.handoffTarget}`;
+    if (item.handoffState === 'closed_improved') return `已闭环：${item.handoffTarget}`;
+    return `推荐交给：${item.handoffTarget}`;
+  };
+
+  const renderHandoffBadge = (item: FindingItem) => {
+    if (item.handoffState === 'in_progress' && item.activeAction) {
+      return (
+        <span className="badge badge-info">
+          已交接 · 进行中（提交于 {fmtShortTime(item.activeAction.created_at)}）
+        </span>
+      );
+    }
+    if (item.handoffState === 'closed_improved') {
+      return <span className="badge badge-success">已闭环 · 效果追踪中</span>;
+    }
+    return null;
+  };
 
   return (
     <div className="stack-md">
@@ -355,7 +485,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                   const prompt = handoffPrompt;
                   setHandoffPrompt(null);
                   if (!primaryProductId) {
-                    onToast('当前工作区还没有监测商品，请先添加商品后再交接给专家。');
+                    onToast('当前工作区还没有监测商品，请先添加商品后再交给专家。');
                     return;
                   }
                   const result = await postActionHandoff({
@@ -367,12 +497,12 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                   if (result.live && result.data) setHandoffCount((n) => n + 1);
                   onToast(
                     result.live && result.data
-                      ? `已将相关原话与指标交给 Sage App 专家，当前状态：${result.data.status_cn}。请在 Sage App 中继续起草。`
-                      : failureToastMessage(result.kind, '本次未能交接。', '请稍后重新交给 Sage App 专家。')
+                      ? `已打包交给专家，当前状态：${result.data.status_cn}。请在 Sage App 中继续起草。`
+                      : failureToastMessage(result.kind, '本次未能交给专家。', '请稍后重试。')
                   );
                 }}
               >
-                去 Sage App 交给专家
+                打包交给专家
               </button>
               <button
                 type="button"
@@ -388,12 +518,31 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
         {statsRes.state === 'failed' && (
           <FailureState kind={statsRes.kind} what="总览统计" onRetry={reloadStats} variant="bar" />
         )}
-        {statsRes.state === 'loading' && refreshRequested && (
-          <StateView kind="loading" variant="bar" skeletonRows={1} loadingLabel="正在重新读取总览数据…" />
-        )}
-        <StaleBanner compact freshness={stats?.data_freshness} onRefresh={handleRefresh} />
 
-        {/* Merged Perspective & Global Slice Control Bar */}
+        {freshnessSyncedMsg ? (
+          <div
+            className="state-view state-view--bar stale-banner-compact"
+            role="status"
+            data-testid="freshness-synced-bar"
+            style={{
+              borderLeftColor: 'var(--status-success)',
+              background: 'var(--status-success-bg)',
+              borderColor: 'var(--status-success-border)',
+            }}
+          >
+            <span className="badge badge-success">已同步</span>
+            <strong className="state-view-title">{freshnessSyncedMsg}</strong>
+          </div>
+        ) : (
+          <StaleBanner
+            compact
+            freshness={stats?.data_freshness}
+            refreshing={syncingFreshness}
+            onRefresh={() => void handleRefresh()}
+          />
+        )}
+
+        {/* Merged Perspective & Global Slice Control Bar (with per-channel lag labels when stale) */}
         {!firstUse && stats && (
           <SliceFilterBar
             compact
@@ -401,6 +550,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
             filters={filters}
             available={stats.available_filters}
             vineExcludedCount={stats.vine_excluded_count}
+            staleDomains={stats.data_freshness?.is_stale ? stats.data_freshness?.stale_domains : undefined}
             onChange={setFilters}
           />
         )}
@@ -435,7 +585,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
             <button
               type="button"
               className={`kpi-pulse-tile ${stats.kpi_pulse.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
-              onClick={focusUrgent}
+              onClick={jumpToP0}
             >
               <span className="kpi-pulse-label">安全预警（P0 置顶）</span>
               <div className="kpi-pulse-value-row">
@@ -482,7 +632,18 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
               </span>
             </button>
 
-            <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate('/actions')}>
+            <button
+              type="button"
+              className="kpi-pulse-tile"
+              onClick={() => {
+                if (totalActionsCount === 0) {
+                  jumpToP0();
+                  onToast('当前暂无进行中交接：请从下方任意发现点击「核验并交给专家」发起首次交接。');
+                } else {
+                  onNavigate('/actions');
+                }
+              }}
+            >
               <span className="kpi-pulse-label">改良闭环进度（同步自专家）</span>
               <div className="kpi-pulse-value-row">
                 <strong className="kpi-pulse-value">{stats.kpi_pulse.active_actions_count} 项进行中</strong>
@@ -491,7 +652,9 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 )}
               </div>
               <span className="kpi-pulse-sub">
-                已改善 {stats.kpi_pulse.improved_actions_count} 项 · 累计交接 {stats.kpi_pulse.total_actions_count} 项
+                {totalActionsCount === 0
+                  ? '暂无交接 · 点击定位首条发现发起交接'
+                  : `已改善 ${stats.kpi_pulse.improved_actions_count} 项 · 累计交接 ${stats.kpi_pulse.total_actions_count} 项`}
               </span>
             </button>
           </section>
@@ -559,7 +722,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
         </section>
       )}
 
-      {/* Main Decision-Urgency Flow: Zone 2 (Urgent) -> Zone 3 (Opportunities) -> Zone 4 (Extensible & Effect Review) */}
+      {/* Main Decision-Urgency Flow */}
       {(!firstUse || showSample) && (
         <div className="stack-lg">
           {/* Zone 2: 第一核心区 — 1. 现在要你处理 */}
@@ -577,7 +740,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
               </h2>
               <div className="row" style={{ gap: 8 }}>
                 <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  安全风险始终置顶 · 点开卡片查看统计明细、全部原话与 12 周趋势
+                  安全风险始终置顶 · 点开卡片核验原话并交给专家
                 </span>
                 {!firstUse && stats && (remainingUrgentCount > 0 || showAllUrgent) && (
                   <button
@@ -603,19 +766,22 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                   kind="empty"
                   variant="inline"
                   title="当前暂无需要立刻处理的负面发现"
-                  message="已收集的可计数评价中暂无明显负面集中项，系统会持续监测并自动置顶任何安全提醒。"
+                  message="已收集的可计数样本中暂无明显负面集中项，系统会持续监测并自动置顶任何安全提醒。"
                 />
               )}
               {urgentItems.map((item) => {
                 const totalQuotes = item.totalQuotesCount ?? item.quotes.length;
                 const extraQuotes = Math.max(0, totalQuotes - 1);
                 const metricTooltip = item.insufficientSample
-                  ? `样本不足（${item.metric.numerator} / ${item.metric.denominator}），点击查看原话`
-                  : `${item.metric.deltaDetail ? `${item.metric.deltaDetail}；` : ''}95% 稳定区间 ${item.metric.range95}（点开抽屉查看完整统计明细）`;
+                  ? `样本不足（${item.metric.numerator} / ${item.metric.denominator}），点击核验原话`
+                  : `${countableHint}；${item.metric.deltaDetail ? `${item.metric.deltaDetail}；` : ''}95% 稳定区间 ${item.metric.range95}（点开抽屉查看完整统计明细）`;
+                const spotlight = highlightedFindingId === item.id;
                 return (
                   <article
                     key={item.id}
-                    className="card card-clickable finding-card-compact"
+                    data-finding-id={item.id}
+                    data-handoff-state={item.handoffState ?? 'none'}
+                    className={`card card-clickable finding-card-compact ${spotlight ? 'finding-card-spotlight' : ''}`}
                     data-insufficient={item.insufficientSample ? 'true' : 'false'}
                     style={{
                       borderLeft: item.isSafety
@@ -624,9 +790,9 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                     }}
                     onClick={() => selectFinding(item)}
                   >
-                    {/* Layer 1: 头部定位层（身份信息与触发标签只出现一次） */}
-                    <div className="row-between" style={{ marginBottom: 6 }}>
-                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    {/* Layer 1: 头部定位层 + 统一右上角行动 CTA */}
+                    <div className="row-between" style={{ marginBottom: 6, gap: 8, alignItems: 'flex-start' }}>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
                         {item.isSafety ? (
                           <span className="badge badge-danger">安全置顶 · P0</span>
                         ) : (
@@ -639,24 +805,25 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                         {item.langsSummary && (
                           <span className="badge badge-neutral">覆盖：{item.langsSummary}</span>
                         )}
+                        {renderHandoffBadge(item)}
                         {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
-                        {item.actionStatusLabel && <span className="badge badge-info">{item.actionStatusLabel}</span>}
                         {item.isSample && <span className="sample-note">示例数据</span>}
                       </div>
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm card-link-btn"
-                        aria-label={`查看原话与打包交接：${item.title}`}
+                        style={{ flexShrink: 0 }}
+                        aria-label={`${cardCtaLabel(item)}：${item.title}`}
                         onClick={(e) => {
                           e.stopPropagation();
                           selectFinding(item);
                         }}
                       >
-                        查看原话与打包交接 →
+                        {cardCtaLabel(item)}
                       </button>
                     </div>
 
-                    {/* Layer 2: 精简标题 + 单一事实指标行（所有数字仅此处出现一次，不含 95% 区间噪音） */}
+                    {/* Layer 2: 精简标题 + 单一事实指标行（同口径竞品对照，不含 95% 区间噪音） */}
                     <div className="finding-headline-row" style={{ marginBottom: 8 }}>
                       <h3 style={{ margin: 0, fontSize: 'var(--text-md)', fontWeight: 700 }}>{item.title}</h3>
                       <div className="finding-metric-inline" title={metricTooltip}>
@@ -667,18 +834,18 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                           {item.insufficientSample ? '样本不足' : item.metric.rate}
                         </span>
                         <span className="finding-metric-meta">
-                          {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条本品评价
+                          {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
                           {!item.insufficientSample &&
                             ` · ${item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}${item.metric.delta}`}
                           {!item.insufficientSample &&
                             item.competitorMedianRatePct !== null &&
                             item.competitorMedianRatePct !== undefined &&
-                            ` · 竞品中位负面率 ${item.competitorMedianRatePct.toFixed(1)}%`}
+                            ` · 竞品同口径中位 ${item.competitorMedianRatePct.toFixed(2)}%`}
                         </span>
                       </div>
                     </div>
 
-                    {/* Layer 3 & 4: 代表原话 + 精简决策句（已移除重复复述摘要段） */}
+                    {/* Layer 3 & 4: 代表原话 + 精简决策句 */}
                     {item.quotes.length > 0 && (
                       <div className="card-subtle" style={{ padding: '7px 10px', fontSize: 'var(--text-xs)', marginBottom: 8 }}>
                         <div className="row-between" style={{ color: 'var(--ink-muted)', marginBottom: 2, gap: 6 }}>
@@ -703,9 +870,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                       <span style={{ color: 'var(--chart-blue-6)', fontWeight: 500 }}>
                         [{role}建议] {item.roleNote[role]}
                       </span>
-                      <span style={{ color: 'var(--ink-muted)' }}>
-                        推荐交接：{item.handoffTarget}
-                      </span>
+                      <span style={{ color: 'var(--ink-muted)' }}>{cardFooterTarget(item)}</span>
                     </div>
                   </article>
                 );
@@ -713,7 +878,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
             </div>
           </section>
 
-          {/* Zone 3: 第二核心区 — 2. 值得抓住的机会 */}
+          {/* Zone 3: 第二核心区 — 2. 值得抓住的机会（与第 1 区完全统一的右上角 CTA 与交接闭环） */}
           <section>
             <div className="section-heading">
               <h2 className="section-title">
@@ -728,7 +893,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
               </h2>
               <div className="row" style={{ gap: 8 }}>
                 <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  按「{role}」视角排序
+                  按「{role}」视角排序 · 同样支持核验原话并交给专家
                 </span>
                 {!firstUse && stats && (remainingOppCount > 0 || showAllOpportunities) && (
                   <button
@@ -758,19 +923,21 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                   const totalQuotes = item.totalQuotesCount ?? item.quotes.length;
                   const extraQuotes = Math.max(0, totalQuotes - 1);
                   const metricTooltip = item.insufficientSample
-                    ? `样本不足（${item.metric.numerator} / ${item.metric.denominator}），点击查看原话`
-                    : `${item.metric.deltaDetail ? `${item.metric.deltaDetail}；` : ''}95% 稳定区间 ${item.metric.range95}（点开抽屉查看完整统计明细）`;
+                    ? `样本不足（${item.metric.numerator} / ${item.metric.denominator}），点击核验原话`
+                    : `${countableHint}；${item.metric.deltaDetail ? `${item.metric.deltaDetail}；` : ''}95% 稳定区间 ${item.metric.range95}（点开抽屉查看完整统计明细）`;
                   return (
                     <article
                       key={item.id}
+                      data-finding-id={item.id}
+                      data-handoff-state={item.handoffState ?? 'none'}
                       className="card card-clickable finding-card-compact"
                       data-insufficient={item.insufficientSample ? 'true' : 'false'}
                       style={{ borderTop: '3px solid var(--chart-blue-2)' }}
                       onClick={() => selectFinding(item)}
                     >
-                      {/* Layer 1: 头部定位层 */}
-                      <div className="row-between" style={{ marginBottom: 6, gap: 6, flexWrap: 'wrap' }}>
-                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      {/* Layer 1: 头部定位层 + 与第 1 区完全统一的右上角 CTA */}
+                      <div className="row-between" style={{ marginBottom: 6, gap: 8, alignItems: 'flex-start' }}>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
                           <span className={`badge ${item.opportunityType === '竞品短板反击' ? 'badge-success' : 'badge-info'}`}>
                             机会 · {item.opportunityType ?? item.category}
                           </span>
@@ -778,10 +945,22 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                           {item.langsSummary && (
                             <span className="badge badge-neutral">覆盖：{item.langsSummary}</span>
                           )}
+                          {renderHandoffBadge(item)}
                           {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
-                          {item.actionStatusLabel && <span className="badge badge-success">{item.actionStatusLabel}</span>}
                           {item.isSample && <span className="sample-note">示例数据</span>}
                         </div>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm card-link-btn"
+                          style={{ flexShrink: 0 }}
+                          aria-label={`${cardCtaLabel(item)}：${item.title}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            selectFinding(item);
+                          }}
+                        >
+                          {cardCtaLabel(item)}
+                        </button>
                       </div>
 
                       {/* Layer 2: 精简正向标题 + 单一事实指标行 */}
@@ -793,12 +972,12 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                           {item.insufficientSample ? '样本不足' : item.metric.rate}
                         </span>
                         <span className="finding-metric-meta">
-                          {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条本品评价
+                          {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
                           {!item.insufficientSample &&
                             ` · ${item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}${item.metric.delta}`}
                           {item.competitorPainRatePct !== null &&
                             item.competitorPainRatePct !== undefined &&
-                            ` · 同期 ${item.competitorCount ?? ''} 款竞品负面率中位 ${item.competitorPainRatePct.toFixed(1)}%`}
+                            ` · 同期 ${item.competitorCount ?? ''} 款竞品该主题负面占比中位 ${item.competitorPainRatePct.toFixed(1)}%`}
                         </span>
                       </div>
 
@@ -822,24 +1001,11 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                           )}
                         </div>
                       )}
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)', fontWeight: 500, marginBottom: 6 }}>
-                        [{role}建议] {item.roleNote[role]}
-                      </div>
-                      <div className="row-between" style={{ gap: 8 }}>
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                          推荐交接：{item.handoffTarget}
+                      <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
+                        <span style={{ color: 'var(--chart-blue-6)', fontWeight: 500 }}>
+                          [{role}建议] {item.roleNote[role]}
                         </span>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm card-link-btn"
-                          aria-label={`查看原话：${item.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            selectFinding(item);
-                          }}
-                        >
-                          查看原话 →
-                        </button>
+                        <span style={{ color: 'var(--ink-muted)' }}>{cardFooterTarget(item)}</span>
                       </div>
                     </article>
                   );
@@ -854,7 +1020,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                   <span className="badge badge-success">竞品对比领先</span>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                     {leadingGap
-                      ? `「${leadingGap.theme_name}」本品领先 ${leadingGap.competitor_count} 款竞品中位约 ${leadingGap.advantage_pp.toFixed(1)}pp（竞品中位负面率 ${leadingGap.competitor_median_neg_pct.toFixed(1)}%）`
+                      ? `「${leadingGap.theme_name}」本品领先 ${leadingGap.competitor_count} 款竞品中位约 ${leadingGap.advantage_pp.toFixed(1)}pp（竞品该主题负面占比中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}%）`
                       : '在商品页查看本品与竞品在高频主题上的短板、卖点与热度对照'}
                   </span>
                 </div>
@@ -971,11 +1137,11 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 <div className="row" style={{ gap: 8, minWidth: 0 }}>
                   <span className="badge badge-neutral">口碑效果回看 · 0 项进行中</span>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                    尚未交接任务给 Sage App 专家 · 从上方发现中发起首次交接后，将在此自动追踪 21 天口碑变化
+                    尚未交给专家 · 从上方任意发现中点击「核验并交给专家」发起首次交接后，将在此自动追踪 21 天口碑变化
                   </span>
                 </div>
                 <div className="row" style={{ gap: 6, flexShrink: 0 }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={focusUrgent}>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={jumpToP0}>
                     定位 P0 安全项
                   </button>
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/actions')}>
@@ -1017,7 +1183,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                       limit={3}
                       refreshKey={handoffCount + refreshVersion}
                       emptyActionLabel="定位 P0 安全项"
-                      onEmptyAction={focusUrgent}
+                      onEmptyAction={jumpToP0}
                     />
                   </div>
 

@@ -1,10 +1,12 @@
 import React from 'react';
-import { AvailableFilters, SliceFilters } from '../api/client';
+import { AvailableFilters, SliceFilters, StaleDomainInfo } from '../api/client';
+import { formatAge } from './StateView';
 
 interface Props {
   filters: SliceFilters;
   available?: AvailableFilters;
   vineExcludedCount?: number;
+  staleDomains?: Record<string, StaleDomainInfo>;
   onChange: (next: SliceFilters) => void;
   leadingSlot?: React.ReactNode;
   compact?: boolean;
@@ -25,6 +27,7 @@ export const SliceFilterBar: React.FC<Props> = ({
   filters,
   available,
   vineExcludedCount = 0,
+  staleDomains,
   onChange,
   leadingSlot,
   compact = false,
@@ -116,11 +119,15 @@ export const SliceFilterBar: React.FC<Props> = ({
             onChange={(e) => onChange({ ...filters, source_domain: e.target.value || null })}
           >
             <option value="">全部渠道</option>
-            {sources.map((s) => (
-              <option key={s.domain} value={s.domain}>
-                {s.label_cn} ({s.count})
-              </option>
-            ))}
+            {sources.map((s) => {
+              const staleInfo = staleDomains?.[s.domain];
+              const lagSuffix = staleInfo ? ` · ${formatAge(staleInfo.age_hours)}` : '';
+              return (
+                <option key={s.domain} value={s.domain}>
+                  {s.label_cn} ({s.count}){lagSuffix}
+                </option>
+              );
+            })}
           </select>
         </label>
       )}

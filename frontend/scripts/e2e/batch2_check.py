@@ -86,7 +86,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(200)
             memo = "已核对 11 月生产批次，确认硅胶垫圈硬度偏差"
             dlg.locator("#cause-note-input").fill(memo)
-            dlg.get_by_role("button", name="打包交给 Sage App 的专家").click()
+            dlg.get_by_role("button", name="打包交给专家").click()
             pg.wait_for_timeout(1200)
             snaps = db.fetch_all("SELECT confirmed_cause_note FROM action_handoff_snapshots")
             runner.check(

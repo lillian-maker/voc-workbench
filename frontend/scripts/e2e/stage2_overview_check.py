@@ -81,7 +81,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
             runner.check(
                 "口径 2：P0 卡片明确标注「近 21 天环比 +7.14pp」并区分全量 2.50% (1 / 40)",
-                "2.50%" in p0_text and "1 / 40 条本品评价" in p0_text and "近 21 天环比 +7.14pp" in p0_text,
+                "2.50%" in p0_text and "1 / 40 条可计数样本" in p0_text and "近 21 天环比 +7.14pp" in p0_text,
                 p0_text.replace("\n", " ")[:220],
             )
 
@@ -134,7 +134,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
             runner.check(
                 "口径 3：便携性与收纳设计 8 / 40 原话闭环（1 条代表原话 + 其余 7 条原话 = 8 条）",
-                "8 / 40 条本品评价" in opp1_text and "+ 其余 7 条原话" in opp1_text,
+                "8 / 40 条可计数样本" in opp1_text and "+ 其余 7 条原话" in opp1_text,
                 opp1_text.replace("\n", " ")[:220],
             )
             opp_cards.nth(0).locator("button.card-link-btn").click()
@@ -172,13 +172,13 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "任务 5（状态 A）：0 项交接时收敛为紧凑单行引导条",
                 pg.locator(".overview-effect-empty-bar").count() == 1
-                and "尚未交接任务给 Sage App 专家" in eff.inner_text(),
+                and "尚未交给专家" in eff.inner_text(),
             )
 
             # Trigger handoff via drawer -> State B (live action appears immediately, NO '还没有交给' contradiction!)
             p0_card.locator("button.card-link-btn").click()
             pg.wait_for_timeout(350)
-            pg.get_by_role("button", name="打包交给 Sage App 的专家").click()
+            pg.get_by_role("button", name="打包交给专家").click()
             pg.wait_for_timeout(1200)
             eff_b = eff.inner_text()
             runner.check(

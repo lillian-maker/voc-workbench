@@ -101,6 +101,7 @@ export interface StateViewProps {
   title?: string;
   message?: React.ReactNode;
   actionLabel?: string;
+  actionDisabled?: boolean;
   onAction?: () => void;
   secondaryLabel?: string;
   onSecondary?: () => void;
@@ -132,6 +133,7 @@ export const StateView: React.FC<StateViewProps> = ({
   title,
   message,
   actionLabel,
+  actionDisabled = false,
   onAction,
   secondaryLabel,
   onSecondary,
@@ -260,6 +262,7 @@ export const StateView: React.FC<StateViewProps> = ({
             <button
               type="button"
               className={`btn btn-sm ${kind === 'error' || kind === 'stale' ? 'btn-secondary' : 'btn-primary'}`}
+              disabled={actionDisabled}
               onClick={action}
             >
               {label}
@@ -375,8 +378,9 @@ export const StaleBanner: React.FC<{
   if (compact) {
     const names = sources.map((s) => compactSourceName(s.name_cn)).join('、');
     const hasTicket = sources.some((s) => s.platform === 'zendesk' || s.platform === 'edesk' || s.name_cn.includes('工单'));
-    const compactTitle =
-      sources.length > 0
+    const compactTitle = refreshing
+      ? `正在同步 ${names || '已连接数据源'} 最新数据…`
+      : sources.length > 0
         ? `${names} 更新于 ${ageText}，${hasTicket ? '相关工单结论可能滞后' : '相关结论可能滞后'}`
         : `数据更新于 ${formatAge(freshness.age_hours)}，相关结论可能滞后`;
     return (
@@ -387,13 +391,15 @@ export const StaleBanner: React.FC<{
         className="stale-banner-compact"
         title={compactTitle}
         message=""
-        actionLabel={refreshing ? '更新中…' : undefined}
+        actionLabel={refreshing ? '同步中…' : undefined}
+        actionDisabled={refreshing}
         onAction={refreshing ? () => undefined : onRefresh}
       />
     );
   }
-  const title =
-    sources.length > 0
+  const title = refreshing
+    ? `正在同步 ${sources.map((s) => s.name_cn).join('、') || '数据源'} 最新数据…`
+    : sources.length > 0
       ? `${sources.map((s) => s.name_cn).join('、')} 数据更新于 ${ageText}`
       : `数据更新于 ${formatAge(freshness.age_hours)}`;
   return (
@@ -402,8 +408,9 @@ export const StaleBanner: React.FC<{
       variant="bar"
       announceOnMount={false}
       title={title}
-      message={`超过 ${freshness.stale_after_hours} 小时未更新，相关结论可能滞后。立即更新不扣费。`}
-      actionLabel={refreshing ? '更新中…' : undefined}
+      message={refreshing ? '同步完成后将自动刷新当前视图，不扣费。' : `超过 ${freshness.stale_after_hours} 小时未更新，相关结论可能滞后。立即更新不扣费。`}
+      actionLabel={refreshing ? '同步中…' : undefined}
+      actionDisabled={refreshing}
       onAction={refreshing ? () => undefined : onRefresh}
     />
   );

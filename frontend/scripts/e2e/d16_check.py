@@ -10,10 +10,14 @@ import urllib.request
 
 from playwright.sync_api import sync_playwright
 
-from _common import CheckRunner, DEFAULT_API_URL, DEFAULT_BASE_URL, DEV_TOKEN, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_API_URL, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+
+ensure_repo_on_path()
+from backend.run_server import seed_demo_database
 
 
 def _setup_d16_tenants(db) -> None:
+    seed_demo_database(db)
     with db.transaction() as conn:
         conn.execute(
             "INSERT OR IGNORE INTO tenants(tenant_id, workspace_id, name, subscription_tier) "
@@ -64,29 +68,32 @@ def _setup_d16_tenants(db) -> None:
 
 
 def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int:
+    _ = api_url
     runner = CheckRunner()
-    req = urllib.request.Request(
-        f"{api_url}/api/v1/workbench/overview",
-        headers={"Authorization": f"Bearer {DEV_TOKEN}"},
-    )
-    ov = json.load(urllib.request.urlopen(req))
-    findings = ov["findings"]
-    urgent_api = [f for f in findings if f["layer"] == "urgent"]
-    opp_api = [f for f in findings if f["layer"] == "opportunity"]
-
     tokens = {
+        "tok_ready": {"tenant_id": "tenant_ws", "workspace_id": "ws_main", "user_id": "user_owner", "role": "admin"},
         "tok_sm": {"tenant_id": "tenant_sm", "workspace_id": "ws_sm", "user_id": "u_sm", "role": "admin"},
         "tok_new": {"tenant_id": "tenant_empty_d16", "workspace_id": "ws_empty_d16", "user_id": "u_new", "role": "admin"},
     }
     errs = []
 
     with ephemeral_backend(tokens=tokens, setup_db=_setup_d16_tenants) as (ep_origin, _, _):
+        req = urllib.request.Request(
+            f"{ep_origin}/api/v1/workbench/overview",
+            headers={"Authorization": "Bearer tok_ready"},
+        )
+        ov = json.load(urllib.request.urlopen(req))
+        findings = ov["findings"]
+        urgent_api = [f for f in findings if f["layer"] == "urgent"]
+        opp_api = [f for f in findings if f["layer"] == "opportunity"]
+
         with sync_playwright() as p:
             browser = p.chromium.launch()
 
-            # 1) 已就绪状态 (default 8787 WarmSprout)
+            # 1) 已就绪状态 (isolated seeded WarmSprout tenant)
             pg = browser.new_page(viewport={"width": 1440, "height": 900})
             pg.on("pageerror", lambda e: errs.append(str(e)))
+            route_api_to(pg, ep_origin, bearer_token="tok_ready")
             handoff_bodies = []
             pg.on(
                 "request",
@@ -106,12 +113,12 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
                 and "星护宝" not in main_text,
             )
             runner.check(
-                "已就绪：卡片含比例、分子分母、区间、环比、原话与专家",
+                "已就绪：卡片含比例、分子分母、环比、原话与专家",
                 f"{urgent_api[1]['rate_pct']:.2f}%" in main_text
                 and f"{urgent_api[1]['numerator']} / {urgent_api[1]['denominator']}" in main_text
                 and urgent_api[1]["delta_text"] in main_text
                 and urgent_api[1]["quotes"][0]["original"] in main_text
-                and f"推荐交接：{urgent_api[0]['handoff_target']}" in main_text,
+                and f"推荐交给：{urgent_api[0]['handoff_target']}" in main_text,
             )
 
             # Role switching keeps safety card pinned first and reorders non-safety cards
@@ -149,7 +156,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
                 urgent_api[0]["quotes"][0]["original"] in dlg_text
                 and urgent_api[0]["quotes"][0]["zh"] in dlg_text,
             )
-            pg.get_by_role("button", name="打包交给 Sage App 的专家").click()
+            pg.get_by_role("button", name="打包交给专家").click()
             pg.wait_for_timeout(1000)
             runner.check(
                 "已就绪：交接请求携带卡片自身 product_id 与 theme_id",
@@ -187,7 +194,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             runner.check("样本不足：D20 安全关键词置顶 P0", "安全置顶 · P0" in first_card)
             pg.locator("button.card-link-btn").first.click()
             pg.wait_for_timeout(400)
-            pg.get_by_role("button", name="打包交给 Sage App 的专家").click()
+            pg.get_by_role("button", name="打包交给专家").click()
             pg.wait_for_timeout(1000)
             runner.check(
                 "样本不足：多租户交接携带本工作区 prod_sm_99（非硬编码）",

@@ -142,14 +142,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "口碑效果回看（0 项空态）：收敛为紧凑单行引导条且含定位 P0 按钮",
                 empty_bar.count() == 1
                 and empty_bar.bounding_box()["height"] < 80
-                and "尚未交接任务给 Sage App 专家" in empty_bar.inner_text()
+                and "尚未交给专家" in empty_bar.inner_text()
                 and empty_bar.get_by_role("button", name="定位 P0 安全项").count() == 1,
             )
 
             # Trigger handoff from P0 drawer -> Effect Review automatically expands
             pg.locator("button.card-link-btn").first.click()
             pg.wait_for_timeout(400)
-            pg.get_by_role("button", name="打包交给 Sage App 的专家").click()
+            pg.get_by_role("button", name="打包交给专家").click()
             pg.wait_for_timeout(1200)
             eff_after = pg.locator("section[aria-label='口碑效果回看']")
             runner.check(

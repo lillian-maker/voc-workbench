@@ -63,6 +63,7 @@ from ..connectors.workspace_connections import (
     build_data_freshness,
     disconnect_connection,
     import_upload,
+    refresh_workspace_connections,
     list_connections,
     list_uploads,
     withdraw_upload,
@@ -252,6 +253,12 @@ class VocApiRouter:
         own_review_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() == "review"]
         own_private_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() != "review"]
         comp_review_voices = [v for v in comp_voices if str(v.get("source_domain") or "review").lower() == "review"]
+        raw_labels = self.db.tenant_select("label_results", tenant_id=tenant_id, workspace_id=workspace_id)
+        cnt_vids = {str(lb["voice_id"]) for lb in countable_labels(raw_labels)}
+        own_countable_voices = [v for v in own_voices if str(v["voice_id"]) in cnt_vids]
+        own_countable_private = [
+            v for v in own_countable_voices if str(v.get("source_domain") or "review").lower() != "review"
+        ]
         return {
             "capability": "voc.get_overview",
             "tenant_id": tenant_id,
@@ -263,6 +270,8 @@ class VocApiRouter:
             "own_voices_count": len(own_voices),
             "own_review_voices_count": len(own_review_voices),
             "own_private_voices_count": len(own_private_voices),
+            "own_countable_voices_count": len(own_countable_voices),
+            "own_countable_private_count": len(own_countable_private),
             "competitor_voices_count": len(comp_voices),
             "competitor_review_voices_count": len(comp_review_voices),
             "raw_total_voices": len(raw_voices),
@@ -1491,6 +1500,9 @@ class VocApiRouter:
             except ValueError as exc:
                 return 400, {"error": "bad_request", "message": str(exc)}
 
+        if m == "POST" and clean_path == "/api/v1/workbench/freshness/refresh":
+            return refresh_workspace_connections(self.db, tenant_id, workspace_id, user_id, role)
+
         if m == "POST" and clean_path == "/api/v1/workbench/actions/handoff":
             product_id = str(params.get("product_id") or "")
             title = str(params.get("title") or "").strip()
@@ -1523,6 +1535,42 @@ class VocApiRouter:
             theme_id = params.get("theme_id")
             safe_title, _ = redact_pii(title)
 
+            force_duplicate = _parse_bool(params.get("force_duplicate"))
+            duplicate_reason = str(params.get("duplicate_reason") or "").strip()
+            if theme_id:
+                existing_rows = self.db.tenant_select(
+                    "action_items",
+                    tenant_id=tenant_id,
+                    workspace_id=workspace_id,
+                    where="product_id = ? AND theme_id = ? AND status NOT IN ('closed', 'improved')",
+                    params=(product_id, str(theme_id)),
+                    order_by="created_at DESC",
+                )
+                is_opp_dir = item_type == "action"
+                same_dir = [
+                    r for r in existing_rows
+                    if (str(r.get("item_type") or "") == "action") == is_opp_dir
+                ]
+                if same_dir:
+                    if not force_duplicate:
+                        ex = same_dir[0]
+                        return 409, {
+                            "error": "duplicate_active_handoff",
+                            "message": "该议题已有进行中的交接记录，无需重复提交。你可以补充说明或前往效果回看查看进度。",
+                            "existing_action": {
+                                "action_id": ex["action_id"],
+                                "status": ex["status"],
+                                "status_cn": STATUS_CN_MAP.get(str(ex["status"]), str(ex["status"])),
+                                "created_at": str(ex["created_at"]),
+                                "title": str(ex["title"]),
+                            },
+                        }
+                    if not duplicate_reason:
+                        return 400, {
+                            "error": "duplicate_reason_required",
+                            "message": "重新发起新交接单时必须填写重开原因。",
+                        }
+
             action_id = f"act_{uuid.uuid4().hex[:12]}"
             app_task_id = f"app_tsk_{uuid.uuid4().hex[:10]}"
             sla_hours = _SLA_HOURS_BY_SEVERITY.get(severity, 72)
@@ -1536,14 +1584,15 @@ class VocApiRouter:
             cnt_lbs = [lb for lb in countable_labels(all_lbs) if str(lb["voice_id"]) in prod_vids]
             rated_vals = [float(v["rating"]) for v in prod_vs if v.get("rating") is not None]
             baseline_avg_rating = round(sum(rated_vals) / len(rated_vals), 2) if rated_vals else None
+            target_sent = "positive" if item_type == "action" else "negative"
             if theme_id and cnt_lbs:
                 baseline_samples = len(cnt_lbs)
-                neg_lbs = [
+                matched_lbs = [
                     lb for lb in cnt_lbs
-                    if str(lb["theme_id"]) == str(theme_id) and str(lb.get("sentiment")) == "negative"
+                    if str(lb["theme_id"]) == str(theme_id) and str(lb.get("sentiment")) == target_sent
                 ]
-                baseline_rate_pct = round((len(neg_lbs) / baseline_samples) * 100.0, 2)
-                quote_ids = [str(lb["voice_id"]) for lb in neg_lbs[:5]]
+                baseline_rate_pct = round((len(matched_lbs) / baseline_samples) * 100.0, 2)
+                quote_ids = [str(lb["voice_id"]) for lb in matched_lbs[:5]]
             elif rated_vals:
                 baseline_samples = len(rated_vals)
                 neg_vs = [v for v in prod_vs if v.get("rating") is not None and float(v["rating"]) <= 2.0]
@@ -1555,6 +1604,8 @@ class VocApiRouter:
                 quote_ids = []
 
             raw_note = str(params.get("confirmed_cause_note") or "").strip()
+            if force_duplicate and duplicate_reason:
+                raw_note = f"[二次发起原因] {duplicate_reason}" + (f"\n{raw_note}" if raw_note else "")
             safe_note = redact_pii(raw_note)[0] if raw_note else None
             snapshot_id = f"snap_{uuid.uuid4().hex[:12]}"
 
@@ -1681,12 +1732,101 @@ class VocApiRouter:
                 return 403, {"error": "forbidden", "message": "Internal metrics are limited to Sage operations"}
             return 200, internal_metrics(self.db)
 
+        if m == "POST" and clean_path.startswith("/api/v1/workbench/actions/") and clean_path.endswith("/note"):
+            return self._append_action_note(clean_path, params, tenant_id, workspace_id, user_id, role)
+
         if m == "POST" and clean_path.startswith("/api/v1/workbench/actions/") and clean_path.endswith(
             ("/status", "/retest")
         ):
             return self._action_callback(clean_path, params, tenant_id, workspace_id, user_id, role)
 
         return 404, {"error": "not_found", "message": f"No route for {m} {clean_path}"}
+
+    def _append_action_note(
+        self,
+        clean_path: str,
+        params: Mapping[str, Any],
+        tenant_id: str,
+        workspace_id: str,
+        user_id: str,
+        role: str,
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Append redacted supplemental context to an existing handed-off action instead of duplicating it."""
+        if role not in _OPERATOR_ROLES:
+            return 403, {"error": "forbidden", "message": "Only admin/operator can append notes"}
+        parts = [p for p in clean_path.split("/") if p]
+        if len(parts) < 6:
+            return 404, {"error": "not_found", "message": "Invalid action path"}
+        action_id = parts[4]
+        raw_note = str(params.get("note") or "").strip()
+        if not raw_note:
+            return 400, {"error": "bad_request", "message": "请填写需要补充的说明或原话上下文。"}
+        rows = self.db.tenant_select(
+            "action_items",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="action_id = ?",
+            params=(action_id,),
+        )
+        if not rows:
+            return 404, {"error": "not_found", "message": f"Action '{action_id}' not found"}
+        action_row = rows[0]
+        safe_addition, _ = redact_pii(raw_note)
+        ts_short = datetime.now(timezone.utc).strftime("%m-%d %H:%M")
+        entry = f"[追加 {ts_short}] {safe_addition}"
+        snaps = self.db.tenant_select(
+            "action_handoff_snapshots",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="action_id = ?",
+            params=(action_id,),
+        )
+        with self.db.transaction():
+            if snaps:
+                prev = str(snaps[0].get("confirmed_cause_note") or "").strip()
+                merged = f"{prev}\n{entry}" if prev else entry
+                self.db.execute(
+                    """
+                    UPDATE action_handoff_snapshots
+                    SET confirmed_cause_note = ?
+                    WHERE tenant_id = ? AND workspace_id = ? AND snapshot_id = ?
+                    """,
+                    (merged, tenant_id, workspace_id, snaps[0]["snapshot_id"]),
+                )
+            else:
+                merged = entry
+                self.db.execute(
+                    """
+                    INSERT INTO action_handoff_snapshots (
+                        snapshot_id, tenant_id, workspace_id, action_id, product_id, theme_id,
+                        baseline_rate_pct, baseline_avg_rating, baseline_samples,
+                        quote_ids_json, confirmed_cause_note
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, 0, '[]', ?)
+                    """,
+                    (
+                        f"snap_{uuid.uuid4().hex[:12]}",
+                        tenant_id,
+                        workspace_id,
+                        action_id,
+                        action_row["product_id"],
+                        action_row["theme_id"],
+                        merged,
+                    ),
+                )
+        write_audit_log(
+            self.db,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            actor_id=user_id,
+            actor_type="user",
+            action="action_note_append",
+            resource_type="action_items",
+            resource_id=action_id,
+            status="allowed",
+            details={"length": len(safe_addition)},
+        )
+        return 200, {"action_id": action_id, "confirmed_cause_note": merged, "updated": True}
 
     def _correct_voice_label(
         self,
