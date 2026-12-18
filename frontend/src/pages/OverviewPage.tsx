@@ -19,7 +19,7 @@ import {
   postRefreshFreshness,
   SliceFilters,
 } from '../api/client';
-import { buildRouteWithContext } from '../api/routeParams';
+import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { LENS_KEY, trackEvent } from '../api/events';
 import { clearAnnouncements } from '../a11y/announce';
@@ -29,6 +29,10 @@ import { FailureState, failureToastMessage, formatAge, StaleBanner, StateView } 
 
 interface Props {
   refreshVersion?: number;
+  activeRole?: RolePerspective;
+  onRoleChange?: (role: RolePerspective) => void;
+  routeSearch?: string;
+  onFreshnessSynced?: () => void;
   onSelectFinding: (finding: FindingItem) => void;
   onNavigate: (path: string, query?: string) => void;
   onToast: (msg: string) => void;
@@ -195,20 +199,30 @@ const OPP_SECTION_TITLES: Record<RolePerspective, string> = {
   客服: '2. 正向口碑参考',
 };
 
-export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFinding, onNavigate, onToast }) => {
-  const [role, setRole] = useState<RolePerspective>('老板');
+export const OverviewPage: React.FC<Props> = ({
+  refreshVersion = 0,
+  activeRole,
+  onRoleChange,
+  routeSearch = '',
+  onFreshnessSynced,
+  onSelectFinding,
+  onNavigate,
+  onToast,
+}) => {
+  const [internalRole, setInternalRole] = useState<RolePerspective>(activeRole ?? '老板');
+  const role = activeRole ?? internalRole;
+  const setRole = (next: RolePerspective) => {
+    setInternalRole(next);
+    onRoleChange?.(next);
+  };
   const [query, setQuery] = useState('');
   const [queryFocused, setQueryFocused] = useState(false);
   const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
   const [otherExpanded, setOtherExpanded] = useState(false);
   const [showAllUrgent, setShowAllUrgent] = useState(false);
   const [oppDisplayOverride, setOppDisplayOverride] = useState<'collapsed' | 'default' | 'all' | null>(null);
-  const [filters, setFilters] = useState<SliceFilters>({
-    window_days: null,
-    country: null,
-    source_domain: null,
-    include_vine: false,
-  });
+  const [selectedOwnProductId, setSelectedOwnProductId] = useState<string>('');
+  const [filters, setFilters] = useState<SliceFilters>(() => parseSliceFiltersFromHash(routeSearch));
   const [handoffCount, setHandoffCount] = useState(0);
   const [syncingFreshness, setSyncingFreshness] = useState(false);
   const [freshnessSyncedMsg, setFreshnessSyncedMsg] = useState<string | null>(null);
@@ -216,6 +230,14 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
   const [pendingJumpP0, setPendingJumpP0] = useState(false);
   const spotlightTimer = useRef<number | null>(null);
   const syncedTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!routeSearch) return;
+    const sp = parseHashSearchParams(routeSearch);
+    if (sp.has('window_days') || sp.has('country') || sp.has('source_domain') || sp.has('include_vine')) {
+      setFilters(parseSliceFiltersFromHash(routeSearch));
+    }
+  }, [routeSearch]);
 
   const filtersKey = JSON.stringify(filters);
   // Always fetch the full workspace finding set (all: true) so switching between the 5 role lenses
@@ -225,12 +247,12 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     [handoffCount, refreshVersion, filtersKey]
   );
   const stats = statsRes.state === 'ready' ? statsRes.data : null;
-  const [productsRes] = useResource(() => getProducts(filters), [filtersKey]);
+  const [productsRes] = useResource(() => getProducts(filters), [refreshVersion, filtersKey]);
   const [showSample, setShowSample] = useState(false);
   const setupStage = stats?.setup_stage;
   const firstUse = setupStage === 'not_started' || setupStage === 'collecting';
-  const primaryOwn =
-    productsRes.state === 'ready' ? productsRes.data.own_products[0] ?? null : null;
+  const ownProductsList = productsRes.state === 'ready' ? productsRes.data.own_products : [];
+  const primaryOwn = ownProductsList[0] ?? null;
   const primaryProductId = stats?.primary_product_id ?? primaryOwn?.product_id ?? null;
 
   const isBossRole = role === '老板';
@@ -331,8 +353,12 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
   const activeFindings = useMemo<FindingItem[]>(() => {
     if (firstUse && showSample) return DEMO_PREVIEW_FINDINGS;
     if (!stats?.findings) return [];
-    return stats.findings.map(findingFromApi);
-  }, [firstUse, showSample, stats?.findings]);
+    const list = stats.findings.map(findingFromApi);
+    if (showPerCardSkuBadge && selectedOwnProductId) {
+      return list.filter((f) => f.productId === selectedOwnProductId);
+    }
+    return list;
+  }, [firstUse, showSample, stats?.findings, showPerCardSkuBadge, selectedOwnProductId]);
 
   // Role-driven ordering of ALL urgent findings (P0 safety ALWAYS pinned first!)
   const allUrgentSorted = useMemo(() => {
@@ -458,6 +484,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     setSyncingFreshness(false);
     if (res.live && res.data) {
       reloadStats();
+      onFreshnessSynced?.();
       const syncedNames =
         res.data.refreshed_sources.length > 0
           ? res.data.refreshed_sources.map((s) => compactSourceName(s.name_cn)).join('、')
@@ -536,21 +563,41 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
   };
 
   const roleSwitcherControl = (
-    <div className="slice-filter-group">
-      <span className="slice-filter-label">视角</span>
-      <div className="segmented" role="group" aria-label="角色视角切换">
-        {ROLES.map((r) => (
-          <button
-            key={r}
-            type="button"
-            aria-pressed={role === r}
-            className={`segmented-btn ${role === r ? 'active' : ''}`}
-            onClick={() => switchRole(r)}
-          >
-            {r}
-          </button>
-        ))}
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+      <div className="slice-filter-group">
+        <span className="slice-filter-label">视角</span>
+        <div className="segmented" role="group" aria-label="角色视角切换">
+          {ROLES.map((r) => (
+            <button
+              key={r}
+              type="button"
+              aria-pressed={role === r}
+              className={`segmented-btn ${role === r ? 'active' : ''}`}
+              onClick={() => switchRole(r)}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
       </div>
+      {showPerCardSkuBadge && ownProductsList.length > 1 && (
+        <label className="slice-filter-group">
+          <span className="slice-filter-label">本品</span>
+          <select
+            className="slice-select"
+            aria-label="按本品筛选总览"
+            value={selectedOwnProductId}
+            onChange={(e) => setSelectedOwnProductId(e.target.value)}
+          >
+            <option value="">全部本品 ({ownProductsList.length} 款)</option>
+            {ownProductsList.map((op) => (
+              <option key={op.product_id} value={op.product_id}>
+                {op.title} ({op.sku})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
     </div>
   );
 
@@ -1746,9 +1793,12 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
           kind="empty"
           variant="inline"
           title="当前筛选范围内暂无符合条件的评价"
-          message="可放宽时间窗、站点或渠道条件查看完整结论。"
-          actionLabel="重置筛选"
-          onAction={() => setFilters({ window_days: null, country: null, source_domain: null, include_vine: false })}
+          message="当前筛选组合命中 0 条样本，可放宽时间窗、站点或渠道条件查看完整结论。"
+          actionLabel="一键重置筛选"
+          onAction={() => {
+            setSelectedOwnProductId('');
+            setFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
+          }}
         />
       )}
 

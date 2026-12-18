@@ -477,10 +477,29 @@ def build_products_view(
     for lb in idx.labels:
         if lb["voice_id"] in idx.voice_by_id:
             volume[str(lb["theme_id"])] += 1
-    dims = [
-        {"theme_id": tid, "name": idx.theme_names.get(tid, "未命名主题")}
-        for tid, _ in sorted(volume.items(), key=lambda kv: (-kv[1], kv[0]))[:MATRIX_DIMENSIONS]
-    ]
+    theme_dept_map = {
+        str(t["theme_id"]): str(t.get("dept_owner") or "Product & R&D") for t in themes
+    }
+    dims = []
+    for tid, cnt in sorted(volume.items(), key=lambda kv: (-kv[1], kv[0]))[:MATRIX_DIMENSIONS]:
+        tname = idx.theme_names.get(tid, "未命名主题")
+        dept = theme_dept_map.get(tid, "Product & R&D")
+        is_safe = tid in _SAFETY_THEME_IDS
+        dims.append(
+            {
+                "theme_id": tid,
+                "name": tname,
+                "positive_label": positive_theme_label(tid, tname),
+                "is_safety": is_safe,
+                "total_mentions": int(cnt),
+                "handoff_target_risk": (
+                    "产品安全与客诉响应专家"
+                    if is_safe
+                    else _DEPT_EXPERT_URGENT.get(dept, "品控与产品改良专家")
+                ),
+                "handoff_target_opp": _DEPT_EXPERT_OPP.get(dept, "商品卖点与内容策划专家"),
+            }
+        )
 
     rows = []
     comp_neg_vals: Dict[str, List[float]] = defaultdict(list)
@@ -569,7 +588,7 @@ def build_products_view(
                 "mention_rate_pct": round(float(statistics.median(comp_mention_vals[tid])), 2),
             }
 
-    # Annotate own product cells with relative gap vs competitor median
+    # Annotate own product cells & dimension summaries with relative gap vs competitor median
     for row in rows:
         if not row["is_own"]:
             continue
@@ -577,14 +596,24 @@ def build_products_view(
             tid = d["theme_id"]
             cell = row["cells"].get(tid)
             med = competitor_median.get(tid)
+            if cell and not cell.get("insufficient") and not cell.get("empty_reason"):
+                d.setdefault("own_neg_rate_pct", float(cell["negative_rate_pct"]))
+                d.setdefault("own_pos_rate_pct", float(cell["positive_rate_pct"]))
+                d.setdefault("own_samples", int(cell["samples"]))
+            elif cell and cell.get("samples"):
+                d.setdefault("own_samples", int(cell["samples"]))
+            if med and not med.get("insufficient"):
+                d.setdefault("comp_median_neg_rate_pct", float(med["negative_rate_pct"]))
+                d.setdefault("comp_median_pos_rate_pct", float(med["positive_rate_pct"]))
+                d.setdefault("comp_count", int(med["competitor_count"]))
             if not cell or cell.get("insufficient") or cell.get("empty_reason") or not med or med.get("insufficient"):
                 continue
-            cell["delta_vs_comp_neg_pp"] = round(
-                float(cell["negative_rate_pct"]) - float(med["negative_rate_pct"]), 1
-            )
-            cell["delta_vs_comp_pos_pp"] = round(
-                float(cell["positive_rate_pct"]) - float(med["positive_rate_pct"]), 1
-            )
+            delta_neg = round(float(cell["negative_rate_pct"]) - float(med["negative_rate_pct"]), 1)
+            delta_pos = round(float(cell["positive_rate_pct"]) - float(med["positive_rate_pct"]), 1)
+            cell["delta_vs_comp_neg_pp"] = delta_neg
+            cell["delta_vs_comp_pos_pp"] = delta_pos
+            d.setdefault("delta_vs_comp_neg_pp", delta_neg)
+            d.setdefault("delta_vs_comp_pos_pp", delta_pos)
 
     return {
         "own_products": [_public(s) for s in summaries if s["is_own"]],
@@ -642,18 +671,21 @@ def build_product_detail(
     theme_rows = []
     for t in s["_themes"]:
         rate, lo, hi = wilson_ci(t["negative_count"], t["total_count"])
+        tid = str(t["theme_id"])
         theme_rows.append(
             {
-                "theme_id": t["theme_id"],
+                "theme_id": tid,
                 "name": t["name"],
+                "positive_label": positive_theme_label(tid, str(t["name"])),
+                "is_safety": tid in _SAFETY_THEME_IDS,
                 "samples": t["total_count"],
                 "negative_count": t["negative_count"],
                 "positive_count": t["positive_count"],
                 "negative_rate_pct": _pct(rate),
                 "ci_pct": [_pct(lo), _pct(hi)],
                 "positive_rate_pct": _pct(t["positive_count"] / t["total_count"]) if t["total_count"] else 0.0,
-                "recommendation": recs.get(t["theme_id"]),
-                "sub_issues": _extract_sub_issues(voices_by_theme.get(t["theme_id"], []), limit=3),
+                "recommendation": recs.get(tid),
+                "sub_issues": _extract_sub_issues(voices_by_theme.get(tid, []), limit=3),
             }
         )
 

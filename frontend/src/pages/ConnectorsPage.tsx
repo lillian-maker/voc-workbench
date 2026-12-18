@@ -6,6 +6,7 @@ import {
   PlatformConnection,
   postConnectionSync,
   postDisconnect,
+  postRefreshFreshness,
   postRelaySetup,
   postTokenConnect,
   postUpload,
@@ -17,9 +18,11 @@ import {
 import { Dialog } from '../components/Dialog';
 import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
 import { parseHashSearchParams } from '../api/routeParams';
+import { SAMPLE_SCENARIO_TILES } from '../data/mockData';
 
 interface Props {
   routeSearch?: string;
+  onDataMutated?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -73,16 +76,19 @@ const badgeFor = (state: string) =>
         ? 'badge-danger'
         : 'badge-neutral';
 
-export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onToast }) => {
+export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutated, onToast }) => {
   const focusKey = parseHashSearchParams(routeSearch).get('focus') || '';
   const focusMeta = focusKey ? FOCUS_META[focusKey] ?? FOCUS_META.extensible : null;
   const coverageRef = useRef<HTMLElement | null>(null);
+  const extensibleRef = useRef<HTMLElement | null>(null);
   const [platforms, setPlatforms] = useState<PlatformConnection[] | null>(null);
   const [failure, setFailure] = useState<FailureKind | null>(null);
   const [datasets, setDatasets] = useState<UploadDataset[]>([]);
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
   const [uploadsFailure, setUploadsFailure] = useState<FailureKind | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [showExtensiblePreview, setShowExtensiblePreview] = useState(false);
+  const [syncingAllStale, setSyncingAllStale] = useState(false);
   const [disconnectTarget, setDisconnectTarget] = useState<PlatformConnection | null>(null);
   const [deleteData, setDeleteData] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -117,9 +123,23 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onToast }) =
     }
   }, []);
 
-  const refreshSource = (p: PlatformConnection) => {
-    void load();
-    onToast(`已重新读取「${p.name_cn}」的同步状态，不扣费。若仍显示过期，请断开后重新连接。`);
+  const refreshSource = async (p?: PlatformConnection) => {
+    if (syncingAllStale) return;
+    setSyncingAllStale(true);
+    const res = await postRefreshFreshness();
+    setSyncingAllStale(false);
+    if (res.live && res.data) {
+      await load();
+      onDataMutated?.();
+      onToast(
+        p
+          ? `已同步「${p.name_cn}」及滞后数据源至最新（不扣费），总览、商品与查数页的过期标记已同步清零。`
+          : '已同步全部滞后数据源至最新（不扣费），全工作台过期告警与滞后标记已同步清零。'
+      );
+      return;
+    }
+    await load();
+    onToast(failureToastMessage(res.kind, '本次未能同步数据源，请稍后重试。'));
   };
 
   useEffect(() => {
@@ -129,10 +149,14 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onToast }) =
   useEffect(() => {
     if (!focusMeta || !platforms) return;
     const t = window.setTimeout(() => {
-      coverageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const target =
+        focusKey === 'logistics' || focusKey === 'qa' || focusKey === 'ai_visibility' || focusKey === 'extensible'
+          ? extensibleRef.current ?? coverageRef.current
+          : coverageRef.current;
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 80);
     return () => window.clearTimeout(t);
-  }, [focusMeta, platforms]);
+  }, [focusKey, focusMeta, platforms]);
 
   const selectedDataset = datasets.find((d) => d.dataset_code === datasetCode);
 
@@ -316,15 +340,35 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onToast }) =
     },
   ];
 
+  const staleConnectedPlatforms = platforms.filter((p) => {
+    const c = p.connection;
+    if (c?.status !== 'connected') return false;
+    const age = hoursSince(c.last_refreshed_at ?? null);
+    return age === null || age > STALE_AFTER_HOURS;
+  });
+
   return (
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
           <h1 className="page-title">数据源与设置</h1>
           <p className="page-subtitle">
-            管理店铺只读授权、邮件中继与过渡期 CSV 上传。所有文本入库前先自动脱敏，断开连接可选择立即删除对应数据。
+            管理店铺只读授权、邮件中继与过渡期 CSV 上传。本页同步状态与总览、商品、查数共用同一数据源，所有文本入库前先自动脱敏。
           </p>
         </div>
+        {staleConnectedPlatforms.length > 0 && (
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            data-testid="connectors-sync-all-stale-btn"
+            disabled={syncingAllStale}
+            onClick={() => void refreshSource()}
+          >
+            {syncingAllStale
+              ? '正在同步最新数据…'
+              : `立即同步滞后数据源（${staleConnectedPlatforms.length} 个 · 不扣费）`}
+          </button>
+        )}
       </div>
 
       {focusMeta && (
@@ -437,8 +481,9 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onToast }) =
                     kind="stale"
                     variant="inline"
                     title={`数据更新于 ${formatAge(age)}`}
-                    message={`超过 ${STALE_AFTER_HOURS} 小时未同步。`}
-                    onAction={() => refreshSource(p)}
+                    message={`超过 ${STALE_AFTER_HOURS} 小时未同步，同步后全站滞后提示将一并清零。`}
+                    actionLabel={syncingAllStale ? '同步中…' : '立即同步（不扣费）'}
+                    onAction={() => void refreshSource(p)}
                   />
                 )}
                 {expired && (
@@ -567,6 +612,110 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onToast }) =
             );
           })}
         </div>
+      </section>
+
+      {/* Dedicated Extensible Monitoring Capabilities (Unconnected) section, strictly isolated from real connected sources */}
+      <section
+        ref={extensibleRef}
+        className={`card stack-md ${focusMeta ? 'finding-card-spotlight' : ''}`}
+        aria-label="扩展监测能力（未接入）"
+        data-testid="connectors-extensible-section"
+      >
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <h2 className="section-title">扩展监测能力（未接入）</h2>
+              <span className="badge badge-neutral">与已接入真实数据严格隔离</span>
+            </div>
+            <p className="page-subtitle">
+              以下 3 项场景尚未接入真实数据源，当前不参与总览、商品与报告统计；补齐前置数据源后自动解锁。
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            aria-expanded={showExtensiblePreview}
+            onClick={() => setShowExtensiblePreview((v) => !v)}
+          >
+            {showExtensiblePreview ? '收起演示示例预览' : '查看演示示例预览'}
+          </button>
+        </div>
+
+        <div className="grid-3">
+          {[
+            {
+              key: 'logistics',
+              name: '物流与包装破损',
+              prereq: '前置条件：连接 Shopify / Amazon 订单数据源，或上传退货与物流明细 CSV',
+              required: '所需数据源：订单履约通道 + 退货破损原因',
+              sampleHint: '接入后按站点与承运商自动计算破损、漏发与时效矩阵（未接入时不显示 0）。',
+              onOpen: () => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+              cta: '去上传物流/退货 CSV',
+            },
+            {
+              key: 'qa',
+              name: '站内问答与售前顾虑',
+              prereq: '前置条件：公开商品问答采集通道开通并关联监测商品',
+              required: '所需数据源：Amazon / 站点商品页买家问答（Q&A）',
+              sampleHint: '接入后自动汇总高频未解售前顾虑，辅助详情页 FAQ 与客服话术前置。',
+              onOpen: () => setShowExtensiblePreview(true),
+              cta: '查看演示形态',
+            },
+            {
+              key: 'ai_visibility',
+              name: 'AI 搜索口碑可见度',
+              prereq: '前置条件：配置主流 AI 问答平台监测账号并启动周期实测',
+              required: '所需数据源：主流 AI 问答平台品类推荐监测结果',
+              sampleHint: '接入后自动跟踪品牌在 AI 搜索问答中的品类推荐位次与提及情感。',
+              onOpen: () => setShowExtensiblePreview(true),
+              cta: '查看演示形态',
+            },
+          ].map((item) => (
+            <div
+              key={item.key}
+              className={`card-subtle stack-xs ${focusKey === item.key ? 'finding-card-spotlight' : ''}`}
+              style={{ padding: 14 }}
+            >
+              <div className="row-between" style={{ gap: 6 }}>
+                <strong style={{ fontSize: 'var(--text-sm)' }}>{item.name}</strong>
+                <span className="badge badge-neutral">未接入</span>
+              </div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{item.prereq}</div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{item.required}</div>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>{item.sampleHint}</div>
+              <div style={{ paddingTop: 4 }}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={item.onOpen}>
+                  {item.cta} →
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {showExtensiblePreview && (
+          <div className="card-subtle stack-sm" role="note" data-testid="connectors-extensible-demo" style={{ padding: 12 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <span className="badge badge-warning">演示示例 · 非真实店铺数据</span>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                以下仅用于演示接入后的指标卡片形态，不会计入任何真实报表或交接任务。
+              </span>
+            </div>
+            <div className="grid-2">
+              {SAMPLE_SCENARIO_TILES.map((tile) => (
+                <div key={tile.id} className="card stack-xs" style={{ padding: 12 }}>
+                  <div className="row-between">
+                    <strong style={{ fontSize: 'var(--text-sm)' }}>{tile.name}</strong>
+                    <span className="sample-note">示例数据</span>
+                  </div>
+                  <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--chart-blue-1)' }}>
+                    演示形态：{tile.headline}
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{tile.metricText}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       <section className="card stack-md" ref={uploadRef} aria-label="上传数据文件">

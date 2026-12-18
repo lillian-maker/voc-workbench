@@ -9,8 +9,19 @@ export interface HandoffPayload {
   item_type?: HandoffItemType;
   theme_id?: string;
   confirmed_cause_note?: string;
+  selected_quote_ids?: string[];
+  expert_name?: string;
   force_duplicate?: boolean;
   duplicate_reason?: string;
+}
+
+export interface SavedReportSnippet {
+  id: string;
+  title: string;
+  summary: string;
+  scope: string;
+  sampleCount: number;
+  createdAt: string;
 }
 
 export interface ActiveActionSummary {
@@ -190,6 +201,32 @@ export const postActionNote = (actionId: string, note: string) =>
     `/api/v1/workbench/actions/${encodeURIComponent(actionId)}/note`,
     { note }
   );
+
+export const postActionStatus = (actionId: string, appStatus: string, launchedAt?: string) =>
+  postJson<{
+    action_id: string;
+    status: string;
+    status_cn: string;
+    launched_at?: string | null;
+    error?: string;
+    message?: string;
+  }>(`/api/v1/workbench/actions/${encodeURIComponent(actionId)}/status`, {
+    app_status: appStatus,
+    ...(launchedAt ? { launched_at: launchedAt } : {}),
+  });
+
+export const postActionRetest = (actionId: string, currentRate: number, baselineRate: number) =>
+  postJson<{
+    action_id: string;
+    status: string;
+    status_cn?: string;
+    is_relapsed?: boolean;
+    error?: string;
+    message?: string;
+  }>(`/api/v1/workbench/actions/${encodeURIComponent(actionId)}/retest`, {
+    current_rate: currentRate,
+    baseline_rate: baselineRate,
+  });
 
 export const postRefreshFreshness = () =>
   postJson<{
@@ -430,7 +467,21 @@ export const getReports = () => getJson<{ reports: ReportSummary[] }>('/api/v1/w
 export const getReport = (reportId: string) =>
   getJson<ReportDetail>(`/api/v1/workbench/reports/${encodeURIComponent(reportId)}`);
 
-export const postGenerateReport = (templateCode: number, tier: ReportTier) =>
+export interface ReportGenerateOptions {
+  role_lens?: string;
+  window_days?: number | null;
+  country?: string | null;
+  source_domain?: string | null;
+  include_vine?: boolean;
+  include_unconnected_plan?: boolean;
+  saved_snippets?: { title: string; summary: string }[];
+}
+
+export const postGenerateReport = (
+  templateCode: number,
+  tier: ReportTier,
+  opts?: ReportGenerateOptions
+) =>
   postJson<{
     report_id: string;
     template_name_cn: string;
@@ -440,10 +491,17 @@ export const postGenerateReport = (templateCode: number, tier: ReportTier) =>
       credits_charged?: number;
       catalog_credits_price?: number;
     };
-  }>(
-    '/api/v1/workbench/reports/generate',
-    { template_code: templateCode, tier }
-  );
+  }>('/api/v1/workbench/reports/generate', {
+    template_code: templateCode,
+    tier,
+    ...(opts?.role_lens ? { role_lens: opts.role_lens } : {}),
+    ...(opts?.window_days ? { window_days: opts.window_days } : {}),
+    ...(opts?.country ? { country: opts.country } : {}),
+    ...(opts?.source_domain ? { source_domain: opts.source_domain } : {}),
+    ...(opts?.include_vine ? { include_vine: true } : {}),
+    ...(opts?.include_unconnected_plan ? { include_unconnected_plan: true } : {}),
+    ...(opts?.saved_snippets?.length ? { saved_snippets: opts.saved_snippets } : {}),
+  });
 
 export const postReportAppeal = (reportId: string, reason: string) =>
   postJson<{ appeal_id: string; status_cn: string; error?: string }>(
@@ -859,6 +917,7 @@ export const postOnboardingSubmit = (payload: {
   competitors: { url?: string; platform?: string; site?: string; country_code?: string; sku?: string; title?: string; category?: string }[];
   primary_goal: string;
   default_role: string;
+  add_as_additional_own?: boolean;
 }) => postJson<OnboardingSubmitResponse>('/api/v1/workbench/onboarding/submit', payload);
 
 export const getOverview = (filters?: SliceFilters & { all?: boolean }) =>
@@ -941,6 +1000,24 @@ export interface CompetitorMedianCell {
   mention_rate_pct?: number;
 }
 
+export interface MatrixDimension {
+  theme_id: string;
+  name: string;
+  positive_label?: string;
+  is_safety?: boolean;
+  total_mentions?: number;
+  handoff_target_risk?: string;
+  handoff_target_opp?: string;
+  own_neg_rate_pct?: number;
+  own_pos_rate_pct?: number;
+  own_samples?: number;
+  comp_median_neg_rate_pct?: number;
+  comp_median_pos_rate_pct?: number;
+  comp_count?: number;
+  delta_vs_comp_neg_pp?: number;
+  delta_vs_comp_pos_pp?: number;
+}
+
 export interface ProductsView {
   data_freshness?: DataFreshness;
   own_products: ProductSummary[];
@@ -951,7 +1028,7 @@ export interface ProductsView {
   matrix: {
     metric: string;
     min_samples: number;
-    dimensions: { theme_id: string; name: string }[];
+    dimensions: MatrixDimension[];
     competitor_median?: Record<string, CompetitorMedianCell>;
     rows: {
       product_id: string;
@@ -967,6 +1044,8 @@ export interface ProductsView {
 export interface ProductThemeRow {
   theme_id: string;
   name: string;
+  positive_label?: string;
+  is_safety?: boolean;
   samples: number;
   negative_count: number;
   positive_count: number;

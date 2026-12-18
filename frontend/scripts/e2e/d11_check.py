@@ -87,7 +87,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.goto(f"{base_url}/#/reports?report={rep['report_id']}")
         pg.wait_for_timeout(2000)
         main_text = pg.locator("main").inner_text()
-        runner.check("report summary NPS = API", f"推荐意愿估算为 {nps_str}（95% 区间 {lo_str} 至 {hi_str}）" in main_text)
+        runner.check("report summary NPS = API", f"推荐意愿估算为 {nps_str}（95% 置信区间 {lo_str} 至 {hi_str}）" in main_text)
         runner.check("report finding NPS = API", nps_str in main_text)
         browser.close()
 

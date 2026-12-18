@@ -879,7 +879,8 @@ class VocApiRouter:
         """Fill report inputs the caller did not supply from the workspace's own data."""
         payload: Dict[str, Any] = dict(base)
         raw_voices = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
-        voices, _ = filter_voices(raw_voices, include_vine=_parse_bool(base.get("include_vine")))
+        slice_filters = _parse_slice_filters(base)
+        voices, _ = filter_voices(raw_voices, **slice_filters)
         labels = self.db.tenant_select(
             "label_results", tenant_id=tenant_id, workspace_id=workspace_id
         )
@@ -892,6 +893,51 @@ class VocApiRouter:
         own_pid = next(iter(sorted(own_ids)), "workspace_overall")
 
         payload.setdefault("object_id", own_pid)
+        if slice_filters.get("window_days"):
+            payload.setdefault("time_window", f"近 {slice_filters['window_days']} 天")
+
+        filtered_vids = {str(v["voice_id"]) for v in voices}
+        extra_disclaimers = list(payload.get("extra_disclaimers") or [])
+        scope_parts: List[str] = []
+        if slice_filters.get("window_days"):
+            scope_parts.append(f"近 {slice_filters['window_days']} 天")
+        if slice_filters.get("country_code"):
+            scope_parts.append(f"{slice_filters['country_code']} 站")
+        if slice_filters.get("source_domain"):
+            sd = str(slice_filters["source_domain"])
+            sd_map = {
+                "review": "公开评论",
+                "private_all": "全部私有渠道",
+                "return": "退货原因",
+                "service_ticket": "客服工单",
+                "buyer_message": "买家消息",
+                "order": "订单备注",
+            }
+            scope_parts.append(sd_map.get(sd, sd))
+        if scope_parts:
+            extra_disclaimers.append(f"报告筛选范围：{' · '.join(scope_parts)}")
+
+        freshness = build_data_freshness(self.db, tenant_id, workspace_id)
+        if freshness.get("is_stale"):
+            stale_names = "、".join(
+                str(s.get("name_cn") or s.get("platform")) for s in freshness.get("stale_sources") or []
+            )
+            extra_disclaimers.append(f"数据新鲜度提示：{stale_names} 存在滞后未同步，相关工单/退货结论可能滞后。")
+        if _parse_bool(base.get("include_unconnected_plan")):
+            extra_disclaimers.append(
+                "待接入场景规划：物流与包装破损（待接订单/退货明细）、站内问答与售前顾虑（待接问答采集）、AI 搜索口碑可见度（待配平台账号）。未接入能力不混入已验证统计。"
+            )
+        raw_snippets = base.get("saved_snippets")
+        if isinstance(raw_snippets, list) and raw_snippets:
+            for sn in raw_snippets[:5]:
+                if isinstance(sn, Mapping) and str(sn.get("title") or "").strip():
+                    safe_sn_title, _ = redact_pii(str(sn.get("title")))
+                    safe_sn_sum, _ = redact_pii(str(sn.get("summary") or ""))
+                    extra_disclaimers.append(
+                        f"查数引用素材：{safe_sn_title}" + (f"（{safe_sn_sum}）" if safe_sn_sum else "")
+                    )
+        if extra_disclaimers:
+            payload["extra_disclaimers"] = extra_disclaimers
 
         hashes = [v.get("dedup_hash") for v in voices if v.get("dedup_hash")]
         dup_rate = (1 - len(set(hashes)) / len(hashes)) if hashes else 0.0
@@ -918,7 +964,10 @@ class VocApiRouter:
                 for v in ordered[:40]
             ]
 
-        countable = [lb for lb in labels if int(lb.get("is_countable") or 0) == 1]
+        countable = [
+            lb for lb in labels
+            if int(lb.get("is_countable") or 0) == 1 and str(lb.get("voice_id")) in filtered_vids
+        ]
         if "themes" not in payload and countable:
             stats: Dict[str, Dict[str, Any]] = {}
             for lb in countable:
@@ -1607,7 +1656,20 @@ class VocApiRouter:
                 baseline_rate_pct = None
                 quote_ids = []
 
+            raw_selected_qids = params.get("selected_quote_ids")
+            if isinstance(raw_selected_qids, list) and raw_selected_qids:
+                valid_selected = [
+                    str(qid) for qid in raw_selected_qids if str(qid) in prod_vids
+                ][:10]
+                if valid_selected:
+                    quote_ids = valid_selected
+
             raw_note = str(params.get("confirmed_cause_note") or "").strip()
+            raw_expert = str(params.get("expert_name") or "").strip()
+            if raw_expert:
+                safe_expert, _ = redact_pii(raw_expert)
+                if f"[指定专家] {safe_expert}" not in raw_note:
+                    raw_note = f"[指定专家] {safe_expert}" + (f"\n{raw_note}" if raw_note else "")
             if force_duplicate and duplicate_reason:
                 raw_note = f"[二次发起原因] {duplicate_reason}" + (f"\n{raw_note}" if raw_note else "")
             safe_note = redact_pii(raw_note)[0] if raw_note else None

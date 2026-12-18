@@ -329,6 +329,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # ----------------------------------------------------------------
             pg.goto(f"{base_url}/#/workbench")
             pg.wait_for_timeout(1200)
+            # Active role now persists across routes (Module E2); return explicitly to Boss lens for KPI 4 smoke check
+            pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="老板").click()
+            pg.wait_for_timeout(250)
             urgent_sec = pg.locator("section", has=pg.locator("#urgent-heading"))
             urgent_sec.locator("article").first.locator("button.card-link-btn").click()
             pg.wait_for_timeout(350)

@@ -1,31 +1,90 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { postActionNote } from '../api/client';
 import { FeedbackType, postEvent, trackEvent } from '../api/events';
-import { FindingItem } from '../data/mockData';
+import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
 import { TrendLineChart } from './Charts';
+import { ExpertAuthLevels } from './ConnectExpertModal';
 import { Dialog } from './Dialog';
 import { InlineLabelCorrector } from './InlineLabelCorrector';
 import { LabelFeedback } from './LabelFeedback';
+
+export interface HandoffSubmitOptions {
+  forceDuplicate?: boolean;
+  duplicateReason?: string;
+  selectedQuoteIds?: string[];
+  expertName?: string;
+}
 
 interface Props {
   finding: FindingItem | null;
   /** Page the drawer was opened from, as a stable analytics key. */
   sourcePage: string;
+  activeRole?: RolePerspective;
+  authLevels?: ExpertAuthLevels;
   onClose: () => void;
   onNavigate?: (path: string) => void;
   onHandoff: (
     finding: FindingItem,
     confirmedCauseNote?: string,
-    opts?: { forceDuplicate?: boolean; duplicateReason?: string }
+    opts?: HandoffSubmitOptions
   ) => void;
   onNoteAppended?: () => void;
   onCauseConfirmed?: (findingId: string) => void;
   onLabelCorrected?: () => void;
 }
 
+const DOMAIN_CN: Record<string, string> = {
+  review: '公开评论',
+  return: '退货原因',
+  service_ticket: '客服工单',
+  buyer_message: '买家消息',
+  order: '订单备注',
+};
+
+const EXPERT_OPTIONS = [
+  '产品安全与客诉响应专家',
+  '品控与产品改良专家',
+  '产品研发与体验改良专家',
+  '商品卖点与内容策划专家',
+  '商品运营与详情页专家',
+  '供应链与物流履约专家',
+  '客服体验与退货减损专家',
+  '品牌增长与详情页专家',
+  '定价与转化优化专家',
+];
+
 function fmtSubmittedAt(iso?: string | null): string {
   if (!iso) return '刚刚';
   return iso.replace('T', ' ').slice(5, 16);
+}
+
+function isPrivateQuote(q: OriginalQuote): boolean {
+  return Boolean(q.sourceDomain && q.sourceDomain !== 'review');
+}
+
+function quoteChannelLabel(q: OriginalQuote): string {
+  if (q.sourceDomain && DOMAIN_CN[q.sourceDomain]) return DOMAIN_CN[q.sourceDomain];
+  return q.platform || '公开评论';
+}
+
+function renderQuoteRatingAndDate(q: OriginalQuote) {
+  const priv = isPrivateQuote(q);
+  if (q.rating !== null) {
+    return (
+      <span>
+        <span aria-hidden="true">
+          {'★'.repeat(q.rating)}
+          {'☆'.repeat(Math.max(0, 5 - q.rating))}
+        </span>
+        <span className="sr-only">{q.rating} 星</span> · {q.date}
+      </span>
+    );
+  }
+  return (
+    <span>
+      {priv ? quoteChannelLabel(q) : '匿名评分'} · {q.date}
+    </span>
+  );
 }
 
 type DrawerTab = 'summary' | 'quotes' | 'handoff';
@@ -46,6 +105,8 @@ const WORKFLOW_STEPS = [
 export const FindingDrawer: React.FC<Props> = ({
   finding,
   sourcePage,
+  activeRole = '老板',
+  authLevels,
   onClose,
   onNavigate,
   onHandoff,
@@ -54,8 +115,13 @@ export const FindingDrawer: React.FC<Props> = ({
   onLabelCorrected,
 }) => {
   const [activeTab, setActiveTab] = useState<DrawerTab>('summary');
+  const [statDetailsOpen, setStatDetailsOpen] = useState(true);
+  const [domainFilter, setDomainFilter] = useState<string>('ALL');
   const [langFilter, setLangFilter] = useState<string>('ALL');
+  const [ratingFilter, setRatingFilter] = useState<string>('ALL');
   const [showTranslation, setShowTranslation] = useState(true);
+  const [selectedQuoteIds, setSelectedQuoteIds] = useState<string[]>([]);
+  const [selectedExpert, setSelectedExpert] = useState<string>('');
   const [confirmedCause, setConfirmedCause] = useState(Boolean(finding?.causeConfirmed));
   const [confirmingQuick, setConfirmingQuick] = useState(false);
   const [causeNote, setCauseNote] = useState('');
@@ -68,7 +134,10 @@ export const FindingDrawer: React.FC<Props> = ({
 
   useEffect(() => {
     setActiveTab('summary');
+    setStatDetailsOpen(true);
+    setDomainFilter('ALL');
     setLangFilter('ALL');
+    setRatingFilter('ALL');
     setCauseNote('');
     setNoteStatusMsg(null);
     setShowForceReopen(false);
@@ -76,8 +145,12 @@ export const FindingDrawer: React.FC<Props> = ({
     setConfirmedCause(Boolean(finding?.causeConfirmed));
     if (!finding) {
       trackedId.current = null;
+      setSelectedQuoteIds([]);
+      setSelectedExpert('');
       return;
     }
+    setSelectedExpert(finding.handoffTarget);
+    setSelectedQuoteIds(finding.quotes.slice(0, 3).map((q) => q.id));
     if (trackedId.current === finding.id) return;
     trackedId.current = finding.id;
     trackEvent('wb_evidence_drawer_open', {
@@ -89,13 +162,38 @@ export const FindingDrawer: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finding?.id, finding?.causeConfirmed]);
 
+  const availableDomains = useMemo(() => {
+    if (!finding) return [];
+    const seen = new Set<string>();
+    for (const q of finding.quotes) {
+      seen.add(q.sourceDomain || 'review');
+    }
+    return Array.from(seen);
+  }, [finding]);
+
+  const availableLangs = useMemo(() => {
+    if (!finding) return [];
+    return Array.from(new Set(finding.quotes.map((q) => q.lang).filter(Boolean)));
+  }, [finding]);
+
+  const expertChoices = useMemo(() => {
+    if (!finding) return EXPERT_OPTIONS;
+    return EXPERT_OPTIONS.includes(finding.handoffTarget)
+      ? EXPERT_OPTIONS
+      : [finding.handoffTarget, ...EXPERT_OPTIONS];
+  }, [finding]);
+
   if (!finding) return null;
 
   const currentStep = Math.max(finding.workflowStep ?? 1, confirmedCause ? 2 : 1);
-  const availableLangs = Array.from(new Set(finding.quotes.map((q) => q.lang).filter(Boolean)));
   const langOptions = ['ALL', ...availableLangs];
-  const filteredQuotes =
-    langFilter === 'ALL' ? finding.quotes : finding.quotes.filter((q) => q.lang === langFilter);
+  const filteredQuotes = finding.quotes.filter((q) => {
+    if (domainFilter !== 'ALL' && (q.sourceDomain || 'review') !== domainFilter) return false;
+    if (langFilter !== 'ALL' && q.lang !== langFilter) return false;
+    if (ratingFilter === 'NONE' && q.rating !== null) return false;
+    if (ratingFilter !== 'ALL' && ratingFilter !== 'NONE' && String(q.rating) !== ratingFilter) return false;
+    return true;
+  });
   const trend = finding.weeklyTrend ?? [];
   const counterQuotes = finding.counterQuotes ?? [];
   const sources = finding.sourceBreakdown ?? [];
@@ -103,6 +201,16 @@ export const FindingDrawer: React.FC<Props> = ({
   const compPainQuotes = finding.competitorPainQuotes ?? [];
   const isActiveHandedOff = finding.handoffState === 'in_progress' && Boolean(finding.activeAction);
   const isClosedImproved = finding.handoffState === 'closed_improved';
+  const effectiveExpert = selectedExpert || finding.handoffTarget;
+  const actionsTargetRoute = finding.activeAction?.action_id
+    ? `/actions?action_id=${encodeURIComponent(finding.activeAction.action_id)}`
+    : '/actions';
+
+  const toggleQuoteSelection = (quoteId: string) => {
+    setSelectedQuoteIds((prev) =>
+      prev.includes(quoteId) ? prev.filter((id) => id !== quoteId) : [...prev, quoteId]
+    );
+  };
 
   const handleAppendNote = async () => {
     if (!finding.activeAction) return;
@@ -159,6 +267,14 @@ export const FindingDrawer: React.FC<Props> = ({
     tabRefs.current[key]?.focus();
   };
 
+  const submitPrimaryHandoff = (extra?: { forceDuplicate?: boolean; duplicateReason?: string }) => {
+    onHandoff(finding, causeNote.trim() || undefined, {
+      ...extra,
+      selectedQuoteIds: selectedQuoteIds.length > 0 ? selectedQuoteIds : finding.quotes.slice(0, 3).map((q) => q.id),
+      expertName: effectiveExpert,
+    });
+  };
+
   return (
     <Dialog variant="drawer" onClose={onClose} labelledBy="finding-drawer-title">
       <div className="drawer-header">
@@ -168,7 +284,7 @@ export const FindingDrawer: React.FC<Props> = ({
               <span className="badge badge-danger">安全置顶 · P0</span>
             ) : (
               <span className={`badge ${finding.layer === 'urgent' ? 'badge-warning' : 'badge-info'}`}>
-                {finding.priority} · {finding.category}
+                {finding.layer === 'opportunity' ? `机会 · ${finding.opportunityType ?? finding.category}` : `${finding.priority} · ${finding.category}`}
               </span>
             )}
             <span className="badge badge-neutral">{finding.sku}</span>
@@ -177,11 +293,12 @@ export const FindingDrawer: React.FC<Props> = ({
           <h2 id="finding-drawer-title" style={{ margin: 0, fontSize: 'var(--text-lg)', lineHeight: 1.4 }}>
             {finding.title}
           </h2>
-          {finding.priorityReason && (
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-              排序依据：{finding.priorityReason}
-            </div>
-          )}
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
+            {finding.insufficientSample ? '样本不足' : `${finding.metric.rateLabel} ${finding.metric.rate}`} ·{' '}
+            {finding.metric.numerator} / {finding.metric.denominator} 条可计数样本
+            {sources.length > 0 ? ` · ${sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ')}` : ''}
+            {finding.priorityReason ? ` · ${finding.priorityReason}` : ''}
+          </div>
         </div>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭发现详情（Esc）">
           关闭
@@ -260,20 +377,19 @@ export const FindingDrawer: React.FC<Props> = ({
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)', fontWeight: 600 }}>
               该议题已于 {fmtSubmittedAt(finding.activeAction.created_at)} 交给 {finding.handoffTarget}（进行中 · {finding.activeAction.status_cn}）
             </span>
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  setActiveTab('handoff');
-                  window.setTimeout(() => document.getElementById('cause-note-input')?.focus(), 60);
-                }}
-              >
-                补充新原话/追加说明 →
-              </button>
-            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setActiveTab('handoff');
+                window.setTimeout(() => document.getElementById('cause-note-input')?.focus(), 60);
+              }}
+            >
+              补充新原话/追加说明 →
+            </button>
           </div>
         )}
+
         {activeTab === 'summary' && (
           <>
             <div>
@@ -300,47 +416,72 @@ export const FindingDrawer: React.FC<Props> = ({
               </div>
             )}
 
-            <div>
-              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
-                {finding.insufficientSample
-                  ? '样本情况（当前样本不足，仅展示条数与原话，不出比例）'
-                  : '核心指标拆解（分子 / 分母 / 95% 置信区间 / 变化 / 基线）'}
+            {/* Collapsible Statistical Caliber Details (95% CI, sample breakdown, window) */}
+            <div className="card-subtle stack-xs" style={{ padding: 12 }} data-testid="drawer-stat-details">
+              <div className="row-between" style={{ gap: 8 }}>
+                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                  {finding.insufficientSample
+                    ? '统计口径明细（当前样本不足，仅展示条数与原话，不出比例）'
+                    : '统计口径明细（含 95% 置信区间 · 样本拆分 · 统计时间窗）'}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  aria-expanded={statDetailsOpen}
+                  onClick={() => setStatDetailsOpen((v) => !v)}
+                >
+                  {statDetailsOpen ? '收起统计明细' : '展开统计明细'}
+                </button>
               </div>
-              <div className="tuple-strip">
-                <div className="tuple-item">
-                  <span className="tuple-label">{finding.metric.rateLabel}</span>
-                  <span className="tuple-value" style={{ color: 'var(--chart-blue-1)', fontSize: 'var(--text-md)' }}>
-                    {finding.insufficientSample ? '样本不足' : finding.metric.rate}
-                  </span>
-                </div>
-                <div className="tuple-item">
-                  <span className="tuple-label">{finding.insufficientSample ? '相关条数 / 总评价' : '分子 / 分母'}</span>
-                  <span className="tuple-value">
-                    {finding.metric.numerator} / {finding.metric.denominator}
-                  </span>
-                </div>
-                {!finding.insufficientSample && (
-                  <>
+              {statDetailsOpen && (
+                <>
+                  <div className="tuple-strip">
                     <div className="tuple-item">
-                      <span className="tuple-label">95% 置信区间</span>
-                      <span className="tuple-value">{finding.metric.range95}</span>
+                      <span className="tuple-label">{finding.metric.rateLabel}</span>
+                      <span className="tuple-value" style={{ color: 'var(--chart-blue-1)', fontSize: 'var(--text-md)' }}>
+                        {finding.insufficientSample ? '样本不足' : finding.metric.rate}
+                      </span>
                     </div>
                     <div className="tuple-item">
-                      <span className="tuple-label">{finding.metric.deltaWindowLabel || '变化幅度'}</span>
-                      <span className="tuple-value">{finding.metric.delta}</span>
+                      <span className="tuple-label">{finding.insufficientSample ? '相关条数 / 总样本' : '分子 / 分母'}</span>
+                      <span className="tuple-value">
+                        {finding.metric.numerator} / {finding.metric.denominator}
+                      </span>
                     </div>
-                  </>
-                )}
-                <div className="tuple-item">
-                  <span className="tuple-label">对照基线</span>
-                  <span className="tuple-value" style={{ fontFamily: 'var(--font-sans)', fontWeight: 600 }}>
-                    {finding.metric.baseline}
-                  </span>
-                </div>
-              </div>
+                    {!finding.insufficientSample && (
+                      <>
+                        <div className="tuple-item">
+                          <span className="tuple-label">95% 置信区间</span>
+                          <span className="tuple-value">{finding.metric.range95}</span>
+                        </div>
+                        <div className="tuple-item">
+                          <span className="tuple-label">{finding.metric.deltaWindowLabel || '变化幅度'}</span>
+                          <span className="tuple-value">{finding.metric.delta}</span>
+                        </div>
+                      </>
+                    )}
+                    <div className="tuple-item">
+                      <span className="tuple-label">对照基线</span>
+                      <span className="tuple-value" style={{ fontFamily: 'var(--font-sans)', fontWeight: 600 }}>
+                        {finding.metric.baseline}
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                    <span>
+                      <strong>来源构成：</strong>
+                      {sources.length > 0 ? sources.map((s) => `${s.labelCn} ${s.count} 条`).join(' · ') : '公开评论'}
+                    </span>
+                    {finding.metric.deltaDetail && <span>{finding.metric.deltaDetail}</span>}
+                    <span>
+                      <strong>打标方式：</strong>
+                      {finding.labelMethodNote ?? '模型打标（已排除规则兜底，支持人工纠正回写）'}
+                    </span>
+                  </div>
+                </>
+              )}
             </div>
 
-            {/* PRD 9.2: 12-week trend chart */}
             {trend.length > 0 && (
               <div className="card-subtle" style={{ padding: 12 }}>
                 <TrendLineChart
@@ -356,29 +497,27 @@ export const FindingDrawer: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Quick top representative quote preview with jump to Tab 2 */}
             {finding.quotes.length > 0 && (
               <div className="stack-xs">
                 <div className="row-between">
                   <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)' }}>
-                    代表原话预览（已匿名脱敏）
+                    代表原话预览（已匿名脱敏 · 已默认勾选 {selectedQuoteIds.length} 条随包附带）
                   </span>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
                     onClick={() => setActiveTab('quotes')}
                   >
-                    核验全部 {finding.totalQuotesCount ?? finding.quotes.length} 条与反面原话 →
+                    核验全部 {finding.totalQuotesCount ?? finding.quotes.length} 条并勾选原话 →
                   </button>
                 </div>
                 <div className="quote-card">
                   <div className="quote-meta">
                     <span>
-                      <strong>{finding.quotes[0].buyerTag}</strong> · {finding.quotes[0].platform} · {finding.quotes[0].langLabel}
+                      <strong>{finding.quotes[0].buyerTag}</strong> · {quoteChannelLabel(finding.quotes[0])} ·{' '}
+                      {finding.quotes[0].langLabel}
                     </span>
-                    <span>
-                      {finding.quotes[0].rating !== null ? `${finding.quotes[0].rating}★` : '无星级'} · {finding.quotes[0].date}
-                    </span>
+                    {renderQuoteRatingAndDate(finding.quotes[0])}
                   </div>
                   <p className="quote-original">{finding.quotes[0].original}</p>
                   {finding.quotes[0].zh && (
@@ -391,99 +530,145 @@ export const FindingDrawer: React.FC<Props> = ({
               </div>
             )}
 
-            {/* Source breakdown & labeling method */}
-            {(sources.length > 0 || finding.labelMethodNote) && (
-              <div className="card-subtle row-between" style={{ padding: '8px 12px', fontSize: 'var(--text-xs)', flexWrap: 'wrap', gap: 8 }}>
-                <span>
-                  <strong>来源构成：</strong>
-                  {sources.length > 0 ? sources.map((s) => `${s.labelCn} ${s.count} 条`).join(' · ') : '公开评论'}
-                </span>
-                <span style={{ color: 'var(--ink-muted)' }}>
-                  <strong>打标方式：</strong>
-                  {finding.labelMethodNote ?? '模型打标（已排除规则兜底，支持卖家直接纠正回写）'}
-                </span>
-              </div>
-            )}
-
             <LabelFeedback key={finding.id} claimId={finding.id} themeId={finding.themeId} onSubmitted={handleFeedback} />
           </>
         )}
 
         {activeTab === 'quotes' && (
           <>
-            <div>
-              <div className="row-between" style={{ marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
+            <div className="stack-sm">
+              <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)' }}>
-                  多语种原始评论抽样（已匿名脱敏 · 支持逐条人工纠错并实时重算指标）
+                  多语种原话核验（已匿名脱敏 · 勾选需要随任务包附带的代表原话）
                 </span>
-                <div className="row" style={{ gap: 8 }}>
-                  <div className="segmented" role="group" aria-label="按语种筛选原话">
-                    {langOptions.map((code) => (
-                      <button
-                        key={code}
-                        type="button"
-                        className={`segmented-btn ${langFilter === code ? 'active' : ''}`}
-                        aria-pressed={langFilter === code}
-                        style={{ padding: '2px 8px', fontSize: 12 }}
-                        onClick={() => setLangFilter(code)}
-                      >
-                        {code === 'ALL' ? '全部' : code}
-                      </button>
-                    ))}
-                  </div>
-                  <label className="check-label" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                    <input
-                      type="checkbox"
-                      checked={showTranslation}
-                      onChange={(e) => setShowTranslation(e.target.checked)}
-                      style={{ accentColor: 'var(--chart-blue-1)' }}
-                    />
-                    中文对照
-                  </label>
-                </div>
+                <span className="badge badge-info" data-testid="drawer-selected-quotes-count">
+                  已勾选 {selectedQuoteIds.length} / {finding.quotes.length} 条随包原话
+                </span>
               </div>
 
-              <div className="stack-sm">
-                {filteredQuotes.map((q) => (
-                  <div key={q.id} className="quote-card">
-                    <div className="quote-meta">
-                      <span>
-                        <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
-                      </span>
-                      <span>
-                        {q.rating !== null ? (
-                          <>
-                            <span aria-hidden="true">
-                              {'★'.repeat(q.rating)}
-                              {'☆'.repeat(Math.max(0, 5 - q.rating))}
-                            </span>
-                            <span className="sr-only">{q.rating} 星</span>
-                          </>
-                        ) : (
-                          <span>无星级</span>
-                        )}{' '}
-                        · {q.date}
-                      </span>
-                    </div>
-                    <p className="quote-original">{q.original}</p>
-                    {showTranslation && q.zh && (
-                      <p className="quote-zh">
-                        <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[机器翻译]</span>
-                        {q.zh}
-                      </p>
-                    )}
-                    {!finding.isSample && (
-                      <InlineLabelCorrector
-                        voiceId={q.id}
-                        currentThemeId={finding.themeId}
-                        currentSentiment={finding.layer === 'urgent' ? 'negative' : 'positive'}
-                        claimId={finding.id}
-                        onCorrected={() => onLabelCorrected?.()}
-                      />
-                    )}
-                  </div>
-                ))}
+              {/* Multi-dim filter bar: Channel + Language/Site + Star Rating + Chinese Toggle */}
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <select
+                  className="slice-select"
+                  aria-label="按渠道筛选抽屉原话"
+                  value={domainFilter}
+                  onChange={(e) => setDomainFilter(e.target.value)}
+                >
+                  <option value="ALL">全部渠道</option>
+                  {availableDomains.map((dom) => (
+                    <option key={dom} value={dom}>
+                      {DOMAIN_CN[dom] ?? dom}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="segmented" role="group" aria-label="按语种筛选原话">
+                  {langOptions.map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      className={`segmented-btn ${langFilter === code ? 'active' : ''}`}
+                      aria-pressed={langFilter === code}
+                      style={{ padding: '2px 8px', fontSize: 12 }}
+                      onClick={() => setLangFilter(code)}
+                    >
+                      {code === 'ALL' ? '全部' : code}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  className="slice-select"
+                  aria-label="按星级筛选抽屉原话"
+                  value={ratingFilter}
+                  onChange={(e) => setRatingFilter(e.target.value)}
+                >
+                  <option value="ALL">全部星级</option>
+                  <option value="1">1★</option>
+                  <option value="2">2★</option>
+                  <option value="3">3★</option>
+                  <option value="4">4★</option>
+                  <option value="5">5★</option>
+                  <option value="NONE">无星级（私有渠道）</option>
+                </select>
+
+                <label className="check-label" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                  <input
+                    type="checkbox"
+                    checked={showTranslation}
+                    onChange={(e) => setShowTranslation(e.target.checked)}
+                    style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                  />
+                  中文对照
+                </label>
               </div>
+
+              {filteredQuotes.length === 0 ? (
+                <div className="card-subtle row-between" style={{ padding: 12, gap: 8 }}>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                    当前筛选条件（渠道 / 语种 / 星级）未命中原话。
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setDomainFilter('ALL');
+                      setLangFilter('ALL');
+                      setRatingFilter('ALL');
+                    }}
+                  >
+                    重置原话筛选
+                  </button>
+                </div>
+              ) : (
+                <div className="stack-sm">
+                  {filteredQuotes.map((q) => {
+                    const checked = selectedQuoteIds.includes(q.id);
+                    const priv = isPrivateQuote(q);
+                    return (
+                      <div
+                        key={q.id}
+                        className="quote-card"
+                        style={checked ? { borderColor: 'var(--chart-blue-3)' } : undefined}
+                      >
+                        <div className="quote-meta">
+                          <span className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <label className="check-label" style={{ fontSize: 12, color: 'var(--chart-blue-6)', fontWeight: 600 }}>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => toggleQuoteSelection(q.id)}
+                                aria-label={`勾选随包附带原话：${q.date}`}
+                                style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                              />
+                              <span>随包附带</span>
+                            </label>
+                            {priv && <span className="badge badge-warning">{quoteChannelLabel(q)}</span>}
+                            <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
+                          </span>
+                          {renderQuoteRatingAndDate(q)}
+                        </div>
+                        <p className="quote-original">{q.original}</p>
+                        {showTranslation && q.zh && (
+                          <p className="quote-zh">
+                            <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[机器翻译]</span>
+                            {q.zh}
+                          </p>
+                        )}
+                        {!finding.isSample && (
+                          <InlineLabelCorrector
+                            voiceId={q.id}
+                            currentThemeId={finding.themeId}
+                            currentSentiment={finding.layer === 'urgent' ? 'negative' : 'positive'}
+                            claimId={finding.id}
+                            onCorrected={() => onLabelCorrected?.()}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {compPainQuotes.length > 0 && (
@@ -498,7 +683,7 @@ export const FindingDrawer: React.FC<Props> = ({
                         <span>
                           <strong>{q.sku}</strong> · {q.platform} · {q.langLabel}
                         </span>
-                        <span>{q.rating !== null ? `${q.rating}★` : '无星级'} · {q.date}</span>
+                        {renderQuoteRatingAndDate(q)}
                       </div>
                       <p className="quote-original">{q.original}</p>
                       {showTranslation && q.zh && (
@@ -513,7 +698,6 @@ export const FindingDrawer: React.FC<Props> = ({
               </section>
             )}
 
-            {/* PRD 9.3 N12: Counter-quotes for balanced judgement */}
             <section aria-label="反面原话">
               <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 8 }}>
                 反面原话（相反看法 · 辅助平衡判断）
@@ -531,9 +715,7 @@ export const FindingDrawer: React.FC<Props> = ({
                           <strong>{q.buyerTag}</strong> · {q.platform} · {q.langLabel}
                           {q.relationNote ? ` · ${q.relationNote}` : ''}
                         </span>
-                        <span>
-                          {q.rating !== null ? `${q.rating}★` : '无星级'} · {q.date}
-                        </span>
+                        {renderQuoteRatingAndDate(q)}
                       </div>
                       <p className="quote-original">{q.original}</p>
                       {showTranslation && q.zh && (
@@ -566,16 +748,9 @@ export const FindingDrawer: React.FC<Props> = ({
                   <span className="badge badge-info">防重拦截 · 进行中</span>
                 </div>
                 <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                  同一议题已有进行中的交接单，禁止直接重复建单。你可以前往效果回看跟踪进展，或在下方为该交接单补充新原话与排查说明。
+                  同一议题已有进行中的交接单，禁止直接重复建单。你可以在下方追加补充说明与新原话，或通过底部按钮前往效果回看跟踪进展。
                 </p>
-                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    onClick={() => onNavigate?.('/actions')}
-                  >
-                    前往效果回看查看进度
-                  </button>
+                <div>
                   <button
                     type="button"
                     className="btn btn-ghost btn-sm"
@@ -611,7 +786,7 @@ export const FindingDrawer: React.FC<Props> = ({
                         className="btn btn-danger-outline btn-sm"
                         disabled={!duplicateReason.trim()}
                         onClick={() =>
-                          onHandoff(finding, causeNote.trim() || undefined, {
+                          submitPrimaryHandoff({
                             forceDuplicate: true,
                             duplicateReason: duplicateReason.trim(),
                           })
@@ -624,16 +799,57 @@ export const FindingDrawer: React.FC<Props> = ({
                 )}
               </div>
             ) : (
-              <div className="card-subtle stack-sm">
-                <strong style={{ fontSize: 'var(--text-sm)' }}>将冻结并交给专家的基线快照</strong>
-                <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                  点击底部「打包交给专家」时，系统会自动冻结当前比例（{finding.insufficientSample ? '样本不足' : finding.metric.rate}，{finding.metric.numerator}/{finding.metric.denominator}）与代表原话编号，用于上线后 21 天及周期复检的准确归因对比。
-                </p>
-                <div className="row" style={{ gap: 8, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
-                  <span className="badge badge-info">推荐专家：{finding.handoffTarget}</span>
+              <div className="card-subtle stack-sm" data-testid="handoff-package-preview">
+                <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 'var(--text-sm)' }}>交接任务包预览（将冻结当下基线快照）</strong>
                   <span className="badge badge-neutral">优先级：{finding.priority}</span>
-                  <span className="badge badge-neutral">附带原话：{Math.min(finding.quotes.length, 5)} 条</span>
                 </div>
+                <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label className="slice-filter-group" style={{ fontSize: 'var(--text-xs)' }}>
+                    <span className="slice-filter-label">目标 Sage App 专家</span>
+                    <select
+                      className="slice-select"
+                      aria-label="选择目标 Sage App 专家"
+                      value={effectiveExpert}
+                      onChange={(e) => setSelectedExpert(e.target.value)}
+                    >
+                      {expertChoices.map((exp) => (
+                        <option key={exp} value={exp}>
+                          {exp === finding.handoffTarget ? `${exp}（推荐）` : exp}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span className="badge badge-info">
+                    已选随包原话：{selectedQuoteIds.length} 条
+                  </span>
+                </div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
+                  <div>
+                    <strong>冻结指标：</strong>
+                    {finding.insufficientSample ? '样本不足' : finding.metric.rate}（{finding.metric.numerator} /{' '}
+                    {finding.metric.denominator} 条可计数样本 · 95% 置信区间 {finding.metric.range95}）
+                  </div>
+                  <div>
+                    <strong>[{activeRole}视角建议动作]：</strong>
+                    {finding.roleNote[activeRole]}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {authLevels && !authLevels.l4AutoEffectSync && (
+              <div
+                className="card-subtle"
+                role="status"
+                style={{
+                  padding: '8px 12px',
+                  fontSize: 'var(--text-xs)',
+                  color: 'var(--status-warning)',
+                  borderLeft: '3px solid var(--status-warning)',
+                }}
+              >
+                提示：当前在「Sage App 专家」中关闭了 L4 自动回传，交接后需在「效果回看」手动登记落地节点以追踪 21 天口碑变化。
               </div>
             )}
 
@@ -686,7 +902,7 @@ export const FindingDrawer: React.FC<Props> = ({
 
             <div className="card-subtle" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
               <strong>边界说明：</strong>
-              打包操作会将上述脱敏原话与指标包推送至 Sage App 的「{finding.handoffTarget}」，由专家在 App 内完成方案起草与审批；本工作台不生成草稿，也不直接执行对外操作。
+              打包操作会将上述脱敏原话与指标包推送至 Sage App 的「{effectiveExpert}」，由专家在 App 内完成方案起草与审批；本工作台不生成草稿，也不直接执行对外操作。
             </div>
           </>
         )}
@@ -694,7 +910,7 @@ export const FindingDrawer: React.FC<Props> = ({
 
       <div className="drawer-footer">
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          {!confirmedCause && !finding.isSample ? (
+          {!confirmedCause && !finding.isSample && activeTab !== 'summary' ? (
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -703,34 +919,36 @@ export const FindingDrawer: React.FC<Props> = ({
             >
               {confirmingQuick ? '记录中…' : '标记已核实'}
             </button>
-          ) : (
+          ) : confirmedCause ? (
             <span className="badge badge-success">原因已确认</span>
-          )}
+          ) : null}
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
             {isActiveHandedOff
               ? `已交给：${finding.handoffTarget}（${finding.activeAction?.status_cn}）`
               : isClosedImproved
                 ? `已闭环：${finding.handoffTarget}`
-                : `交给：${finding.handoffTarget}`}
+                : `交给：${effectiveExpert}（附 ${selectedQuoteIds.length} 条原话）`}
           </span>
         </div>
 
         {isActiveHandedOff ? (
           <div className="row" style={{ gap: 8 }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setActiveTab('handoff');
-                window.setTimeout(() => document.getElementById('cause-note-input')?.focus(), 60);
-              }}
-            >
-              补充新原话/追加说明
-            </button>
+            {activeTab !== 'handoff' && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setActiveTab('handoff');
+                  window.setTimeout(() => document.getElementById('cause-note-input')?.focus(), 60);
+                }}
+              >
+                补充新原话/追加说明
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => onNavigate?.('/actions')}
+              onClick={() => onNavigate?.(actionsTargetRoute)}
             >
               前往效果回看查看进度
             </button>
@@ -739,7 +957,7 @@ export const FindingDrawer: React.FC<Props> = ({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => onHandoff(finding, causeNote.trim() || undefined)}
+            onClick={() => submitPrimaryHandoff()}
           >
             打包交给专家
           </button>

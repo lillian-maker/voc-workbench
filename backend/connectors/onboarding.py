@@ -718,13 +718,17 @@ def submit_onboarding(
             comp_parsed["category"] = own_parsed["category"]
         resolved_comps.append(comp_parsed)
 
-    existing_own = db.tenant_select(
+    existing_own_all = db.tenant_select(
         "monitored_products",
         tenant_id=tenant_id,
         workspace_id=workspace_id,
         where="is_own_product = 1 AND slot_index = 0",
-        limit=1,
     )
+    add_as_additional_own = bool(params.get("add_as_additional_own"))
+    existing_own_by_sku = {
+        str(p["external_sku_or_asin"]).upper(): p for p in existing_own_all
+    }
+    existing_own = existing_own_all[:1]
     existing_comps = db.tenant_select(
         "monitored_products",
         tenant_id=tenant_id,
@@ -739,9 +743,10 @@ def submit_onboarding(
     saved_comps: List[Dict[str, Any]] = []
 
     with db.transaction():
-        # 1) Own product always occupies slot 0
-        if existing_own:
-            own_product_id = str(existing_own[0]["product_id"])
+        # 1) Own product always occupies slot 0; supports updating slot 0 or adding an additional own SKU
+        matched_own = existing_own_by_sku.get(own_parsed["sku"].upper()) if add_as_additional_own else (existing_own[0] if existing_own else None)
+        if matched_own:
+            own_product_id = str(matched_own["product_id"])
             db.execute(
                 """
                 UPDATE monitored_products

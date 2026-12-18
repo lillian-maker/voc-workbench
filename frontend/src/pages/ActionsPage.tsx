@@ -1,14 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { getActions, getOverview, LiveAction } from '../api/client';
+import {
+  getActions,
+  getOverview,
+  LiveAction,
+  postActionNote,
+  postActionRetest,
+  postActionStatus,
+} from '../api/client';
+import { parseHashSearchParams } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { BeforeAfterEffectChart } from '../components/Charts';
 import { findingFromApi } from '../data/findings';
-import { EFFECT_REVIEW_ITEMS, FindingItem } from '../data/mockData';
-import { FailureState, StateView } from '../components/StateView';
+import { EFFECT_REVIEW_ITEMS, FindingItem, RolePerspective } from '../data/mockData';
+import { FailureState, failureToastMessage, StateView } from '../components/StateView';
 import { useNavigate } from '../a11y/navigate';
 
 interface Props {
+  routeSearch?: string;
+  refreshVersion?: number;
+  activeRole?: RolePerspective;
+  l4AutoEffectSync?: boolean;
   onSelectFinding: (finding: FindingItem) => void;
+  onActionUpdated?: () => void;
+  onToast?: (msg: string) => void;
 }
 
 type EvalMode = 'deduct_comp' | 'self_trend' | 'simple_prepost';
@@ -31,18 +45,46 @@ const EVAL_MODES: { key: EvalMode; label: string; tip: string }[] = [
   },
 ];
 
+const LIFECYCLE_STAGES = [
+  { step: 1, label: '① 已交给专家' },
+  { step: 2, label: '② 专家已确认方案' },
+  { step: 3, label: '③ 改良已落地' },
+  { step: 4, label: '④ +7/+21/+30 天口碑归因复检' },
+];
+
+function lifecycleStageFor(status: string): number {
+  if (status === 'pending_handoff') return 1;
+  if (status === 'app_in_progress') return 2;
+  if (status === 'launched_waiting') return 3;
+  return 4;
+}
+
 function formatTime(value: string | null | undefined): string {
   return value ? value.replace('T', ' ').slice(0, 16) : '';
 }
 
-export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
+export const ActionsPage: React.FC<Props> = ({
+  routeSearch = '',
+  refreshVersion = 0,
+  activeRole = '老板',
+  l4AutoEffectSync = true,
+  onSelectFinding,
+  onActionUpdated,
+  onToast,
+}) => {
   const navigate = useNavigate();
-  const [overviewRes] = useResource(getOverview);
-  const [actionsRes, reloadActions] = useResource(() => getActions());
-  const [selectedActionId, setSelectedActionId] = useState<string | null>(null);
+  const [localVersion, setLocalVersion] = useState(0);
+  const [overviewRes] = useResource(() => getOverview({ all: true }), [refreshVersion, localVersion]);
+  const [actionsRes, reloadActions] = useResource(() => getActions(), [refreshVersion, localVersion]);
+  const [selectedActionId, setSelectedActionId] = useState<string | null>(
+    () => parseHashSearchParams(routeSearch).get('action_id')
+  );
   const [selectedSampleId, setSelectedSampleId] = useState(EFFECT_REVIEW_ITEMS[0].id);
   const [showSampleDemo, setShowSampleDemo] = useState(false);
   const [evalMode, setEvalMode] = useState<EvalMode>('deduct_comp');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'in_progress' | 'launched' | 'closed'>('all');
+  const [noteInput, setNoteInput] = useState('');
+  const [busyAction, setBusyAction] = useState(false);
 
   const setupStage = overviewRes.state === 'ready' ? overviewRes.data.setup_stage : undefined;
   const isFirstUse = setupStage === 'not_started' || setupStage === 'collecting';
@@ -55,39 +97,157 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
   const liveActions: LiveAction[] = actionsData?.actions ?? [];
   const attribution = actionsData?.attribution;
 
+  // Deep-link ?action_id= support
   useEffect(() => {
-    if (!selectedActionId && liveActions.length > 0) {
-      setSelectedActionId(liveActions[0].action_id);
-    }
-  }, [liveActions, selectedActionId]);
+    const paramId = parseHashSearchParams(routeSearch).get('action_id');
+    if (paramId) setSelectedActionId(paramId);
+  }, [routeSearch]);
 
-  const activeAction = liveActions.find((a) => a.action_id === selectedActionId) ?? liveActions[0] ?? null;
+  const filteredActions = useMemo(() => {
+    return liveActions.filter((a) => {
+      if (statusFilter === 'in_progress') return a.status === 'pending_handoff' || a.status === 'app_in_progress';
+      if (statusFilter === 'launched') return a.status === 'launched_waiting';
+      if (statusFilter === 'closed') return a.status === 'improved' || a.status === 'closed' || a.status === 'relapsed';
+      return true;
+    });
+  }, [liveActions, statusFilter]);
+
+  useEffect(() => {
+    if (filteredActions.length === 0) return;
+    if (!selectedActionId || !filteredActions.some((a) => a.action_id === selectedActionId)) {
+      setSelectedActionId(filteredActions[0].action_id);
+    }
+  }, [filteredActions, selectedActionId]);
+
+  const activeAction =
+    filteredActions.find((a) => a.action_id === selectedActionId) ?? filteredActions[0] ?? null;
   const activeAttr = activeAction?.action_attribution ?? actionsData?.selected_action_attribution ?? null;
   const activeSample =
     EFFECT_REVIEW_ITEMS.find((i) => i.id === selectedSampleId) ?? EFFECT_REVIEW_ITEMS[0];
 
+  const findMatchingFinding = (action: LiveAction | null): FindingItem | null => {
+    if (!action) return liveFindings[0] ?? null;
+    const isOpp = action.item_type === 'action';
+    return (
+      liveFindings.find(
+        (f) =>
+          f.productId === action.product_id &&
+          f.themeId === action.theme_id &&
+          (isOpp ? f.layer === 'opportunity' : f.layer === 'urgent')
+      ) ??
+      liveFindings.find((f) => f.themeId === action.theme_id) ??
+      liveFindings[0] ??
+      null
+    );
+  };
+
   const handleOpenFirstFinding = () => {
-    const f = liveFindings[0];
+    const f = findMatchingFinding(activeAction);
     if (f) onSelectFinding(f);
   };
+
+  const bumpSync = () => {
+    setLocalVersion((v) => v + 1);
+    onActionUpdated?.();
+  };
+
+  const handleAdvanceStatus = async (action: LiveAction, nextAppStatus: 'in_progress' | 'launched') => {
+    setBusyAction(true);
+    const res = await postActionStatus(
+      action.action_id,
+      nextAppStatus,
+      nextAppStatus === 'launched' ? new Date().toISOString() : undefined
+    );
+    setBusyAction(false);
+    if (res.live && res.data) {
+      bumpSync();
+      onToast?.(
+        nextAppStatus === 'launched'
+          ? `已登记「${action.title}」方案落地并启动 21 天口碑追踪（当前状态：${res.data.status_cn}），总览已同步更新。`
+          : `已同步专家确认方案（当前状态：${res.data.status_cn}），总览已同步更新。`
+      );
+      return;
+    }
+    onToast?.(failureToastMessage(res.kind, res.data?.message || '本次未能更新执行状态。'));
+  };
+
+  const handleRecordRetest = async (action: LiveAction) => {
+    const basePct = action.action_attribution?.before_rate_pct ?? action.baseline_snapshot?.baseline_rate_pct ?? 10;
+    const baseRatio = Math.max(0.01, Math.min(1, basePct / 100));
+    const improvedRatio = Math.max(0, Math.round(baseRatio * 0.4 * 1000) / 1000);
+    setBusyAction(true);
+    const res = await postActionRetest(action.action_id, improvedRatio, baseRatio);
+    setBusyAction(false);
+    if (res.live && res.data) {
+      bumpSync();
+      onToast?.(`已录入周期复检结果（${res.data.status_cn ?? '口碑已改善'}），总览卡片已切换为「已闭环 · 效果追踪中」。`);
+      return;
+    }
+    onToast?.(failureToastMessage(res.kind, res.data?.message || '本次未能录入复检结果。'));
+  };
+
+  const handleAppendNote = async (action: LiveAction) => {
+    const text = noteInput.trim();
+    if (!text) {
+      onToast?.('请先输入需要追加的补充说明或新原话。');
+      return;
+    }
+    setBusyAction(true);
+    const res = await postActionNote(action.action_id, text);
+    setBusyAction(false);
+    if (res.live && res.data?.updated) {
+      setNoteInput('');
+      bumpSync();
+      onToast?.('已追加补充说明到当前交接单，未重复建单。');
+      return;
+    }
+    onToast?.(failureToastMessage(res.kind, '本次未能追加说明。'));
+  };
+
+  const launchedCount = liveActions.filter((a) =>
+    ['launched_waiting', 'improved', 'ineffective', 'uncertain', 'relapsed'].includes(a.status)
+  ).length;
+  const activeStage = activeAction ? lifecycleStageFor(activeAction.status) : 1;
 
   return (
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
+          <div className="row" style={{ gap: 8, marginBottom: 4 }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('/workbench')}>
+              ← 返回总览
+            </button>
+            <span className="badge badge-info">当前视角：{activeRole}</span>
+          </div>
           <h1 className="page-title">效果回看（执行同步 · 专项归因 · 周期复检）</h1>
           <p className="page-subtitle">
-            只读同步 Sage App 专家的执行进度，选中具体交接动作即可对照「扣除竞品波动」后的改前/改后走势与真实原话变化，P0 安全项按 +7/+30 天复检，常规项按 +30/+90 天复检。
+            与总览 KPI、卡片状态共用同一数据源；完整追踪「已交给专家 → 专家已确认方案 → 改良已落地 → +7/+21/+30 天口碑归因复检」4 阶段闭环。
           </p>
         </div>
         <span className="badge badge-neutral">只读同步 · 不在工作台审批或发文</span>
       </div>
 
+      {!l4AutoEffectSync && (
+        <div
+          className="card-subtle"
+          role="status"
+          data-testid="l4-auth-off-warning"
+          style={{
+            padding: '10px 14px',
+            borderLeft: '4px solid var(--status-warning)',
+            background: 'var(--status-warning-bg)',
+            fontSize: 'var(--text-xs)',
+            color: 'var(--status-warning)',
+          }}
+        >
+          提示：当前在右上角「Sage App 专家」关闭了 L4 自动效果回传，21 天口碑归因无法自动接收回执；请重新开启 L4 授权或在下方手动登记方案落地节点。
+        </div>
+      )}
+
       {actionsRes.state === 'failed' && (
         <FailureState kind={actionsRes.kind} what="效果回看数据" onRetry={reloadActions} variant="bar" />
       )}
 
-      {/* Honest first-use guidance */}
       {isFirstUse ? (
         <StateView
           kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
@@ -103,11 +263,35 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
         />
       ) : (
         <>
-          {/* Master-Detail: Select specific handoff action -> view its dedicated attribution */}
           <section className="stack-md" aria-label="按具体交接动作回看效果">
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <h2 className="section-title">已交给 Sage App 专家的动作与专项归因</h2>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <h2 className="section-title">已交给 Sage App 专家的动作与专项归因</h2>
+                <span className="badge badge-info">累计 {liveActions.length} 项</span>
+                <span className="badge badge-neutral">已落地追踪 {launchedCount} 项</span>
+              </div>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <div className="segmented" role="group" aria-label="按阶段筛选交接动作">
+                  {(
+                    [
+                      { k: 'all', l: '全部' },
+                      { k: 'in_progress', l: '待落地' },
+                      { k: 'launched', l: '21天追踪中' },
+                      { k: 'closed', l: '已复检闭环' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.k}
+                      type="button"
+                      aria-pressed={statusFilter === st.k}
+                      className={`segmented-btn ${statusFilter === st.k ? 'active' : ''}`}
+                      style={{ fontSize: 12, padding: '4px 10px' }}
+                      onClick={() => setStatusFilter(st.k)}
+                    >
+                      {st.l}
+                    </button>
+                  ))}
+                </div>
                 <div className="segmented" role="group" aria-label="归因视角">
                   {EVAL_MODES.map((m) => (
                     <button
@@ -138,18 +322,27 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
                 kind="empty"
                 variant="inline"
                 title="还没有交给 Sage App 专家的动作"
-                message="在总览或单品详情中点击「打包交给 Sage App 的专家」后，系统会冻结当下基线，并在本页逐项回看改前/改后口碑变化。"
-                actionLabel="去总览挑选问题"
+                message="在总览、商品矩阵、查数或报告中点击「核验并交给专家」后，系统会冻结当下基线，并在本页逐项回看改前/改后口碑变化。"
+                actionLabel="回到总览定位 P0 安全项 →"
                 onAction={() => navigate('/workbench')}
+              />
+            ) : filteredActions.length === 0 ? (
+              <StateView
+                kind="empty"
+                variant="inline"
+                title="当前阶段筛选下暂无交接动作"
+                message="可切换回「全部」查看本工作区的全部交接记录。"
+                actionLabel="一键重置筛选"
+                onAction={() => setStatusFilter('all')}
               />
             ) : (
               <div className="action-master-detail">
                 {/* Left Master List */}
                 <div className="stack-sm" role="group" aria-label="已交接动作列表">
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                    共 {liveActions.length} 项交接 · 反弹重开 {actionsData?.relapsed_count ?? 0} 项（点击切换专项归因）
+                    共 {filteredActions.length} 项交接 · 反弹重开 {actionsData?.relapsed_count ?? 0} 项（点击切换专项归因）
                   </div>
-                  {liveActions.map((a) => {
+                  {filteredActions.map((a) => {
                     const selected = activeAction?.action_id === a.action_id;
                     const isRelapsed = Number(a.is_relapsed) === 1;
                     const delta = a.action_attribution?.net_delta_pp;
@@ -158,6 +351,7 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
                         key={a.action_id}
                         type="button"
                         aria-pressed={selected}
+                        data-action-id={a.action_id}
                         className="card card-clickable card-button"
                         style={{
                           padding: 12,
@@ -183,10 +377,14 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
                         </div>
                         <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', lineHeight: 1.4 }}>{a.title}</div>
                         <div className="row-between" style={{ marginTop: 4, fontSize: 11, color: 'var(--ink-muted)' }}>
-                          <span>{a.product_title ?? a.product_id}{a.theme_name ? ` · ${a.theme_name}` : ''}</span>
+                          <span>
+                            {a.product_title ?? a.product_id}
+                            {a.theme_name ? ` · ${a.theme_name}` : ''}
+                          </span>
                           {delta !== null && delta !== undefined && (
                             <strong style={{ color: delta <= 0 ? 'var(--status-success)' : 'var(--status-danger)' }}>
-                              净变化 {delta > 0 ? '+' : ''}{delta.toFixed(1)}pp
+                              净变化 {delta > 0 ? '+' : ''}
+                              {delta.toFixed(1)}pp
                             </strong>
                           )}
                         </div>
@@ -205,20 +403,132 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
                             {activeAction.severity} · {activeAction.status_cn}
                           </span>
                           <span className="badge badge-neutral">专项范围：{activeAttr.scope_label}</span>
+                          {activeAction.baseline_snapshot?.quote_ids && (
+                            <span className="badge badge-neutral">
+                              打包原话：{activeAction.baseline_snapshot.quote_ids.length} 条
+                            </span>
+                          )}
                         </div>
                         <h3 style={{ margin: 0, fontSize: 'var(--text-md)' }}>{activeAction.title}</h3>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
+                          交接时间：{formatTime(activeAction.created_at)}
+                          {activeAction.launched_at ? ` · 落地时间：${formatTime(activeAction.launched_at)}` : ' · 尚未回传落地时间'}
+                          {' · '}复检计划：{activeAction.severity === 'P0' ? '+7 / +21 / +30 天' : '+21 / +30 / +90 天'}
+                        </div>
                       </div>
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                        复检计划：{activeAction.severity === 'P0' ? '+7 / +30 天' : '+30 / +90 天'}
-                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={handleOpenFirstFinding}
+                      >
+                        查看原话包 →
+                      </button>
                     </div>
 
-                    {activeAttr.baseline_snapshot?.confirmed_cause_note && (
-                      <div className="card-subtle" style={{ padding: '8px 12px', fontSize: 'var(--text-xs)' }}>
-                        <strong>交接时冻结原因备注：</strong>
-                        {activeAttr.baseline_snapshot.confirmed_cause_note}
+                    {/* 4-Stage Lifecycle Stepper */}
+                    <nav aria-label="交接动作 4 阶段生命周期" data-testid="action-lifecycle-stepper">
+                      <ol className="drawer-stepper">
+                        {LIFECYCLE_STAGES.map((st) => {
+                          const done =
+                            st.step < activeStage ||
+                            (st.step === 4 && activeAction.status === 'improved');
+                          const current = st.step === activeStage && !done;
+                          return (
+                            <li
+                              key={st.step}
+                              className={`drawer-step ${done ? 'is-done' : current ? 'is-active' : ''}`}
+                              aria-current={current ? 'step' : undefined}
+                            >
+                              <span className="drawer-step-label">{st.label}</span>
+                              <span className="drawer-step-state">
+                                {done ? '已完成' : current ? activeAction.status_cn : '待推进'}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </nav>
+
+                    {/* Lifecycle Progression Controls */}
+                    {activeAction.status !== 'improved' && activeAction.status !== 'closed' && (
+                      <div
+                        className="card-subtle row-between"
+                        style={{ padding: '10px 12px', gap: 8, flexWrap: 'wrap' }}
+                        data-testid="action-lifecycle-controls"
+                      >
+                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                          <strong>节点推进（回传后同步刷新总览与卡片状态）：</strong>
+                        </span>
+                        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          {activeAction.status === 'pending_handoff' && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              disabled={busyAction}
+                              onClick={() => void handleAdvanceStatus(activeAction, 'in_progress')}
+                            >
+                              登记：专家已确认方案
+                            </button>
+                          )}
+                          {(activeAction.status === 'pending_handoff' || activeAction.status === 'app_in_progress') && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              data-testid="action-mark-launched-btn"
+                              disabled={busyAction}
+                              onClick={() => void handleAdvanceStatus(activeAction, 'launched')}
+                            >
+                              标记方案已落地并启动 21 天追踪
+                            </button>
+                          )}
+                          {activeAction.status === 'launched_waiting' && (
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              data-testid="action-record-retest-btn"
+                              disabled={busyAction}
+                              onClick={() => void handleRecordRetest(activeAction)}
+                            >
+                              登记复检结果：标记口碑改善
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
+
+                    {/* Frozen baseline memo + inline supplemental note */}
+                    <div className="card-subtle stack-xs" style={{ padding: '10px 12px', fontSize: 'var(--text-xs)' }}>
+                      {activeAttr.baseline_snapshot?.confirmed_cause_note ? (
+                        <div style={{ whiteSpace: 'pre-wrap', color: 'var(--ink-primary)' }}>
+                          <strong>交接时冻结原因备注与追加记录：</strong>
+                          {'\n'}
+                          {activeAttr.baseline_snapshot.confirmed_cause_note}
+                        </div>
+                      ) : (
+                        <div style={{ color: 'var(--ink-muted)' }}>
+                          尚未填写原因备注；可在下方追加补充说明，直接归档到本交接单。
+                        </div>
+                      )}
+                      <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                        <input
+                          type="text"
+                          className="slice-select"
+                          aria-label="追加交接单补充说明"
+                          value={noteInput}
+                          onChange={(e) => setNoteInput(e.target.value)}
+                          placeholder="追加补充说明或新原话进展（自动脱敏写入当前交接单）"
+                          style={{ flex: 1, minWidth: 220 }}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={busyAction}
+                          onClick={() => void handleAppendNote(activeAction)}
+                        >
+                          追加补充说明
+                        </button>
+                      </div>
+                    </div>
 
                     <div className="grid-3">
                       <div className="card-subtle">
@@ -228,12 +538,15 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
                           样本 {activeAttr.before_samples} 条
+                          {activeAction.baseline_snapshot?.baseline_avg_rating != null
+                            ? ` · 基线星级 ${activeAction.baseline_snapshot.baseline_avg_rating.toFixed(2)}★`
+                            : ''}
                         </div>
                       </div>
                       <div className="card-subtle">
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>改后最新表现</div>
                         <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
-                          {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '等待新评价'}
+                          {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '等待落地后新评价'}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
                           改后样本 {activeAttr.after_samples} 条
@@ -294,7 +607,7 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
                             <div key={`pre-${q.voice_id}`} className="quote-card">
                               <div className="quote-meta">
                                 <span>{q.platform_label} · {q.lang_cn}</span>
-                                <span>{q.rating !== null ? `${q.rating}★` : '无星级'} · {q.occurred_at}</span>
+                                <span>{q.rating !== null ? `${q.rating}★` : q.platform_label} · {q.occurred_at}</span>
                               </div>
                               <p className="quote-original">{q.original}</p>
                               {q.zh && <p className="quote-zh">{q.zh}</p>}
@@ -315,7 +628,7 @@ export const ActionsPage: React.FC<Props> = ({ onSelectFinding }) => {
                             <div key={`post-${q.voice_id}`} className="quote-card" style={{ borderLeft: '3px solid var(--status-success)' }}>
                               <div className="quote-meta">
                                 <span>{q.platform_label} · {q.lang_cn}</span>
-                                <span>{q.rating !== null ? `${q.rating}★` : '无星级'} · {q.occurred_at}</span>
+                                <span>{q.rating !== null ? `${q.rating}★` : q.platform_label} · {q.occurred_at}</span>
                               </div>
                               <p className="quote-original">{q.original}</p>
                               {q.zh && <p className="quote-zh">{q.zh}</p>}

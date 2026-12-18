@@ -785,7 +785,7 @@ def _execute_and_publish_report(
         )
         summary_text = (
             f"本期推荐意愿估算为 {format_nps(nps_res['calibrated_nps'])}"
-            f"（95% 区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}）。"
+            f"（95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}）。"
         )
         if not action_package:
             action_package.append(
@@ -918,6 +918,17 @@ def _execute_and_publish_report(
 
     registered_claim_ids = register_claims(db, tenant_id, workspace_id, claims_to_register)
 
+    role_lens = str(payload.get("role_lens") or "").strip()
+    role_prefix_map = {
+        "老板": "【老板经营摘要版】",
+        "产品": "【产品缺陷排查版】",
+        "品牌": "【品牌卖点反击版】",
+        "运营": "【运营星级复盘版】",
+        "客服": "【客服高危客诉版】",
+    }
+    if role_lens in role_prefix_map and not summary_text.startswith("【"):
+        summary_text = f"{role_prefix_map[role_lens]}{summary_text}"
+
     # 5. Render 6-section report body (runs assert_zero_pii internally)
     title = str(payload.get("title") or f"{tpl['name_cn']} ({time_window})")
     tier_cfg = BUDGET_TIERS.get(tier, BUDGET_TIERS["标准"])
@@ -932,6 +943,7 @@ def _execute_and_publish_report(
         action_package=action_package,
         self_check_result=self_check,
         param_version=p_ver,
+        extra_disclaimers=payload.get("extra_disclaimers"),
         max_quotes=int(tier_cfg["max_quotes"]),
     )
 

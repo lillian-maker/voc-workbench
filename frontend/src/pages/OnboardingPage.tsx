@@ -15,6 +15,7 @@ import { RolePerspective, ROLES } from '../data/mockData';
 interface Props {
   onNavigate: (path: string) => void;
   onToast: (msg: string) => void;
+  onDataMutated?: () => void;
 }
 
 const FALLBACK_GOALS: OnboardingGoal[] = [
@@ -40,13 +41,14 @@ const FALLBACK_GOALS: OnboardingGoal[] = [
   },
 ];
 
-export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
+export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast, onDataMutated }) => {
   const [statusRes, reloadStatus] = useResource(getOnboardingStatus);
   const status = statusRes.state === 'ready' ? statusRes.data : null;
 
   const [ownUrl, setOwnUrl] = useState('');
   const [ownTitle, setOwnTitle] = useState('');
   const [category, setCategory] = useState('');
+  const [addAsAdditionalOwn, setAddAsAdditionalOwn] = useState(false);
   const [parsedOwn, setParsedOwn] = useState<ParsedProductInfo | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
@@ -54,9 +56,14 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
   const [recommended, setRecommended] = useState<CompetitorRecommendation[]>([]);
   const [selectedRecSkus, setSelectedRecSkus] = useState<string[]>([]);
   const [recNote, setRecNote] = useState<string>(
-    '公开采集自动发现竞品尚未开通（待确认），当前优先从同品类已监测商品推荐，也可手动粘贴最多 3 个竞品链接。'
+    '公开采集自动发现竞品尚未开通（待确认），当前优先从同品类已监测商品推荐，也可手动粘贴最多 10 个竞品链接。'
   );
-  const [manualCompUrls, setManualCompUrls] = useState<[string, string, string]>(['', '', '']);
+  const [manualCompUrls, setManualCompUrls] = useState<string[]>(['', '', '']);
+  const [selectedChannels, setSelectedChannels] = useState<{
+    publicReviews: boolean;
+    shopify: boolean;
+    zendesk: boolean;
+  }>({ publicReviews: true, shopify: true, zendesk: true });
 
   const [primaryGoal, setPrimaryGoal] = useState<string>('safety_rating');
   const [defaultRole, setDefaultRole] = useState<RolePerspective>('老板');
@@ -110,16 +117,20 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
 
   const toggleRec = (sku: string) => {
     setSelectedRecSkus((prev) =>
-      prev.includes(sku) ? prev.filter((s) => s !== sku) : prev.length < 3 ? [...prev, sku] : prev
+      prev.includes(sku) ? prev.filter((s) => s !== sku) : prev.length < 10 ? [...prev, sku] : prev
     );
   };
 
-  const updateManualComp = (index: 0 | 1 | 2, value: string) => {
+  const updateManualComp = (index: number, value: string) => {
     setManualCompUrls((prev) => {
-      const next: [string, string, string] = [...prev];
+      const next = [...prev];
       next[index] = value;
       return next;
     });
+  };
+
+  const addMoreCompSlot = () => {
+    setManualCompUrls((prev) => (prev.length < 10 ? [...prev, ''] : prev));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -157,7 +168,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
     }
     for (const raw of manualCompUrls) {
       const u = raw.trim();
-      if (u && compPayload.length < 3) {
+      if (u && compPayload.length < 10) {
         compPayload.push({ url: u, category: category.trim() || undefined });
       }
     }
@@ -177,6 +188,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
       competitors: compPayload,
       primary_goal: primaryGoal,
       default_role: defaultRole,
+      add_as_additional_own: addAsAdditionalOwn,
     });
     setSubmitting(false);
 
@@ -186,7 +198,12 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
         goal_type: primaryGoal,
         competitor_count: res.data.competitors?.length ?? 0,
       });
-      onToast('商品与经营目标已保存，正在为你收集评论并前往客户声音总览。');
+      onDataMutated?.();
+      onToast(
+        addAsAdditionalOwn
+          ? '已追加新本品监测：总览卡片将自动显示各商品标识并开放按本品筛选。'
+          : '商品与经营目标已保存，正在为你收集评论并前往客户声音总览。'
+      );
       onNavigate('/workbench');
       return;
     }
@@ -276,15 +293,41 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
 
       {/* Main real onboarding form */}
       <form className="stack-md" onSubmit={handleSubmit} noValidate>
-        {/* 1. Paste own product URL */}
-        <section className="card stack-sm" aria-label="第一步：粘贴本品商品链接">
-          <div className="row-between">
-            <h2 className="section-title">1. 粘贴本品商品链接（自动写入 slot 0）</h2>
+        {/* 1. Locate own product (ASIN / URL & site; supports multi-own-product rule) */}
+        <section className="card stack-sm" aria-label="第一步：定位本品">
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <h2 className="section-title">1. 定位本品（ASIN / 链接与站点）</h2>
             <span className="badge badge-neutral">Amazon · Shopify · Walmart</span>
           </div>
           <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
             支持 Amazon 商品链接（含 /dp/ASIN 或直接输入 10 位 ASIN）、Shopify 商品页（/products/...）、Walmart 商品页（/ip/编号）。
           </p>
+          {status?.own_product && (
+            <div className="card-subtle row-between" style={{ padding: '8px 12px', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                <strong>多本品显隐联动规则：</strong>
+                监测 1 款本品时，总览卡片自动隐藏重复商品标识；新增至 ≥ 2 款本品时，总览卡片自动恢复显示每卡商品标识并解锁按本品筛选。
+              </div>
+              <div className="segmented" role="group" aria-label="本品建档方式">
+                <button
+                  type="button"
+                  aria-pressed={!addAsAdditionalOwn}
+                  className={`segmented-btn ${!addAsAdditionalOwn ? 'active' : ''}`}
+                  onClick={() => setAddAsAdditionalOwn(false)}
+                >
+                  更新当前主本品
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={addAsAdditionalOwn}
+                  className={`segmented-btn ${addAsAdditionalOwn ? 'active' : ''}`}
+                  onClick={() => setAddAsAdditionalOwn(true)}
+                >
+                  追加新本品（多本品对比）
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="row" style={{ gap: 8, alignItems: 'stretch' }}>
             <input
@@ -375,11 +418,11 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
           )}
         </section>
 
-        {/* 2. Recommend & enter up to 3 competitors */}
-        <section className="card stack-sm" aria-label="第二步：选择或输入最多 3 个竞品">
-          <div className="row-between">
-            <h2 className="section-title">2. 推荐并确认最多 3 个竞品</h2>
-            <span className="badge badge-neutral">先配 3 款，后续可扩展至 10 款</span>
+        {/* 2. Configure up to 10 benchmark competitors */}
+        <section className="card stack-sm" aria-label="第二步：配置对标竞品">
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <h2 className="section-title">2. 配置对标竞品（自动推荐或手动输入，最多 10 款）</h2>
+            <span className="badge badge-neutral">首批建议 3 款 · 上限 10 款</span>
           </div>
           <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
             {recNote}
@@ -422,15 +465,27 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
           )}
 
           <div className="stack-xs">
-            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-secondary)' }}>
-              手动粘贴竞品链接或 ASIN（可选，最多补齐至 3 款）：
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
+              <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-secondary)' }}>
+                手动粘贴竞品链接或 ASIN（可选，当前 {manualCompUrls.length} 格，最多 10 款）：
+              </span>
+              {manualCompUrls.length < 10 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ border: '1px solid var(--border-hairline)' }}
+                  onClick={addMoreCompSlot}
+                >
+                  + 添加更多竞品链接（{manualCompUrls.length}/10）
+                </button>
+              )}
             </div>
-            {([0, 1, 2] as const).map((idx) => (
+            {manualCompUrls.map((val, idx) => (
               <input
                 key={idx}
                 type="text"
                 aria-label={`竞品 ${idx + 1} 商品链接`}
-                value={manualCompUrls[idx]}
+                value={val}
                 onChange={(e) => updateManualComp(idx, e.target.value)}
                 placeholder={`竞品 ${idx + 1} 链接（支持 Amazon / Shopify / Walmart，可留空）`}
                 style={{
@@ -445,9 +500,48 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast }) => {
           </div>
         </section>
 
-        {/* 3. Primary goal (4 choose 1) & default role */}
-        <section className="card stack-sm" aria-label="第三步：选择首要目标与默认视角">
-          <h2 className="section-title">3. 选择首要目标（4 选 1）与默认角色视角</h2>
+        {/* 3. Select acquisition channels, primary goal & confirm */}
+        <section className="card stack-sm" aria-label="第三步：选择采集渠道与首要目标">
+          <h2 className="section-title">3. 选择采集渠道、首要目标与建档确认</h2>
+          <div className="card-subtle stack-xs" style={{ padding: 12 }}>
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <strong style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                采集渠道范围（公开评论必选，私有渠道按店铺连接自动汇总）：
+              </strong>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                已连私有平台：{status?.connected_platforms?.length ? status.connected_platforms.join(' / ') : '暂未连接（可在数据源与设置补齐）'}
+              </span>
+            </div>
+            <div className="row" style={{ gap: 12, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={selectedChannels.publicReviews}
+                  disabled
+                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                />
+                <span>Amazon / 平台公开评论（默认必选）</span>
+              </label>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={selectedChannels.shopify}
+                  onChange={(e) => setSelectedChannels((c) => ({ ...c, shopify: e.target.checked }))}
+                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                />
+                <span>Shopify 独立站退货与订单备注</span>
+              </label>
+              <label className="check-label">
+                <input
+                  type="checkbox"
+                  checked={selectedChannels.zendesk}
+                  onChange={(e) => setSelectedChannels((c) => ({ ...c, zendesk: e.target.checked }))}
+                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                />
+                <span>Zendesk 客服工单与买家消息</span>
+              </label>
+            </div>
+          </div>
           <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
             首要目标保存到当前工作区，用于设定总览重点排序；无论怎么选，P0 安全风险始终置顶。
           </p>

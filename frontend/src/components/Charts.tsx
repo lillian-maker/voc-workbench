@@ -104,7 +104,7 @@ export const HorizontalBarChart: React.FC<{
       >
         {data.map((d, idx) => {
           const y = idx * rowH + 8;
-          const barW = Math.max(4, (d.value / max) * 280);
+          const barW = Math.max(4, (d.value / max) * 252);
           const fill = d.highlight ? 'var(--chart-blue-1)' : 'var(--chart-blue-3)';
           return (
             <g key={d.label} transform={`translate(0, ${y})`}>
@@ -112,7 +112,7 @@ export const HorizontalBarChart: React.FC<{
                 {d.highlight ? '▶ ' : ''}
                 {d.label.length > 13 ? `${d.label.slice(0, 12)}…` : d.label}
               </text>
-              <rect x={148} y={4} width={280} height={16} rx={4} fill="var(--bg-surface-hover)" />
+              <rect x={148} y={4} width={252} height={16} rx={4} fill="var(--bg-surface-hover)" />
               <rect
                 x={148}
                 y={4}
@@ -127,7 +127,7 @@ export const HorizontalBarChart: React.FC<{
                 // Diagonal hatching gives non-highlighted bars a pattern, so emphasis does not rely on colour alone.
                 <rect x={148} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
               )}
-              <text x={438} y={16} fontSize={12} fontWeight={600} fill="var(--ink-primary)">
+              <text x={410} y={16} fontSize={12} fontWeight={600} fill="var(--ink-primary)">
                 {d.displayValue ?? `${d.value}%`}
               </text>
             </g>
