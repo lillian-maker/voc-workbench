@@ -174,7 +174,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(350)
             cs_summary = pg.locator("[data-testid=role-focus-summary]").inner_text()
             cs_p0_card = urgent_sec.locator("article").first
-            cs_lang_highlighted = cs_p0_card.locator(".badge-info", has_text="覆盖：").count() == 1
+            cs_lang_highlighted = cs_p0_card.locator(".badge-info", has_text="US · 英语").count() == 1
             cs_date_badge = "最近：2026-12-10" in cs_p0_card.inner_text()
             cs_ph = q_input.get_attribute("placeholder")
             runner.check(

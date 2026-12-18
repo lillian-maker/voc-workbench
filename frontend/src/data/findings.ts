@@ -15,6 +15,7 @@ function mapQuote(q: OverviewQuote, fallbackTitle: string): OriginalQuote {
     lang: q.lang_code || q.lang.toUpperCase(),
     langLabel: q.lang_label || q.lang_cn,
     platform: q.platform_label || q.platform || '公开评论',
+    sourceDomain: q.source_domain ?? undefined,
     rating: q.rating,
     date: q.occurred_at,
     buyerTag: `匿名买家 · ${q.lang_cn}`,

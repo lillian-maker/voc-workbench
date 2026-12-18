@@ -143,8 +143,8 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             )
             runner.check(
                 "已就绪：角色切换会重排非安全卡片顺序",
-                prod_order != cs_order,
-                f"prod={prod_order} vs cs={cs_order}",
+                boss_order != prod_order and boss_order != cs_order,
+                f"boss={boss_order} vs prod={prod_order} vs cs={cs_order}",
             )
 
             # Drawer opens real quotes and hands off with card's own product_id

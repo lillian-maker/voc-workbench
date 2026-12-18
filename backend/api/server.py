@@ -478,8 +478,12 @@ class VocApiRouter:
             where_parts.append("product_id = ?")
             bind_params.append(str(params["product_id"]))
         if params.get("source_domain"):
-            where_parts.append("source_domain = ?")
-            bind_params.append(str(params["source_domain"]))
+            sd = str(params["source_domain"]).strip().lower()
+            if sd == "private_all":
+                where_parts.append("source_domain != 'review'")
+            elif sd != "all":
+                where_parts.append("source_domain = ?")
+                bind_params.append(sd)
 
         limit = int(params.get("limit", 20))
         theme_id = str(params.get("theme_id") or "").strip()

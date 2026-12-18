@@ -197,7 +197,10 @@ def filter_voices(
             continue
         if country_norm and str(v.get("country_code") or "").upper() != country_norm:
             continue
-        if source_norm and str(v.get("source_domain") or "").lower() != source_norm:
+        if source_norm == "private_all":
+            if str(v.get("source_domain") or "review").lower() == "review":
+                continue
+        elif source_norm and str(v.get("source_domain") or "").lower() != source_norm:
             continue
         if anchor_dt is not None and window_days is not None:
             raw_ts = v.get("occurred_at")

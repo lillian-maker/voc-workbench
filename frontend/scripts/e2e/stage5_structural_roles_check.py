@@ -143,7 +143,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 and ops_urg_titles == ["电气与过热安全隐患", "密封渗漏与防水失效", "核心功能失效与故障"]
                 and ops_opp_count == 3
                 and "近 21 天环比 +6.59pp" in ops_p1_text
-                and "站点：US" in ops_p1_text
+                and "US · 英语" in ops_p1_text
                 and "95% 置信区间" not in ops_p1_text,
                 f"kpis={ops_kpis} | titles={ops_urg_titles} | opp={ops_opp_count}",
             )
@@ -163,10 +163,10 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(200)
             cs_opp_cards_after = pg.locator("section[data-section='opportunity'] article").count()
             runner.check(
-                "角色 5（客服）：专属 4 卡 KPI + 最新日期倒序（均为 2026-12-10 最新客诉）+ 正向卖点默认折叠可展开",
+                "角色 5（客服）：专属 4 卡 KPI + 最新日期倒序（同日按负面条数降序）+ 正向卖点默认折叠可展开",
                 cs_kpis == ["高危安全客诉（P0 置顶）", "私有渠道待关注", "多语种差评站点覆盖", "已转交专家跟进"]
                 and "10 条" in cs_kpi2_text
-                and cs_urg_titles == ["电气与过热安全隐患", "密封渗漏与防水失效", "核心功能失效与故障"]
+                and cs_urg_titles == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
                 and "最近：2026-12-10" in cs_p1_text
                 and "2026-12-10" in cs_p1_text
                 and cs_opp_collapsed

@@ -42,6 +42,7 @@ import stage2_overview_check
 import stage3_closed_loop_check
 import stage4_roles_and_routing_check
 import stage5_structural_roles_check
+import stage6_overview_polish_check
 
 
 def _run_a11y(base_url: str) -> int:
@@ -83,6 +84,7 @@ def main() -> int:
         "stage3": lambda: stage3_closed_loop_check.run(base),
         "stage4": lambda: stage4_roles_and_routing_check.run(base),
         "stage5": lambda: stage5_structural_roles_check.run(base),
+        "stage6": lambda: stage6_overview_polish_check.run(base),
         "db_stress": lambda: db_stress.run(args.stress_seconds),
         "a11y": lambda: _run_a11y(base),
     }
@@ -94,7 +96,7 @@ def main() -> int:
             print(f"Unknown suite(s): {', '.join(unknown)}. Valid: {', '.join(registry)}", file=sys.stderr)
             return 2
     else:
-        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e6", "e7", "g1", "batch1", "batch2", "stage1", "stage2", "stage3", "stage4", "stage5", "db_stress"]
+        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e6", "e7", "g1", "batch1", "batch2", "stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "db_stress"]
         if args.with_a11y:
             selected.append("a11y")
 

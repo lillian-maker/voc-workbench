@@ -49,10 +49,25 @@ export const SliceFilterBar: React.FC<Props> = ({
   const vineCount = available?.vine_count ?? 0;
   const active = hasActiveSliceFilters(filters);
 
+  const reviewSource = sources.find((s) => s.domain === 'review') ?? null;
+  const privateSources = sources.filter((s) => s.domain !== 'review');
+  const privateTotal = privateSources.reduce((acc, s) => acc + s.count, 0);
+  const privateStaleHours = privateSources
+    .map((s) => staleDomains?.[s.domain]?.age_hours)
+    .filter((h): h is number => typeof h === 'number');
+  const privateMaxStaleHours = privateStaleHours.length > 0 ? Math.max(...privateStaleHours) : null;
+
   const selectedSourceObj = filters.source_domain
     ? sources.find((s) => s.domain === filters.source_domain) ?? null
     : null;
-  const selectedStaleInfo = filters.source_domain ? staleDomains?.[filters.source_domain] ?? null : null;
+  const selectedStaleInfo =
+    filters.source_domain === 'private_all'
+      ? privateMaxStaleHours !== null
+        ? { age_hours: privateMaxStaleHours, isPrivateAll: true }
+        : null
+      : filters.source_domain && staleDomains?.[filters.source_domain]
+        ? { age_hours: staleDomains[filters.source_domain].age_hours, isPrivateAll: false }
+        : null;
 
   // Positive-semantics binding: checked [x] means Vine is EXCLUDED (default); unchecked [ ] means Vine is INCLUDED.
   const excludeVine = !filters.include_vine;
@@ -147,7 +162,21 @@ export const SliceFilterBar: React.FC<Props> = ({
               onChange={(e) => onChange({ ...filters, source_domain: e.target.value || null })}
             >
               <option value="">全部渠道</option>
-              {sources.map((s) => {
+              {reviewSource && (
+                <option key={reviewSource.domain} value={reviewSource.domain}>
+                  {reviewSource.label_cn} ({reviewSource.count})
+                  {staleDomains?.[reviewSource.domain]
+                    ? ` · ${formatAge(staleDomains[reviewSource.domain].age_hours)}`
+                    : ''}
+                </option>
+              )}
+              {privateTotal > 0 && (
+                <option value="private_all">
+                  全部私有渠道 ({privateTotal})
+                  {privateMaxStaleHours !== null ? ` · ${formatAge(privateMaxStaleHours)}` : ''}
+                </option>
+              )}
+              {privateSources.map((s) => {
                 const staleInfo = staleDomains?.[s.domain];
                 const lagSuffix = staleInfo ? ` · ${formatAge(staleInfo.age_hours)}` : '';
                 return (
@@ -200,8 +229,9 @@ export const SliceFilterBar: React.FC<Props> = ({
           data-testid="stale-channel-context"
         >
           <span>
-            当前所选渠道「{selectedSourceObj?.label_cn ?? filters.source_domain}」数据更新于{' '}
-            {formatAge(selectedStaleInfo.age_hours)}，相关结论可能滞后。
+            {selectedStaleInfo.isPrivateAll
+              ? `当前所选渠道「全部私有渠道」包含滞后数据源（更新于 ${formatAge(selectedStaleInfo.age_hours)}），相关结论可能滞后。`
+              : `当前所选渠道「${selectedSourceObj?.label_cn ?? filters.source_domain}」数据更新于 ${formatAge(selectedStaleInfo.age_hours)}，相关结论可能滞后。`}
           </span>
           {onSyncFreshness && (
             <button

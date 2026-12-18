@@ -68,12 +68,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p1_text = p1_card.inner_text()
             p1_h3 = p1_card.locator("h3").inner_text().strip()
             runner.check(
-                "任务 1：风险卡片标题去商品前缀、不暴露 95% 区间、删除复述摘要、商品名仅出现 1 次",
+                "任务 1：风险卡片标题去商品前缀、不暴露 95% 区间、删除复述摘要、单本品不重复印商品名",
                 p0_h3 == "电气与过热安全隐患"
                 and p1_h3 == "密封渗漏与防水失效"
                 and "95% 区间" not in p0_text
                 and "95% 区间" not in p1_text
-                and p1_text.count("暖芽便携恒温温奶器 Pro") == 1
+                and p1_text.count("暖芽便携恒温温奶器 Pro") == 0
                 and p1_text.count("密封渗漏与防水失效") == 1
                 and "发现 4 条负面原话" not in p1_text
                 and "[老板建议]" in p1_text,

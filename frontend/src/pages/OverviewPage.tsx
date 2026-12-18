@@ -4,6 +4,7 @@ import {
   EFFECT_REVIEW_ITEMS,
   FindingItem,
   isExecutionCommand,
+  OriginalQuote,
   OtherScenarioTile,
   RolePerspective,
   ROLES,
@@ -61,6 +62,99 @@ function extractQuoteSites(item: FindingItem): string[] {
 
 function hasOneStarQuote(item: FindingItem): boolean {
   return item.quotes.some((q) => q.rating === 1);
+}
+
+function countOneStarQuotes(item: FindingItem): number {
+  return item.quotes.filter((q) => q.rating === 1).length;
+}
+
+const DOMAIN_LABEL_CN: Record<string, string> = {
+  review: '公开评论',
+  return: '退货原因',
+  service_ticket: '客服工单',
+  buyer_message: '买家消息',
+  order: '订单备注',
+};
+
+const LANG_SHORT_MAP: Record<string, string> = {
+  英语: '英',
+  德语: '德',
+  日语: '日',
+  法语: '法',
+  西班牙语: '西',
+  意大利语: '意',
+  中文: '中',
+};
+
+const SITE_TO_LANG: Record<string, string> = {
+  US: '英语',
+  UK: '英语',
+  CA: '英语',
+  DE: '德语',
+  JP: '日语',
+  FR: '法语',
+  ES: '西班牙语',
+  IT: '意大利语',
+};
+
+const SITE_PRIORITY = ['US', 'DE', 'JP', 'UK', 'FR', 'CA', 'ES', 'IT'];
+
+function sortSiteCodes(siteSet: Set<string>): string[] {
+  return Array.from(siteSet).sort((a, b) => {
+    const ia = SITE_PRIORITY.indexOf(a);
+    const ib = SITE_PRIORITY.indexOf(b);
+    if (ia !== -1 || ib !== -1) {
+      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    }
+    return a.localeCompare(b);
+  });
+}
+
+function formatSiteLangBadge(item: FindingItem): string | null {
+  const sites = extractQuoteSites(item);
+  const rawLangs = item.langsSummary
+    ? item.langsSummary
+        .split(/\s*\/\s*/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const orderedLangs: string[] = [];
+  for (const s of sites) {
+    const mapped = SITE_TO_LANG[s];
+    if (mapped && rawLangs.includes(mapped) && !orderedLangs.includes(mapped)) {
+      orderedLangs.push(mapped);
+    }
+  }
+  for (const l of rawLangs) {
+    if (!orderedLangs.includes(l)) orderedLangs.push(l);
+  }
+  const sitePart = sites.join(' / ');
+  const langPart =
+    orderedLangs.length > 1
+      ? orderedLangs.map((l) => LANG_SHORT_MAP[l] ?? l.replace(/语$/, '')).join('/')
+      : orderedLangs[0] ?? '';
+  if (sitePart && langPart) return `${sitePart} · ${langPart}`;
+  if (sitePart) return sitePart;
+  if (langPart) return langPart;
+  return null;
+}
+
+function isPrivateChannelQuote(q: OriginalQuote): boolean {
+  return Boolean(q.sourceDomain && q.sourceDomain !== 'review');
+}
+
+function formatChannelComposition(item: FindingItem): string {
+  if (item.sourceBreakdown && item.sourceBreakdown.length > 0) {
+    return item.sourceBreakdown.map((s) => `${s.labelCn} ${s.count}`).join(' · ');
+  }
+  const counts = new Map<string, number>();
+  for (const q of item.quotes) {
+    const label = q.sourceDomain ? DOMAIN_LABEL_CN[q.sourceDomain] ?? q.platform : q.platform;
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([label, cnt]) => `${label} ${cnt}`)
+    .join(' · ');
 }
 
 const ROLE_FOCUS_SUMMARY: Record<RolePerspective, string> = {
@@ -180,6 +274,14 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     return [logistics, ...SAMPLE_SCENARIO_TILES];
   }, []);
 
+  const ownProductCount = useMemo(() => {
+    if (typeof stats?.own_products_count === 'number') return stats.own_products_count;
+    if (productsRes.state === 'ready') return productsRes.data.own_products.length;
+    if (stats) return Math.max(0, stats.monitored_products_count - stats.competitor_products_count);
+    return 1;
+  }, [stats, productsRes]);
+  const showPerCardSkuBadge = ownProductCount > 1;
+
   const headerSubtitle = useMemo(() => {
     if (stats && setupStage === 'not_started') {
       return '还没有监测商品 · 接入数据后，这里按你的角色排序问题，安全项始终置顶。';
@@ -192,11 +294,6 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
         ? '正在读取监测范围 · 安全项始终置顶 · 切换视角将自动调整关注重点与信息粒度。'
         : '监测范围暂未读取成功 · 安全项始终置顶 · 切换视角将自动调整关注重点与信息粒度。';
     }
-    const ownProductCount =
-      stats.own_products_count ??
-      (productsRes.state === 'ready'
-        ? productsRes.data.own_products.length
-        : Math.max(0, stats.monitored_products_count - stats.competitor_products_count));
     const compProductCount = stats.competitor_products_count;
 
     if (
@@ -220,7 +317,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     }
 
     return `本品 ${ownProductCount} 款 · 对比竞品 ${compProductCount} 款（已收集 ${stats.total_voices.toLocaleString()} 条声音）· 安全项始终置顶 · 切换视角将自动调整关注重点与信息粒度`;
-  }, [stats, statsRes.state, setupStage, productsRes]);
+  }, [stats, statsRes.state, setupStage, ownProductCount]);
 
   const quickQueryIntents = useMemo(() => {
     const productName = primaryOwn?.title ?? '主力本品';
@@ -260,8 +357,13 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
         const la = latestQuoteDate(a);
         const lb = latestQuoteDate(b);
         if (lb !== la) return lb.localeCompare(la);
-        const oa = hasOneStarQuote(a) ? 1 : 0;
-        const ob = hasOneStarQuote(b) ? 1 : 0;
+        // Deterministic same-date secondary sort: negative count DESC -> multi-site count DESC -> 1-star count DESC
+        if (b.metric.numerator !== a.metric.numerator) return b.metric.numerator - a.metric.numerator;
+        const sa = extractQuoteSites(a).length;
+        const sb = extractQuoteSites(b).length;
+        if (sb !== sa) return sb - sa;
+        const oa = countOneStarQuotes(a);
+        const ob = countOneStarQuotes(b);
         if (ob !== oa) return ob - oa;
       }
       return a.roleOrder[role] - b.roleOrder[role];
@@ -472,8 +574,23 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
         <strong>{role}视角</strong>：{ROLE_FOCUS_SUMMARY[role]}
       </span>
       {isCsRole && stats?.data_freshness?.is_stale && (
-        <span style={{ color: 'var(--status-warning)', fontWeight: 600 }}>
-          优先关注退货原因 / 客服工单 / 买家消息（工单已滞后，建议先同步）
+        <span className="row" style={{ gap: 6, color: 'var(--status-warning)', fontWeight: 600 }}>
+          <span>优先关注退货原因 / 客服工单 / 买家消息 ·</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            data-testid="cs-role-sync-btn"
+            style={{
+              color: 'var(--status-warning)',
+              textDecoration: 'underline',
+              padding: '2px 6px',
+              minHeight: 24,
+            }}
+            disabled={syncingFreshness}
+            onClick={() => void handleRefresh()}
+          >
+            {syncingFreshness ? '正在同步最新工单…' : '工单已滞后，建议先同步'}
+          </button>
         </span>
       )}
     </div>
@@ -554,10 +671,20 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
         ? `${staleDomainEntries.length} 渠道滞后 ${formatAge(maxStaleHours).replace(/前$/, '')}`
         : '全渠道已同步最新';
 
-    const countries = stats?.available_filters?.countries ?? [];
-    const csSiteOrder = ['US', 'DE', 'JP'].filter((c) => countries.includes(c));
-    const remainingCountries = countries.filter((c) => !csSiteOrder.includes(c));
-    const orderedSites = [...csSiteOrder, ...remainingCountries];
+    // Compute multilingual negative site coverage strictly from REAL negative findings (never hardcoded!)
+    const allNegSiteSet = new Set<string>();
+    for (const f of allUrgentSorted) {
+      for (const s of extractQuoteSites(f)) allNegSiteSet.add(s);
+    }
+    const visibleNegSiteSet = new Set<string>();
+    for (const f of urgentItems) {
+      for (const s of extractQuoteSites(f)) visibleNegSiteSet.add(s);
+    }
+    const negSitesAll = sortSiteCodes(allNegSiteSet);
+    const foldedNegSites = negSitesAll.filter((s) => !visibleNegSiteSet.has(s));
+    const monitoredCountries = stats?.available_filters?.countries ?? [];
+    const zeroNegSites = monitoredCountries.filter((c) => !allNegSiteSet.has(c));
+
     const nonEnOneStar = allUrgentSorted.find(
       (f) => !f.isSafety && f.quotes.some((q) => q.rating === 1 && q.lang !== 'EN')
     );
@@ -582,10 +709,13 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
       privateBreakdown,
       stalePrivateBadge,
       hasStalePrivate: staleDomainEntries.length > 0,
-      orderedSitesStr: orderedSites.length > 0 ? orderedSites.join(' / ') : '全站点',
+      negSitesAll,
+      negSitesStr: negSitesAll.length > 0 ? negSitesAll.join(' / ') : '暂无负面',
+      foldedNegSites,
+      zeroNegSites,
       nonEnHint,
     };
-  }, [safetyItems, nonSafetyUrgent, allUrgentSorted, allOppSorted, stats]);
+  }, [safetyItems, nonSafetyUrgent, allUrgentSorted, urgentItems, allOppSorted, stats]);
 
   const handleActionsKpiClick = () => {
     if (totalActionsCount === 0) {
@@ -861,12 +991,10 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
           <button
             type="button"
             className="kpi-pulse-tile"
+            data-testid="cs-kpi-private-channels"
             onClick={() => {
-              if (roleKpiMetrics.hasStalePrivate) {
-                void handleRefresh();
-              } else {
-                setFilters((prev) => ({ ...prev, source_domain: 'service_ticket' }));
-              }
+              setFilters((prev) => ({ ...prev, source_domain: 'private_all' }));
+              window.requestAnimationFrame(() => jumpToSection('urgent-heading'));
             }}
           >
             <span className="kpi-pulse-label">私有渠道待关注</span>
@@ -876,20 +1004,37 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 {roleKpiMetrics.stalePrivateBadge}
               </span>
             </div>
-            <span className="kpi-pulse-sub">{roleKpiMetrics.privateBreakdown}</span>
+            <span className="kpi-pulse-sub">
+              {roleKpiMetrics.privateBreakdown} ·{' '}
+              {filters.source_domain === 'private_all' ? '已筛选全部私有渠道' : '点击一键筛选全部私有渠道'}
+            </span>
           </button>
 
           <button
             type="button"
             className="kpi-pulse-tile"
-            onClick={() => jumpToSection('urgent-heading')}
+            data-testid="cs-kpi-multilingual-sites"
+            onClick={() => {
+              if (roleKpiMetrics.foldedNegSites.length > 0) {
+                setShowAllUrgent(true);
+              }
+              window.requestAnimationFrame(() => jumpToSection('urgent-heading'));
+            }}
           >
             <span className="kpi-pulse-label">多语种差评站点覆盖</span>
             <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{roleKpiMetrics.orderedSitesStr}</strong>
+              <strong className="kpi-pulse-value">{roleKpiMetrics.negSitesStr}</strong>
               <span className="badge badge-info">{roleKpiMetrics.nonEnHint}</span>
             </div>
-            <span className="kpi-pulse-sub">已按最新反馈日期倒序排列 · 点击定位</span>
+            <span className="kpi-pulse-sub">
+              {roleKpiMetrics.foldedNegSites.length > 0
+                ? `含折叠项中的 ${roleKpiMetrics.foldedNegSites.join(' / ')} 站反馈 · 点击展开全部 ${allUrgentCount} 项`
+                : roleKpiMetrics.zeroNegSites.length > 0
+                  ? `${roleKpiMetrics.zeroNegSites.join(' / ')} 站当前无负面 · 点击定位`
+                  : roleKpiMetrics.negSitesAll.length > 0
+                    ? `已展示全部 ${allUrgentCount} 项覆盖站点 · 按最新日期倒序`
+                    : '当前筛选范围内暂无多语种负面'}
+            </span>
           </button>
 
           <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
@@ -1003,10 +1148,22 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
       ? `样本不足（${item.metric.numerator} / ${item.metric.denominator}），点击核验原话`
       : `${countableHint}；${item.metric.deltaDetail ? `${item.metric.deltaDetail}；` : ''}95% 置信区间 ${item.metric.range95}（点开抽屉查看完整统计明细）`;
     const spotlight = highlightedFindingId === item.id;
-    const sites = extractQuoteSites(item);
+    const siteLangBadge = formatSiteLangBadge(item);
     const latestDate = latestQuoteDate(item);
+    const channelComposition = formatChannelComposition(item);
+    const oneStarCount = countOneStarQuotes(item);
+    const quoteSampleSize = item.quotes.length;
+    const oneStarPct = quoteSampleSize > 0 ? Math.round((oneStarCount / quoteSampleSize) * 100) : 0;
     const q0 = isCsRole
-      ? [...item.quotes].sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0]
+      ? [...item.quotes].sort((a, b) => {
+          const pa = isPrivateChannelQuote(a) ? 1 : 0;
+          const pb = isPrivateChannelQuote(b) ? 1 : 0;
+          if (pb !== pa) return pb - pa;
+          const oa = a.rating === 1 ? 1 : 0;
+          const ob = b.rating === 1 ? 1 : 0;
+          if (ob !== oa) return ob - oa;
+          return (b.date || '').localeCompare(a.date || '');
+        })[0]
       : item.quotes[0];
     // Boss role uses concise Chinese-only quote summary on cards (unless insufficient sample or missing zh)
     const showBossZhOnly = isBossRole && !item.insufficientSample && Boolean(q0?.zh);
@@ -1025,7 +1182,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
         }
         onClick={() => selectFinding(item)}
       >
-        {/* Layer 1: Role-focused status badges + unified top-right CTA */}
+        {/* Layer 1: Slim high-SNR role badges (3-4 max) + unified top-right CTA */}
         <div className="row-between" style={{ marginBottom: 6, gap: 8, alignItems: 'flex-start' }}>
           <div className="row" style={{ gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
             {isUrgent ? (
@@ -1039,9 +1196,11 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 机会 · {item.opportunityType ?? item.category}
               </span>
             )}
-            <span className="badge badge-neutral">{item.sku}</span>
 
-            {/* Ops lens front-loads 21-day delta & site distribution */}
+            {/* Multi-SKU workspaces show per-card SKU; single own-product avoids repeating header SKU on every card */}
+            {showPerCardSkuBadge && <span className="badge badge-neutral">{item.sku}</span>}
+
+            {/* Ops lens front-loads 21-day delta */}
             {isOpsRole && !item.insufficientSample && item.metric.delta && (
               <span
                 className={`badge ${
@@ -1058,26 +1217,22 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 {item.metric.delta}
               </span>
             )}
-            {isOpsRole && sites.length > 0 && (
-              <span className="badge badge-info">站点：{sites.join(' / ')}</span>
-            )}
 
-            {/* Non-Ops urgency reason */}
-            {isUrgent && !isOpsRole && item.priorityReason && !item.isSafety && (
+            {/* Non-Ops & non-CS urgency reason (CS drops competitor benchmark noise) */}
+            {isUrgent && !isOpsRole && !isCsRole && item.priorityReason && !item.isSafety && (
               <span className="badge badge-neutral">{item.priorityReason}</span>
             )}
 
-            {/* CS lens highlights latest feedback date + language coverage + sites */}
+            {/* CS lens highlights latest feedback date */}
             {isCsRole && latestDate && (
               <span className="badge badge-warning">最近：{latestDate}</span>
             )}
-            {item.langsSummary && (
-              <span className={`badge ${isCsRole ? 'badge-info' : 'badge-neutral'}`}>
-                覆盖：{item.langsSummary}
+
+            {/* Merged Site + Language badge (eliminates duplicate 覆盖 + 站点 badges) */}
+            {siteLangBadge && (
+              <span className={`badge ${isCsRole || isOpsRole ? 'badge-info' : 'badge-neutral'}`}>
+                {siteLangBadge}
               </span>
-            )}
-            {isCsRole && sites.length > 0 && (
-              <span className="badge badge-neutral">站点：{sites.join(' / ')}</span>
             )}
 
             {renderHandoffBadge(item)}
@@ -1113,17 +1268,27 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
                 {isProductRole && countableShort && `（${countableShort}）`}
                 {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${item.metric.range95}`}
-                {!item.insufficientSample && !isOpsRole && (
+                {!item.insufficientSample && !isOpsRole && !isCsRole && (
                   <>
                     {' · '}
                     {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
                     {item.metric.delta}
                   </>
                 )}
-                {!item.insufficientSample &&
+                {isCsRole ? (
+                  <>
+                    {channelComposition && ` · 渠道构成：${channelComposition}`}
+                    {quoteSampleSize > 0 &&
+                      (item.insufficientSample
+                        ? ` · 含 1★ ${oneStarCount} 条`
+                        : ` · 1★ 占比 ${oneStarPct}%（${oneStarCount}/${quoteSampleSize} 条）`)}
+                  </>
+                ) : (
+                  !item.insufficientSample &&
                   item.competitorMedianRatePct !== null &&
                   item.competitorMedianRatePct !== undefined &&
-                  ` · 竞品同口径中位 ${item.competitorMedianRatePct.toFixed(2)}%`}
+                  ` · 竞品同口径中位 ${item.competitorMedianRatePct.toFixed(2)}%`
+                )}
               </span>
             </div>
           </div>
@@ -1140,27 +1305,32 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
                 {isProductRole && countableShort && `（${countableShort}）`}
                 {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${item.metric.range95}`}
-                {!item.insufficientSample && !isOpsRole && (
+                {!item.insufficientSample && !isOpsRole && !isCsRole && (
                   <>
                     {' · '}
                     {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
                     {item.metric.delta}
                   </>
                 )}
-                {item.competitorPainRatePct !== null &&
-                  item.competitorPainRatePct !== undefined &&
-                  ` · 同期 ${item.competitorCount ?? ''} 款竞品该主题负面占比中位 ${item.competitorPainRatePct.toFixed(1)}%`}
+                {isCsRole
+                  ? channelComposition && ` · 渠道构成：${channelComposition}`
+                  : item.competitorPainRatePct !== null &&
+                    item.competitorPainRatePct !== undefined &&
+                    ` · 同期 ${item.competitorCount ?? ''} 款竞品该主题负面占比中位 ${item.competitorPainRatePct.toFixed(1)}%`}
               </span>
             </div>
           </>
         )}
 
-        {/* Layer 3: Representative quote (Boss concise Chinese-only; other roles full multilingual + zh) */}
+        {/* Layer 3: Representative quote (Boss concise Chinese-only; CS prioritizes private-channel / newest 1-star quote) */}
         {q0 && (
           <div className="card-subtle" style={{ padding: '7px 10px', fontSize: 'var(--text-xs)', marginBottom: 8 }}>
             <div className="row-between" style={{ color: 'var(--ink-muted)', marginBottom: 2, gap: 6 }}>
               <span>
-                代表原话：{q0.platform} · {q0.langLabel}
+                {isCsRole && isPrivateChannelQuote(q0)
+                  ? `代表原话（${DOMAIN_LABEL_CN[q0.sourceDomain ?? ''] ?? '私有渠道'}）：`
+                  : '代表原话：'}
+                {q0.platform} · {q0.langLabel}
                 {q0.rating !== null ? ` · ${q0.rating}★` : ''} · {q0.date}
               </span>
               {extraQuotes > 0 ? (
@@ -1243,7 +1413,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
             {isOpsRole
               ? '按近 21 天环比增幅与一星冲击排序 · P0 始终置顶'
               : isCsRole
-                ? '按最新客诉日期倒序排列 · P0 高危安全始终置顶'
+                ? '按最新日期倒序，同日按负面条数降序 · P0 高危安全始终置顶'
                 : isBrandRole
                   ? '非安全类口碑减分项（P0 已单独置顶于顶部）'
                   : '安全风险始终置顶 · 点开卡片核验原话并交给专家'}
@@ -1296,16 +1466,20 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
             </h2>
             <span className="badge badge-info">{allOpportunityCount} 项正向卖点</span>
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-              客服视角优先处理客诉，售前答疑参考可按需展开
+              {allOpportunityCount > 0
+                ? '客服视角优先处理客诉，售前答疑参考可按需展开'
+                : '当前筛选范围内暂无正向卖点，重置筛选后可查看全部正向口碑'}
             </span>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setOppDisplayOverride('all')}
-          >
-            展开 {allOpportunityCount} 项正向卖点
-          </button>
+          {allOpportunityCount > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setOppDisplayOverride('all')}
+            >
+              展开 {allOpportunityCount} 项正向卖点
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -1367,7 +1541,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
             <div className="grid-2">{opportunityItems.map(renderFindingCard)}</div>
           )}
 
-          {!isBrandRole && matrixLeadStrip}
+          {!isBrandRole && !isCsRole && matrixLeadStrip}
         </>
       )}
     </section>

@@ -21,6 +21,7 @@ export interface OriginalQuote {
   lang: string;
   langLabel: string;
   platform: string;
+  sourceDomain?: string;
   rating: number | null;
   date: string;
   buyerTag: string;
