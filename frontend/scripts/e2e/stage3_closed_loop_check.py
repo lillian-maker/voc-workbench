@@ -90,8 +90,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # ----------------------------------------------------------------
             subtitle = pg.locator(".page-subtitle").first.inner_text()
             runner.check(
-                "漏洞 1.3：页头明确写清「38 条公开评论 + 10 条退货/工单/消息，其中 40 条已打标可计数」",
-                "38 条公开评论 + 10 条退货/工单/消息，其中 40 条已打标可计数" in subtitle,
+                "漏洞 1.3：页头明确写清「38 条公开评论 + 10 条退货/工单/消息，共 48 条已打标可计数」",
+                "38 条公开评论 + 10 条退货/工单/消息，共 48 条已打标可计数" in subtitle,
                 subtitle,
             )
 
@@ -102,24 +102,23 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p1_c1_text = p1_card1.inner_text()
             p1_c2_text = p1_card2.inner_text()
             runner.check(
-                "漏洞 1.2：密封渗漏（10.00% vs 12.50%）显示「优于竞品中位 2.5pp」且无重复 21 天上升标签",
-                "10.00%" in p1_c1_text
-                and "4 / 40 条可计数样本" in p1_c1_text
+                "漏洞 1.2：密封渗漏（10.42% vs 12.50%）显示「优于竞品中位 2.1pp」且无重复 21 天上升标签",
+                "10.42%" in p1_c1_text
+                and "5 / 48 条可计数样本" in p1_c1_text
                 and "竞品同口径中位 12.50%" in p1_c1_text
-                and "优于竞品中位 2.5pp" in p1_c1_text
+                and "优于竞品中位 2.1pp" in p1_c1_text
                 and "差于竞品" not in p1_c1_text
                 and "50.0%" not in p1_c1_text
                 and "近 21 天上升" not in p1_c1_text
-                and "近 21 天环比 +6.59pp" in p1_c1_text,
+                and "近 21 天环比 +5.94pp" in p1_c1_text,
                 p1_c1_text.replace("\n", " ")[:240],
             )
             runner.check(
-                "漏洞 1.2：核心功能失效（12.50% vs 12.50%）显示「与竞品中位持平」无口径倒挂",
-                "12.50%" in p1_c2_text
-                and "5 / 40 条可计数样本" in p1_c2_text
+                "漏洞 1.2：核心功能失效（14.58% vs 12.50%）显示「差于竞品中位 +2.1pp」数学自洽",
+                "14.58%" in p1_c2_text
+                and "7 / 48 条可计数样本" in p1_c2_text
                 and "竞品同口径中位 12.50%" in p1_c2_text
-                and "与竞品中位持平" in p1_c2_text
-                and "差于竞品" not in p1_c2_text,
+                and "差于竞品中位 +2.1pp" in p1_c2_text,
                 p1_c2_text.replace("\n", " ")[:240],
             )
 
@@ -164,8 +163,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"spot={has_spot_kpi4}, focused={focused_p0}, toast={toast_kpi4[:60]}",
             )
 
-            # Filter to service_ticket (hides P0 review card) -> click KPI 2 -> auto-resets filters & spotlights P0
-            pg.get_by_label("按数据渠道筛选").select_option("service_ticket")
+            # Filter to order (neutral order note only -> hides P0) -> click KPI 2 -> auto-resets filters & spotlights P0
+            pg.get_by_label("按数据渠道筛选").select_option("order")
             pg.wait_for_timeout(900)
             pg.locator(".kpi-pulse-tile").nth(1).click()
             pg.wait_for_timeout(1200)

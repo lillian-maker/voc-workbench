@@ -46,10 +46,11 @@ class Stage6PrivateChannelTest(unittest.TestCase):
         self.assertEqual(ov["total_voices"], 10)
         self.assertEqual(ov["own_review_voices_count"], 0)
         self.assertEqual(ov["own_private_voices_count"], 10)
-        self.assertEqual(ov["own_countable_voices_count"], 2)
+        self.assertEqual(ov["own_countable_voices_count"], 10)
         self.assertEqual(ov["active_filters"]["source_domain"], "private_all")
-        # Both countable private findings (seal leakage buyer_message + core function return) surface cleanly
+        # P0 Zendesk overheating ticket + seal leakage + core function all surface cleanly
         tids = {f["theme_id"] for f in ov["findings"]}
+        self.assertIn("THM-PQ-01", tids)
         self.assertIn("THM-PQ-10", tids)
         self.assertIn("THM-PQ-05", tids)
 

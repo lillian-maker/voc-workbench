@@ -4,7 +4,7 @@ import { FeedbackType, postEvent, trackEvent } from '../api/events';
 import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
 import { filterSubIssuesForFinding } from '../data/subIssueFilter';
 import { TrendLineChart } from './Charts';
-import { ExpertAuthLevels } from './ConnectExpertModal';
+import { ExpertAuthLevels, UNIFIED_EXPERT_OPTIONS } from './ConnectExpertModal';
 import { Dialog } from './Dialog';
 import { InlineLabelCorrector } from './InlineLabelCorrector';
 import { LabelFeedback } from './LabelFeedback';
@@ -42,17 +42,31 @@ const DOMAIN_CN: Record<string, string> = {
   order: '订单备注',
 };
 
-const EXPERT_OPTIONS = [
-  '产品安全与客诉响应专家',
-  '品控与产品改良专家',
-  '产品研发与体验改良专家',
-  '商品卖点与内容策划专家',
-  '商品运营与详情页专家',
-  '供应链与物流履约专家',
-  '客服体验与退货减损专家',
-  '品牌增长与详情页专家',
-  '定价与转化优化专家',
-];
+const EXPERT_OPTIONS: readonly string[] = UNIFIED_EXPERT_OPTIONS;
+
+function dynamicCausePlaceholder(finding: FindingItem, isActiveHandedOff: boolean): string {
+  if (isActiveHandedOff) {
+    return '例如：补充最新批次原话或站点客诉进展，写入当前交接单';
+  }
+  if (finding.isSafety) {
+    return '例如：已核实发烫客诉批次与线材规格，建议优先排查充电接口温控与线束保护';
+  }
+  if (finding.layer === 'opportunity') {
+    return '例如：已核验多国买家高频好评原话，建议优先提炼到主图第 2 张与 A+ 对比表';
+  }
+  return `例如：已核实「${finding.title}」相关批次与多语种反馈，请结合随包原话推进改善`;
+}
+
+function adaptRoleNoteForExpert(rawNote: string, defaultExpert: string, effectiveExpert: string): string {
+  if (!rawNote || effectiveExpert === defaultExpert) return rawNote;
+  let updated = rawNote.split(defaultExpert).join(effectiveExpert);
+  for (const exp of UNIFIED_EXPERT_OPTIONS) {
+    if (exp !== effectiveExpert && updated.includes(exp)) {
+      updated = updated.split(exp).join(effectiveExpert);
+    }
+  }
+  return updated;
+}
 
 function fmtSubmittedAt(iso?: string | null): string {
   if (!iso) return '刚刚';
@@ -330,12 +344,32 @@ export const FindingDrawer: React.FC<Props> = ({
 
   const submitPrimaryHandoff = (extra?: { forceDuplicate?: boolean; duplicateReason?: string }) => {
     if (rejectedCause && !extra?.forceDuplicate) return;
+    if (authLevels && !authLevels.l1Summary) return;
+    if (!confirmedCause && !finding.isSample) {
+      setConfirmedCause(true);
+      onCauseConfirmed?.(finding.id);
+      void postEvent('wb_label_feedback', {
+        claim_id: finding.id,
+        theme_id: finding.themeId,
+        feedback_type: 'confirm_cause',
+      });
+    }
     onHandoff(finding, causeNote.trim() || undefined, {
       ...extra,
       selectedQuoteIds: selectedQuoteIds.length > 0 ? selectedQuoteIds : finding.quotes.slice(0, 3).map((q) => q.id),
       expertName: effectiveExpert,
     });
   };
+
+  const selectedQuotesPreview = finding.quotes.filter((q) => selectedQuoteIds.includes(q.id));
+  const hasSelectedPrivateQuotes = selectedQuotesPreview.some(isPrivateQuote);
+  const effectiveRoleActionText = adaptRoleNoteForExpert(
+    finding.roleNote[activeRole],
+    finding.handoffTarget,
+    effectiveExpert
+  );
+  const l1Disabled = Boolean(authLevels && !authLevels.l1Summary);
+  const l2Disabled = Boolean(authLevels && !authLevels.l2QuotesMetrics);
 
   const firstQuote = finding.quotes[0];
   const firstQuoteChecked = firstQuote ? selectedQuoteIds.includes(firstQuote.id) : false;
@@ -997,6 +1031,16 @@ export const FindingDrawer: React.FC<Props> = ({
                   <span className="badge badge-info">
                     已选随包原话：{selectedQuoteIds.length} 条
                   </span>
+                  {finding.quotes.length >= 2 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ fontSize: 'var(--text-xs)' }}
+                      onClick={() => switchTab('quotes')}
+                    >
+                      调整勾选原话 →
+                    </button>
+                  )}
                 </div>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
                   <div>
@@ -1006,9 +1050,78 @@ export const FindingDrawer: React.FC<Props> = ({
                   </div>
                   <div>
                     <strong>[{activeRole}视角建议动作]：</strong>
-                    {finding.roleNote[activeRole]}
+                    {effectiveRoleActionText}
                   </div>
                 </div>
+                {!l2Disabled && selectedQuotesPreview.length > 0 && (
+                  <div
+                    className="stack-xs"
+                    style={{ paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}
+                    data-testid="handoff-selected-quotes-summary"
+                  >
+                    <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                      随包附带原话摘要（共 {selectedQuotesPreview.length} 条 · 已脱敏）
+                    </div>
+                    {selectedQuotesPreview.slice(0, 4).map((q) => (
+                      <div
+                        key={`preview-${q.id}`}
+                        style={{
+                          fontSize: 'var(--text-xs)',
+                          color: 'var(--ink-secondary)',
+                          background: 'var(--bg-canvas)',
+                          padding: '6px 8px',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--border-hairline)',
+                        }}
+                      >
+                        <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>
+                          {quoteChannelLabel(q)} · {q.langLabel} · {q.rating !== null ? `${q.rating}★` : '无星级'} · {q.date}
+                        </span>
+                        <span>{(q.zh || q.original).slice(0, 72)}</span>
+                      </div>
+                    ))}
+                    {selectedQuotesPreview.length > 4 && (
+                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        另含 {selectedQuotesPreview.length - 4} 条已勾选原话将随包发送
+                      </div>
+                    )}
+                  </div>
+                )}
+                {hasSelectedPrivateQuotes && (
+                  <div style={{ fontSize: 11, color: 'var(--status-warning)', fontWeight: 500 }}>
+                    提示：当前随包原话包含私有渠道记录（退货/工单/消息）；若顶部提示数据滞后，建议同步最新工单后再派单。
+                  </div>
+                )}
+              </div>
+            )}
+
+            {l1Disabled && (
+              <div
+                className="card-subtle"
+                role="alert"
+                style={{
+                  padding: '8px 12px',
+                  fontSize: 'var(--text-xs)',
+                  color: 'var(--status-danger)',
+                  borderLeft: '3px solid var(--status-danger)',
+                }}
+              >
+                当前已关闭 L1 基础交接授权，已暂停新建派单。请先在右上角「Sage App 专家」重新开启 L1 后提交。
+              </div>
+            )}
+
+            {l2Disabled && !l1Disabled && (
+              <div
+                className="card-subtle"
+                role="status"
+                style={{
+                  padding: '8px 12px',
+                  fontSize: 'var(--text-xs)',
+                  color: 'var(--status-warning)',
+                  borderLeft: '3px solid var(--status-warning)',
+                }}
+              >
+                提示：当前已关闭 L2 原话与指标包授权，本次交接仅发送基础摘要，不会随包附带上述原话片段。
               </div>
             )}
 
@@ -1041,11 +1154,7 @@ export const FindingDrawer: React.FC<Props> = ({
                   setCauseNote(e.target.value);
                   if (noteStatusMsg) setNoteStatusMsg(null);
                 }}
-                placeholder={
-                  isActiveHandedOff
-                    ? '例如：新增德站 2 条原话反馈，建议专家一并核查欧规温控探头'
-                    : '例如：已核对工厂 11 月来料批次，确认硅胶垫圈硬度偏软导致倾斜渗漏'
-                }
+                placeholder={dynamicCausePlaceholder(finding, isActiveHandedOff)}
                 style={{
                   width: '100%',
                   padding: 10,
@@ -1084,18 +1193,7 @@ export const FindingDrawer: React.FC<Props> = ({
 
       <div className="drawer-footer">
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          {!confirmedCause && !rejectedCause && !finding.isSample && activeTab !== 'summary' ? (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={confirmingQuick}
-              onClick={() => void handleQuickConfirm()}
-            >
-              {confirmingQuick ? '记录中…' : '标记已核实'}
-            </button>
-          ) : confirmedCause ? (
-            <span className="badge badge-success">原因已确认</span>
-          ) : null}
+          {confirmedCause && <span className="badge badge-success">原因已确认</span>}
 
           {rejectedCause && !isActiveHandedOff ? (
             <span
@@ -1110,7 +1208,7 @@ export const FindingDrawer: React.FC<Props> = ({
                 ? `已交给：${finding.handoffTarget}（${finding.activeAction?.status_cn}）`
                 : isClosedImproved
                   ? `已闭环：${finding.handoffTarget}`
-                  : `交给：${effectiveExpert}（附 ${selectedQuoteIds.length} 条原话）`}
+                  : `交给：${effectiveExpert}（附 ${l2Disabled ? 0 : selectedQuoteIds.length} 条原话）`}
             </span>
           )}
         </div>
@@ -1145,13 +1243,13 @@ export const FindingDrawer: React.FC<Props> = ({
             data-testid="drawer-next-handoff-btn"
             onClick={() => switchTab('handoff')}
           >
-            {`下一步：预览交接包（附 ${selectedQuoteIds.length} 条原话）→`}
+            {`下一步：预览交接包（附 ${l2Disabled ? 0 : selectedQuoteIds.length} 条原话）→`}
           </button>
         ) : (
           <button
             type="button"
             className="btn btn-primary"
-            disabled={rejectedCause}
+            disabled={rejectedCause || l1Disabled}
             data-testid="drawer-confirm-handoff-btn"
             onClick={() => submitPrimaryHandoff()}
           >

@@ -457,7 +457,7 @@ export const EFFECT_REVIEW_ITEMS: EffectReviewItem[] = [
     findingId: 'f-urgent-02',
     title: '暖芽 Mini 转接环对照图上线详情页与随箱卡片',
     sku: '暖芽 Mini 轻享温奶杯',
-    expertName: '商品运营与详情页专家',
+    expertName: '品牌增长与详情页专家',
     appStatus: '已达标待复检',
     syncedAt: '38 分钟前同步自 Sage App',
     sentimentDelta21d: '+8.9% 情绪回升',

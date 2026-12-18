@@ -74,10 +74,10 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 and boss_urg_sec.locator("article").count() == 3
                 and boss_opp_sec.locator("article").count() == 2
                 and "95% 置信区间" not in boss_p1_text
-                and "38 公开评论 + 2 退货/消息" not in boss_p1_text
+                and "38 公开评论 + 10 退货/工单/消息" not in boss_p1_text
                 and "The lid seal started leaking" not in boss_p1_text
                 and "每天使用一个月后盖子密封圈开始漏" in boss_p1_text
-                and "+ 其余 3 条原话（抽屉核验）" in boss_p1_text
+                and "+ 其余 4 条原话（抽屉核验）" in boss_p1_text
                 and "+ 其余 7 条原话（抽屉核验）" in boss_opp1_text,
                 f"kpis={boss_kpis}",
             )
@@ -94,11 +94,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "角色 2（产品）：切换工程专属 4 卡 KPI + 硬件故障置顶 + 完整 95% 置信区间 / 分母拆解 / 外语原文",
                 prod_kpis == ["安全预警（P0 硬件隐患）", "硬件/功能类负面聚焦", "可计数样本与统计口径", "待研发闭环项"]
-                and "9 条" in prod_kpi_all
+                and "12 条" in prod_kpi_all
                 and "NPS 95% 置信区间" in prod_kpi_all
                 and prod_urg_titles == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
                 and "95% 置信区间" in prod_p1_text
-                and "38 公开评论 + 2 退货/消息" in prod_p1_text
+                and "38 公开评论 + 10 退货/工单/消息" in prod_p1_text
                 and "Nach zwei Wochen zeigt das Display" in prod_p1_text,
                 f"kpis={prod_kpis} | titles={prod_urg_titles}",
             )
@@ -139,11 +139,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "角色 4（运营）：专属 4 卡 KPI + 按近 21 天环比排序 + 3 项 Listing 卖点全展开 + 卡片前置环比与站点",
                 ops_kpis == ["本品综合星级波动", "近期升温最快风险", "Listing 卖点反击机会", "安全合规底线（P0 置顶）"]
-                and "+6.59pp" in ops_kpi2_text
-                and ops_urg_titles == ["电气与过热安全隐患", "密封渗漏与防水失效", "核心功能失效与故障"]
+                and "+6.64pp" in ops_kpi2_text
+                and ops_urg_titles == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
                 and ops_opp_count == 3
-                and "近 21 天环比 +6.59pp" in ops_p1_text
-                and "US · 英语" in ops_p1_text
+                and "近 21 天环比 +6.64pp" in ops_p1_text
+                and "DE / US · 德/英" in ops_p1_text
                 and "95% 置信区间" not in ops_p1_text,
                 f"kpis={ops_kpis} | titles={ops_urg_titles} | opp={ops_opp_count}",
             )

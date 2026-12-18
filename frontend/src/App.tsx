@@ -138,6 +138,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     clearAnnouncements();
+    window.scrollTo({ top: 0, behavior: 'auto' });
     if (currentPath === '/workbench/new') {
       const hashQuery = window.location.hash.split('?')[1] ?? '';
       if (new URLSearchParams(hashQuery).get('template')) {
@@ -169,7 +170,7 @@ export const App: React.FC = () => {
     window.location.hash = `#${path}`;
     setCurrentPath(pathOnly);
     setHashSearch(searchOnly);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'auto' });
   };
 
   const handleHandoff = async (
@@ -178,7 +179,7 @@ export const App: React.FC = () => {
     opts?: HandoffSubmitOptions
   ) => {
     if (!authLevels.l1Summary) {
-      showToast('请先在右上角「Sage App 专家」中至少开启 L1 授权，再打包交给专家。');
+      showToast('请先在右上角「Sage App 专家」中至少开启 L1 授权，再确认交给专家。');
       setConnectModalOpen(true);
       return;
     }
@@ -254,6 +255,7 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          onRoleChange={setActiveRole}
           onSelectFinding={setSelectedFinding}
           onDataMutated={bumpDataVersion}
           onNavigate={navigate}
@@ -269,6 +271,7 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          onRoleChange={setActiveRole}
           onSelectFinding={setSelectedFinding}
           onDataMutated={bumpDataVersion}
           onNavigate={navigate}
@@ -284,6 +287,7 @@ export const App: React.FC = () => {
             routeSearch={`?new=1&${hashQuery}`}
             refreshVersion={overviewVersion}
             activeRole={activeRole}
+            onRoleChange={setActiveRole}
             savedSnippets={savedSnippets}
             onRemoveSnippet={removeReportSnippet}
             onSelectFinding={setSelectedFinding}
@@ -299,6 +303,7 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          onRoleChange={setActiveRole}
           savedSnippetsCount={savedSnippets.length}
           onSelectFinding={setSelectedFinding}
           onSaveReportSnippet={addReportSnippet}
@@ -315,6 +320,7 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          onRoleChange={setActiveRole}
           l4AutoEffectSync={authLevels.l4AutoEffectSync}
           onSelectFinding={setSelectedFinding}
           onActionUpdated={bumpDataVersion}
@@ -328,6 +334,7 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          onRoleChange={setActiveRole}
           savedSnippets={savedSnippets}
           onRemoveSnippet={removeReportSnippet}
           onSelectFinding={setSelectedFinding}
@@ -418,7 +425,7 @@ export const App: React.FC = () => {
               l3ProductMatrix: false,
               l4AutoEffectSync: false,
             });
-            showToast('已一键撤销全部 Sage App 专家连接授权。');
+            showToast('已一键撤销全部 Sage App 专家连接授权（不会删除历史交接与回看记录）。');
           }}
           onClose={() => setConnectModalOpen(false)}
         />

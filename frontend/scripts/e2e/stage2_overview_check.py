@@ -80,8 +80,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"p0_h3={p0_h3}, p1_h3={p1_h3}, sku_cnt={p1_text.count('暖芽便携恒温温奶器 Pro')}, theme_cnt={p1_text.count('密封渗漏与防水失效')}",
             )
             runner.check(
-                "口径 2：P0 卡片明确标注「近 21 天环比 +7.14pp」并区分全量 2.50% (1 / 40)",
-                "2.50%" in p0_text and "1 / 40 条可计数样本" in p0_text and "近 21 天环比 +7.14pp" in p0_text,
+                "口径 2：P0 卡片明确标注「近 21 天环比 +9.09pp」并区分全量 4.17% (2 / 48)",
+                "4.17%" in p0_text and "2 / 48 条可计数样本" in p0_text and "近 21 天环比 +9.09pp" in p0_text,
                 p0_text.replace("\n", " ")[:220],
             )
 
@@ -135,8 +135,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"opp2_h3={opp2_h3}",
             )
             runner.check(
-                "口径 3：便携性与收纳设计 8 / 40 原话闭环（1 条代表原话 + 其余 7 条原话 = 8 条）",
-                "8 / 40 条可计数样本" in opp1_text and "+ 其余 7 条原话（抽屉核验）" in opp1_text,
+                "口径 3：便携性与收纳设计 8 / 48 原话闭环（1 条代表原话 + 其余 7 条原话 = 8 条）",
+                "8 / 48 条可计数样本" in opp1_text and "+ 其余 7 条原话（抽屉核验）" in opp1_text,
                 opp1_text.replace("\n", " ")[:220],
             )
             opp_cards.nth(0).locator("button.card-link-btn").click()

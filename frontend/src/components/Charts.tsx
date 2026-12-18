@@ -5,6 +5,7 @@ export interface BarDatum {
   value: number;
   displayValue?: string;
   highlight?: boolean;
+  key?: string;
 }
 
 interface DataTableSpec {
@@ -84,9 +85,11 @@ const ChartFrame: React.FC<{ title?: string; subtitle?: string; table: DataTable
 
 export const HorizontalBarChart: React.FC<{
   title?: string;
+  subtitle?: string;
   data: BarDatum[];
   maxVal?: number;
-}> = ({ title, data, maxVal }) => {
+  onRowClick?: (datum: BarDatum, idx: number) => void;
+}> = ({ title, subtitle, data, maxVal, onRowClick }) => {
   const max = maxVal ?? Math.max(...data.map((d) => d.value), 1);
   const rowH = 34;
   const height = data.length * rowH + 16;
@@ -96,6 +99,7 @@ export const HorizontalBarChart: React.FC<{
   return (
     <ChartFrame
       title={title}
+      subtitle={subtitle}
       table={{
         caption: label,
         columns: ['项目', '数值'],
@@ -110,28 +114,38 @@ export const HorizontalBarChart: React.FC<{
       >
         {data.map((d, idx) => {
           const y = idx * rowH + 8;
-          const barW = Math.max(4, (d.value / max) * 252);
+          // Zero values render 0 bar width (never draw a misleading phantom bar for 0-count items)
+          const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 252);
           const fill = d.highlight ? 'var(--chart-blue-1)' : 'var(--chart-blue-3)';
           return (
-            <g key={d.label} transform={`translate(0, ${y})`}>
-              <text x={0} y={16} fontSize={12} fill="var(--ink-secondary)" fontWeight={d.highlight ? 700 : 500}>
-                {d.highlight ? '▶ ' : ''}
+            <g
+              key={d.key ?? d.label}
+              transform={`translate(0, ${y})`}
+              style={onRowClick ? { cursor: 'pointer' } : undefined}
+              onClick={onRowClick ? () => onRowClick(d, idx) : undefined}
+            >
+              <title>{onRowClick ? `${d.label}：${d.displayValue ?? `${d.value}%`}（点击筛选或下钻）` : `${d.label}：${d.displayValue ?? `${d.value}%`}`}</title>
+              <text x={0} y={16} fontSize={12} fill={onRowClick ? 'var(--brand-primary)' : 'var(--ink-secondary)'} fontWeight={d.highlight ? 700 : 500}>
                 {d.label.length > 13 ? `${d.label.slice(0, 12)}…` : d.label}
               </text>
               <rect x={148} y={4} width={252} height={16} rx={4} fill="var(--bg-surface-hover)" />
-              <rect
-                x={148}
-                y={4}
-                width={barW}
-                height={16}
-                rx={4}
-                fill={fill}
-                stroke={d.highlight ? 'var(--chart-blue-6)' : 'none'}
-                strokeWidth={d.highlight ? 1.5 : 0}
-              />
-              {!d.highlight && (
-                // Diagonal hatching gives non-highlighted bars a pattern, so emphasis does not rely on colour alone.
-                <rect x={148} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
+              {barW > 0 && (
+                <>
+                  <rect
+                    x={148}
+                    y={4}
+                    width={barW}
+                    height={16}
+                    rx={4}
+                    fill={fill}
+                    stroke={d.highlight ? 'var(--chart-blue-6)' : 'none'}
+                    strokeWidth={d.highlight ? 1.5 : 0}
+                  />
+                  {!d.highlight && (
+                    // Diagonal hatching gives non-highlighted bars a pattern, so emphasis does not rely on colour alone.
+                    <rect x={148} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
+                  )}
+                </>
               )}
               <text x={410} y={16} fontSize={12} fontWeight={600} fill="var(--ink-primary)">
                 {d.displayValue ?? `${d.value}%`}
@@ -304,9 +318,17 @@ function segmentedPath(pts: { x: number; y: number | null }[]): string {
 }
 
 export const BeforeAfterEffectChart: React.FC<{
-  series: { label: string; treatment: number | null; control: number | null; isIntervention?: boolean }[];
+  series: {
+    label: string;
+    treatment: number | null;
+    control: number | null;
+    ownSamples?: number;
+    controlSamples?: number;
+    isIntervention?: boolean;
+  }[];
   showControl?: boolean;
   title?: string;
+  subtitle?: string;
   ownLabel?: string;
   controlLabel?: string;
   unit?: string;
@@ -314,23 +336,40 @@ export const BeforeAfterEffectChart: React.FC<{
   series,
   showControl = true,
   title = '干预前后口碑走势',
+  subtitle,
   ownLabel = '本品',
-  controlLabel = '同品类对照基线',
+  controlLabel = '10 款竞品中位',
   unit = '',
 }) => {
-  const width = 560;
-  const height = 200;
-  const padL = 42;
-  const padR = 20;
-  const padT = 24;
-  const padB = 30;
+  const width = 580;
+  const height = 226;
+  const padL = 46;
+  const padR = 26;
+  const padT = 30;
+  const padB = 38;
   const numericVals = series
     .flatMap((s) => (showControl ? [s.treatment, s.control] : [s.treatment]))
     .filter((v): v is number => v !== null && v !== undefined && Number.isFinite(v));
   const rawMin = numericVals.length ? Math.min(...numericVals) : 0;
-  const rawMax = numericVals.length ? Math.max(...numericVals) : 100;
-  const minV = Math.max(0, rawMin - 6);
-  const maxV = Math.min(100, Math.max(rawMax + 6, minV + 10));
+  const rawMax = numericVals.length ? Math.max(...numericVals) : 60;
+  let minV = 0;
+  let maxV = 60;
+  let step = 20;
+  if (rawMin < 0) {
+    // Signed range (e.g. NPS -100..+100): compute clean round ticks spanning negative to >= 0
+    const spanRaw = Math.max(Math.max(0, rawMax) - rawMin, 40);
+    step = spanRaw <= 60 ? 20 : spanRaw <= 110 ? 25 : 50;
+    minV = Math.max(-100, Math.floor(rawMin / step) * step);
+    maxV = Math.min(100, Math.max(0, Math.ceil(rawMax / step) * step));
+    if (maxV - minV < step * 2) maxV = Math.min(100, minV + step * 3);
+  } else {
+    // Non-negative range (% rates): lock Y-axis to clean 0-based round-10/20/25 ticks
+    step = rawMax <= 30 ? 10 : rawMax <= 80 ? 20 : 25;
+    minV = 0;
+    maxV = Math.min(100, Math.max(step * 3, Math.ceil(rawMax / step) * step));
+  }
+  const ticks: number[] = [];
+  for (let v = minV; v <= maxV; v += step) ticks.push(v);
   const span = Math.max(maxV - minV, 1);
 
   const mapX = (idx: number) => padL + (idx / Math.max(series.length - 1, 1)) * (width - padL - padR);
@@ -342,20 +381,24 @@ export const BeforeAfterEffectChart: React.FC<{
   const interventionIdx = series.findIndex((s) => s.isIntervention);
   const interventionX = interventionIdx >= 0 ? mapX(interventionIdx) : null;
   const hasGaps = series.some((s) => s.treatment === null || (showControl && s.control === null));
+  const hasSampleCounts = series.some((s) => s.ownSamples !== undefined);
 
   const tPath = segmentedPath(tPts);
   const cPath = segmentedPath(cPts);
 
-  const fmtCell = (v: number | null) => (v === null || v === undefined ? '无样本' : `${v}${unit}`);
+  const fmtCell = (v: number | null, n?: number) => {
+    if (v === null || v === undefined) return '无样本';
+    return n !== undefined ? `${v}${unit}（n=${n}）` : `${v}${unit}`;
+  };
   const columns = showControl ? ['时间点', ownLabel, controlLabel, '备注'] : ['时间点', ownLabel, '备注'];
   const rows = series.map((s) =>
     showControl
-      ? [s.label, fmtCell(s.treatment), fmtCell(s.control), s.isIntervention ? '专家动作落地' : '']
-      : [s.label, fmtCell(s.treatment), s.isIntervention ? '专家动作落地' : '']
+      ? [s.label, fmtCell(s.treatment, s.ownSamples), fmtCell(s.control, s.controlSamples), s.isIntervention ? '专家动作落地' : '']
+      : [s.label, fmtCell(s.treatment, s.ownSamples), s.isIntervention ? '专家动作落地' : '']
   );
 
   return (
-    <ChartFrame title={title} table={{ caption: `${title}数据表`, columns, rows }}>
+    <ChartFrame title={title} subtitle={subtitle} table={{ caption: `${title}数据表`, columns, rows }}>
       <div className="row chart-legend" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
         <span className="row" style={{ gap: 6 }}>
           <svg width="22" height="10" aria-hidden="true">
@@ -388,15 +431,14 @@ export const BeforeAfterEffectChart: React.FC<{
         style={{ width: '100%', height: 'auto', display: 'block' }}
         role="img"
         aria-label={`${title}：${series
-          .map((s) => `${s.label} ${ownLabel} ${fmtCell(s.treatment)}${showControl ? `，${controlLabel} ${fmtCell(s.control)}` : ''}${s.isIntervention ? '（专家落地）' : ''}`)
+          .map((s) => `${s.label} ${ownLabel} ${fmtCell(s.treatment, s.ownSamples)}${showControl ? `，${controlLabel} ${fmtCell(s.control, s.controlSamples)}` : ''}${s.isIntervention ? '（专家落地）' : ''}`)
           .join('；')}`}
       >
-        {[0, 0.5, 1].map((t) => {
-          const y = padT + t * (height - padT - padB);
-          const val = Math.round(maxV - t * span);
+        {ticks.map((val) => {
+          const y = padT + (1 - (val - minV) / span) * (height - padT - padB);
           return (
-            <g key={t}>
-              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="var(--border-hairline)" />
+            <g key={val}>
+              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="var(--border-hairline)" strokeDasharray={val === 0 ? undefined : '3 3'} />
               <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={10} fill="var(--ink-muted)">
                 {val}
                 {unit}
@@ -434,7 +476,9 @@ export const BeforeAfterEffectChart: React.FC<{
                   fill="var(--bg-canvas)"
                   stroke="var(--chart-blue-3)"
                   strokeWidth={1.6}
-                />
+                >
+                  <title>{`${p.label} ${controlLabel}：${fmtCell(p.control, p.controlSamples)}`}</title>
+                </rect>
               )
             )}
           </>
@@ -442,26 +486,45 @@ export const BeforeAfterEffectChart: React.FC<{
         {tPath && (
           <path d={tPath} fill="none" stroke="var(--chart-blue-1)" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
         )}
-        {tPts.map((p) => (
-          <g key={p.label}>
-            {p.y !== null ? (
-              <>
-                <circle cx={p.x} cy={p.y} r={4} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2} />
-                <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--chart-blue-6)">
-                  {p.treatment}
-                  {unit}
+        {tPts.map((p, idx) => {
+          // Place treatment label below point if control point sits right above it (prevents overlap like on 11/26)
+          const cPt = cPts[idx];
+          const labelBelow =
+            p.y !== null &&
+            showControl &&
+            cPt?.y !== null &&
+            cPt.y < p.y &&
+            Math.abs(p.y - cPt.y) < 22 &&
+            p.y < height - padB - 24;
+          const labelY = p.y !== null ? (labelBelow ? p.y + 16 : Math.max(12, p.y - 10)) : height - padB - 8;
+          return (
+            <g key={p.label}>
+              {p.y !== null ? (
+                <>
+                  <circle cx={p.x} cy={p.y} r={4} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2}>
+                    <title>{`${p.label} ${ownLabel}：${fmtCell(p.treatment, p.ownSamples)}`}</title>
+                  </circle>
+                  <text x={p.x} y={labelY} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--chart-blue-6)">
+                    {p.treatment}
+                    {unit}
+                  </text>
+                </>
+              ) : (
+                <text x={p.x} y={height - padB - 8} textAnchor="middle" fontSize={9} fill="var(--ink-muted)">
+                  无样本
                 </text>
-              </>
-            ) : (
-              <text x={p.x} y={height - padB - 6} textAnchor="middle" fontSize={9} fill="var(--ink-muted)">
-                无样本
+              )}
+              <text x={p.x} y={height - 18} textAnchor="middle" fontSize={10} fill="var(--ink-muted)">
+                {p.label}
               </text>
-            )}
-            <text x={p.x} y={height - 8} textAnchor="middle" fontSize={11} fill="var(--ink-muted)">
-              {p.label}
-            </text>
-          </g>
-        ))}
+              {hasSampleCounts && (
+                <text x={p.x} y={height - 6} textAnchor="middle" fontSize={9} fill="var(--ink-muted)">
+                  {p.ownSamples ? `n=${p.ownSamples}` : 'n=0'}
+                </text>
+              )}
+            </g>
+          );
+        })}
       </svg>
     </ChartFrame>
   );

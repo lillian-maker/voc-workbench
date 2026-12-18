@@ -108,15 +108,16 @@ class Stage2OverviewTests(unittest.TestCase):
     def test_p0_delta_window_metadata_explains_250_vs_714(self) -> None:
         ov = self._get("/api/v1/workbench/overview", {"all": "1"})
         p0 = next(f for f in ov["findings"] if f["is_safety"])
-        self.assertEqual(p0["numerator"], 1)
-        self.assertEqual(p0["denominator"], 40)
-        self.assertAlmostEqual(p0["rate_pct"], 2.5)
-        self.assertEqual(p0["delta_text"], "+7.14pp")
+        # Includes both Amazon US 1-star review (v_01) AND Zendesk overheating ticket (v_zd_01)
+        self.assertEqual(p0["numerator"], 2)
+        self.assertEqual(p0["denominator"], 48)
+        self.assertAlmostEqual(p0["rate_pct"], 4.17)
+        self.assertEqual(p0["delta_text"], "+9.09pp")
         self.assertEqual(p0["delta_window_days"], 21)
         self.assertEqual(p0["delta_window_label"], "近 21 天环比")
-        self.assertEqual(p0["delta_current_numerator"], 1)
-        self.assertEqual(p0["delta_current_denominator"], 14)
-        self.assertIn("1/14", p0["delta_detail"])
+        self.assertEqual(p0["delta_current_numerator"], 2)
+        self.assertEqual(p0["delta_current_denominator"], 22)
+        self.assertIn("2/22", p0["delta_detail"])
         self.assertIn("0/26", p0["delta_detail"])
 
     def test_header_voice_breakdown_closes_against_channel_filter(self) -> None:

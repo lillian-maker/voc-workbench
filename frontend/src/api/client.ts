@@ -65,12 +65,16 @@ export interface QueryQuote {
   translated_zh?: string | null;
   theme_id?: string | null;
   theme_name?: string | null;
+  theme_name_raw?: string | null;
+  neutral_theme_name?: string | null;
   sentiment?: string | null;
+  is_safety?: boolean;
   label_method?: string | null;
 }
 
 export interface QueryFilters {
   product_id?: string;
+  product_scope?: 'own' | 'competitors' | 'all';
   theme_id?: string;
   sentiment?: string;
   country?: string;
@@ -247,6 +251,7 @@ export async function postSmartQuery(
     } else if (productIdOrFilters && typeof productIdOrFilters === 'object') {
       const f = productIdOrFilters;
       if (f.product_id) bodyPayload.product_id = f.product_id;
+      if (f.product_scope) bodyPayload.product_scope = f.product_scope;
       if (f.theme_id) bodyPayload.theme_id = f.theme_id;
       if (f.sentiment) bodyPayload.sentiment = f.sentiment;
       if (f.country) bodyPayload.country = f.country;
@@ -304,6 +309,10 @@ export interface TemplateTierInfo {
   template_code: number;
   name_cn: string;
   tiers: TemplateTierQuote[];
+  readiness_status?: 'ready' | 'partial' | 'blocked';
+  readiness_label_cn?: string;
+  readiness_note_cn?: string;
+  missing_sources?: string[];
 }
 
 export interface ReportTemplatesResponse {
@@ -563,10 +572,14 @@ export interface LiveAction {
 export interface EffectAttribution {
   has_live_series: boolean;
   has_intervention: boolean;
+  metric_name_cn?: string;
+  control_label_cn?: string;
   own_samples: number;
   control_samples: number;
   own_positive_pct: number | null;
   control_positive_pct: number | null;
+  own_nps_estimate?: number | null;
+  comp_nps_median?: number | null;
   series: AttributionPoint[];
 }
 
@@ -582,8 +595,11 @@ export const getActions = (actionId?: string) =>
 export interface ThemeCatalogItem {
   theme_id: string;
   name_cn: string;
+  neutral_label?: string;
+  positive_label?: string;
   dept_owner: string;
   risk_level: string;
+  voice_count?: number;
 }
 
 export const getThemes = () => getJson<{ themes: ThemeCatalogItem[] }>('/api/v1/workbench/themes');
@@ -939,7 +955,11 @@ export interface ProductSummary {
   sku: string;
   category: string | null;
   samples: number;
+  total_voices?: number;
+  countable_samples?: number;
   return_count?: number;
+  return_rate_numerator?: number;
+  return_rate_denominator?: number;
   ticket_count?: number;
   return_rate_pct?: number | null;
   avg_rating: number | null;
@@ -947,12 +967,18 @@ export interface ProductSummary {
   negative_rate_pct: number;
   negative_rate_ci_pct: [number, number];
   health_score: number | null;
+  health_rank?: number | null;
+  total_ranked?: number | null;
+  rating_rank?: number | null;
+  competitor_avg_rating_median?: number | null;
   recommendation: string | null;
   nps_estimate: number | null;
   nps_ci: [number, number] | null;
+  nps_formula_cn?: string | null;
   top_issue: string | null;
   top_strength: string | null;
   safety_alerts: number;
+  safety_voice_count?: number;
   open_actions: number;
 }
 
@@ -969,17 +995,28 @@ export interface ProductQuote {
   country_code?: string | null;
   theme_id?: string | null;
   theme_name: string | null;
+  theme_name_raw?: string | null;
+  neutral_theme_name?: string | null;
   sentiment?: string | null;
+  is_safety?: boolean;
   label_method?: string | null;
 }
 
 export interface MatrixCell {
   samples: number;
+  product_total_labels?: number;
+  is_safety?: boolean;
   empty_reason?: string;
   negative_count?: number;
   negative_rate_pct?: number;
+  overall_neg_rate_pct?: number;
+  overall_neg_ci_pct?: [number, number];
+  within_theme_neg_rate_pct?: number;
   positive_count?: number;
   positive_rate_pct?: number;
+  overall_pos_rate_pct?: number;
+  overall_pos_ci_pct?: [number, number];
+  within_theme_pos_rate_pct?: number;
   positive_ci_pct?: [number, number];
   positive_tone?: 'good' | 'ok' | 'low';
   mention_rate_pct?: number;
@@ -995,6 +1032,9 @@ export interface CompetitorMedianCell {
   insufficient: boolean;
   competitor_count: number;
   empty_reason?: string;
+  overall_neg_rate_pct?: number;
+  overall_pos_rate_pct?: number;
+  within_theme_neg_rate_pct?: number | null;
   negative_rate_pct?: number;
   positive_rate_pct?: number;
   mention_rate_pct?: number;
@@ -1004,15 +1044,24 @@ export interface MatrixDimension {
   theme_id: string;
   name: string;
   positive_label?: string;
+  neutral_label?: string;
   is_safety?: boolean;
+  has_competitor_data?: boolean;
+  comp_nonzero_count?: number;
   total_mentions?: number;
   handoff_target_risk?: string;
   handoff_target_opp?: string;
   own_neg_rate_pct?: number;
   own_pos_rate_pct?: number;
+  own_neg_count?: number;
+  own_pos_count?: number;
   own_samples?: number;
+  own_total_labels?: number;
+  own_within_neg_rate_pct?: number;
+  own_within_pos_rate_pct?: number;
   comp_median_neg_rate_pct?: number;
   comp_median_pos_rate_pct?: number;
+  comp_within_neg_rate_pct?: number | null;
   comp_count?: number;
   delta_vs_comp_neg_pp?: number;
   delta_vs_comp_pos_pp?: number;
@@ -1027,6 +1076,7 @@ export interface ProductsView {
   vine_excluded_count?: number;
   matrix: {
     metric: string;
+    caliber_note?: string;
     min_samples: number;
     dimensions: MatrixDimension[];
     competitor_median?: Record<string, CompetitorMedianCell>;
@@ -1036,6 +1086,7 @@ export interface ProductsView {
       is_own: boolean;
       avg_rating: number | null;
       samples: number;
+      rated_samples?: number;
       cells: Record<string, MatrixCell>;
     }[];
   };
@@ -1045,14 +1096,28 @@ export interface ProductThemeRow {
   theme_id: string;
   name: string;
   positive_label?: string;
+  neutral_label?: string;
   is_safety?: boolean;
+  is_polarized?: boolean;
   samples: number;
+  total_countable?: number;
   negative_count: number;
   positive_count: number;
+  overall_neg_rate_pct?: number;
+  overall_neg_ci_pct?: [number, number];
+  overall_pos_rate_pct?: number;
+  overall_pos_ci_pct?: [number, number];
+  within_theme_neg_rate_pct?: number;
+  within_theme_pos_rate_pct?: number;
+  comp_median_overall_neg_pct?: number | null;
+  comp_median_overall_pos_pct?: number | null;
+  delta_vs_comp_neg_pp?: number | null;
+  delta_vs_comp_pos_pp?: number | null;
   negative_rate_pct: number;
   ci_pct: [number, number];
   positive_rate_pct: number;
   recommendation: string | null;
+  risk_tier?: string;
   sub_issues?: SubIssueItem[];
 }
 
@@ -1066,8 +1131,20 @@ export interface ProductDetail {
     estimated_star_lift: number;
     projected_rating: number;
   } | null;
-  nps: { estimate: number; ci: [number, number]; samples: number; promoters: number; detractors: number } | null;
+  nps: {
+    estimate: number;
+    ci: [number, number];
+    samples: number;
+    promoters: number;
+    passives?: number;
+    detractors: number;
+    formula_cn?: string;
+    comp_median_nps?: number | null;
+    nps_gap_vs_comp?: number | null;
+    weekly_trend?: { label: string; nps: number | null; avg_rating: number | null; samples: number }[];
+  } | null;
   themes: ProductThemeRow[];
+  unlabeled_count?: number;
   languages: { lang: string; lang_cn: string; samples: number }[];
   quotes: ProductQuote[];
   available_filters?: AvailableFilters;
@@ -1136,7 +1213,8 @@ export interface UploadResult {
   missing_columns?: string[];
 }
 
-export const getConnections = () => getJson<{ platforms: PlatformConnection[] }>('/api/v1/workbench/connections');
+export const getConnections = () =>
+  getJson<{ platforms: PlatformConnection[]; domain_counts?: Record<string, number> }>('/api/v1/workbench/connections');
 
 export const postDisconnect = (connectionId: string, deleteData: boolean) =>
   postJson<{ purged_records?: number; status_cn?: string; error?: string }>(

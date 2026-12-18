@@ -591,12 +591,21 @@ def compute_calibrated_nps(
             + weights["survey_anchor"] * survey_nps
         )
         method_values = [star_nps, sent_nps, survey_nps]
+        formula_cn = "星级代理 35% + 情感代理 25% + 调研锚点 40%"
+    elif star_total > 0:
+        # Transparent single arithmetic formula when no survey anchor is connected:
+        # 5★ promoter % minus (1-3★) detractor %, matching mental arithmetic 100% across all pages.
+        weights = {"star_proxy": 1.0, "sentiment_proxy": 0.0, "survey_anchor": 0.0}
+        calibrated_nps = star_nps
+        method_values = [star_nps]
+        formula_cn = "5★ 推荐者占比 - (1~3★) 贬损者占比"
     else:
-        weights = {"star_proxy": 0.55, "sentiment_proxy": 0.45, "survey_anchor": 0.0}
-        calibrated_nps = weights["star_proxy"] * star_nps + weights["sentiment_proxy"] * sent_nps
-        method_values = [star_nps, sent_nps]
+        weights = {"star_proxy": 0.0, "sentiment_proxy": 1.0, "survey_anchor": 0.0}
+        calibrated_nps = sent_nps
+        method_values = [sent_nps]
+        formula_cn = "正面情感占比 - 负面情感占比"
 
-    calibrated_nps = round(calibrated_nps, 2)
+    calibrated_nps = round(calibrated_nps, 1)
     effective_n = max(1.0, star_total if star_total > 0 else sent_total)
 
     # Approximate standard error of NPS in [-100, 100] (conservative upper bound var <= 100^2)
@@ -664,6 +673,7 @@ def compute_calibrated_nps(
             "survey_anchor": round(survey_nps, 2) if survey_nps is not None else None,
         },
         "weights": weights,
+        "formula_cn": formula_cn,
         "method_spread": round(max(method_values) - min(method_values), 2),
         "effective_n": int(effective_n),
         "period_comparison": period_comparison,

@@ -89,7 +89,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 has_rating_filter = dlg.get_by_label("按星级筛选抽屉原话").count() == 1
                 runner.check(
                     "旅程 1.2（抽屉多维核验与原话勾选）：支持渠道/语种/星级筛选与默认勾选随包原话",
-                    has_channel_filter and has_rating_filter and "已勾选 1 / 1 条随包原话" in sel_badge,
+                    has_channel_filter and has_rating_filter and "已勾选 2 / 2 条随包原话" in sel_badge,
                     sel_badge,
                 )
 
@@ -163,7 +163,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.get_by_role("dialog").get_by_role("button", name="完成设置").click()
                 runner.check(
                     "模块 A3（专家授权影响联动）：关闭 L4 自动回传时弹窗展示明确闭环影响并在「效果回看」实时警示",
-                    "21 天口碑变化" in impact_text and l4_warn_on_actions,
+                    "21 天口碑追踪" in impact_text and l4_warn_on_actions,
                 )
 
                 # ================================================================
@@ -175,19 +175,21 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.wait_for_selector("[data-testid=matrix-action-table]", timeout=8000)
                 pg.wait_for_timeout(400)
 
-                # Check positive mode zero negative stem leak
-                pg.get_by_role("group", name="对比矩阵指标视角").get_by_role("button", name="看卖点（好评率）").click()
+                # Check positive mode zero negative stem leak (on non-safety rows)
+                pg.get_by_role("group", name="对比矩阵查看维度").get_by_role("button", name="看卖点（好评提及率）").click()
                 pg.wait_for_timeout(200)
-                matrix_pos_text = pg.locator("#competitor-matrix-section").inner_text()
-                pos_clean = all(bad not in matrix_pos_text for bad in ("异常", "失效", "隐患", "渗漏", "故障"))
-
-                # Sort by lead_max and open unified FindingDrawer straight from matrix row
-                pg.get_by_role("group", name="矩阵维度快速排序").get_by_role("button", name="本品领先最大（反击机会）").click()
-                pg.wait_for_timeout(200)
-                first_matrix_handoff = pg.locator("[data-testid=matrix-action-table] tbody tr").first.get_by_role(
-                    "button", name="核验并交给专家 →"
+                non_safety_pos_rows = " ".join(
+                    pg.locator("[data-testid=matrix-action-table] tbody tr:not([data-theme-id='THM-PQ-01']) td:first-child").all_inner_texts()
                 )
-                first_matrix_handoff.click()
+                pos_clean = all(bad not in non_safety_pos_rows for bad in ("异常", "失效", "隐患", "渗漏", "故障"))
+
+                # Sort by lead_max and open unified FindingDrawer for leading non-safety opportunity row
+                pg.get_by_role("group", name="矩阵维度排序方式").get_by_role("button", name="领先最大").click()
+                pg.wait_for_timeout(200)
+                opp_matrix_handoff = pg.locator(
+                    "[data-testid=matrix-action-table] tbody tr:not([data-theme-id='THM-PQ-01'])"
+                ).first.get_by_role("button", name="核验并交给专家 →")
+                opp_matrix_handoff.click()
                 pg.wait_for_selector("[role=dialog]", timeout=5000)
                 m_dlg = pg.get_by_role("dialog")
                 m_dlg_text = m_dlg.inner_text()
@@ -223,10 +225,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="产品").click()
                 pg.wait_for_timeout(250)
 
-                # Verify role persistence across Products -> Actions -> Overview
+                # Verify role persistence across Products -> Actions -> Overview (interactive RoleLensSwitcher)
                 pg.get_by_role("navigation", name="主导航").get_by_role("button", name="商品").click()
                 pg.wait_for_timeout(400)
-                prod_role_kept = "当前视角：产品" in pg.locator("main").inner_text()
+                prod_role_kept = (
+                    pg.locator("[data-testid=global-role-switcher]")
+                    .get_by_role("button", name="产品")
+                    .get_attribute("aria-pressed")
+                    == "true"
+                )
                 pg.get_by_role("navigation", name="主导航").get_by_role("button", name="总览").click()
                 pg.wait_for_timeout(400)
                 ov_role_kept = (
@@ -266,11 +273,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 exec_boundary_text = pg.locator("[data-testid=query-execution-boundary]").inner_text()
 
                 runner.check(
-                    "旅程 3.1（查数 4 段闭环与写作边界承接）：自动承接产品视角、输出结论/口径(含95%置信区间)/原话/行动转化，并提炼客户声音依据承接写作指令",
+                    "旅程 3.1（查数闭环与写作边界承接）：自动承接产品视角、输出结论/口径/原话/下一步行动，并提炼客户声音依据承接写作指令",
                     "产品视角" in q_scope
-                    and "① 结论摘要" in q_ans
-                    and "② 统计口径与情感概览" in q_ans
-                    and "④ 行动转化" in q_ans
+                    and "结论摘要" in q_ans
+                    and "统计口径与情感概览" in q_ans
+                    and pg.locator("[data-testid=query-action-bar]").count() == 1
                     and q_drawer_opened
                     and "携带上述原话交给 Sage App 专家执行" in exec_boundary_text,
                 )
@@ -278,7 +285,6 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 # Go to Reports -> verify saved snippet & Product audience inherited -> generate Template 3
                 pg.get_by_role("navigation", name="主导航").get_by_role("button", name="报告").click()
                 pg.wait_for_selector("[data-testid=reports-saved-snippets]", timeout=8000)
-                pg.get_by_role("button", name="立即带入生成报告 →").click()
                 pg.wait_for_selector("[data-testid=report-audience-config]", timeout=5000)
                 prod_rpt_selected = (
                     pg.get_by_role("group", name="报告受众视角")
@@ -286,8 +292,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     .get_attribute("aria-pressed")
                     == "true"
                 )
-                pg.get_by_label("附带待接入场景规划说明（严格隔离于已验证统计）").check()
-                pg.get_by_role("group", name="报告模板").get_by_role("button", name=re.compile("月度 NPS")).click()
+                pg.get_by_label("附带待接入场景说明（与已验证数据隔离）").check()
+                pg.locator("[data-template-code='3']").get_by_role("button", name="月度 NPS 与竞品对标报告", exact=True).click()
                 pg.get_by_role("button", name="确认规划并生成报告").click()
                 pg.wait_for_url(re.compile(r"#/reports\?id=rpt_"), timeout=20000)
                 pg.wait_for_timeout(800)

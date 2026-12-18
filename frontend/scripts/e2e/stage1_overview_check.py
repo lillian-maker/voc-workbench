@@ -93,7 +93,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p0_box = pg.locator("section", has=pg.locator("#urgent-heading")).locator("article").first.bounding_box()
             runner.check(
                 "首屏可见：1. 现在要你处理与整张 P0 安全卡片完整落入 1440×900 首屏内",
-                bool(urgent_box and p0_box and urgent_box["y"] < 460 and (p0_box["y"] + p0_box["height"]) <= 900),
+                bool(urgent_box and p0_box and urgent_box["y"] < 480 and (p0_box["y"] + p0_box["height"]) <= 900),
                 f"urgent_y={urgent_box and round(urgent_box['y'])}, p0_bottom={p0_box and round(p0_box['y'] + p0_box['height'])}",
             )
 

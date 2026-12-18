@@ -15,6 +15,7 @@ import { buildRouteWithContext, parseHashSearchParams } from '../api/routeParams
 import { useResource } from '../api/useResource';
 import { HorizontalBarChart } from '../components/Charts';
 import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
+import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
 import { FailureState, failureToastMessage, formatAge, rateLimitMessage, StateView } from '../components/StateView';
 import { findingFromApi } from '../data/findings';
 import { FindingItem, isExecutionCommand, RolePerspective } from '../data/mockData';
@@ -24,6 +25,7 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  onRoleChange?: (role: RolePerspective) => void;
   savedSnippetsCount?: number;
   onSelectFinding?: (finding: FindingItem) => void;
   onSaveReportSnippet?: (snippet: Omit<SavedReportSnippet, 'id' | 'createdAt'>) => void;
@@ -41,6 +43,10 @@ const DOMAIN_CN: Record<string, string> = {
   service_ticket: '客服工单',
   order: '订单备注',
 };
+
+const SCOPE_OWN = '__own__';
+const SCOPE_COMP = '__competitors__';
+const SCOPE_ALL = '__all__';
 
 function wilsonRangePct(k: number, n: number): [number, number] | null {
   if (n < 10) return null;
@@ -72,46 +78,105 @@ function quotesToCsv(quotes: QueryQuote[]): string {
   return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
 }
 
-function roleQuickPresets(
-  role: RolePerspective,
-  primaryProductId: string | null
-): { label: string; f: QueryFilters }[] {
-  const own = primaryProductId ?? undefined;
+interface ParsedNlFilters {
+  productSelection?: string;
+  sentiment?: string;
+  country?: string;
+  windowDays?: string;
+  sourceDomain?: string;
+  rating?: string;
+  keyword?: string;
+}
+
+/** Extract structured filter intent from natural-language query so dropdowns & chips stay in sync. */
+function parseNlIntent(text: string): ParsedNlFilters {
+  const q = text.trim();
+  const parsed: ParsedNlFilters = {};
+  if (!q) return parsed;
+  if (/竞品对比|对比竞品|全部商品|全站/.test(q)) {
+    parsed.productSelection = SCOPE_ALL;
+  } else if (/竞品/.test(q) && !/本品/.test(q)) {
+    parsed.productSelection = SCOPE_COMP;
+  } else if (/本品|暖芽/.test(q)) {
+    parsed.productSelection = SCOPE_OWN;
+  }
+  if (/1\s*星|一星/.test(q)) parsed.rating = '1';
+  else if (/2\s*星|二星|两星/.test(q)) parsed.rating = '2';
+  else if (/3\s*星|三星/.test(q)) parsed.rating = '3';
+  else if (/4\s*星|四星/.test(q)) parsed.rating = '4';
+  else if (/5\s*星|五星/.test(q)) parsed.rating = '5';
+
+  if (/差评|负面|痛点|拖累|风险|故障|发烫|过热|渗漏|漏水|隐患|客诉/.test(q)) parsed.sentiment = 'negative';
+  else if (/好评|正面|卖点|优势|夸/.test(q)) parsed.sentiment = 'positive';
+
+  if (/德国|德站|\bDE\b/i.test(q)) parsed.country = 'DE';
+  else if (/日本|日站|\bJP\b/i.test(q)) parsed.country = 'JP';
+  else if (/美国|美站|\bUS\b/i.test(q)) parsed.country = 'US';
+
+  if (/近\s*30\s*天|本月/.test(q)) parsed.windowDays = '30';
+  else if (/近\s*90\s*天/.test(q)) parsed.windowDays = '90';
+  else if (/近\s*180\s*天/.test(q)) parsed.windowDays = '180';
+
+  if (/私有渠道|工单与退货/.test(q)) parsed.sourceDomain = 'private_all';
+  else if (/退货/.test(q) && !/风险|安全/.test(q)) parsed.sourceDomain = 'return';
+  else if (/工单/.test(q)) parsed.sourceDomain = 'service_ticket';
+  else if (/买家消息/.test(q)) parsed.sourceDomain = 'buyer_message';
+
+  if (/发烫|过热|charging port|hot/i.test(q)) parsed.keyword = '发烫';
+  else if (/漏水|渗漏|leak/i.test(q)) parsed.keyword = '漏水';
+  else if (/温控|温度|37/.test(q)) parsed.keyword = '温';
+
+  return parsed;
+}
+
+interface PresetDef {
+  label: string;
+  productSelection: string;
+  sentiment?: string;
+  country?: string;
+  windowDays?: string;
+  sourceDomain?: string;
+  rating?: string;
+  keyword?: string;
+}
+
+function roleQuickPresets(role: RolePerspective): PresetDef[] {
   switch (role) {
     case '产品':
       return [
-        { label: '本品温控与渗漏硬件负面原话', f: { product_id: own, sentiment: 'negative', limit: 50 } },
-        { label: '德国站 1 星温控偏差原话', f: { country: 'DE', rating: 1, limit: 50 } },
-        { label: '全部私有渠道退货与故障反馈', f: { source_domain: 'private_all', limit: 50 } },
-        { label: '本品高星结构体验好评', f: { product_id: own, sentiment: 'positive', limit: 50 } },
+        { label: '本品温控与渗漏硬件负面原话', productSelection: SCOPE_OWN, sentiment: 'negative' },
+        { label: '德国站 1 星温控偏差原话', productSelection: SCOPE_OWN, country: 'DE', rating: '1' },
+        { label: '全部私有渠道退货与故障反馈', productSelection: SCOPE_OWN, sourceDomain: 'private_all' },
+        { label: '本品发烫安全高危原话核验', productSelection: SCOPE_OWN, keyword: '发烫' },
       ];
     case '品牌':
       return [
-        { label: '本品高星好评卖点原话', f: { product_id: own, sentiment: 'positive', limit: 50 } },
-        { label: '美德日三站好评对比', f: { sentiment: 'positive', limit: 50 } },
-        { label: '影响口碑心智的 1 星原话', f: { product_id: own, rating: 1, limit: 50 } },
-        { label: '日站负面与体验反馈', f: { country: 'JP', sentiment: 'negative', limit: 50 } },
+        { label: '本品高星好评卖点原话', productSelection: SCOPE_OWN, sentiment: 'positive' },
+        { label: '本品与竞品好评差异对比', productSelection: SCOPE_ALL, sentiment: 'positive' },
+        { label: '影响口碑心智的 1 星原话', productSelection: SCOPE_OWN, rating: '1' },
+        { label: '日站本品真实体验原话', productSelection: SCOPE_OWN, country: 'JP' },
       ];
     case '运营':
       return [
-        { label: '近 30 天本品一星差评', f: { product_id: own, window_days: 30, rating: 1, limit: 50 } },
-        { label: '可写入 Listing 的本品高星卖点', f: { product_id: own, sentiment: 'positive', limit: 50 } },
-        { label: '德国站 1 星差评原话', f: { country: 'DE', rating: 1, limit: 50 } },
-        { label: '本品退货原因原话', f: { product_id: own, source_domain: 'return', limit: 50 } },
+        { label: '近 30 天本品一星差评', productSelection: SCOPE_OWN, windowDays: '30', rating: '1' },
+        { label: '可写入 Listing 的本品高星卖点', productSelection: SCOPE_OWN, sentiment: 'positive' },
+        { label: '德国站 1 星差评原话', productSelection: SCOPE_OWN, country: 'DE', rating: '1' },
+        { label: '本品退货原因原话', productSelection: SCOPE_OWN, sourceDomain: 'return' },
       ];
     case '客服':
       return [
-        { label: '全部私有渠道（退货/工单/消息）', f: { source_domain: 'private_all', limit: 50 } },
-        { label: '高危发烫与 1 星客诉原话', f: { product_id: own, rating: 1, limit: 50 } },
-        { label: '德国站 1 星差评原话', f: { country: 'DE', rating: 1, limit: 50 } },
-        { label: '本品全部退货原因原话', f: { product_id: own, source_domain: 'return', limit: 50 } },
+        { label: '全部私有渠道（退货/工单/消息）', productSelection: SCOPE_OWN, sourceDomain: 'private_all' },
+        { label: '高危发烫与 1 星客诉原话', productSelection: SCOPE_OWN, rating: '1' },
+        { label: '德国站 1 星差评原话', productSelection: SCOPE_OWN, country: 'DE', rating: '1' },
+        { label: '本品全部客服工单原话', productSelection: SCOPE_OWN, sourceDomain: 'service_ticket' },
       ];
     default:
+      // 老板视角：升级为 4 个经营决策型快捷问数
       return [
-        { label: '本品全部一星差评原话', f: { product_id: own, rating: 1, limit: 50 } },
-        { label: '本品高星好评卖点原话', f: { product_id: own, sentiment: 'positive', limit: 50 } },
-        { label: '德国站 1 星差评原话', f: { country: 'DE', rating: 1, limit: 50 } },
-        { label: '本品全部退货原因原话', f: { product_id: own, source_domain: 'return', limit: 50 } },
+        { label: '最拖累星级的 3 个问题', productSelection: SCOPE_OWN, sentiment: 'negative', rating: '1' },
+        { label: '对比竞品最大优势与短板', productSelection: SCOPE_ALL },
+        { label: '当前高危安全与退货风险', productSelection: SCOPE_OWN, sentiment: 'negative' },
+        { label: '本品全部 1 星差评核验', productSelection: SCOPE_OWN, rating: '1' },
       ];
   }
 }
@@ -121,6 +186,7 @@ export const QueryPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
+  onRoleChange,
   savedSnippetsCount = 0,
   onSelectFinding,
   onSaveReportSnippet,
@@ -141,10 +207,11 @@ export const QueryPage: React.FC<Props> = ({
   const [activeQueryTitle, setActiveQueryTitle] = useState('');
   const [inheritedRole, setInheritedRole] = useState<string>(() => initialParams.get('role') || '');
   const [showAllQuotes, setShowAllQuotes] = useState(false);
+  const [showAllGenericThemes, setShowAllGenericThemes] = useState(false);
   const [syncingFreshness, setSyncingFreshness] = useState(false);
 
-  // Structured multi-filter lab state
-  const [productId, setProductId] = useState('');
+  // Structured multi-filter state — product defaults to OWN ('__own__') to avoid cross-pool contamination
+  const [productSelection, setProductSelection] = useState<string>(SCOPE_OWN);
   const [themeId, setThemeId] = useState('');
   const [sentiment, setSentiment] = useState('');
   const [country, setCountry] = useState(() => initialParams.get('country') || '');
@@ -161,7 +228,7 @@ export const QueryPage: React.FC<Props> = ({
 
   const [overviewRes, reloadOverview] = useResource(() => getOverview({ all: true }), [refreshVersion]);
   const [productsRes] = useResource(() => getProducts(), [refreshVersion]);
-  const [themesRes] = useResource(getThemes);
+  const [themesRes] = useResource(getThemes, [refreshVersion]);
 
   const overviewData = overviewRes.state === 'ready' ? overviewRes.data : null;
   const setupStage = overviewData?.setup_stage;
@@ -178,32 +245,81 @@ export const QueryPage: React.FC<Props> = ({
     if (productsRes.state !== 'ready') return [];
     return [...productsRes.data.own_products, ...productsRes.data.competitor_products];
   }, [productsRes]);
+
   const allThemes = themesRes.state === 'ready' ? themesRes.data.themes : [];
+  const activeThemes = useMemo(
+    () =>
+      allThemes
+        .filter((t) => (t.voice_count ?? 0) > 0)
+        .sort((a, b) => (b.voice_count ?? 0) - (a.voice_count ?? 0)),
+    [allThemes]
+  );
+  const zeroHitThemes = useMemo(
+    () => allThemes.filter((t) => (t.voice_count ?? 0) === 0),
+    [allThemes]
+  );
+
   const effectiveRole: RolePerspective =
     (['老板', '产品', '品牌', '运营', '客服'] as const).includes(inheritedRole as RolePerspective)
       ? (inheritedRole as RolePerspective)
       : activeRole;
 
-  const currentFilters = (): QueryFilters => ({
-    product_id: productId || undefined,
-    theme_id: themeId || undefined,
-    sentiment: sentiment || undefined,
-    country: country || undefined,
-    window_days: windowDays ? Number(windowDays) : undefined,
-    source_domain: sourceDomain || undefined,
-    include_vine: includeVine || undefined,
-    rating: rating ? Number(rating) : undefined,
-    keyword: keyword.trim() || undefined,
-    limit: 50,
-  });
+  const handleRoleSwitch = (nextRole: RolePerspective) => {
+    setInheritedRole('');
+    onRoleChange?.(nextRole);
+  };
+
+  const buildApiFilters = (overrides?: Partial<{
+    productSelection: string;
+    themeId: string;
+    sentiment: string;
+    country: string;
+    windowDays: string;
+    sourceDomain: string;
+    includeVine: boolean;
+    rating: string;
+    keyword: string;
+  }>): QueryFilters => {
+    const pSel = overrides?.productSelection !== undefined ? overrides.productSelection : productSelection;
+    const tId = overrides?.themeId !== undefined ? overrides.themeId : themeId;
+    const sent = overrides?.sentiment !== undefined ? overrides.sentiment : sentiment;
+    const ctry = overrides?.country !== undefined ? overrides.country : country;
+    const win = overrides?.windowDays !== undefined ? overrides.windowDays : windowDays;
+    const dom = overrides?.sourceDomain !== undefined ? overrides.sourceDomain : sourceDomain;
+    const vine = overrides?.includeVine !== undefined ? overrides.includeVine : includeVine;
+    const rat = overrides?.rating !== undefined ? overrides.rating : rating;
+    const kw = overrides?.keyword !== undefined ? overrides.keyword : keyword;
+
+    const f: QueryFilters = {
+      theme_id: tId || undefined,
+      sentiment: sent || undefined,
+      country: ctry || undefined,
+      window_days: win && /^\d+$/.test(win) ? Number(win) : undefined,
+      source_domain: dom || undefined,
+      include_vine: vine || undefined,
+      rating: rat && /^\d+$/.test(rat) ? Number(rat) : undefined,
+      keyword: kw.trim() || undefined,
+      limit: 50,
+    };
+    if (pSel === SCOPE_OWN) {
+      f.product_scope = 'own';
+    } else if (pSel === SCOPE_COMP) {
+      f.product_scope = 'competitors';
+    } else if (pSel === SCOPE_ALL || !pSel) {
+      f.product_scope = 'all';
+    } else {
+      f.product_id = pSel;
+    }
+    return f;
+  };
 
   const runLiveQuery = async (text: string, overrideFilters?: QueryFilters) => {
-    const label = text.trim() || '按筛选条件查数';
+    const label = text.trim() || '按当前条件检索原话';
     setQuerying(true);
     setQueryFailure(null);
     setShowAllQuotes(false);
     setActiveQueryTitle(label);
-    const result = await postSmartQuery(label, overrideFilters ?? currentFilters());
+    const result = await postSmartQuery(label, overrideFilters ?? buildApiFilters());
     setQuerying(false);
     if (result.dailyLimit !== undefined) setDailyLimit(result.dailyLimit);
     if (result.quotaExceeded) {
@@ -259,13 +375,34 @@ export const QueryPage: React.FC<Props> = ({
         setHandoffPrompt(effectiveQ);
       } else if (lastAutoQuery.current !== runKey) {
         lastAutoQuery.current = runKey;
-        const inheritedFilters: QueryFilters = {
-          country: paramCountry || undefined,
-          window_days: paramWin && /^\d+$/.test(paramWin) ? Number(paramWin) : undefined,
-          source_domain: paramSource || undefined,
-          include_vine: paramVine || undefined,
-          limit: 50,
-        };
+        const parsed = parseNlIntent(effectiveQ);
+        const effScope = parsed.productSelection ?? SCOPE_OWN;
+        const effCountry = paramCountry || parsed.country || '';
+        const effWin = paramWin || parsed.windowDays || '';
+        const effSource = paramSource || parsed.sourceDomain || '';
+        const effSent = parsed.sentiment || '';
+        const effRating = parsed.rating || '';
+        const effKw = parsed.keyword || '';
+
+        setProductSelection(effScope);
+        if (effCountry) setCountry(effCountry);
+        if (effWin) setWindowDays(effWin);
+        if (effSource) setSourceDomain(effSource);
+        if (effSent) setSentiment(effSent);
+        if (effRating) setRating(effRating);
+        if (effKw) setKeyword(effKw);
+
+        const inheritedFilters = buildApiFilters({
+          productSelection: effScope,
+          country: effCountry,
+          windowDays: effWin,
+          sourceDomain: effSource,
+          sentiment: effSent,
+          rating: effRating,
+          keyword: effKw,
+          includeVine: paramVine,
+          themeId: '',
+        });
         void runLiveQuery(effectiveQ, inheritedFilters);
       }
     }
@@ -280,11 +417,41 @@ export const QueryPage: React.FC<Props> = ({
       return;
     }
     setHandoffPrompt(null);
-    void runLiveQuery(trimmed || '结构化多维筛选查数');
+    // Sync parsed NL conditions into structured dropdowns when user enters natural language
+    const parsed = parseNlIntent(trimmed);
+    const nextScope = parsed.productSelection ?? productSelection;
+    const nextSent = parsed.sentiment ?? sentiment;
+    const nextCountry = parsed.country ?? country;
+    const nextWin = parsed.windowDays ?? windowDays;
+    const nextDom = parsed.sourceDomain ?? sourceDomain;
+    const nextRating = parsed.rating ?? rating;
+    const nextKw = parsed.keyword ?? keyword;
+
+    if (parsed.productSelection) setProductSelection(nextScope);
+    if (parsed.sentiment) setSentiment(nextSent);
+    if (parsed.country) setCountry(nextCountry);
+    if (parsed.windowDays) setWindowDays(nextWin);
+    if (parsed.sourceDomain) setSourceDomain(nextDom);
+    if (parsed.rating) setRating(nextRating);
+    if (parsed.keyword) setKeyword(nextKw);
+
+    void runLiveQuery(
+      trimmed || '按筛选条件检索原话',
+      buildApiFilters({
+        productSelection: nextScope,
+        sentiment: nextSent,
+        country: nextCountry,
+        windowDays: nextWin,
+        sourceDomain: nextDom,
+        rating: nextRating,
+        keyword: nextKw,
+      })
+    );
   };
 
   const handleResetFilters = () => {
-    setProductId('');
+    setQuery('');
+    setProductSelection(SCOPE_OWN);
     setThemeId('');
     setSentiment('');
     setCountry('');
@@ -294,6 +461,33 @@ export const QueryPage: React.FC<Props> = ({
     setInheritedRole('');
     setRating('');
     setKeyword('');
+    setHandoffPrompt(null);
+  };
+
+  const handleRunPreset = (preset: PresetDef) => {
+    setQuery(preset.label);
+    setHandoffPrompt(null);
+    setProductSelection(preset.productSelection);
+    setThemeId('');
+    setSentiment(preset.sentiment ?? '');
+    setCountry(preset.country ?? '');
+    setWindowDays(preset.windowDays ?? '');
+    setSourceDomain(preset.sourceDomain ?? '');
+    setRating(preset.rating ?? '');
+    setKeyword(preset.keyword ?? '');
+    void runLiveQuery(
+      preset.label,
+      buildApiFilters({
+        productSelection: preset.productSelection,
+        themeId: '',
+        sentiment: preset.sentiment ?? '',
+        country: preset.country ?? '',
+        windowDays: preset.windowDays ?? '',
+        sourceDomain: preset.sourceDomain ?? '',
+        rating: preset.rating ?? '',
+        keyword: preset.keyword ?? '',
+      })
+    );
   };
 
   const handleSyncFreshness = async () => {
@@ -327,11 +521,12 @@ export const QueryPage: React.FC<Props> = ({
     const total = liveQuotes.length;
     const pos = liveQuotes.filter((q) => (q.sentiment ? q.sentiment === 'positive' : q.rating !== null && q.rating >= 4)).length;
     const neg = liveQuotes.filter((q) => (q.sentiment ? q.sentiment === 'negative' : q.rating !== null && q.rating <= 2)).length;
+    const safetyQuotes = liveQuotes.filter((q) => Boolean(q.is_safety));
     const posPct = Math.round((pos / total) * 100);
     const negPct = Math.round((neg / total) * 100);
     const neuPct = Math.max(0, 100 - posPct - negPct);
 
-    const byBucket: Record<string, number> = {};
+    const byBucket: Record<string, { count: number; themeId: string | null; isSafety: boolean }> = {};
     const byChannel: Record<string, number> = {};
     const bySite: Record<string, number> = {};
     for (const q of liveQuotes) {
@@ -340,18 +535,30 @@ export const QueryPage: React.FC<Props> = ({
         : q.rating !== null
           ? `${Math.round(q.rating)} 星评价`
           : DOMAIN_CN[q.source_domain] ?? '其他原话';
-      byBucket[key] = (byBucket[key] ?? 0) + 1;
+      if (!byBucket[key]) {
+        byBucket[key] = { count: 0, themeId: q.theme_id ?? null, isSafety: Boolean(q.is_safety) };
+      }
+      byBucket[key].count += 1;
+      if (q.is_safety) byBucket[key].isSafety = true;
       const ch = DOMAIN_CN[q.source_domain] ?? q.source_domain;
       byChannel[ch] = (byChannel[ch] ?? 0) + 1;
       if (q.country_code) bySite[q.country_code] = (bySite[q.country_code] ?? 0) + 1;
     }
-    const sortedBuckets = Object.entries(byBucket).sort((a, b) => b[1] - a[1]);
+    const sortedBuckets = Object.entries(byBucket).sort((a, b) => {
+      if (a[1].isSafety && !b[1].isSafety) return -1;
+      if (!a[1].isSafety && b[1].isSafety) return 1;
+      return b[1].count - a[1].count;
+    });
     const topBucket = sortedBuckets[0];
-    const bars = sortedBuckets.slice(0, 8).map(([label, count]) => ({
-      label,
-      value: Math.round((count / total) * 1000) / 10,
-      displayValue: `${((count / total) * 100).toFixed(1)}% (${count}/${total})`,
-      highlight: count === (topBucket?.[1] ?? 0),
+    // Small-sample consistency: when total < 10, hide percentages in bar chart too!
+    const isSmallSample = total < 10;
+    const bars = sortedBuckets.slice(0, 8).map(([label, meta]) => ({
+      label: meta.isSafety ? `⚠ ${label}` : label,
+      themeId: meta.themeId,
+      rawLabel: label,
+      value: isSmallSample ? meta.count : Math.round((meta.count / total) * 1000) / 10,
+      displayValue: isSmallSample ? `${meta.count} 条` : `${((meta.count / total) * 100).toFixed(1)}% (${meta.count}/${total})`,
+      highlight: meta.isSafety || meta.count === (topBucket?.[1].count ?? 0),
     }));
     const channelSummary = Object.entries(byChannel)
       .sort((a, b) => b[1] - a[1])
@@ -361,18 +568,22 @@ export const QueryPage: React.FC<Props> = ({
     const dominantSent = neg >= pos ? 'negative' : 'positive';
     const dominantCount = dominantSent === 'negative' ? neg : pos;
     const dominantCi = wilsonRangePct(dominantCount, total);
-    const conclusionText =
-      total < 10
-        ? `本次共命中 ${total} 条脱敏原话（样本不足 10 条，暂不出统计比例），最集中议题为「${topBucket?.[0] ?? '综合反馈'}」（${topBucket?.[1] ?? total} 条），其中负面 ${neg} 条、正面 ${pos} 条${siteList.length ? `，涉及站点 ${siteList.join(' / ')}` : ''}。`
-        : `本次共命中 ${total} 条脱敏原话，最集中议题为「${topBucket?.[0] ?? '综合反馈'}」（${topBucket?.[1] ?? 0}/${total} 条），整体负面占比 ${negPct}%、正面占比 ${posPct}%${siteList.length ? `，覆盖 ${siteList.join(' / ')} 站` : ''}。`;
+    const safetyPrefix =
+      safetyQuotes.length > 0 ? `【含 ${safetyQuotes.length} 条 P0 安全高危原话，已置顶】` : '';
+    const conclusionText = isSmallSample
+      ? `${safetyPrefix}本次共命中 ${total} 条脱敏原话（样本不足 10 条，暂不出统计比例），最集中议题为「${topBucket?.[0] ?? '综合反馈'}」（${topBucket?.[1].count ?? total} 条），其中负面 ${neg} 条、正面 ${pos} 条${siteList.length ? `，涉及站点 ${siteList.join(' / ')}` : ''}。`
+      : `${safetyPrefix}本次共命中 ${total} 条脱敏原话，最集中议题为「${topBucket?.[0] ?? '综合反馈'}」（${topBucket?.[1].count ?? 0}/${total} 条），整体负面占比 ${negPct}%、正面占比 ${posPct}%${siteList.length ? `，覆盖 ${siteList.join(' / ')} 站` : ''}。`;
     return {
       total,
+      isSmallSample,
       pos,
       neg,
       posPct,
       neuPct,
       negPct,
+      safetyCount: safetyQuotes.length,
       bars,
+      sortedBuckets,
       topBucket,
       channelSummary,
       siteList,
@@ -383,8 +594,120 @@ export const QueryPage: React.FC<Props> = ({
   }, [liveQuotes]);
 
   const hasFilters = Boolean(
-    productId || themeId || sentiment || country || windowDays || sourceDomain || includeVine || rating || keyword.trim()
+    productSelection !== SCOPE_OWN ||
+      themeId ||
+      sentiment ||
+      country ||
+      windowDays ||
+      sourceDomain ||
+      includeVine ||
+      rating ||
+      keyword.trim() ||
+      query.trim()
   );
+
+  const productScopeLabel =
+    productSelection === SCOPE_OWN
+      ? '本品'
+      : productSelection === SCOPE_COMP
+        ? '全部竞品 (10)'
+        : productSelection === SCOPE_ALL
+          ? '全部监测商品 (11)'
+          : allProducts.find((p) => p.product_id === productSelection)?.title ?? '指定商品';
+
+  // Removable active condition chips
+  const activeConditionChips: { key: string; label: string; clear: () => void }[] = [];
+  if (productSelection !== SCOPE_OWN) {
+    activeConditionChips.push({
+      key: 'scope',
+      label: `商品：${productScopeLabel}`,
+      clear: () => {
+        setProductSelection(SCOPE_OWN);
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ productSelection: SCOPE_OWN }));
+      },
+    });
+  }
+  if (windowDays) {
+    activeConditionChips.push({
+      key: 'win',
+      label: `近 ${windowDays} 天`,
+      clear: () => {
+        setWindowDays('');
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ windowDays: '' }));
+      },
+    });
+  }
+  if (themeId) {
+    const tObj = allThemes.find((t) => t.theme_id === themeId);
+    activeConditionChips.push({
+      key: 'theme',
+      label: `主题：${tObj?.neutral_label ?? tObj?.name_cn ?? themeId}`,
+      clear: () => {
+        setThemeId('');
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ themeId: '' }));
+      },
+    });
+  }
+  if (sentiment) {
+    activeConditionChips.push({
+      key: 'sent',
+      label: `情感：${sentiment === 'negative' ? '负面' : sentiment === 'positive' ? '正面' : '中性'}`,
+      clear: () => {
+        setSentiment('');
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ sentiment: '' }));
+      },
+    });
+  }
+  if (country) {
+    activeConditionChips.push({
+      key: 'country',
+      label: `${country} 站`,
+      clear: () => {
+        setCountry('');
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ country: '' }));
+      },
+    });
+  }
+  if (rating) {
+    activeConditionChips.push({
+      key: 'rating',
+      label: `${rating} 星`,
+      clear: () => {
+        setRating('');
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ rating: '' }));
+      },
+    });
+  }
+  if (sourceDomain) {
+    activeConditionChips.push({
+      key: 'domain',
+      label: DOMAIN_CN[sourceDomain] ?? sourceDomain,
+      clear: () => {
+        setSourceDomain('');
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ sourceDomain: '' }));
+      },
+    });
+  }
+  if (keyword.trim()) {
+    activeConditionChips.push({
+      key: 'kw',
+      label: `关键词：${keyword.trim()}`,
+      clear: () => {
+        setKeyword('');
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ keyword: '' }));
+      },
+    });
+  }
+  if (includeVine) {
+    activeConditionChips.push({
+      key: 'vine',
+      label: '含 Vine 评价',
+      clear: () => {
+        setIncludeVine(false);
+        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ includeVine: false }));
+      },
+    });
+  }
 
   const contextTags: string[] = [];
   if (inheritedRole) contextTags.push(`${inheritedRole}视角`);
@@ -395,31 +718,58 @@ export const QueryPage: React.FC<Props> = ({
 
   const effectiveScopeSummary = [
     `${effectiveRole}视角`,
+    productScopeLabel,
     windowDays ? `近 ${windowDays} 天` : '全部时间',
     country ? `${country} 站` : '全部站点',
     sourceDomain ? DOMAIN_CN[sourceDomain] ?? sourceDomain : '全部渠道',
-    includeVine ? '已纳入 Vine' : '默认排除 Vine',
+    includeVine ? '已纳入 Vine' : '已排除 Vine',
   ].join(' · ');
 
-  /** Build a real FindingItem from live query results and open Module A1 unified FindingDrawer. */
-  const openDrawerFromQueryResult = () => {
+  /** Open unified FindingDrawer for a specific theme (or top theme in current query result). */
+  const openDrawerForQueryTheme = (forcedThemeId?: string | null) => {
     if (!onSelectFinding || !liveQuotes || liveQuotes.length === 0) return;
-    const matchedThemeId = themeId || liveQuotes.find((q) => q.theme_id)?.theme_id || undefined;
-    const isPositiveQuery = sentiment === 'positive' || (liveDistribution && liveDistribution.pos > liveDistribution.neg);
+    const safetyQuote = liveQuotes.find((q) => q.is_safety);
+    const matchedThemeId =
+      forcedThemeId ??
+      themeId ??
+      safetyQuote?.theme_id ??
+      liveDistribution?.topBucket?.[1].themeId ??
+      liveQuotes.find((q) => q.theme_id)?.theme_id ??
+      undefined;
+    const themeQuotes = matchedThemeId
+      ? liveQuotes.filter((q) => q.theme_id === matchedThemeId)
+      : liveQuotes;
+    const isSafetyHit = themeQuotes.some((q) => q.is_safety);
+    const negCount = themeQuotes.filter((q) => q.sentiment === 'negative').length;
+    const positiveCount = themeQuotes.filter((q) => q.sentiment === 'positive').length;
+    const isPositiveQuery = !isSafetyHit && (sentiment === 'positive' || positiveCount > negCount);
+
     const existing = matchedThemeId
       ? liveFindings.find(
           (f) => f.themeId === matchedThemeId && (isPositiveQuery ? f.layer === 'opportunity' : f.layer === 'urgent')
-        )
+        ) ?? liveFindings.find((f) => f.themeId === matchedThemeId)
       : undefined;
     if (existing) {
       onSelectFinding(existing);
       return;
     }
-    const targetPid = productId || liveQuotes[0]?.product_id || primaryProductId || '';
+
+    const targetPid =
+      (productSelection && !productSelection.startsWith('__') ? productSelection : null) ??
+      themeQuotes[0]?.product_id ??
+      primaryProductId ??
+      '';
     const targetProd = allProducts.find((p) => p.product_id === targetPid);
-    const title = activeQueryTitle || '客户声音查数发现';
-    const expert = isPositiveQuery ? '商品卖点与内容策划专家' : '品控与产品改良专家';
-    const mappedQuotes = liveQuotes.slice(0, 15).map((q) => ({
+    const themeObj = allThemes.find((t) => t.theme_id === matchedThemeId);
+    const title = isPositiveQuery
+      ? themeObj?.positive_label || themeObj?.name_cn || activeQueryTitle || '客户声音查数发现'
+      : themeObj?.name_cn || activeQueryTitle || '客户声音查数发现';
+    const expert = isSafetyHit
+      ? '产品安全与客诉响应专家'
+      : isPositiveQuery
+        ? '商品卖点与内容策划专家'
+        : '品控与产品改良专家';
+    const mappedQuotes = themeQuotes.slice(0, 15).map((q) => ({
       id: q.voice_id,
       lang: (q.source_lang || 'en').toUpperCase(),
       langLabel: `${q.source_lang === 'de' ? '德语' : q.source_lang === 'ja' ? '日语' : '英语'}${q.country_code ? ` (${q.country_code})` : ''}`,
@@ -432,8 +782,8 @@ export const QueryPage: React.FC<Props> = ({
       zh: q.translated_zh || '',
       sku: targetProd?.title || '本品',
     }));
-    const n = liveQuotes.length;
-    const num = isPositiveQuery ? liveDistribution?.pos ?? n : liveDistribution?.neg ?? n;
+    const n = themeQuotes.length;
+    const num = isPositiveQuery ? positiveCount : negCount || n;
     const pct = n > 0 ? Math.round((num / n) * 1000) / 10 : 0;
     const ci = wilsonRangePct(num, n);
     const synthesized: FindingItem = {
@@ -442,17 +792,17 @@ export const QueryPage: React.FC<Props> = ({
       productTitle: targetProd?.title ?? '主力本品',
       themeId: matchedThemeId,
       layer: isPositiveQuery ? 'opportunity' : 'urgent',
-      priority: isPositiveQuery ? 'P2' : 'P1',
-      isSafety: false,
-      insufficientSample: n < 10,
+      priority: isSafetyHit ? 'P0' : isPositiveQuery ? 'P2' : 'P1',
+      isSafety: isSafetyHit,
+      insufficientSample: n < 10 && !isSafetyHit,
       isSample: false,
-      category: isPositiveQuery ? '查数卖点发现' : '查数风险发现',
+      category: isSafetyHit ? 'P0 安全高危原话' : isPositiveQuery ? '查数卖点发现' : '查数风险发现',
       title,
-      summary: liveDistribution?.conclusionText ?? `查数命中 ${n} 条脱敏原话，已整理待核验与交接。`,
+      summary: `基于当前查数命中的「${title}」（${n} 条原话），已整理待核验与交接。`,
       sku: targetProd ? `${targetProd.title} · ${targetProd.sku}` : '当前查数范围',
       metric: {
         rateLabel: isPositiveQuery ? '命中正面占比' : '命中负面占比',
-        rate: n < 10 ? '样本不足' : `${pct.toFixed(1)}%`,
+        rate: n < 10 ? `${num} 条` : `${pct.toFixed(1)}%`,
         ratePct: n < 10 ? null : pct,
         numerator: num,
         denominator: n,
@@ -469,7 +819,7 @@ export const QueryPage: React.FC<Props> = ({
         客服: `将查数命中的高频客诉原话沉淀为标准响应指引与排查话术。`,
       },
       quotes: mappedQuotes,
-      totalQuotesCount: totalMatched,
+      totalQuotesCount: n,
       handoffTarget: expert,
     };
     onSelectFinding(synthesized);
@@ -494,7 +844,7 @@ export const QueryPage: React.FC<Props> = ({
       scope: effectiveScopeSummary,
       sampleCount: liveDistribution.total,
     });
-    onToast(`已保存到报告素材库（当前共 ${savedSnippetsCount + 1} 条素材），前往报告中心即可一键带入。`);
+    onToast(`已保存到报告素材库（当前共 ${savedSnippetsCount + 1} 条素材），前往报告中心即可勾选带入。`);
   };
 
   const reportLinkWithContext = buildRouteWithContext(
@@ -505,22 +855,34 @@ export const QueryPage: React.FC<Props> = ({
       source_domain: sourceDomain || null,
       include_vine: includeVine,
     },
-    { new: '1', template: '1', role: effectiveRole }
+    { template: '1', role: effectiveRole }
   );
 
-  const presets = roleQuickPresets(effectiveRole, primaryProductId);
-  const visibleQuotes = liveQuotes ? (showAllQuotes ? liveQuotes : liveQuotes.slice(0, 5)) : [];
+  const presets = roleQuickPresets(effectiveRole);
+  // Do NOT hide the last 1-3 quotes behind a fold: expand automatically when <= 8 quotes
+  const quoteFoldLimit = 8;
+  const visibleQuotes = liveQuotes
+    ? showAllQuotes || liveQuotes.length <= quoteFoldLimit
+      ? liveQuotes
+      : liveQuotes.slice(0, quoteFoldLimit)
+    : [];
 
   return (
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
+          <div className="row" style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/workbench')}>
+              ← 返回总览
+            </button>
+            {onRoleChange && <RoleLensSwitcher activeRole={effectiveRole} onChange={handleRoleSwitch} />}
+          </div>
           <h1 className="page-title">智能查数与原话实验室</h1>
           <p className="page-subtitle">
-            支持自然语言与多维筛选实时查数，每次回答强制输出「结论摘要 + 统计口径 + 可核验原话 + 行动转化」，可直接交给专家或存入报告素材。
+            支持自然语言与多维筛选实时查数，自动同步筛选条件并输出脱敏原话与口径说明，可直接交给专家或存入报告素材。
           </p>
         </div>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <span
             className={`badge ${remainingToday === 0 ? 'badge-warning' : 'badge-info'}`}
             style={{ padding: '6px 12px', fontSize: 'var(--text-xs)' }}
@@ -530,9 +892,10 @@ export const QueryPage: React.FC<Props> = ({
           <button
             type="button"
             className="btn btn-secondary btn-sm"
+            data-testid="query-saved-snippets-counter"
             onClick={() => onNavigate(reportLinkWithContext)}
           >
-            去报告中心生成深度报告{savedSnippetsCount > 0 ? `（含 ${savedSnippetsCount} 条素材）` : ''} →
+            已存报告素材 ({savedSnippetsCount}) · 去报告中心 →
           </button>
         </div>
       </div>
@@ -576,7 +939,7 @@ export const QueryPage: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Query Bar + Structured Filters */}
+      {/* Query Bar + Unified Structured Filters */}
       <section className="card stack-md">
         <form className="query-bar" onSubmit={handleRunQuery} role="search" aria-label="即时查数">
           <span className="badge badge-info" aria-hidden="true">智能查数</span>
@@ -590,11 +953,21 @@ export const QueryPage: React.FC<Props> = ({
               setQuery(e.target.value);
               if (handoffPrompt) setHandoffPrompt(null);
             }}
-            placeholder="输入查数问题，或直接使用下方多维筛选器（例如：暖芽 Pro 德国站渗漏原话有哪些）"
+            placeholder="输入查数问题或配合下方条件筛选（例如：本品近 30 天 1 星差评与发烫反馈）"
           />
           <button type="submit" className="btn btn-primary btn-sm" disabled={querying}>
             {querying ? '查数中…' : '立即查数'}
           </button>
+          {hasFilters && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ border: '1px solid var(--border-hairline)' }}
+              onClick={handleResetFilters}
+            >
+              重置条件
+            </button>
+          )}
         </form>
 
         {contextTags.length > 0 && (
@@ -603,9 +976,57 @@ export const QueryPage: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Structured Multi-Filter Bar */}
+        {/* Active removable condition pills (keeps NL + structured filters 100% synced) */}
+        {activeConditionChips.length > 0 && (
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }} data-testid="query-parsed-chips">
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>当前生效条件：</span>
+            {activeConditionChips.map((chip) => (
+              <span key={chip.key} className="badge badge-info" style={{ gap: 4 }}>
+                {chip.label}
+                <button
+                  type="button"
+                  aria-label={`移除条件：${chip.label}`}
+                  onClick={chip.clear}
+                  style={{
+                    background: 'none',
+                    border: 0,
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    fontWeight: 700,
+                    padding: '0 2px',
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* Structured Multi-Filter Bar (no duplicate submit button) */}
         {!isFirstUse && (
           <div className="query-filter-grid" role="region" aria-label="多维原话筛选条件">
+            <label className="slice-filter-group">
+              <span className="slice-filter-label">商品</span>
+              <select
+                className="slice-select"
+                aria-label="按商品筛选"
+                data-testid="query-product-select"
+                value={productSelection}
+                onChange={(e) => setProductSelection(e.target.value)}
+              >
+                <option value={SCOPE_OWN}>本品（主力商品）</option>
+                <option value={SCOPE_COMP}>全部竞品 (10)</option>
+                <option value={SCOPE_ALL}>全部监测商品 (11)</option>
+                {allProducts.map((p) => (
+                  <option key={p.product_id} value={p.product_id}>
+                    {p.is_own ? '【本品】' : '【竞品】'}
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <label className="slice-filter-group">
               <span className="slice-filter-label">时间窗</span>
               <select
@@ -622,38 +1043,30 @@ export const QueryPage: React.FC<Props> = ({
             </label>
 
             <label className="slice-filter-group">
-              <span className="slice-filter-label">商品</span>
-              <select
-                className="slice-select"
-                aria-label="按商品筛选"
-                value={productId}
-                onChange={(e) => setProductId(e.target.value)}
-              >
-                <option value="">全部监测商品</option>
-                {allProducts.map((p) => (
-                  <option key={p.product_id} value={p.product_id}>
-                    {p.is_own ? '【本品】' : '【竞品】'}
-                    {p.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="slice-filter-group">
               <span className="slice-filter-label">主题</span>
               <select
                 className="slice-select"
                 aria-label="按主题筛选"
+                data-testid="query-theme-select"
                 value={themeId}
                 onChange={(e) => setThemeId(e.target.value)}
-                style={{ maxWidth: 200 }}
+                style={{ maxWidth: 210 }}
               >
-                <option value="">全部 60 个主题</option>
-                {allThemes.map((t) => (
+                <option value="">全部有数据主题（{activeThemes.length} 个）</option>
+                {activeThemes.map((t) => (
                   <option key={t.theme_id} value={t.theme_id}>
-                    {t.name_cn}
+                    {t.neutral_label || t.name_cn} ({t.voice_count ?? 0})
                   </option>
                 ))}
+                {showAllGenericThemes && zeroHitThemes.length > 0 && (
+                  <optgroup label={`其余 0 命中泛品类主题（${zeroHitThemes.length} 个）`}>
+                    {zeroHitThemes.map((t) => (
+                      <option key={t.theme_id} value={t.theme_id}>
+                        {t.neutral_label || t.name_cn} (0)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </label>
 
@@ -730,33 +1143,34 @@ export const QueryPage: React.FC<Props> = ({
                 type="text"
                 className="slice-select"
                 aria-label="按原文或译文关键词精确筛选"
-                placeholder="如：leak / 漏水 / 37"
+                placeholder="如：hot / 发烫 / leak"
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 style={{ width: 150 }}
               />
             </label>
 
-            <div className="row" style={{ gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={querying}
-                onClick={() => void runLiveQuery(query || '按筛选条件检索原话')}
-              >
-                按条件筛选查数
-              </button>
-              {hasFilters && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ border: '1px solid var(--border-hairline)' }}
-                  onClick={handleResetFilters}
-                >
-                  清空条件
-                </button>
-              )}
-            </div>
+            <label className="check-label" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+              <input
+                type="checkbox"
+                checked={!includeVine}
+                onChange={(e) => setIncludeVine(!e.target.checked)}
+                style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+              />
+              <span>排除 Vine 赠品评价</span>
+            </label>
+
+            {zeroHitThemes.length > 0 && (
+              <label className="check-label" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                <input
+                  type="checkbox"
+                  checked={showAllGenericThemes}
+                  onChange={(e) => setShowAllGenericThemes(e.target.checked)}
+                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                />
+                <span>展开全部 {allThemes.length} 个主题</span>
+              </label>
+            )}
           </div>
         )}
 
@@ -778,7 +1192,7 @@ export const QueryPage: React.FC<Props> = ({
           />
         )}
 
-        {/* Structured Execution Boundary Handoff: extracts real voice basis instead of bare refusal */}
+        {/* Structured Execution Boundary Handoff */}
         {handoffPrompt && (
           <div className="handoff-notice stack-sm" data-testid="query-execution-boundary">
             <div className="row-between" style={{ gap: 10, flexWrap: 'wrap', width: '100%' }}>
@@ -851,10 +1265,10 @@ export const QueryPage: React.FC<Props> = ({
           <div className="card-subtle stack-sm" style={{ padding: 14 }}>
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
               <strong style={{ fontSize: 'var(--text-sm)' }}>
-                {effectiveRole}视角 · 快捷查数与原话核验
+                {effectiveRole}视角 · 快捷问数入口
               </strong>
               <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                点击快捷问数或按上方条件检索，每次自动输出 4 段可行动结论
+                点击快捷问题自动联动筛选条件并输出脱敏原话与统计口径
               </span>
             </div>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -863,10 +1277,7 @@ export const QueryPage: React.FC<Props> = ({
                   key={preset.label}
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setQuery(preset.label);
-                    void runLiveQuery(preset.label, preset.f);
-                  }}
+                  onClick={() => handleRunPreset(preset)}
                 >
                   {preset.label}
                 </button>
@@ -876,24 +1287,20 @@ export const QueryPage: React.FC<Props> = ({
         ) : (
           <div className="stack-md">
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 <strong style={{ fontSize: 'var(--text-base)' }}>即时查数结果：{activeQueryTitle}</strong>
                 <span className="badge badge-info">命中 {totalMatched} 条脱敏原话</span>
-              </div>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                {liveQuotes.length > 0 && (
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
-                    导出当前原话 CSV
-                  </button>
+                {liveDistribution && liveDistribution.safetyCount > 0 && (
+                  <span className="badge badge-danger" data-testid="query-p0-banner">
+                    含 {liveDistribution.safetyCount} 条 P0 安全高危原话（已置顶）
+                  </span>
                 )}
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => onNavigate(reportLinkWithContext)}
-                >
-                  基于当前范围生成深度报告 →
-                </button>
               </div>
+              {liveQuotes.length > 0 && (
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
+                  导出当前原话 CSV
+                </button>
+              )}
             </div>
 
             {liveQuotes.length === 0 ? (
@@ -905,17 +1312,17 @@ export const QueryPage: React.FC<Props> = ({
                 actionLabel="一键重置筛选"
                 onAction={() => {
                   handleResetFilters();
-                  void runLiveQuery('全部最新脱敏原话', { limit: 50 });
+                  void runLiveQuery('本品全部脱敏原话', { product_scope: 'own', limit: 50 });
                 }}
               />
             ) : (
               <>
-                {/* 4-Part Closed-Loop Card: ① 结论摘要 + ② 统计口径 + ④ 行动转化 */}
+                {/* 1. 结论摘要与统计口径 + 主题分布（点击单主题可直接下钻或交给专家） */}
                 {liveDistribution && (
                   <div className="card stack-md" data-testid="query-4part-answer">
                     <div className="stack-xs">
                       <span className="badge badge-info" style={{ alignSelf: 'flex-start' }}>
-                        ① 结论摘要（{effectiveRole}视角）
+                        结论摘要（{effectiveRole}视角）
                       </span>
                       <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-primary)', fontWeight: 500 }}>
                         {liveDistribution.conclusionText}
@@ -924,18 +1331,18 @@ export const QueryPage: React.FC<Props> = ({
 
                     <div className="grid-2">
                       <div className="card-subtle stack-sm">
-                        <strong style={{ fontSize: 'var(--text-sm)' }}>② 统计口径与情感概览</strong>
+                        <strong style={{ fontSize: 'var(--text-sm)' }}>统计口径与情感概览</strong>
                         <div className="tuple-strip">
                           <div className="tuple-item">
                             <span className="tuple-label">正面</span>
                             <span className="tuple-value" style={{ color: 'var(--status-success)' }}>
-                              {liveDistribution.total < 10 ? `${liveDistribution.pos} 条` : `${liveDistribution.posPct}%`}
+                              {liveDistribution.isSmallSample ? `${liveDistribution.pos} 条` : `${liveDistribution.posPct}%`}
                             </span>
                           </div>
                           <div className="tuple-item">
                             <span className="tuple-label">中性</span>
                             <span className="tuple-value">
-                              {liveDistribution.total < 10
+                              {liveDistribution.isSmallSample
                                 ? `${Math.max(0, liveDistribution.total - liveDistribution.pos - liveDistribution.neg)} 条`
                                 : `${liveDistribution.neuPct}%`}
                             </span>
@@ -943,7 +1350,7 @@ export const QueryPage: React.FC<Props> = ({
                           <div className="tuple-item">
                             <span className="tuple-label">负面</span>
                             <span className="tuple-value" style={{ color: 'var(--status-danger)' }}>
-                              {liveDistribution.total < 10 ? `${liveDistribution.neg} 条` : `${liveDistribution.negPct}%`}
+                              {liveDistribution.isSmallSample ? `${liveDistribution.neg} 条` : `${liveDistribution.negPct}%`}
                             </span>
                           </div>
                           <div className="tuple-item">
@@ -952,7 +1359,7 @@ export const QueryPage: React.FC<Props> = ({
                           </div>
                         </div>
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                          渠道构成：{liveDistribution.channelSummary} · {includeVine ? '含 Vine' : '默认排除 Vine'}
+                          渠道构成：{liveDistribution.channelSummary} · {includeVine ? '含 Vine' : '已排除 Vine'}
                           {effectiveRole === '产品' && liveDistribution.dominantCi && (
                             <>
                               {' · '}
@@ -963,82 +1370,88 @@ export const QueryPage: React.FC<Props> = ({
                           {dataFreshness?.is_stale && ' · 提示：部分私有渠道存在滞后'}
                         </div>
                       </div>
-                      <div className="card-subtle">
-                        <HorizontalBarChart title="命中原话主题 / 类型分布" data={liveDistribution.bars} maxVal={100} />
-                      </div>
-                    </div>
 
-                    {/* ④ 行动转化按钮栏 */}
-                    <div
-                      className="card-subtle row-between"
-                      style={{ padding: '10px 12px', gap: 8, flexWrap: 'wrap' }}
-                      data-testid="query-action-bar"
-                    >
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                        <strong>④ 行动转化：</strong>可直接打包当前命中的脱敏原话交给专家，或存为报告素材沉淀到经营汇报。
-                      </span>
-                      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                        {onSelectFinding && (
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            data-testid="query-handoff-drawer-btn"
-                            onClick={openDrawerFromQueryResult}
-                          >
-                            核验并交给专家 →
-                          </button>
-                        )}
-                        {onSaveReportSnippet && (
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            data-testid="query-save-snippet-btn"
-                            onClick={handleSaveSnippet}
-                          >
-                            保存到报告素材
-                          </button>
+                      <div className="card-subtle stack-xs">
+                        <HorizontalBarChart
+                          title={
+                            liveDistribution.isSmallSample
+                              ? '命中主题条数分布（样本不足 10 条，仅展示条数）'
+                              : '命中原话主题分布（点击单主题可精准下钻或派单）'
+                          }
+                          data={liveDistribution.bars}
+                          maxVal={liveDistribution.isSmallSample ? liveDistribution.total : 100}
+                          onRowClick={(item) => {
+                            const bar = liveDistribution.bars.find((b) => b.label === item.label);
+                            if (bar?.themeId) {
+                              setThemeId(bar.themeId);
+                              void runLiveQuery(
+                                `${activeQueryTitle} · ${bar.rawLabel}`,
+                                buildApiFilters({ themeId: bar.themeId })
+                              );
+                            }
+                          }}
+                        />
+                        {liveDistribution.bars.length > 1 && onSelectFinding && (
+                          <div className="row" style={{ gap: 6, flexWrap: 'wrap', paddingTop: 4 }}>
+                            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>按单主题精准派单：</span>
+                            {liveDistribution.bars.slice(0, 3).map((b) =>
+                              b.themeId ? (
+                                <button
+                                  key={b.themeId}
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  style={{ border: '1px solid var(--border-hairline)', fontSize: 11, padding: '2px 8px' }}
+                                  onClick={() => openDrawerForQueryTheme(b.themeId)}
+                                >
+                                  {b.rawLabel} →
+                                </button>
+                              ) : null
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
                   </div>
                 )}
 
-                {/* ③ 可核验原话引用 */}
+                {/* 2. 可核验脱敏原话引用（≤8 条全部展开，不强行藏尾条；P0 始终置顶） */}
                 <div className="stack-sm">
                   <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
                     <strong style={{ fontSize: 'var(--text-sm)' }}>
-                      ③ 可核验脱敏原话引用（展示 {visibleQuotes.length} / {liveQuotes.length} 条）
+                      脱敏原话核验（展示 {visibleQuotes.length} / {liveQuotes.length} 条）
                     </strong>
-                    {liveQuotes.length > 5 && (
+                    {liveQuotes.length > quoteFoldLimit && (
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
                         style={{ border: '1px solid var(--border-hairline)' }}
                         onClick={() => setShowAllQuotes((v) => !v)}
                       >
-                        {showAllQuotes ? '收起至前 5 条代表原话' : `展开全部 ${liveQuotes.length} 条原话`}
+                        {showAllQuotes ? `收起至前 ${quoteFoldLimit} 条原话` : `展开全部 ${liveQuotes.length} 条原话`}
                       </button>
                     )}
                   </div>
 
                   {visibleQuotes.map((q) => {
                     const isPrivate = q.source_domain && q.source_domain !== 'review';
+                    const chLabel = DOMAIN_CN[q.source_domain] ?? q.source_domain;
                     return (
                       <div key={q.voice_id} className="quote-card">
                         <div className="quote-meta">
                           <span>
-                            <strong>{DOMAIN_CN[q.source_domain] ?? q.source_domain}</strong>
+                            {q.is_safety && (
+                              <span className="badge badge-danger" style={{ marginRight: 6, fontSize: 11 }}>
+                                P0 安全
+                              </span>
+                            )}
+                            <strong>{chLabel}</strong>
                             {q.country_code ? ` · ${q.country_code} 站` : ''}
                             {q.theme_name ? ` · ${q.theme_name}` : ''}
                             {q.sentiment ? ` · ${q.sentiment === 'negative' ? '负面' : q.sentiment === 'positive' ? '正面' : '中性'}` : ''}
                           </span>
                           <span>
-                            {q.rating !== null
-                              ? `${q.rating}★`
-                              : isPrivate
-                                ? DOMAIN_CN[q.source_domain] ?? '私有渠道'
-                                : '匿名评分'}{' '}
-                            · {(q.occurred_at || '').slice(0, 10)}
+                            {q.rating !== null ? `${q.rating}★ · ` : isPrivate ? '' : '匿名评分 · '}
+                            {(q.occurred_at || '').slice(0, 10)}
                           </span>
                         </div>
                         <p className="quote-original">{q.content_redacted}</p>
@@ -1048,19 +1461,69 @@ export const QueryPage: React.FC<Props> = ({
                             {q.translated_zh}
                           </p>
                         )}
-                        <InlineLabelCorrector
-                          voiceId={q.voice_id}
-                          currentThemeId={q.theme_id}
-                          currentSentiment={q.sentiment}
-                          onCorrected={() => {
-                            onLabelCorrected?.();
-                            void runLiveQuery(activeQueryTitle || query);
-                          }}
-                        />
+                        <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                          <InlineLabelCorrector
+                            voiceId={q.voice_id}
+                            currentThemeId={q.theme_id}
+                            currentSentiment={q.sentiment}
+                            onCorrected={() => {
+                              onLabelCorrected?.();
+                              void runLiveQuery(activeQueryTitle || query);
+                            }}
+                          />
+                          {q.theme_id && onSelectFinding && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              style={{ border: '1px solid var(--border-hairline)', fontSize: 12 }}
+                              onClick={() => openDrawerForQueryTheme(q.theme_id)}
+                            >
+                              按该主题交给专家 →
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
                 </div>
+
+                {/* 3. 行动转化（放在原话核验后，收敛为清晰的 2 个动作） */}
+                {liveDistribution && (
+                  <div
+                    className="card-subtle row-between"
+                    style={{ padding: '12px 14px', gap: 10, flexWrap: 'wrap' }}
+                    data-testid="query-action-bar"
+                  >
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                      <strong>下一步行动：</strong>
+                      {liveDistribution.bars.length > 1 && !themeId
+                        ? `当前结果含多个主题，点击右侧将默认围绕首位主题「${liveDistribution.topBucket?.[0] ?? ''}」拉起核验抽屉，或先点击上方分布条下钻单主题。`
+                        : '可直接携带当前核验原话交给对应专家，或存入报告素材库用于生成经营报告。'}
+                    </span>
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      {onSelectFinding && (
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          data-testid="query-handoff-drawer-btn"
+                          onClick={() => openDrawerForQueryTheme()}
+                        >
+                          核验并交给专家 →
+                        </button>
+                      )}
+                      {onSaveReportSnippet && (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          data-testid="query-save-snippet-btn"
+                          onClick={handleSaveSnippet}
+                        >
+                          保存到报告素材{savedSnippetsCount > 0 ? `（已存 ${savedSnippetsCount} 条）` : ''}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
               </>
             )}
           </div>

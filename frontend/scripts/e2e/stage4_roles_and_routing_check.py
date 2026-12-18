@@ -24,11 +24,11 @@ from backend.run_server import seed_demo_database
 
 
 EXPECTED_PLACEHOLDERS = {
-    "老板": "快速问数，如：本月最拖累星级的 3 个问题…",
-    "产品": "快速问数，如：温控不准与密封渗漏原话汇总…",
-    "品牌": "快速问数，如：德美日三站好评卖点差异…",
-    "运营": "快速问数，如：近期一星差评高频词与转化影响…",
-    "客服": "快速问数，如：近 30 天发烫客诉与高危工单…",
+    "老板": "问数：最拖累星级的问题…",
+    "产品": "问数：温控与渗漏原话…",
+    "品牌": "问数：德美日好评卖点…",
+    "运营": "问数：近期一星高频词…",
+    "客服": "问数：发烫客诉与高危工单…",
 }
 
 
@@ -121,7 +121,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "产品视角" in prod_summary
                 and "95% 置信区间" in prod_kpi_stat
                 and "95% 置信区间" in prod_p1_text
-                and "38 公开评论 + 2 退货/消息" in prod_p1_text
+                and "38 公开评论 + 10 退货/工单/消息" in prod_p1_text
                 and prod_p0_h3 == "电气与过热安全隐患"
                 and prod_p1_h3 == "核心功能失效与故障"
                 and prod_ph == EXPECTED_PLACEHOLDERS["产品"],

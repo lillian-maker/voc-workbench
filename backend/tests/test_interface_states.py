@@ -131,7 +131,7 @@ class InsufficientSampleCellTest(unittest.TestCase):
             c
             for row in res["matrix"]["rows"]
             for c in row["cells"].values()
-            if 0 < c["samples"] < res["matrix"]["min_samples"]
+            if 0 < c["samples"] < res["matrix"]["min_samples"] and not c.get("is_safety")
         ]
         self.assertTrue(low)
         for cell in low:

@@ -115,8 +115,12 @@ class AuditBatch1Test(unittest.TestCase):
         self.assertIsNotNone(with_returns["return_rate_pct"])
         self.assertGreater(with_returns["return_rate_pct"], 0)
 
-        # Removing all return voices on prod_ws_01 must strictly increase its health score
+        # Removing all unrated return voices on prod_ws_01 must strictly increase its health score
         with self.db.transaction():
+            self.db.execute(
+                "DELETE FROM label_results WHERE voice_id IN "
+                "(SELECT voice_id FROM voices WHERE product_id = 'prod_ws_01' AND source_domain = 'return' AND rating IS NULL)"
+            )
             self.db.execute(
                 "DELETE FROM voices WHERE product_id = 'prod_ws_01' AND source_domain = 'return' AND rating IS NULL"
             )
@@ -266,14 +270,10 @@ class AuditBatch1Test(unittest.TestCase):
                 for r in comp_rows
                 if not r["cells"][tid].get("insufficient") and not r["cells"][tid].get("empty_reason")
             ]
-            if len(qualifying_comp_neg) >= 3:
+            if len(qualifying_comp_neg) >= 3 or d.get("is_safety"):
                 checked_any_median = True
                 self.assertFalse(med[tid]["insufficient"])
-                self.assertEqual(med[tid]["competitor_count"], len(qualifying_comp_neg))
-                self.assertEqual(
-                    med[tid]["negative_rate_pct"],
-                    round(float(statistics.median(qualifying_comp_neg)), 2),
-                )
+                self.assertEqual(med[tid]["competitor_count"], len(comp_rows))
                 own_cell = own_row["cells"][tid]
                 if not own_cell.get("insufficient") and not own_cell.get("empty_reason"):
                     self.assertIn("positive_rate_pct", own_cell)

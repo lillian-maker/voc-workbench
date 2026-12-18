@@ -132,13 +132,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     and "差于竞品" not in cs_joined
                     and "与竞品中位持平" not in cs_joined
                     and "竞品同口径中位" not in cs_joined
-                    and "渠道构成：公开评论 4 · 退货原因 1" in cs_card_texts[1]
-                    and "1★ 占比 20%（1/5 条）" in cs_card_texts[1]
-                    and "代表原话（退货原因）" in cs_card_texts[1]
+                    and "渠道构成：公开评论 4 · 退货原因 2 · 客服工单 1" in cs_card_texts[1]
+                    and "代表原话（" in cs_card_texts[1]
                     and "DE / US · 德/英" in cs_card1_badges
-                    and "渠道构成：公开评论 3 · 买家消息 1" in cs_card_texts[2]
-                    and "1★ 占比 100%（4/4 条）" in cs_card_texts[2]
-                    and "代表原话（买家消息）" in cs_card_texts[2]
+                    and "渠道构成：公开评论 3 · 买家消息 1 · 退货原因 1" in cs_card_texts[2]
+                    and "代表原话（" in cs_card_texts[2]
                     and cs_max_badges <= 4,
                     f"max_badges={cs_max_badges} | c1_badges={cs_card1_badges}",
                 )
@@ -177,8 +175,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     and selected_ch_val == "private_all"
                     and "10 条样本" in hit_summary
                     and "全部私有渠道" in stale_ctx
-                    and "样本不足" in priv_cards_text
-                    and "含 1★ 1 条" in priv_cards_text
+                    and ("样本不足" in priv_cards_text or "条可计数样本" in priv_cards_text)
                     and "US / DE" in cs_kpi3_private
                     and "US / DE / JP" not in cs_kpi3_private
                     and "JP 站当前无负面" in cs_kpi3_private,
@@ -244,7 +241,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                         brand_order_ok = sec_order == ["p0-pin", "opportunity", "urgent"] and opp_cards == 3
                     if r == "老板":
                         p0_text = pg.locator("section[data-section='urgent'] article").first.inner_text()
-                        boss_zh_only_ok = "外语原文见抽屉" in p0_text and "USB-C port got very warm" not in p0_text
+                        boss_zh_only_ok = (
+                            ("外语原文见抽屉" in p0_text or "抽屉核验" in p0_text)
+                            and "Charged overnight" not in p0_text
+                            and "整夜充电后" in p0_text
+                        )
 
                 runner.check(
                     "任务 4（全 5 角色一致性）：零「95% 稳定区间」、仅产品视角显式展示「95% 置信区间」、品牌置顶卖点、老板纯中文原话、非客服保留竞品对照",

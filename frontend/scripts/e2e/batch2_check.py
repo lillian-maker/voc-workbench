@@ -126,23 +126,23 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
             pg.get_by_label("按站点筛选").select_option("DE")
             pg.get_by_label("按星级筛选").select_option("1")
-            pg.get_by_role("button", name="按条件筛选查数").click()
+            pg.get_by_role("button", name="立即查数").click()
             pg.wait_for_timeout(1200)
             q_res = pg.locator("main").inner_text()
             runner.check(
                 "查数页：多维筛选（DE + 1 星）命中原话并支持 CSV 导出与直达报告",
                 "DE 站" in q_res
                 and "导出当前原话 CSV" in q_res
-                and "基于当前范围生成深度报告 →" in q_res,
+                and "去报告中心 →" in q_res,
             )
 
-            # 4) Reports Center: 2-step generator + 6-section TOC
-            pg.get_by_role("button", name="基于当前范围生成深度报告 →").click()
+            # 4) Reports Center: template workspace + 6-section TOC
+            pg.locator("[data-testid=query-saved-snippets-counter]").click()
             pg.wait_for_timeout(1200)
             r_text = pg.locator("main").inner_text()
             runner.check(
-                "报告中心：2 步新建报告面板展开并展示首份免费",
-                "2 步生成标准深度报告" in r_text and "首份报告免费" in r_text,
+                "报告中心：冷启动右侧工作台展开并展示试用首份免扣点数",
+                "报告大纲结构" in r_text and "试用首份免扣点数" in r_text,
             )
             pg.get_by_role("button", name="确认规划并生成报告").click()
             pg.wait_for_timeout(2000)

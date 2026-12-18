@@ -20,13 +20,17 @@ from ..analytics.effect_review import (
 from ..analytics.sound_base import dual_sort_themes
 from ..analytics.workspace_views import (
     _CORE_THEMES_BY_ID,
+    _SAFETY_THEME_IDS,
     build_action_attribution,
     build_effect_attribution_series,
     build_overview_findings,
     build_product_detail,
     build_products_view,
     countable_labels,
+    display_theme_for_sentiment,
     filter_voices,
+    neutral_theme_label,
+    positive_theme_label,
     product_health,
     product_nps,
     product_nps_inputs,
@@ -474,9 +478,14 @@ class VocApiRouter:
         )
         where_parts: List[str] = []
         bind_params: List[Any] = []
+        product_scope = str(params.get("product_scope") or "").strip().lower()
         if params.get("product_id"):
             where_parts.append("product_id = ?")
             bind_params.append(str(params["product_id"]))
+        elif product_scope == "own":
+            where_parts.append("is_own_product = 1")
+        elif product_scope == "competitors":
+            where_parts.append("is_own_product = 0")
         if params.get("source_domain"):
             sd = str(params["source_domain"]).strip().lower()
             if sd == "private_all":
@@ -578,16 +587,29 @@ class VocApiRouter:
                 or keyword in str(v.get("translated_zh") or "").lower()
             ]
         total_matched = len(voices)
+
+        def _is_voice_safety(v: Mapping[str, Any]) -> bool:
+            lb = primary_label_by_vid.get(str(v["voice_id"]))
+            if not lb:
+                return False
+            tid = str(lb.get("theme_id") or "")
+            sent = str(lb.get("sentiment") or "").lower()
+            return sent != "positive" and tid in _SAFETY_THEME_IDS
+
+        # Redline 2: P0 safety voices always pin to the top of query results
+        voices = sorted(
+            voices,
+            key=lambda v: (0 if _is_voice_safety(v) else 1, -(int(str(v.get("occurred_at") or "0000-00-00")[:10].replace("-", "") or "0"))),
+        )
         voices = voices[:limit]
 
-        return {
-            "capability": "voc.query_voices",
-            "product_id": params.get("product_id"),
-            "quota": quota_info,
-            "total_returned": len(voices),
-            "total_matched": total_matched,
-            "voices_count": len(voices),
-            "quotes": [
+        quotes_out = []
+        for v in voices:
+            lb = primary_label_by_vid.get(str(v["voice_id"]))
+            tid = str(lb["theme_id"]) if lb else None
+            raw_tname = theme_name_map.get(tid) if tid else None
+            sent = str(lb.get("sentiment")) if lb else None
+            quotes_out.append(
                 {
                     "voice_id": v["voice_id"],
                     "product_id": v["product_id"],
@@ -598,29 +620,25 @@ class VocApiRouter:
                     "rating": v["rating"],
                     "content_redacted": v["content_redacted"],
                     "translated_zh": v.get("translated_zh"),
-                    "theme_id": (
-                        str(primary_label_by_vid[str(v["voice_id"])]["theme_id"])
-                        if str(v["voice_id"]) in primary_label_by_vid
-                        else None
-                    ),
-                    "theme_name": (
-                        theme_name_map.get(str(primary_label_by_vid[str(v["voice_id"])]["theme_id"]))
-                        if str(v["voice_id"]) in primary_label_by_vid
-                        else None
-                    ),
-                    "sentiment": (
-                        str(primary_label_by_vid[str(v["voice_id"])].get("sentiment"))
-                        if str(v["voice_id"]) in primary_label_by_vid
-                        else None
-                    ),
-                    "label_method": (
-                        str(primary_label_by_vid[str(v["voice_id"])].get("label_method"))
-                        if str(v["voice_id"]) in primary_label_by_vid
-                        else None
-                    ),
+                    "theme_id": tid,
+                    "theme_name": display_theme_for_sentiment(tid, raw_tname, sent),
+                    "theme_name_raw": raw_tname,
+                    "neutral_theme_name": neutral_theme_label(tid, raw_tname) if (tid and raw_tname) else None,
+                    "sentiment": sent,
+                    "is_safety": _is_voice_safety(v),
+                    "label_method": str(lb.get("label_method")) if lb else None,
                 }
-                for v in voices
-            ],
+            )
+
+        return {
+            "capability": "voc.query_voices",
+            "product_id": params.get("product_id"),
+            "product_scope": product_scope or ("single" if params.get("product_id") else "all"),
+            "quota": quota_info,
+            "total_returned": len(quotes_out),
+            "total_matched": total_matched,
+            "voices_count": len(quotes_out),
+            "quotes": quotes_out,
         }
 
     def _cap_get_nps_report(
@@ -1341,13 +1359,25 @@ class VocApiRouter:
             )
 
         if m == "GET" and clean_path == "/api/v1/workbench/themes":
+            lbls = countable_labels(
+                self.db.tenant_select(
+                    "label_results", tenant_id=tenant_id, workspace_id=workspace_id, where="is_countable = 1"
+                )
+            )
+            theme_counts: Dict[str, int] = {}
+            for lb in lbls:
+                t_key = str(lb["theme_id"])
+                theme_counts[t_key] = theme_counts.get(t_key, 0) + 1
             return 200, {
                 "themes": [
                     {
                         "theme_id": tid,
                         "name_cn": str(t["name_cn"]),
+                        "neutral_label": neutral_theme_label(tid, str(t["name_cn"])),
+                        "positive_label": positive_theme_label(tid, str(t["name_cn"])),
                         "dept_owner": str(t.get("dept_owner") or ""),
                         "risk_level": str(t.get("risk_level") or "P2"),
+                        "voice_count": theme_counts.get(tid, 0),
                     }
                     for tid, t in sorted(_CORE_THEMES_BY_ID.items())
                 ]
@@ -1418,6 +1448,94 @@ class VocApiRouter:
 
         if m == "GET" and clean_path == "/api/v1/workbench/reports/templates":
             billing = get_workspace_billing_summary(self.db, tenant_id, workspace_id)
+            voices_ws = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            ai_runs = self.db.tenant_select("ai_visibility_runs", tenant_id=tenant_id, workspace_id=workspace_id)
+            uploads_ws = self.db.tenant_select("seller_uploads", tenant_id=tenant_id, workspace_id=workspace_id)
+            has_public_reviews = any(str(v.get("source_domain") or "") == "review" for v in voices_ws)
+            has_social = any(str(v.get("platform") or "").lower() in ("reddit", "tiktok", "youtube", "instagram") for v in voices_ws)
+            has_ai_vis = len(ai_runs) > 0
+            has_logistics_batch = any(str(u.get("dataset_code") or "").upper() in ("D10", "D12", "D13") for u in uploads_ws)
+            countries_ws = {str(v.get("country_code") or "").upper() for v in voices_ws if v.get("country_code")}
+
+            def _readiness_for(tpl_code: int) -> Dict[str, Any]:
+                if tpl_code in (1, 3, 4, 5):
+                    if has_public_reviews:
+                        return {
+                            "readiness_status": "ready",
+                            "readiness_label_cn": "数据就绪 · 可生成",
+                            "readiness_note_cn": "已接入本品与 10 款竞品公开评论及私有渠道样本，可直接生成。",
+                            "missing_sources": [],
+                        }
+                    return {
+                        "readiness_status": "blocked",
+                        "readiness_label_cn": "需先接入数据源",
+                        "readiness_note_cn": "请先添加监测商品并收集公开评论后再生成。",
+                        "missing_sources": ["公开评论"],
+                    }
+                if tpl_code == 2:
+                    if has_public_reviews:
+                        return {
+                            "readiness_status": "partial",
+                            "readiness_label_cn": "部分维度待接入",
+                            "readiness_note_cn": f"当前已覆盖 {', '.join(sorted(countries_ws)) or '基础'} 站评论，可先生成已有站点分析；季节趋势与新品类扩站声量待补充。",
+                            "missing_sources": ["扩站本地声量与季节趋势"],
+                        }
+                    return {
+                        "readiness_status": "blocked",
+                        "readiness_label_cn": "需先接入数据源",
+                        "readiness_note_cn": "请先接入多站点公开评论数据。",
+                        "missing_sources": ["多站点公开评论"],
+                    }
+                if tpl_code == 6:
+                    if has_social:
+                        return {
+                            "readiness_status": "ready",
+                            "readiness_label_cn": "数据就绪 · 可生成",
+                            "readiness_note_cn": "站外社媒讨论已接入，可直接生成。",
+                            "missing_sources": [],
+                        }
+                    return {
+                        "readiness_status": "blocked",
+                        "readiness_label_cn": "需先接入数据源",
+                        "readiness_note_cn": "当前尚未接入 Reddit 与站外社媒舆情通道，暂不支持生成真实报告；可先查看示例结构或前往数据源开通。",
+                        "missing_sources": ["Reddit 与社媒公开讨论"],
+                    }
+                if tpl_code == 7:
+                    if has_logistics_batch:
+                        return {
+                            "readiness_status": "ready",
+                            "readiness_label_cn": "数据就绪 · 可生成",
+                            "readiness_note_cn": "评论、退货工单与物流/批次明细均已齐备，可直接生成。",
+                            "missing_sources": [],
+                        }
+                    if has_public_reviews:
+                        return {
+                            "readiness_status": "partial",
+                            "readiness_label_cn": "部分维度待接入",
+                            "readiness_note_cn": "可先基于现有评论、退货原因与客服工单生成质量复盘；仓储承运商物流追踪与生产批次表未接入，相关章节将标为未接入。",
+                            "missing_sources": ["承运商物流轨迹与生产批次 CSV"],
+                        }
+                    return {
+                        "readiness_status": "blocked",
+                        "readiness_label_cn": "需先接入数据源",
+                        "readiness_note_cn": "请先接入店铺评论与退货数据。",
+                        "missing_sources": ["公开评论", "退货与物流明细"],
+                    }
+                # tpl_code == 8: AI Search Visibility
+                if has_ai_vis:
+                    return {
+                        "readiness_status": "ready",
+                        "readiness_label_cn": "数据就绪 · 可生成",
+                        "readiness_note_cn": "AI 平台监测结果已入库，可直接生成。",
+                        "missing_sources": [],
+                    }
+                return {
+                    "readiness_status": "blocked",
+                    "readiness_label_cn": "需先接入数据源",
+                    "readiness_note_cn": "当前尚未配置主流 AI 问答平台监测账号与实测任务，暂不支持生成真实报告；可先查看示例结构或前往数据源开通。",
+                    "missing_sources": ["AI 搜索口碑可见度监测"],
+                }
+
             tiers = [("标准", "标准"), ("深度", "深度"), ("全量", "全量")]
             templates_out = []
             for code, tpl in sorted(REPORT_TEMPLATES.items()):
@@ -1440,6 +1558,7 @@ class VocApiRouter:
                         "template_code": code,
                         "name_cn": tpl["name_cn"],
                         "tiers": tier_rows,
+                        **_readiness_for(code),
                     }
                 )
             return 200, {

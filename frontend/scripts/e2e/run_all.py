@@ -35,6 +35,7 @@ import db_stress
 import drawer_refinement_check
 import e6_check
 import e7_check
+import final_seal_check
 import first_use_check
 import full_closure_ae_check
 import g1_check
@@ -89,6 +90,7 @@ def main() -> int:
         "stage6": lambda: stage6_overview_polish_check.run(base),
         "full_closure": lambda: full_closure_ae_check.run(base),
         "drawer_refinement": lambda: drawer_refinement_check.run(base),
+        "final_seal": lambda: final_seal_check.run(base, screenshots_dir=args.screenshots_dir),
         "db_stress": lambda: db_stress.run(args.stress_seconds),
         "a11y": lambda: _run_a11y(base),
     }
@@ -100,7 +102,7 @@ def main() -> int:
             print(f"Unknown suite(s): {', '.join(unknown)}. Valid: {', '.join(registry)}", file=sys.stderr)
             return 2
     else:
-        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e6", "e7", "g1", "batch1", "batch2", "stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "full_closure", "db_stress"]
+        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e6", "e7", "g1", "batch1", "batch2", "stage1", "stage2", "stage3", "stage4", "stage5", "stage6", "full_closure", "drawer_refinement", "final_seal", "db_stress"]
         if args.with_a11y:
             selected.append("a11y")
 

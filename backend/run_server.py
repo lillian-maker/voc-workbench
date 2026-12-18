@@ -182,16 +182,16 @@ def _seed_connections(conn) -> None:
             (cid, "tenant_ws", "ws_main", platform, account, f"kms://local-dev/{cid}", json.dumps(scopes), "connected", "2026-12-10T08:00:00Z"),
         )
     owned = [
-        ("v_shop_01", "shopify", "return", "Returned: adapter ring does not fit our glass bottles.", "退货：转接环不适配玻璃奶瓶。"),
-        ("v_shop_02", "shopify", "return", "Returned: lid leaked after two weeks.", "退货：两周后盖子漏水。"),
-        ("v_shop_03", "shopify", "order", "Gift order, asked for a gift receipt.", "礼品订单，要求附礼品小票。"),
-        ("v_shop_04", "shopify", "return", "Returned: heating too slow for night feeds.", "退货：夜奶加热太慢。"),
-        ("v_zd_01", "zendesk", "service_ticket", "Customer reports the charging port gets hot.", "客户反映充电口发烫。"),
-        ("v_zd_02", "zendesk", "service_ticket", "Asked how to clean the seal ring.", "咨询密封圈如何清洗。"),
-        ("v_zd_03", "zendesk", "service_ticket", "Display shows 37C but milk is cold.", "屏幕显示 37 度但奶是凉的。"),
-        ("v_zd_04", "zendesk", "service_ticket", "Requested replacement adapter for wide-neck bottles.", "申请更换宽口奶瓶转接环。"),
+        ("v_shop_01", "shopify", "return", "Returned: adapter ring does not fit our glass bottles.", "退货：转接环不适配玻璃奶瓶。", "THM-UD-06", "negative"),
+        ("v_shop_02", "shopify", "return", "Returned: lid leaked after two weeks.", "退货：两周后盖子漏水。", "THM-PQ-10", "negative"),
+        ("v_shop_03", "shopify", "order", "Gift order, asked for a gift receipt.", "礼品订单，要求附礼品小票。", "THM-CS-08", "neutral"),
+        ("v_shop_04", "shopify", "return", "Returned: heating too slow for night feeds.", "退货：夜奶加热太慢。", "THM-PQ-05", "negative"),
+        ("v_zd_01", "zendesk", "service_ticket", "Customer reports the charging port gets hot.", "客户反映充电口发烫。", "THM-PQ-01", "negative"),
+        ("v_zd_02", "zendesk", "service_ticket", "Asked how to clean the seal ring.", "咨询密封圈如何清洗。", "THM-UD-07", "neutral"),
+        ("v_zd_03", "zendesk", "service_ticket", "Display shows 37C but milk is cold.", "屏幕显示 37 度但奶是凉的。", "THM-PQ-05", "negative"),
+        ("v_zd_04", "zendesk", "service_ticket", "Requested replacement adapter for wide-neck bottles.", "申请更换宽口奶瓶转接环。", "THM-UD-06", "negative"),
     ]
-    for vid, platform, domain, raw, zh in owned:
+    for vid, platform, domain, raw, zh, tid, sent in owned:
         redacted, findings = redact_pii(raw)
         assert_zero_pii(redacted)
         conn.execute(
@@ -208,6 +208,29 @@ def _seed_connections(conn) -> None:
                 "2026-12-08T10:00:00Z", None, 1, 0,
                 redacted, zh, redacted,
                 "2026-12-08T10:01:00Z", findings, f"hash_{vid}",
+            ),
+        )
+        conn.execute(
+            """INSERT INTO label_results(
+                label_id, tenant_id, workspace_id, voice_id, theme_id,
+                sentiment, intensity, intent, persona, confidence,
+                label_method, is_countable, model_version, api_route
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                f"lbl_{vid}",
+                "tenant_ws",
+                "ws_main",
+                vid,
+                tid,
+                sent,
+                4 if sent == "negative" else 3,
+                "defect" if sent == "negative" else "inquiry",
+                "parent",
+                0.91,
+                "model",
+                1,
+                "v7.5.1",
+                "API1",
             ),
         )
 

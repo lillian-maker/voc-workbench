@@ -50,12 +50,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             body = pg.locator("main").inner_text()
 
             runner.check(
-                "E6 规划卡：显示当前订阅档位（成长版）与首份报告免费徽章",
-                "当前订阅：成长版" in body and "首份报告免费" in body,
+                "E6 规划卡：显示当前订阅档位（成长版）与试用首份免扣点数徽章",
+                "当前订阅：成长版" in body and "试用首份免扣点数" in body,
             )
             runner.check(
-                "E6 报价：目录价 45 点但首份仍显首份报告免费（0 点）",
-                "首份报告免费（0 点）" in body,
+                "E6 报价：目录价 45 点但首份仍显试用首份免扣点数（0 点）",
+                "试用首份免扣点数（0 点）" in body,
             )
 
             # Generate 1st report -> should be free
@@ -64,20 +64,21 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             full_text = pg.locator("body").inner_text()
             summary1 = get_workspace_billing_summary(db, "tenant_ws", "ws_main")
             runner.check(
-                "E6 首份报告：生成成功提示已享首份免费且后端实际扣 0 点",
-                "已享首份免费" in full_text
+                "E6 首份报告：生成成功提示首份试用免扣点数且后端实际扣 0 点",
+                "首份试用免扣点数" in full_text
                 and summary1["published_reports_count"] == 1
                 and summary1["total_credits_charged"] == 0
                 and not summary1["first_report_free_available"],
                 f"summary={summary1['published_reports_count']}/{summary1['total_credits_charged']}",
             )
 
-            # After reloadTemplates, UI now shows live catalog price (45 点) and hides 首份报告免费 badge
+            # Switch back to template workspace; UI now shows live catalog price (45 点) and hides free badge
+            pg.get_by_role("button", name="新建深度报告").click()
             pg.wait_for_timeout(600)
             body2 = pg.locator("main").inner_text()
             runner.check(
                 "E6 第二份报价：实时展示 price_catalog 目录价 45 点（无硬编码）",
-                "预计消耗 45 点（超预算不扣费）" in body2 and "首份报告免费（0 点）" not in body2,
+                "预计消耗 45 点（超预算不扣费）" in body2 and "试用首份免扣点数（0 点）" not in body2,
             )
 
             # Generate 2nd report -> should charge 45 credits
@@ -91,7 +92,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # Switch to template 4 (usd_cost_cap = 3.0) -> 全量 tier ($4.20) is disabled cleanly
-            pg.get_by_role("group", name="报告模板").get_by_role("button", name="竞品动态与情绪周报").click()
+            pg.locator("[data-template-code='4']").get_by_role("button", name="竞品动态与情绪周报", exact=True).click()
             pg.wait_for_timeout(400)
             full_tier_btn = pg.locator("button.card:has-text('全量')").first
             runner.check(

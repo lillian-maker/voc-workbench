@@ -4,7 +4,15 @@
   box-sizing: border-box;
 }
 
-html,
+html {
+  scroll-padding-top: calc(var(--nav-height) + 16px);
+}
+
+section,
+[id] {
+  scroll-margin-top: calc(var(--nav-height) + 16px);
+}
+
 body {
   margin: 0;
   padding: 0;
@@ -657,7 +665,16 @@ a {
   gap: var(--space-3);
 }
 
-.drawer-body {
+.drawer-html {
+  scroll-padding-top: calc(var(--nav-height) + 16px);
+}
+
+section,
+[id] {
+  scroll-margin-top: calc(var(--nav-height) + 16px);
+}
+
+body {
   padding: var(--space-5) var(--space-6);
   overflow-y: auto;
   flex: 1;

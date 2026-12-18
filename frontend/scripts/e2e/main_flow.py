@@ -83,12 +83,13 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             f"{before and before.group(1)} -> {after and after.group(1)}",
         )
 
-        # 5 报告（在报告中心 2 步新建并生成）
+        # 5 报告（在报告中心右侧工作台直接配置并生成）
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="报告").click()
         pg.wait_for_timeout(1200)
-        pg.get_by_role("button", name="新建深度报告").first.click()
-        pg.wait_for_timeout(300)
-        pg.get_by_role("group", name="报告模板").get_by_role("button").first.click()
+        if pg.get_by_role("button", name="新建深度报告").count() > 0:
+            pg.get_by_role("button", name="新建深度报告").first.click()
+            pg.wait_for_timeout(300)
+        pg.locator("[data-template-code='1']").get_by_role("button", name="新品机会清单", exact=True).click()
         pg.wait_for_timeout(300)
         pg.get_by_role("button", name="确认规划并生成报告").click()
         try:

@@ -146,7 +146,7 @@ class WorkbenchReportsTest(unittest.TestCase):
         self.assertTrue(matrix["dimensions"])
         for row in matrix["rows"]:
             for cell in row["cells"].values():
-                if cell["samples"] < matrix["min_samples"]:
+                if cell["samples"] < matrix["min_samples"] and not cell.get("is_safety"):
                     self.assertIn("empty_reason", cell)
                 else:
                     self.assertNotIn("empty_reason", cell)

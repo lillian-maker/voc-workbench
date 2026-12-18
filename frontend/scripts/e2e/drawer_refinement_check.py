@@ -87,7 +87,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     and "3. 交给专家" in step_texts[2]
                     and "4. 口碑回看" in step_texts[3]
                     and no_circled_in_tabs
-                    and tab_texts == ["概览与趋势", "原话核验（1）", "交接任务包"],
+                    and tab_texts == ["概览与趋势", "原话核验（2）", "交接任务包"],
                     f"steps={step_texts} | tabs={tab_texts}",
                 )
 
@@ -102,7 +102,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     and "夜奶" not in sub_text
                     and "电池续航" not in sub_text
                     and "安全风险置顶" not in header_sub_text
-                    and "差于竞品中位 +2.5pp" in header_sub_text,
+                    and "差于竞品中位 +4.2pp" in header_sub_text,
                     f"sub={sub_text.replace(chr(10), ' ')} | subtitle={header_sub_text}",
                 )
 
@@ -123,13 +123,13 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 runner.check(
                     "任务 3（趋势图刻度与周度口径）：Y 轴锁定 0% 零负数、采用整十刻度，含单周分子/分母说明与 3 列数据表",
                     not has_negative_tick
-                    and y_ticks == ["0%", "10%", "20%", "30%"]
+                    and y_ticks == ["0%", "10%", "20%"]
                     and "按单周样本计算" in trend_text
-                    and "1/4 条 = 25%" in trend_text
-                    and "全周期合计 1/40 = 2.50%" in trend_text
+                    and "2/12 条 = 16.7%" in trend_text
+                    and "全周期合计 2/48 = 4.17%" in trend_text
                     and len(table_headers) == 3
                     and "当周分子 / 分母" in table_headers
-                    and "1 / 4 条" in table_body,
+                    and "2 / 12 条" in table_body,
                     f"y_ticks={y_ticks} | headers={table_headers}",
                 )
 
@@ -152,13 +152,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     f"collapsed={boss_collapsed} | baseline_cnt={baseline_occurrences} | meta={quote_meta_text}",
                 )
 
-                # Task 5.1: Single quote on P0 does NOT show redundant jump button; has inline checked checkbox
+                # Task 5.1: Multi-quote P0 (Amazon + Zendesk = 2 quotes) shows jump button to filter/select all 2 quotes
                 preview_box = dlg.locator("[data-testid=drawer-preview-quote]")
-                has_redundant_jump = preview_box.get_by_role("button", name=re.compile("核验全部|查看并筛选全部")).count() > 0
-                inline_cb = preview_box.locator("input[type='checkbox']")
+                has_multi_jump_p0 = preview_box.get_by_role("button", name=re.compile("查看并筛选全部 2 条原话")).count() == 1
                 runner.check(
-                    "任务 5.1（单条原话体验）：仅 1 条原话时不显示多余跳转按钮，预览卡直接提供默认已勾选复选框",
-                    not has_redundant_jump and inline_cb.count() == 1 and inline_cb.is_checked(),
+                    "任务 5.1（多条原话核验体验）：P0 含 2 条跨渠道原话时预览卡提供「查看并筛选全部 2 条原话 →」跳转",
+                    has_multi_jump_p0,
                 )
 
                 # Task 1.3 & 6: Mark「原因不对」-> disables handoff -> restore「确认原因」-> preview -> submit -> reopen anti-dup
@@ -195,7 +194,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     "任务 1.2（确认原因与两步预览交接）：恢复确认原因后第 2 步变为已确认，底部按钮引导先预览交接包",
                     "已确认（已完成）" in step2_confirmed
                     and next_btn_enabled
-                    and "下一步：预览交接包（附 1 条原话）→" in next_btn_text,
+                    and "下一步：预览交接包（附 2 条原话）→" in next_btn_text,
                     f"step2={step2_confirmed} | btn={next_btn_text}",
                 )
 
@@ -357,7 +356,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                         if any(b in sub_full for b in blocked):
                             all_clean = False
                         if sec_name == "urgent" and "电气与过热" in title:
-                            if tags != ["接口 / 充电发烫 · 1 条"]:
+                            if tags != ["接口 / 充电发烫 · 2 条"]:
                                 all_clean = False
                         audit_log.append(f"[{sec_name}] {title}: {tags}")
                         pg_audit.keyboard.press("Escape")

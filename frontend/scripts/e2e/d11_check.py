@@ -69,19 +69,23 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             pg.url.endswith("#/products/prod_ws_01") and "健康分" in pg.locator("main").inner_text(),
             pg.url,
         )
+        hs_1dp = f"{float(own['health_score']):.1f}"
         main_text = pg.locator("main").inner_text()
-        runner.check("product header health = API", f"健康分 {hs_str}" in main_text)
+        runner.check("product header health = API", f"健康分 {hs_1dp}" in main_text)
 
         pg.get_by_role("tab", name="口碑与履约").click()
         pg.wait_for_timeout(400)
+        if pg.get_by_role("button", name="展开 95% 置信区间与公式明细").count() > 0:
+            pg.get_by_role("button", name="展开 95% 置信区间与公式明细").click()
+            pg.wait_for_timeout(200)
         main_text = pg.locator("main").inner_text()
         runner.check("product NPS tab = API", nps_str in main_text and f"95% 置信区间 {lo_str} 至 {hi_str}" in main_text)
-        runner.check("product logistics tab = 未接入", "未接入订单与物流数据" in main_text)
+        runner.check("product logistics tab = 未接入", "未接入仓储履约与承运商物流追踪数据" in main_text)
 
         pg.goto(f"{base_url}/#/products")
         pg.wait_for_timeout(1500)
         row = pg.locator("tr", has_text=own["title"]).first.inner_text()
-        runner.check("products list row health & NPS = API", hs_str in row and nps_str in row, row.replace("\n", " | ")[:160])
+        runner.check("products list row health & NPS = API", hs_1dp in row and nps_str in row, row.replace("\n", " | ")[:160])
 
         rep = api("/api/v1/workbench/reports/generate", {"template_code": 3, "tier": "标准"})
         pg.goto(f"{base_url}/#/reports?report={rep['report_id']}")

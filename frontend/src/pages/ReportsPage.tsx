@@ -13,6 +13,7 @@ import {
   ReportSummary,
   ReportTier,
   SavedReportSnippet,
+  TemplateTierInfo,
 } from '../api/client';
 import { parseHashSearchParams } from '../api/routeParams';
 import { useResource } from '../api/useResource';
@@ -21,6 +22,7 @@ import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
 import { FindingItem, RolePerspective, ROLES } from '../data/mockData';
 import { Dialog } from '../components/Dialog';
+import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
 import { announce } from '../a11y/announce';
 
@@ -28,6 +30,7 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  onRoleChange?: (role: RolePerspective) => void;
   savedSnippets?: SavedReportSnippet[];
   onRemoveSnippet?: (id: string) => void;
   onSelectFinding?: (finding: FindingItem) => void;
@@ -44,6 +47,25 @@ const ROLE_REPORT_LABELS: Record<RolePerspective, string> = {
   品牌: '品牌卖点反击版',
   运营: '运营星级复盘版',
   客服: '客服高危客诉版',
+};
+
+const ROLE_RECOMMENDED_TEMPLATES: Record<RolePerspective, number[]> = {
+  老板: [3, 7],
+  产品: [1, 7],
+  品牌: [3, 6],
+  运营: [4, 5],
+  客服: [7, 4],
+};
+
+const TEMPLATE_OUTLINES: Record<number, string[]> = {
+  1: ['结论摘要与机会优先级', '1+10 竞品共性短板量化（附 95% 置信区间）', '高频卖点与痛点原话抽样', '竞品中位对标拆解', '可交接的改良与新品立项包', '统计口径与样本局限'],
+  2: ['目标站点进入可行性摘要', '分站点（US/DE/JP）口碑差距与本地痛点', '各语种买家原话对照', '竞品分站位次矩阵', '本地化合规与卖点行动包', '已接入 vs 待接入季节口径说明'],
+  3: ['本品估算 NPS 与 10 款竞品中位对标摘要', '推荐者 / 贬损者结构与 95% 置信区间', '核心拉分与加分主题及原话', '1+10 竞品口碑位次对照', '口碑提升行动包', '星级估算公式与口径说明'],
+  4: ['本周星级与情绪变化摘要', '近 21 天升温最快风险与 P0 预警', '高频差评与好评原话抽样', '1+10 竞品周度情绪基线', '止损与卖点运营动作包', '口径与数据新鲜度声明'],
+  5: ['卖点差异化与转化诊断摘要', '本品领先卖点 vs 竞品中位短板量化', '可直接复用的高星原话素材', '竞品详情页卖点空位对比', '主图/五点/FAQ 优化动作包', '口径与待接入问答说明'],
+  6: ['站外品牌心智联想摘要（需社媒源）', 'Reddit / YouTube / TikTok 声量与情感分布', '站外热议原话与舆情话题', '竞品站外心智占位对比', '品牌公关与内容种草建议', '站外数据源口径声明'],
+  7: ['质量事件与安全隐患经营复盘摘要', 'P0 过热安全 + 渗漏/功能缺陷量化', '公开评论 + 退货 + 客服工单原话核验', '竞品质量基线对照', '研发/品控/客服闭环交接清单', '已接入与待接入物流批次说明'],
+  8: ['品牌在 4 大 AI 助手品类推荐位次摘要（需 AI 源）', '30 问推荐率与正面/负面提及拆解', 'AI 引用来源与高频联想短语', '竞品 AI 可见度排名对比', 'GEO 内容补齐行动建议', 'AI 平台跑测口径说明'],
 };
 
 const BUDGET_TIERS: {
@@ -77,7 +99,7 @@ const BUDGET_TIERS: {
 ];
 
 const METRIC_LABELS: Record<string, string> = {
-  calibrated_nps: '推荐意愿（估算）',
+  calibrated_nps: '推荐意愿（估算 NPS）',
   over_promise_ratio: '卖点过度承诺占比',
   logistics_defect_rate: '物流问题占比',
   ai_search_visibility_rate: 'AI 搜索可见率',
@@ -179,6 +201,7 @@ export const ReportsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
+  onRoleChange,
   savedSnippets = [],
   onRemoveSnippet,
   onSelectFinding,
@@ -189,7 +212,7 @@ export const ReportsPage: React.FC<Props> = ({
   const hashParams = useMemo(() => parseHashSearchParams(routeSearch), [routeSearch]);
   const initialTplParam = Number(readHashParam('template'));
   const initialTemplate = REPORT_CATALOG.some((c) => c.code === initialTplParam) ? initialTplParam : 1;
-  const openGeneratorOnMount = Boolean(readHashParam('new') === '1' || readHashParam('template'));
+  const openWorkspaceParam = Boolean(readHashParam('new') === '1' || readHashParam('template'));
 
   const [group, setGroup] = useState<'全部' | ReportGroup>('全部');
   const [reports, setReports] = useState<ReportSummary[]>([]);
@@ -204,8 +227,10 @@ export const ReportsPage: React.FC<Props> = ({
   const [appealText, setAppealText] = useState('');
   const [appealSubmitting, setAppealSubmitting] = useState(false);
 
-  // Structured generator options (inherits global role + optional query context)
-  const [generatorOpen, setGeneratorOpen] = useState<boolean>(openGeneratorOnMount);
+  // Right-canvas mode: 'workspace' (template preview & generator) vs 'reader' (published report)
+  const [canvasMode, setCanvasMode] = useState<'workspace' | 'reader'>(
+    readHashParam('id') && !openWorkspaceParam ? 'reader' : 'workspace'
+  );
   const [selectedCode, setSelectedCode] = useState<number>(initialTemplate);
   const [budgetTier, setBudgetTier] = useState<ReportTier>('标准');
   const [reportRole, setReportRole] = useState<RolePerspective>(() => {
@@ -217,8 +242,11 @@ export const ReportsPage: React.FC<Props> = ({
   const [country, setCountry] = useState<string>(() => hashParams.get('country') || '');
   const [sourceDomain, setSourceDomain] = useState<string>(() => hashParams.get('source_domain') || '');
   const [includeUnconnectedPlan, setIncludeUnconnectedPlan] = useState(false);
+  const [selectedSnippetIds, setSelectedSnippetIds] = useState<Record<string, boolean>>({});
+  const [showSampleStructure, setShowSampleStructure] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generateFailure, setGenerateFailure] = useState<FailureKind | null>(null);
+
   const [templatesRes, reloadTemplates] = useResource(getReportTemplates, [refreshVersion]);
   const [overviewRes] = useResource(() => getOverview({ all: true }), [refreshVersion]);
 
@@ -227,6 +255,18 @@ export const ReportsPage: React.FC<Props> = ({
     if (!paramRole) setReportRole(activeRole);
   }, [activeRole, hashParams]);
 
+  // Default-check any newly saved query snippets so users can selectively check/uncheck them
+  useEffect(() => {
+    if (savedSnippets.length === 0) return;
+    setSelectedSnippetIds((prev) => {
+      const next = { ...prev };
+      for (const s of savedSnippets) {
+        if (next[s.id] === undefined) next[s.id] = true;
+      }
+      return next;
+    });
+  }, [savedSnippets]);
+
   const overviewData = overviewRes.state === 'ready' ? overviewRes.data : null;
   const primaryProductId = overviewData?.primary_product_id ?? null;
   const liveFindings = useMemo<FindingItem[]>(
@@ -234,14 +274,42 @@ export const ReportsPage: React.FC<Props> = ({
     [overviewData?.findings]
   );
 
-  const tierInfo = templatesRes.state === 'ready' ? templatesRes.data.templates : null;
+  const tierInfo: TemplateTierInfo[] | null =
+    templatesRes.state === 'ready' ? templatesRes.data.templates : null;
   const firstReportFree = templatesRes.state === 'ready' ? Boolean(templatesRes.data.first_report_free_available) : false;
   const subscriptionName = templatesRes.state === 'ready' ? templatesRes.data.subscription_name_cn : undefined;
+
+  const templateMeta = (code: number): TemplateTierInfo | undefined =>
+    tierInfo?.find((t) => t.template_code === code);
+
+  const readinessOf = (code: number) => {
+    const info = templateMeta(code);
+    const status = info?.readiness_status ?? (code === 6 || code === 8 ? 'blocked' : code === 2 || code === 7 ? 'partial' : 'ready');
+    const label =
+      info?.readiness_label_cn ??
+      (status === 'blocked'
+        ? '需先接入数据源'
+        : status === 'partial'
+          ? '部分维度待接入'
+          : '数据就绪 · 可生成');
+    const note =
+      info?.readiness_note_cn ??
+      (status === 'blocked'
+        ? '所需外部数据源尚未接入，当前仅提供示例结构预览。'
+        : status === 'partial'
+          ? '已具备基础口碑数据，可先基于已有维度生成。'
+          : '已具备公开评论、竞品与私有渠道数据，可直接生成。');
+    const missing = info?.missing_sources ?? [];
+    return { status, label, note, missing };
+  };
+
   const selectedTemplate = catalogItem(selectedCode);
+  const selectedReadiness = readinessOf(selectedCode);
   const selectedBudget = BUDGET_TIERS.find((b) => b.id === budgetTier) ?? BUDGET_TIERS[0];
+  const recommendedCodes = ROLE_RECOMMENDED_TEMPLATES[activeRole] ?? [3, 7];
 
   const findTierQuote = (code: number, tier: ReportTier) => {
-    const info = tierInfo?.find((t) => t.template_code === code);
+    const info = templateMeta(code);
     return info?.tiers.find((t) => t.tier === tier);
   };
 
@@ -252,10 +320,10 @@ export const ReportsPage: React.FC<Props> = ({
 
   const formatBillingLabel = (code: number, tier: ReportTier): string => {
     const q = findTierQuote(code, tier);
-    if (!q) return '按价目表计费，超预算不扣费';
-    if (q.is_first_free) return '首份报告免费（0 点）';
+    if (!q) return '超预算不扣费';
+    if (q.is_first_free) return '试用首份免扣点数（0 点）';
     if (q.pricing_pending_t1 || (q.catalog_credits_price ?? 0) === 0) {
-      return '按价目表计 0 点（正式定价待定，超预算不扣费）';
+      return '测试期 0 点（正式定价待定，超预算不扣费）';
     }
     return `预计消耗 ${q.effective_credits_price ?? q.catalog_credits_price} 点（超预算不扣费）`;
   };
@@ -272,10 +340,15 @@ export const ReportsPage: React.FC<Props> = ({
     setListState('ready');
     if (selectId) {
       setActiveId(selectId);
-    } else {
+      setCanvasMode('reader');
+    } else if (res.data.reports.length > 0 && !openWorkspaceParam) {
       setActiveId((cur) => cur ?? res.data?.reports[0]?.report_id ?? null);
+      setCanvasMode('reader');
+    } else if (res.data.reports.length === 0) {
+      setActiveId(null);
+      setCanvasMode('workspace');
     }
-  }, []);
+  }, [openWorkspaceParam]);
 
   useEffect(() => {
     void loadList();
@@ -306,7 +379,16 @@ export const ReportsPage: React.FC<Props> = ({
     };
   }, [activeId, detailNonce]);
 
+  const checkedSnippets = useMemo(
+    () => savedSnippets.filter((s) => selectedSnippetIds[s.id] !== false),
+    [savedSnippets, selectedSnippetIds]
+  );
+
   const handleGenerate = async () => {
+    if (selectedReadiness.status === 'blocked') {
+      onToast(`《${selectedTemplate.title}》所需数据源尚未接入，请先前往「数据源与设置」开通。`);
+      return;
+    }
     setGenerating(true);
     setGenerateFailure(null);
     const res = await postGenerateReport(selectedCode, budgetTier, {
@@ -315,11 +397,11 @@ export const ReportsPage: React.FC<Props> = ({
       country: country || null,
       source_domain: sourceDomain || null,
       include_unconnected_plan: includeUnconnectedPlan,
-      saved_snippets: savedSnippets.map((s) => ({ title: s.title, summary: s.summary })),
+      saved_snippets: checkedSnippets.map((s) => ({ title: s.title, summary: s.summary })),
     });
     setGenerating(false);
     if (res.status === 200 && res.data) {
-      const freeNote = res.data.budget?.is_first_free ? '（已享首份免费）' : '';
+      const freeNote = res.data.budget?.is_first_free ? '（首份试用免扣点数）' : '';
       onToast(`《${res.data.template_name_cn}》（${ROLE_REPORT_LABELS[reportRole]}）已生成并发布${freeNote}。`);
       reloadTemplates();
       onDataMutated?.();
@@ -343,11 +425,11 @@ export const ReportsPage: React.FC<Props> = ({
     onToast(res.live ? '报告生成失败，请稍后重试。' : '服务暂不可用，报告未生成。');
   };
 
-  const openGeneratorFor = (code: number) => {
+  const openWorkspaceFor = (code: number) => {
     setSelectedCode(code);
+    setShowSampleStructure(false);
     if (!tierAvailable(code, budgetTier)) setBudgetTier('标准');
-    setGeneratorOpen(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setCanvasMode('workspace');
   };
 
   const latestByCode = useMemo(() => {
@@ -360,7 +442,17 @@ export const ReportsPage: React.FC<Props> = ({
     return map;
   }, [reports]);
 
-  const visibleCatalog = REPORT_CATALOG.filter((c) => group === '全部' || c.group === group);
+  // Sort left catalog so activeRole's 2 recommended reports float up smoothly within filter
+  const visibleCatalog = useMemo(() => {
+    const base = REPORT_CATALOG.filter((c) => group === '全部' || c.group === group);
+    return [...base].sort((a, b) => {
+      const ra = recommendedCodes.includes(a.code) ? 0 : 1;
+      const rb = recommendedCodes.includes(b.code) ? 0 : 1;
+      if (ra !== rb) return ra - rb;
+      return a.code - b.code;
+    });
+  }, [group, recommendedCodes]);
+
   const activeSummary = reports.find((r) => r.report_id === activeId) ?? null;
 
   const handleExportCsv = () => {
@@ -425,7 +517,6 @@ export const ReportsPage: React.FC<Props> = ({
   };
 
   const handleHandoffAction = async (title: string, priority?: string) => {
-    // Prefer opening unified Module A1 FindingDrawer when the action matches a live workspace finding
     const matched = liveFindings.find((f) => title.includes(f.title));
     if (matched && onSelectFinding) {
       onSelectFinding(matched);
@@ -649,295 +740,61 @@ export const ReportsPage: React.FC<Props> = ({
     );
   };
 
+  const readinessBadgeClass = (status: string) =>
+    status === 'ready' ? 'badge-success' : status === 'partial' ? 'badge-warning' : 'badge-neutral';
+
+  const connectorFocusForTemplate = (code: number) =>
+    code === 8 ? '/connectors?focus=ai_visibility' : '/connectors?focus=extensible';
+
   return (
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
+          <div className="row" style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/workbench')}>
+              ← 返回总览
+            </button>
+            {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
+          </div>
           <h1 className="page-title">报告中心</h1>
           <p className="page-subtitle">
-            8 类标准报告按 4 组管理，支持按 5 角色受众视角与数据范围生成，严格复用总览统一口径，支持一键复制 Markdown 摘要、导出 CSV/PDF 与 72 小时申诉。
+            8 类标准报告按 4 组管理，依据数据源就绪度与角色受众生成结构化分析，支持一键复制 Markdown 摘要及导出 CSV / PDF。
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          aria-expanded={generatorOpen}
-          onClick={() => setGeneratorOpen((v) => !v)}
-        >
-          {generatorOpen ? '收起新建报告面板' : '新建深度报告'}
-        </button>
+        {/* Single clear toggle ONLY when user is reading a published report (zero duplicate buttons on cold start) */}
+        {canvasMode === 'reader' && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setCanvasMode('workspace')}
+          >
+            新建深度报告
+          </button>
+        )}
       </div>
 
-      {/* Saved query snippets banner */}
-      {savedSnippets.length > 0 && (
-        <div
-          className="card-subtle stack-xs"
-          data-testid="reports-saved-snippets"
-          style={{ padding: '10px 14px', borderLeft: '4px solid var(--brand-primary)' }}
-        >
-          <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)' }}>
-              已从「查数」保存 {savedSnippets.length} 条报告素材（新建报告时将自动写入报告口径与参考声明）
-            </strong>
-            {!generatorOpen && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setGeneratorOpen(true)}>
-                立即带入生成报告 →
-              </button>
-            )}
-          </div>
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            {savedSnippets.map((sn) => (
-              <span key={sn.id} className="badge badge-info" style={{ gap: 6 }}>
-                <span>
-                  {sn.title}（{sn.sampleCount} 条）
-                </span>
-                {onRemoveSnippet && (
-                  <button
-                    type="button"
-                    aria-label={`移除素材：${sn.title}`}
-                    onClick={() => onRemoveSnippet(sn.id)}
-                    style={{
-                      background: 'none',
-                      border: 0,
-                      color: 'inherit',
-                      cursor: 'pointer',
-                      fontWeight: 700,
-                      padding: '0 2px',
-                    }}
-                  >
-                    ×
-                  </button>
-                )}
-              </span>
-            ))}
-          </div>
+      <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} role="group" aria-label="报告分组">
+          {(['全部', ...REPORT_GROUPS] as const).map((g) => (
+            <button
+              key={g}
+              type="button"
+              aria-pressed={group === g}
+              className={`btn btn-sm ${group === g ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setGroup(g)}
+            >
+              {g}
+            </button>
+          ))}
         </div>
-      )}
-
-      {/* Streamlined 2-Step Role-Aware Report Generator */}
-      {generatorOpen && (
-        <section className="card stack-md" aria-label="新建深度报告" style={{ borderColor: 'var(--chart-blue-3)' }}>
-          <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <div>
-              <h2 className="section-title">2 步生成标准深度报告</h2>
-              <p className="page-subtitle">
-                选报告模板、受众视角与数据范围后直接生成，系统自动完成数据自检与脱敏发布；超预算上限或未通过自检严格不扣费。
-              </p>
-            </div>
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              {subscriptionName && <span className="badge badge-neutral">当前订阅：{subscriptionName}</span>}
-              {firstReportFree && <span className="badge badge-success">首份报告免费</span>}
-            </div>
-          </div>
-
-          {/* Role Audience + Slice Scope + Unconnected Scenario Plan */}
-          <div className="card-subtle stack-sm" style={{ padding: 12 }} data-testid="report-audience-config">
-            <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-              <div className="slice-filter-group">
-                <span className="slice-filter-label">报告受众视角</span>
-                <div className="segmented" role="group" aria-label="报告受众视角">
-                  {ROLES.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      aria-pressed={reportRole === r}
-                      className={`segmented-btn ${reportRole === r ? 'active' : ''}`}
-                      onClick={() => setReportRole(r)}
-                    >
-                      {ROLE_REPORT_LABELS[r]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-            <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-              <label className="slice-filter-group">
-                <span className="slice-filter-label">时间窗</span>
-                <select
-                  className="slice-select"
-                  aria-label="报告时间窗"
-                  value={windowDays}
-                  onChange={(e) => setWindowDays(e.target.value)}
-                >
-                  <option value="">全部时间</option>
-                  <option value="30">近 30 天</option>
-                  <option value="90">近 90 天</option>
-                  <option value="180">近 180 天</option>
-                </select>
-              </label>
-              <label className="slice-filter-group">
-                <span className="slice-filter-label">站点</span>
-                <select
-                  className="slice-select"
-                  aria-label="报告站点范围"
-                  value={country}
-                  onChange={(e) => setCountry(e.target.value)}
-                >
-                  <option value="">全部站点</option>
-                  {(overviewData?.available_filters?.countries ?? ['US', 'DE', 'JP']).map((c) => (
-                    <option key={c} value={c}>
-                      {c} 站
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="slice-filter-group">
-                <span className="slice-filter-label">渠道</span>
-                <select
-                  className="slice-select"
-                  aria-label="报告渠道范围"
-                  value={sourceDomain}
-                  onChange={(e) => setSourceDomain(e.target.value)}
-                >
-                  <option value="">全部渠道</option>
-                  <option value="review">公开评论</option>
-                  <option value="private_all">全部私有渠道</option>
-                  <option value="return">退货原因</option>
-                  <option value="service_ticket">客服工单</option>
-                  <option value="buyer_message">买家消息</option>
-                </select>
-              </label>
-              <label className="check-label" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                <input
-                  type="checkbox"
-                  checked={includeUnconnectedPlan}
-                  onChange={(e) => setIncludeUnconnectedPlan(e.target.checked)}
-                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                />
-                <span>附带待接入场景规划说明（严格隔离于已验证统计）</span>
-              </label>
-            </div>
-            {overviewData?.data_freshness?.is_stale && (
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--status-warning)' }}>
-                新鲜度提示：部分私有渠道存在滞后，生成的报告将在「口径与局限声明」中自动标注滞后状态。
-              </div>
-            )}
-          </div>
-
-          <div>
-            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 8 }}>
-              第 1 步：选择报告类型（4 组 8 类）
-            </div>
-            <div className="grid-4" role="group" aria-label="报告模板">
-              {REPORT_CATALOG.map((item) => {
-                const selected = item.code === selectedCode;
-                return (
-                  <button
-                    key={item.code}
-                    type="button"
-                    aria-pressed={selected}
-                    className="card card-clickable card-button"
-                    style={{
-                      padding: 12,
-                      borderColor: selected ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
-                      background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
-                    }}
-                    onClick={() => {
-                      setSelectedCode(item.code);
-                      if (!tierAvailable(item.code, budgetTier)) setBudgetTier('标准');
-                    }}
-                  >
-                    <div className="row-between" style={{ marginBottom: 4 }}>
-                      <span className="badge badge-neutral">{item.group}</span>
-                      {(latestByCode.get(item.code)?.length ?? 0) > 0 && (
-                        <span style={{ fontSize: 11, color: 'var(--status-success)', fontWeight: 600 }}>已有历史版</span>
-                      )}
-                    </div>
-                    <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: 4 }}>{item.title}</div>
-                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{item.scope}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 8 }}>
-              第 2 步：选择分析深度档位与计费确认
-            </div>
-            <div className="grid-3">
-              {BUDGET_TIERS.map((tier) => {
-                const available = tierAvailable(selectedCode, tier.id);
-                const selected = budgetTier === tier.id;
-                return (
-                  <button
-                    key={tier.id}
-                    type="button"
-                    disabled={!available || generating}
-                    aria-pressed={selected}
-                    className="card card-clickable card-button"
-                    style={{
-                      padding: 14,
-                      opacity: available ? 1 : 0.55,
-                      borderColor: selected ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
-                      background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
-                    }}
-                    onClick={() => setBudgetTier(tier.id)}
-                  >
-                    <div className="row-between" style={{ marginBottom: 4 }}>
-                      <strong style={{ fontSize: 'var(--text-base)' }}>{tier.id}档</strong>
-                      <span className="badge badge-neutral">{tier.eta}</span>
-                    </div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginBottom: 6 }}>
-                      {tier.sampleScope} · {tier.quoteCap}
-                    </div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)', fontWeight: 600 }}>
-                      {available ? formatBillingLabel(selectedCode, tier.id) : '本报告不提供此档位（超出预算上限）'}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {generating && (
-            <StateView
-              kind="computing"
-              variant="bar"
-              title={`正在生成《${selectedTemplate.title}》（${selectedBudget.id}档，${selectedBudget.eta}）`}
-              message="六段报告逐段计算并执行数据自检，完成后自动在下方打开正文。"
-              progress={{ done: 0, total: 1, unit: '份报告' }}
-            />
-          )}
-
-          {generateFailure && (
-            <FailureState kind={generateFailure} what={`生成《${selectedTemplate.title}》`} onRetry={() => void handleGenerate()} variant="bar" />
-          )}
-
-          <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-              已选：<strong>《{selectedTemplate.title}》</strong> · {ROLE_REPORT_LABELS[reportRole]} · {selectedBudget.id}档 ·{' '}
-              {formatBillingLabel(selectedCode, budgetTier)}
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          {subscriptionName && <span className="badge badge-neutral">当前订阅：{subscriptionName}</span>}
+          {savedSnippets.length > 0 && (
+            <span className="badge badge-info" data-testid="reports-saved-snippets-badge">
+              已收集查数素材 {savedSnippets.length} 条
             </span>
-            <div className="row" style={{ gap: 8 }}>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGeneratorOpen(false)}>
-                收起
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={generating || !tierAvailable(selectedCode, budgetTier)}
-                onClick={() => void handleGenerate()}
-              >
-                {generating ? '生成中…' : '确认规划并生成报告'}
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      <div className="row" style={{ gap: 8 }} role="group" aria-label="报告分组">
-        {(['全部', ...REPORT_GROUPS] as const).map((g) => (
-          <button
-            key={g}
-            type="button"
-            aria-pressed={group === g}
-            className={`btn btn-sm ${group === g ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setGroup(g)}
-          >
-            {g}
-          </button>
-        ))}
+          )}
+        </div>
       </div>
 
       {listState === 'failed' && (
@@ -945,137 +802,519 @@ export const ReportsPage: React.FC<Props> = ({
       )}
 
       <div className="overview-grid" style={{ gridTemplateColumns: '360px minmax(0, 1fr)' }}>
-        <section className="stack-sm" aria-label="报告列表">
+        {/* Left Catalog: 8 templates with real readiness badges & role recommendations */}
+        <section className="stack-sm" aria-label="报告目录">
           {listState === 'loading' && <StateView kind="loading" skeletonRows={5} loadingLabel="正在读取报告…" />}
           {listState === 'ready' &&
             visibleCatalog.map((c) => {
               const list = latestByCode.get(c.code) ?? [];
-              if (list.length === 0) {
-                return (
-                  <div key={c.code} className="card" style={{ padding: 14 }}>
-                    <div className="row-between" style={{ marginBottom: 6 }}>
+              const rd = readinessOf(c.code);
+              const isRec = recommendedCodes.includes(c.code);
+              const isSelectedTpl = canvasMode === 'workspace' && selectedCode === c.code;
+              return (
+                <div
+                  key={c.code}
+                  className="card stack-xs"
+                  data-template-code={c.code}
+                  data-readiness={rd.status}
+                  style={{
+                    padding: 14,
+                    borderColor: isSelectedTpl ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
+                    background: isSelectedTpl ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                  }}
+                >
+                  <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
                       <span className="badge badge-neutral">{c.group}</span>
-                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>未生成</span>
+                      {isRec && <span className="badge badge-info">推荐 · {activeRole}</span>}
                     </div>
-                    <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: 4 }}>{c.title}</div>
-                    <div className="row-between" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                      <span>{c.scope}</span>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        aria-label={`立即生成：${c.title}`}
-                        onClick={() => openGeneratorFor(c.code)}
-                      >
-                        立即生成
-                      </button>
-                    </div>
+                    <span className={`badge ${readinessBadgeClass(rd.status)}`}>{rd.label}</span>
                   </div>
-                );
-              }
-              return list.map((r) => {
-                const selected = r.report_id === activeId;
-                return (
                   <button
-                    key={r.report_id}
                     type="button"
-                    className="card card-clickable report-list-item"
-                    aria-pressed={selected}
+                    className="btn btn-ghost btn-sm"
                     style={{
-                      borderColor: selected ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
-                      background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                      justifyContent: 'flex-start',
+                      textAlign: 'left',
+                      padding: '2px 0',
+                      fontWeight: 700,
+                      fontSize: 'var(--text-sm)',
+                      color: 'var(--ink-primary)',
+                      whiteSpace: 'normal',
                     }}
-                    onClick={() => {
-                      setActiveId(r.report_id);
-                      window.history.replaceState(null, '', `#/reports?id=${r.report_id}`);
-                    }}
+                    onClick={() => openWorkspaceFor(c.code)}
                   >
-                    <div className="row-between" style={{ marginBottom: 6 }}>
-                      <span className="badge badge-info">{c.group}</span>
-                      <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{formatTime(r.created_at)}</span>
-                    </div>
-                    <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: 4 }}>{r.title}</div>
-                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                      第 {r.version} 版 · {r.publish_status === 'published' ? '已发布' : '未发布'}
-                    </div>
+                    {c.title}
                   </button>
-                );
-              });
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{c.scope}</div>
+
+                  {list.length > 0 ? (
+                    <div className="stack-xs" style={{ marginTop: 4 }}>
+                      {list.slice(0, 2).map((r) => {
+                        const selected = canvasMode === 'reader' && r.report_id === activeId;
+                        return (
+                          <button
+                            key={r.report_id}
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            aria-pressed={selected}
+                            style={{
+                              justifyContent: 'space-between',
+                              borderColor: selected ? 'var(--chart-blue-1)' : undefined,
+                              background: selected ? 'var(--bg-subtle-blue)' : undefined,
+                            }}
+                            onClick={() => {
+                              setActiveId(r.report_id);
+                              setCanvasMode('reader');
+                              window.history.replaceState(null, '', `#/reports?id=${r.report_id}`);
+                            }}
+                          >
+                            <span>查看第 {r.version} 版</span>
+                            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{formatTime(r.created_at)}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="row-between" style={{ marginTop: 4, gap: 6 }}>
+                      <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        {rd.status === 'blocked' ? '未接入所需数据源' : '点击配置并生成'}
+                      </span>
+                      {rd.status === 'blocked' ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ border: '1px solid var(--border-hairline)', fontSize: 11 }}
+                          onClick={() => openWorkspaceFor(c.code)}
+                        >
+                          查看示例结构
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={{ fontSize: 11 }}
+                          aria-label={`${rd.status === 'partial' ? '配置已有维度' : '配置生成'}：${c.title}`}
+                          onClick={() => openWorkspaceFor(c.code)}
+                        >
+                          {rd.status === 'partial' ? '配置已有维度' : '配置生成'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
             })}
         </section>
 
-        <article className="card stack-md" aria-label="报告正文">
-          {detailState === 'loading' && <StateView kind="loading" skeletonRows={8} loadingLabel="正在读取报告正文…" />}
-          {detailState === 'failed' && (
-            <FailureState kind={detailFailure} what="报告正文" onRetry={() => setDetailNonce((n) => n + 1)} />
-          )}
-          {detailState === 'missing' && (
-            <StateView
-              kind="empty"
-              title="没有找到这份报告"
-              message="它可能已被删除或链接有误。可以从左侧选择其他报告或立即新建。"
-              actionLabel="新建深度报告"
-              onAction={() => setGeneratorOpen(true)}
-            />
-          )}
-          {detailState === 'empty' && listState !== 'failed' && (
-            <StateView
-              kind="empty"
-              title={listState === 'ready' && reports.length === 0 ? '还没有生成过报告' : '还没有选中的报告'}
-              message={
-                listState === 'ready' && reports.length === 0
-                  ? '点击「新建深度报告」，2 步即可生成首份免费标准报告。'
-                  : '从左侧选择一份已生成的报告，或点击「新建深度报告」。'
-              }
-              actionLabel="新建深度报告"
-              onAction={() => setGeneratorOpen(true)}
-            />
-          )}
-          {detailState === 'ready' && detail && (
-            <>
+        {/* Right 65% Main Canvas: Template Workspace (cold start / configuring) OR Published Report Reader */}
+        <article className="card stack-md" aria-label={canvasMode === 'workspace' ? '报告模板工作台' : '报告正文'}>
+          {canvasMode === 'workspace' ? (
+            <div className="stack-md" data-testid="report-template-workspace">
               <div
                 className="row-between"
-                style={{ alignItems: 'flex-start', borderBottom: '1px solid var(--border-hairline)', paddingBottom: 14, flexWrap: 'wrap', gap: 10 }}
+                style={{ borderBottom: '1px solid var(--border-hairline)', paddingBottom: 12, flexWrap: 'wrap', gap: 10 }}
               >
                 <div>
-                  <div className="row" style={{ gap: 8, marginBottom: 6 }}>
-                    <span className="badge badge-info">{catalogItem(detail.template_code).group}</span>
-                    <span className="badge badge-neutral">
-                      {detail.publish_status === 'published' ? '已发布' : '未发布'}
+                  <div className="row" style={{ gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                    <span className="badge badge-neutral">{selectedTemplate.group}</span>
+                    <span className={`badge ${readinessBadgeClass(selectedReadiness.status)}`} data-testid="workspace-readiness-badge">
+                      {selectedReadiness.label}
                     </span>
-                    {activeSummary && (
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                        生成于 {formatTime(activeSummary.created_at)}
-                      </span>
+                    {recommendedCodes.includes(selectedCode) && (
+                      <span className="badge badge-info">{activeRole}视角推荐报告</span>
+                    )}
+                    {firstReportFree && selectedReadiness.status !== 'blocked' && (
+                      <span className="badge badge-success">试用首份免扣点数</span>
                     )}
                   </div>
-                  <h2 style={{ margin: 0, fontSize: 'var(--text-lg)' }}>{detail.body.title}</h2>
+                  <h2 style={{ margin: 0, fontSize: 'var(--text-lg)' }}>《{selectedTemplate.title}》</h2>
+                  <p className="page-subtitle" style={{ marginTop: 4 }}>
+                    {selectedTemplate.scope}
+                  </p>
                 </div>
-                <div className="row no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyMarkdown}>
-                    复制 Markdown 摘要
-                  </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
-                    导出 PDF
-                  </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
-                    导出 CSV
-                  </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyLink}>
-                    复制链接
-                  </button>
+                {reports.length > 0 && activeId && (
                   <button
                     type="button"
-                    className="btn btn-danger-outline btn-sm"
-                    onClick={() => {
-                      setAppealOpen(true);
-                      setAppealText('');
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setCanvasMode('reader')}
+                  >
+                    返回已生成报告
+                  </button>
+                )}
+              </div>
+
+              {/* Readiness Checklist Box */}
+              <div
+                className="card-subtle stack-xs"
+                style={{
+                  padding: 12,
+                  borderLeft: `4px solid ${
+                    selectedReadiness.status === 'ready'
+                      ? 'var(--status-success)'
+                      : selectedReadiness.status === 'partial'
+                        ? 'var(--status-warning)'
+                        : 'var(--border-strong)'
+                  }`,
+                }}
+              >
+                <strong style={{ fontSize: 'var(--text-sm)' }}>数据就绪检查</strong>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                  {selectedReadiness.note}
+                </div>
+                {selectedReadiness.missing.length > 0 && (
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>待补齐数据源：</span>
+                    {selectedReadiness.missing.map((m) => (
+                      <span key={m} className="badge badge-neutral">
+                        {m}
+                      </span>
+                    ))}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ color: 'var(--brand-primary)', minHeight: 24, padding: '2px 6px' }}
+                      onClick={() => onNavigate(connectorFocusForTemplate(selectedCode))}
+                    >
+                      去数据源开通 →
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Template 6-Section Outline Preview */}
+              <div className="card-subtle stack-xs" style={{ padding: 12 }}>
+                <strong style={{ fontSize: 'var(--text-sm)' }}>报告大纲结构（6 段固定框架）</strong>
+                <ol style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '4px 16px' }}>
+                  {(TEMPLATE_OUTLINES[selectedCode] ?? TEMPLATE_OUTLINES[1]).map((sec) => (
+                    <li key={sec}>{sec}</li>
+                  ))}
+                </ol>
+              </div>
+
+              {/* Blocked Template Path: NO generate button — only Sample Preview & Go to Connectors */}
+              {selectedReadiness.status === 'blocked' ? (
+                <div className="stack-md" data-testid="report-blocked-panel">
+                  <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => onNavigate(connectorFocusForTemplate(selectedCode))}
+                    >
+                      去数据源开通 →
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      aria-expanded={showSampleStructure}
+                      onClick={() => setShowSampleStructure((v) => !v)}
+                    >
+                      {showSampleStructure ? '收起示例结构预览' : '查看示例结构'}
+                    </button>
+                  </div>
+                  {showSampleStructure && (
+                    <div className="card-subtle stack-sm" role="note" style={{ padding: 12 }}>
+                      <div className="row-between">
+                        <strong style={{ fontSize: 'var(--text-sm)' }}>《{selectedTemplate.title}》示例结构预览</strong>
+                        <span className="sample-note">示例结构 · 非本店数据</span>
+                      </div>
+                      <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                        开通对应数据源并入库真实样本后，本报告将自动填充量化五元组（数值、分子分母、95% 置信区间、统计窗口与对比基准）、脱敏原话抽样及可交接专家动作包；未接入前不生成虚构数据。
+                      </p>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Audience + Data Scope Configuration */}
+                  <div className="card-subtle stack-sm" style={{ padding: 12 }} data-testid="report-audience-config">
+                    <div className="slice-filter-group">
+                      <span className="slice-filter-label">报告受众视角</span>
+                      <div className="segmented" role="group" aria-label="报告受众视角">
+                        {ROLES.map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            aria-pressed={reportRole === r}
+                            className={`segmented-btn ${reportRole === r ? 'active' : ''}`}
+                            onClick={() => setReportRole(r)}
+                          >
+                            {ROLE_REPORT_LABELS[r]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <label className="slice-filter-group">
+                        <span className="slice-filter-label">时间窗</span>
+                        <select
+                          className="slice-select"
+                          aria-label="报告时间窗"
+                          value={windowDays}
+                          onChange={(e) => setWindowDays(e.target.value)}
+                        >
+                          <option value="">全部时间</option>
+                          <option value="30">近 30 天</option>
+                          <option value="90">近 90 天</option>
+                          <option value="180">近 180 天</option>
+                        </select>
+                      </label>
+                      <label className="slice-filter-group">
+                        <span className="slice-filter-label">站点</span>
+                        <select
+                          className="slice-select"
+                          aria-label="报告站点范围"
+                          value={country}
+                          onChange={(e) => setCountry(e.target.value)}
+                        >
+                          <option value="">全部站点</option>
+                          {(overviewData?.available_filters?.countries ?? ['US', 'DE', 'JP']).map((c) => (
+                            <option key={c} value={c}>
+                              {c} 站
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="slice-filter-group">
+                        <span className="slice-filter-label">渠道</span>
+                        <select
+                          className="slice-select"
+                          aria-label="报告渠道范围"
+                          value={sourceDomain}
+                          onChange={(e) => setSourceDomain(e.target.value)}
+                        >
+                          <option value="">全部渠道</option>
+                          <option value="review">公开评论</option>
+                          <option value="private_all">全部私有渠道</option>
+                          <option value="return">退货原因</option>
+                          <option value="service_ticket">客服工单</option>
+                          <option value="buyer_message">买家消息</option>
+                        </select>
+                      </label>
+                      <label className="check-label" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                        <input
+                          type="checkbox"
+                          checked={includeUnconnectedPlan}
+                          onChange={(e) => setIncludeUnconnectedPlan(e.target.checked)}
+                          style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                        />
+                        <span>附带待接入场景说明（与已验证数据隔离）</span>
+                      </label>
+                    </div>
+                    {overviewData?.data_freshness?.is_stale && (
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--status-warning)' }}>
+                        新鲜度提示：部分私有渠道存在滞后，生成的报告将在「口径与局限声明」中自动标注滞后状态。
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Selectable Saved Query Snippets Pool */}
+                  {savedSnippets.length > 0 && (
+                    <div
+                      className="card-subtle stack-xs"
+                      data-testid="reports-saved-snippets"
+                      style={{ padding: '10px 14px', borderLeft: '4px solid var(--brand-primary)' }}
+                    >
+                      <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)' }}>
+                          已收集查数素材（{checkedSnippets.length} / {savedSnippets.length} 条已勾选导入本次报告）
+                        </strong>
+                      </div>
+                      <div className="stack-xs" data-testid="report-snippet-selector">
+                        {savedSnippets.map((sn) => {
+                          const checked = selectedSnippetIds[sn.id] !== false;
+                          return (
+                            <div
+                              key={sn.id}
+                              className="row-between"
+                              style={{ gap: 8, fontSize: 'var(--text-xs)', padding: '4px 0' }}
+                            >
+                              <label className="check-label" style={{ gap: 8, flex: 1 }}>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setSelectedSnippetIds((prev) => ({ ...prev, [sn.id]: e.target.checked }))
+                                  }
+                                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                                />
+                                <span>
+                                  <strong>{sn.title}</strong>（{sn.sampleCount} 条 · {sn.scope}）
+                                </span>
+                              </label>
+                              {onRemoveSnippet && (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  aria-label={`移除素材：${sn.title}`}
+                                  onClick={() => onRemoveSnippet(sn.id)}
+                                  style={{ fontSize: 11, minHeight: 24, padding: '2px 6px' }}
+                                >
+                                  移除
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Budget Tier Selection */}
+                  <div className="stack-xs">
+                    <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                      分析深度档位与计费说明
+                    </div>
+                    <div className="grid-3">
+                      {BUDGET_TIERS.map((tier) => {
+                        const available = tierAvailable(selectedCode, tier.id);
+                        const selected = budgetTier === tier.id;
+                        return (
+                          <button
+                            key={tier.id}
+                            type="button"
+                            disabled={!available || generating}
+                            aria-pressed={selected}
+                            className="card card-clickable card-button"
+                            style={{
+                              padding: 12,
+                              opacity: available ? 1 : 0.55,
+                              borderColor: selected ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
+                              background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                            }}
+                            onClick={() => setBudgetTier(tier.id)}
+                          >
+                            <div className="row-between" style={{ marginBottom: 4 }}>
+                              <strong style={{ fontSize: 'var(--text-sm)' }}>{tier.id}档</strong>
+                              <span className="badge badge-neutral">{tier.eta}</span>
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--ink-secondary)', marginBottom: 6 }}>
+                              {tier.sampleScope} · {tier.quoteCap}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--chart-blue-6)', fontWeight: 600 }}>
+                              {available ? formatBillingLabel(selectedCode, tier.id) : '本报告不提供此档位'}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {generating && (
+                    <StateView
+                      kind="computing"
+                      variant="bar"
+                      title={`正在生成《${selectedTemplate.title}》（${selectedBudget.id}档，${selectedBudget.eta}）`}
+                      message="六段报告逐段计算并执行数据自检，完成后自动打开正文。"
+                      progress={{ done: 0, total: 1, unit: '份报告' }}
+                    />
+                  )}
+
+                  {generateFailure && (
+                    <FailureState
+                      kind={generateFailure}
+                      what={`生成《${selectedTemplate.title}》`}
+                      onRetry={() => void handleGenerate()}
+                      variant="bar"
+                    />
+                  )}
+
+                  <div className="row-between" style={{ flexWrap: 'wrap', gap: 10, paddingTop: 4 }}>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                      已选：<strong>《{selectedTemplate.title}》</strong> · {ROLE_REPORT_LABELS[reportRole]} · {selectedBudget.id}档 ·{' '}
+                      {formatBillingLabel(selectedCode, budgetTier)}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={generating || !tierAvailable(selectedCode, budgetTier)}
+                      onClick={() => void handleGenerate()}
+                    >
+                      {generating ? '生成中…' : '确认规划并生成报告'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : (
+            <>
+              {detailState === 'loading' && <StateView kind="loading" skeletonRows={8} loadingLabel="正在读取报告正文…" />}
+              {detailState === 'failed' && (
+                <FailureState kind={detailFailure} what="报告正文" onRetry={() => setDetailNonce((n) => n + 1)} />
+              )}
+              {detailState === 'missing' && (
+                <StateView
+                  kind="empty"
+                  title="没有找到这份报告"
+                  message="它可能已被删除或链接有误。可以从左侧选择其他模板重新配置生成。"
+                  actionLabel="返回报告配置工作台"
+                  onAction={() => setCanvasMode('workspace')}
+                />
+              )}
+              {detailState === 'empty' && listState !== 'failed' && (
+                <StateView
+                  kind="empty"
+                  title="请从左侧选择一份报告或模板"
+                  message="点击左侧任意已生成报告查看正文，或切换到报告配置工作台生成新报告。"
+                  actionLabel="打开报告配置工作台"
+                  onAction={() => setCanvasMode('workspace')}
+                />
+              )}
+              {detailState === 'ready' && detail && (
+                <>
+                  <div
+                    className="row-between"
+                    style={{
+                      alignItems: 'flex-start',
+                      borderBottom: '1px solid var(--border-hairline)',
+                      paddingBottom: 14,
+                      flexWrap: 'wrap',
+                      gap: 10,
                     }}
                   >
-                    数据异议申诉
-                  </button>
-                </div>
-              </div>
-              {renderBody(detail.body)}
+                    <div>
+                      <div className="row" style={{ gap: 8, marginBottom: 6 }}>
+                        <span className="badge badge-info">{catalogItem(detail.template_code).group}</span>
+                        <span className="badge badge-neutral">
+                          {detail.publish_status === 'published' ? '已发布' : '未发布'}
+                        </span>
+                        {activeSummary && (
+                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                            生成于 {formatTime(activeSummary.created_at)}
+                          </span>
+                        )}
+                      </div>
+                      <h2 style={{ margin: 0, fontSize: 'var(--text-lg)' }}>{detail.body.title}</h2>
+                    </div>
+                    <div className="row no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyMarkdown}>
+                        复制 Markdown 摘要
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
+                        导出 PDF
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
+                        导出 CSV
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyLink}>
+                        复制链接
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger-outline btn-sm"
+                        title="报告发布后 72 小时内如对数据口径或样本归类有疑问，可提交人工复核"
+                        onClick={() => {
+                          setAppealOpen(true);
+                          setAppealText('');
+                        }}
+                      >
+                        数据异议申诉
+                      </button>
+                    </div>
+                  </div>
+                  {renderBody(detail.body)}
+                </>
+              )}
             </>
           )}
         </article>
@@ -1088,7 +1327,7 @@ export const ReportsPage: React.FC<Props> = ({
               <h2 className="section-title" id="appeal-title">
                 提交数据异议申诉
               </h2>
-              <p className="page-subtitle">针对《{detail.body.title}》，发布后 72 小时内有效</p>
+              <p className="page-subtitle">针对《{detail.body.title}》，发布后 72 小时内可申请数据口径复核</p>
             </div>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAppealOpen(false)} aria-label="关闭申诉（Esc）">
               关闭

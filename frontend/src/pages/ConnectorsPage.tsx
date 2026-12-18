@@ -29,7 +29,7 @@ interface Props {
 const FOCUS_META: Record<string, { title: string; hint: string; pillarIdx: number }> = {
   logistics: {
     title: '已定位待接入模块：物流与包装破损',
-    hint: '请在下方连接 Shopify / Amazon 订单数据源或上传过渡期退货与物流 CSV，接入后总览与单品页将自动解锁物流矩阵。',
+    hint: '已连接的 Shopify 独立站暂仅含基础订单与退货原因；补齐承运商物流轨迹、仓储履约时效或破损理赔 CSV 后，总览与单品页将自动解锁物流矩阵。',
     pillarIdx: 1,
   },
   qa: {
@@ -82,6 +82,7 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
   const coverageRef = useRef<HTMLElement | null>(null);
   const extensibleRef = useRef<HTMLElement | null>(null);
   const [platforms, setPlatforms] = useState<PlatformConnection[] | null>(null);
+  const [domainCounts, setDomainCounts] = useState<Record<string, number> | null>(null);
   const [failure, setFailure] = useState<FailureKind | null>(null);
   const [datasets, setDatasets] = useState<UploadDataset[]>([]);
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
@@ -114,6 +115,7 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
       return;
     }
     setPlatforms(c.data.platforms);
+    setDomainCounts(c.data.domain_counts ?? null);
     if (u.data && !u.kind) {
       setUploadsFailure(null);
       setDatasets(u.data.datasets);
@@ -302,13 +304,24 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
     );
   }
 
-  const publicReviewTotal = platforms.reduce((acc, p) => acc + (p.public_reviews || 0), 0);
-  const ownedCommerceTotal = platforms
-    .filter((p) => p.platform === 'shopify' || p.platform === 'amazon')
-    .reduce((acc, p) => acc + (p.owned_records || 0), 0);
-  const supportTotal = platforms
-    .filter((p) => p.platform === 'zendesk' || p.platform === 'edesk' || p.platform === 'amazon_messages')
-    .reduce((acc, p) => acc + (p.owned_records || 0), 0);
+  const publicReviewTotal =
+    domainCounts?.review ?? platforms.reduce((acc, p) => acc + (p.public_reviews || 0), 0);
+  const orderCount = domainCounts?.order ?? 0;
+  const returnCount = domainCounts?.return ?? 0;
+  const buyerMsgCount = domainCounts?.buyer_message ?? 0;
+  const ticketCount = domainCounts?.service_ticket ?? 0;
+  const ownedCommerceTotal =
+    domainCounts !== null
+      ? orderCount + returnCount
+      : platforms
+          .filter((p) => p.platform === 'shopify' || p.platform === 'amazon')
+          .reduce((acc, p) => acc + (p.owned_records || 0), 0);
+  const supportTotal =
+    domainCounts !== null
+      ? buyerMsgCount + ticketCount
+      : platforms
+          .filter((p) => p.platform === 'zendesk' || p.platform === 'edesk' || p.platform === 'amazon_messages')
+          .reduce((acc, p) => acc + (p.owned_records || 0), 0);
   const adsRows = platforms
     .filter((p) => p.platform === 'amazon_ads')
     .reduce((acc, p) => acc + (p.structured_rows || 0), 0);
@@ -323,13 +336,19 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
     {
       title: '订单与退货原因',
       ready: ownedCommerceTotal > 0,
-      countText: ownedCommerceTotal > 0 ? `已入库 ${ownedCommerceTotal} 条` : '未接入（支持 CSV 上传）',
+      countText:
+        ownedCommerceTotal > 0
+          ? `已入库 ${ownedCommerceTotal} 条${domainCounts !== null ? `（退货 ${returnCount} · 订单备注 ${orderCount}）` : ''}`
+          : '未接入（支持 CSV 上传）',
       unlocks: '真实退货率计入健康分 · 退货与差评交叉归因',
     },
     {
       title: '买家消息与客服工单',
       ready: supportTotal > 0,
-      countText: supportTotal > 0 ? `已入库 ${supportTotal} 条` : '未接入',
+      countText:
+        supportTotal > 0
+          ? `已入库 ${supportTotal} 条${domainCounts !== null ? `（工单 ${ticketCount} · 买家消息 ${buyerMsgCount}）` : ''}`
+          : '未接入',
       unlocks: '安全隐患提前预警 · 售后高频排查沉淀',
     },
     {
@@ -339,6 +358,20 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
       unlocks: '搜索意图与评论痛点对照 · 高花费低转化诊断',
     },
   ];
+
+  // Priority ordering: 已连接（过期置顶）→ 审批过渡期 → 未连接/已断开 → 即将开放
+  const platformPriority = (p: PlatformConnection): number => {
+    const c = p.connection;
+    if (c?.status === 'connected') {
+      const age = hoursSince(c.last_refreshed_at ?? null);
+      const isStale = age === null || age > STALE_AFTER_HOURS;
+      return isStale ? 0 : 1;
+    }
+    if (p.mode === 'approval' || c?.status === 'pending_review') return 2;
+    if (p.mode === 'planned' || p.mode === 'public') return 4;
+    return 3;
+  };
+  const sortedPlatforms = [...platforms].sort((a, b) => platformPriority(a) - platformPriority(b));
 
   const staleConnectedPlatforms = platforms.filter((p) => {
     const c = p.connection;
@@ -353,7 +386,7 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
         <div>
           <h1 className="page-title">数据源与设置</h1>
           <p className="page-subtitle">
-            管理店铺只读授权、邮件中继与过渡期 CSV 上传。本页同步状态与总览、商品、查数共用同一数据源，所有文本入库前先自动脱敏。
+            管理店铺只读授权、邮件中继与过渡期 CSV 上传，所有文本入库前自动脱敏；同步后全工作台数据实时刷新。
           </p>
         </div>
         {staleConnectedPlatforms.length > 0 && (
@@ -440,10 +473,10 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
 
       <section className="stack-sm" aria-label="平台数据源">
         <div className="section-heading">
-          <h2 className="section-title">平台数据源（{platforms.length} 个）</h2>
+          <h2 className="section-title">平台数据源（{sortedPlatforms.length} 个 · 按连接与待处理优先级排序）</h2>
         </div>
-        <div className="grid-3">
-          {platforms.map((p) => {
+        <div className="grid-3" data-testid="connectors-platform-grid">
+          {sortedPlatforms.map((p) => {
             const c = p.connection;
             const connected = c?.status === 'connected';
             const expired = c?.status === 'expired';
@@ -452,24 +485,37 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
             const hasOwnedSource = p.mode !== 'public';
             const pendingRelay = p.mode === 'relay' && c?.status === 'pending_review';
             const canSync = connected && (p.mode === 'token' || p.platform === 'amazon_ads');
+            const isComingSoon = p.mode === 'planned' || p.mode === 'public';
+            const displayStateBadge = isComingSoon ? '即将开放' : p.state_cn;
             const structuredLabel = p.structured_label_cn ?? null;
             return (
-              <div key={p.platform} className="card stack-sm" style={{ padding: 16 }}>
+              <div
+                key={p.platform}
+                data-platform={p.platform}
+                className="card stack-sm"
+                style={{
+                  padding: 16,
+                  background: isComingSoon ? 'var(--bg-surface)' : 'var(--bg-canvas)',
+                  borderStyle: isComingSoon ? 'dashed' : 'solid',
+                }}
+              >
                 <div className="row-between">
                   <strong style={{ fontSize: 'var(--text-sm)' }}>{p.name_cn}</strong>
-                  <span className={`badge ${badgeFor(p.state_cn)}`}>{p.state_cn}</span>
+                  <span className={`badge ${badgeFor(displayStateBadge)}`}>{displayStateBadge}</span>
                 </div>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{p.category}</div>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{p.note_cn}</div>
                 <div className="row-between" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                   <span>
                     {!hasOwnedSource
-                      ? '公开数据，无需授权'
+                      ? '站外公开源 · 规划接入中'
                       : structuredLabel && (connected || (p.structured_rows ?? 0) > 0)
                         ? `${structuredLabel} ${p.structured_rows ?? 0} 条`
-                        : connected || p.owned_records > 0
-                        ? `本店数据 ${p.owned_records} 条`
-                        : '未接入 · 暂无本店数据'}
+                        : p.mode === 'approval' && p.owned_records > 0
+                          ? `已同步基础退货/消息样本 ${p.owned_records} 条（手动上传 CSV ${uploads.length} 份）`
+                          : connected || p.owned_records > 0
+                            ? `本店数据 ${p.owned_records} 条`
+                            : '未接入 · 暂无本店数据'}
                     {p.public_reviews > 0 ? ` · 公开评论 ${p.public_reviews} 条` : ''}
                   </span>
                   {c && !pendingRelay && (
@@ -646,11 +692,11 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
             {
               key: 'logistics',
               name: '物流与包装破损',
-              prereq: '前置条件：连接 Shopify / Amazon 订单数据源，或上传退货与物流明细 CSV',
-              required: '所需数据源：订单履约通道 + 退货破损原因',
+              prereq: '前置条件：补齐承运商物流轨迹、仓储履约时效与破损理赔字段（已连接的 Shopify 独立站暂仅含基础订单与退货原因）',
+              required: '所需数据源：承运商轨迹 / 仓储履约时效 / 破损理赔明细 CSV',
               sampleHint: '接入后按站点与承运商自动计算破损、漏发与时效矩阵（未接入时不显示 0）。',
               onOpen: () => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-              cta: '去上传物流/退货 CSV',
+              cta: '去上传物流/理赔 CSV',
             },
             {
               key: 'qa',
@@ -854,9 +900,7 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
               kind="empty"
               variant="inline"
               title="还没有上传过文件"
-              message="上传后台导出的订单、退货或反馈报告后，这里显示导入记录，并可随时撤回。"
-              actionLabel="选择 CSV 文件"
-              onAction={() => fileInputRef.current?.click()}
+              message="在上方选择文件类型并上传后台导出的订单、退货或反馈 CSV 后，这里会显示导入记录，并可随时撤回。"
             />
           ) : (
             <div className="table-wrap">

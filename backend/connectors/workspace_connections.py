@@ -410,7 +410,11 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
                 "connection": connection,
             }
         )
-    return {"platforms": platforms}
+    domain_counts: Dict[str, int] = {}
+    for v in voices:
+        dom = str(v.get("source_domain") or "review").lower()
+        domain_counts[dom] = domain_counts.get(dom, 0) + 1
+    return {"platforms": platforms, "domain_counts": domain_counts}
 
 
 class _DbPurger:

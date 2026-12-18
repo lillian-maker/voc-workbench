@@ -165,12 +165,15 @@ export const StateView: React.FC<StateViewProps> = ({
 
   useEffect(() => {
     if (kind === 'loading' || !announceOnMount) return;
+    // Inline empty placeholders (e.g., "还没有上传过文件") are normal initial states and
+    // should not echo duplicate raw text into the global live region.
+    if (variant === 'inline' && kind === 'empty') return;
     const urgent = kind === 'error' || kind === 'unauthorized' || kind === 'forbidden' || kind === 'rate_limited';
     const progressText = progress ? `，已处理 ${progress.done} / ${progress.total}${progress.unit ?? ''}` : '';
     announce(`${resolvedTag}：${resolvedTitle}${progressText}`, urgent ? 'assertive' : 'polite');
     // Announce on state entry and progress steps only, not on every re-render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, resolvedTag, resolvedTitle, progress?.done, progress?.total, announceOnMount]);
+  }, [kind, variant, resolvedTag, resolvedTitle, progress?.done, progress?.total, announceOnMount]);
 
   const defaultAction = (): (() => void) | undefined => {
     switch (kind) {

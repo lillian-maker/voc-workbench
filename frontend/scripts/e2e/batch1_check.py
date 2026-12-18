@@ -171,30 +171,30 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)
 
-            # 3) Products page: 1+10 matrix median row, relative delta, 3-mode toggle, and product detail return_rate
+            # 3) Products page: 1+10 matrix median benchmark, relative delta, 3-mode toggle, and product detail return_rate
             pg.get_by_role("navigation", name="主导航").get_by_role("button", name="商品").click()
             pg.wait_for_timeout(1500)
+            pg.locator("[data-testid=toggle-comp-matrix-details]").click()
+            pg.wait_for_timeout(200)
             prod_text = pg.locator("main").inner_text()
             median_row = pg.locator("tr.matrix-median-row")
-            delta_tags = pg.locator(".matrix-delta-tag")
             runner.check(
                 "商品矩阵：展示竞品中位数基准行与本品相对差值标签",
                 median_row.count() == 1
-                and "竞品中位数基准" in median_row.inner_text()
-                and delta_tags.count() >= 1
-                and ("差于竞品" in prod_text or "优于竞品" in prod_text),
-                f"median_rows={median_row.count()} delta_tags={delta_tags.count()}",
+                and "10 款竞品中位基准" in median_row.inner_text()
+                and ("落后竞品" in prod_text or "领先竞品" in prod_text),
+                f"median_rows={median_row.count()}",
             )
 
-            pg.get_by_role("group", name="对比矩阵指标视角").get_by_role("button", name="看卖点（好评率）").click()
+            pg.get_by_role("group", name="对比矩阵查看维度").get_by_role("button", name="看卖点（好评提及率）").click()
             pg.wait_for_timeout(300)
             pos_text = pg.locator("main").inner_text()
-            pg.get_by_role("group", name="对比矩阵指标视角").get_by_role("button", name="看热度（提及率）").click()
+            pg.get_by_role("group", name="对比矩阵查看维度").get_by_role("button", name="看热度（总提及率）").click()
             pg.wait_for_timeout(300)
             mention_text = pg.locator("main").inner_text()
             runner.check(
                 "商品矩阵：支持短板 / 卖点 / 热度三模式切换",
-                "好评 " in pos_text and "提及 " in mention_text,
+                "全量好评提及率" in pos_text and "全量总提及率" in mention_text,
             )
 
             # Product detail shows real return_rate wired into health score
@@ -202,8 +202,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(1500)
             detail_text = pg.locator("main").inner_text()
             runner.check(
-                "商品详情：展示已计入健康分的真实关联退货率",
-                "关联退货率（已计入健康分）" in detail_text,
+                "商品详情：展示已计入健康分的真实关联退货占比",
+                "关联退货占比（已计入健康分）" in detail_text,
             )
 
             browser.close()

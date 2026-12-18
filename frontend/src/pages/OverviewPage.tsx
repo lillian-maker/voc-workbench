@@ -170,11 +170,11 @@ const ROLE_FOCUS_SUMMARY: Record<RolePerspective, string> = {
 };
 
 const ROLE_QUERY_PLACEHOLDER: Record<RolePerspective, string> = {
-  老板: '快速问数，如：本月最拖累星级的 3 个问题…',
-  产品: '快速问数，如：温控不准与密封渗漏原话汇总…',
-  品牌: '快速问数，如：德美日三站好评卖点差异…',
-  运营: '快速问数，如：近期一星差评高频词与转化影响…',
-  客服: '快速问数，如：近 30 天发烫客诉与高危工单…',
+  老板: '问数：最拖累星级的问题…',
+  产品: '问数：温控与渗漏原话…',
+  品牌: '问数：德美日好评卖点…',
+  运营: '问数：近期一星高频词…',
+  客服: '问数：发烫客诉与高危工单…',
 };
 
 const SCENARIO_FOCUS_PARAM: Record<string, string> = {
@@ -330,9 +330,12 @@ export const OverviewPage: React.FC<Props> = ({
       if (stats.own_private_voices_count > 0) {
         ownParts.push(`${stats.own_private_voices_count} 条退货/工单/消息`);
       }
+      const ownTotal = stats.own_review_voices_count + stats.own_private_voices_count;
       const countableSuffix =
         typeof stats.own_countable_voices_count === 'number'
-          ? `，其中 ${stats.own_countable_voices_count} 条已打标可计数`
+          ? stats.own_countable_voices_count === ownTotal
+            ? `，共 ${stats.own_countable_voices_count} 条已打标可计数`
+            : `，其中 ${stats.own_countable_voices_count} 条已打标可计数`
           : '';
       const compReviews = stats.competitor_review_voices_count ?? stats.competitor_voices_count;
       return `本品 ${ownProductCount} 款（已收集 ${ownParts.join(' + ')}${countableSuffix}）· 对比竞品 ${compProductCount} 款（${compReviews} 条公开评论）· 安全项始终置顶 · 切换视角将自动调整关注重点与信息粒度`;
@@ -603,12 +606,12 @@ export const OverviewPage: React.FC<Props> = ({
 
   const countableHint =
     typeof stats?.own_review_voices_count === 'number' && typeof stats?.own_countable_private_count === 'number'
-      ? `本品可计数样本 = ${stats.own_review_voices_count} 条公开评论 + ${stats.own_countable_private_count} 条退货/买家消息`
+      ? `本品可计数样本 = ${stats.own_review_voices_count} 条公开评论 + ${stats.own_countable_private_count} 条退货/工单/消息`
       : '本品已打标可计数样本';
 
   const countableShort =
     typeof stats?.own_review_voices_count === 'number' && typeof stats?.own_countable_private_count === 'number'
-      ? `${stats.own_review_voices_count} 公开评论 + ${stats.own_countable_private_count} 退货/消息`
+      ? `${stats.own_review_voices_count} 公开评论 + ${stats.own_countable_private_count} 退货/工单/消息`
       : null;
 
   const activeFilterHitSummary = stats

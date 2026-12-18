@@ -77,7 +77,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             am = pg.locator("main").inner_text()
             runner.check(
                 "效果回看（已就绪）：默认显示本工作区真实周度曲线，示例默认收起",
-                "本品与竞品对照周度口碑曲线（真实数据）" in am
+                "周度正面口碑走势（真实数据）" in am
                 and "暖芽 Pro 硅胶密封圈加厚改良" not in am,
             )
             pg.locator("button.chart-toggle").first.click()

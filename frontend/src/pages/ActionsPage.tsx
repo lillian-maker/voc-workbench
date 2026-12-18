@@ -10,7 +10,9 @@ import {
 import { parseHashSearchParams } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { BeforeAfterEffectChart } from '../components/Charts';
+import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
 import { findingFromApi } from '../data/findings';
+import { fmtNps } from '../data/format';
 import { EFFECT_REVIEW_ITEMS, FindingItem, RolePerspective } from '../data/mockData';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
 import { useNavigate } from '../a11y/navigate';
@@ -19,6 +21,7 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  onRoleChange?: (role: RolePerspective) => void;
   l4AutoEffectSync?: boolean;
   onSelectFinding: (finding: FindingItem) => void;
   onActionUpdated?: () => void;
@@ -31,17 +34,17 @@ const EVAL_MODES: { key: EvalMode; label: string; tip: string }[] = [
   {
     key: 'deduct_comp',
     label: '扣除竞品波动（推荐）',
-    tip: '对照同期竞品走势，剔除大盘季节与平台流量波动，还原改良净效果',
+    tip: '对照同期 10 款竞品中位走势，剔除大盘季节与平台流量波动，还原本次改良的净效果。',
   },
   {
     key: 'self_trend',
     label: '自身前后趋势',
-    tip: '仅观察本品在动作上线前后的周度连续变化趋势',
+    tip: '只观察本品在动作上线前后的每周连续变化，适合核查短期趋势拐点。',
   },
   {
     key: 'simple_prepost',
     label: '简单前后对比',
-    tip: '直接比较动作上线前与上线后的指标差值',
+    tip: '直接比较动作上线前基线与上线后最新周期的指标差值，口径最直观。',
   },
 ];
 
@@ -67,6 +70,7 @@ export const ActionsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
+  onRoleChange,
   l4AutoEffectSync = true,
   onSelectFinding,
   onActionUpdated,
@@ -141,7 +145,7 @@ export const ActionsPage: React.FC<Props> = ({
     );
   };
 
-  const handleOpenFirstFinding = () => {
+  const handleOpenActionFinding = () => {
     const f = findMatchingFinding(activeAction);
     if (f) onSelectFinding(f);
   };
@@ -208,20 +212,34 @@ export const ActionsPage: React.FC<Props> = ({
     ['launched_waiting', 'improved', 'ineffective', 'uncertain', 'relapsed'].includes(a.status)
   ).length;
   const activeStage = activeAction ? lifecycleStageFor(activeAction.status) : 1;
+  const activeEvalDef = EVAL_MODES.find((m) => m.key === evalMode) ?? EVAL_MODES[0];
+
+  const workspaceSeries = useMemo(
+    () =>
+      (attribution?.series ?? []).map((pt) => ({
+        label: pt.label,
+        treatment: pt.treatment,
+        control: pt.control,
+        ownSamples: pt.own_samples,
+        controlSamples: pt.control_samples,
+        isIntervention: pt.isIntervention,
+      })),
+    [attribution?.series]
+  );
 
   return (
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <div className="row" style={{ gap: 8, marginBottom: 4 }}>
+          <div className="row" style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('/workbench')}>
               ← 返回总览
             </button>
-            <span className="badge badge-info">当前视角：{activeRole}</span>
+            {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
           </div>
           <h1 className="page-title">效果回看（执行同步 · 专项归因 · 周期复检）</h1>
           <p className="page-subtitle">
-            与总览 KPI、卡片状态共用同一数据源；完整追踪「已交给专家 → 专家已确认方案 → 改良已落地 → +7/+21/+30 天口碑归因复检」4 阶段闭环。
+            完整追踪「已交给专家 → 专家已确认方案 → 改良已落地 → +7/+21/+30 天口碑归因复检」4 阶段闭环，按 10 款竞品中位口径校验净改善。
           </p>
         </div>
         <span className="badge badge-neutral">只读同步 · 不在工作台审批或发文</span>
@@ -268,52 +286,59 @@ export const ActionsPage: React.FC<Props> = ({
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <h2 className="section-title">已交给 Sage App 专家的动作与专项归因</h2>
                 <span className="badge badge-info">累计 {liveActions.length} 项</span>
-                <span className="badge badge-neutral">已落地追踪 {launchedCount} 项</span>
-              </div>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <div className="segmented" role="group" aria-label="按阶段筛选交接动作">
-                  {(
-                    [
-                      { k: 'all', l: '全部' },
-                      { k: 'in_progress', l: '待落地' },
-                      { k: 'launched', l: '21天追踪中' },
-                      { k: 'closed', l: '已复检闭环' },
-                    ] as const
-                  ).map((st) => (
-                    <button
-                      key={st.k}
-                      type="button"
-                      aria-pressed={statusFilter === st.k}
-                      className={`segmented-btn ${statusFilter === st.k ? 'active' : ''}`}
-                      style={{ fontSize: 12, padding: '4px 10px' }}
-                      onClick={() => setStatusFilter(st.k)}
-                    >
-                      {st.l}
-                    </button>
-                  ))}
-                </div>
-                <div className="segmented" role="group" aria-label="归因视角">
-                  {EVAL_MODES.map((m) => (
-                    <button
-                      key={m.key}
-                      type="button"
-                      title={m.tip}
-                      aria-pressed={evalMode === m.key}
-                      className={`segmented-btn ${evalMode === m.key ? 'active' : ''}`}
-                      style={{ fontSize: 12, padding: '4px 10px' }}
-                      onClick={() => setEvalMode(m.key)}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
-                {liveFindings.length > 0 && (
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={handleOpenFirstFinding}>
-                    查看置顶发现原话
-                  </button>
+                {liveActions.length > 0 && (
+                  <span className="badge badge-neutral">已落地追踪 {launchedCount} 项</span>
                 )}
               </div>
+
+              {/* Clean empty state: hide all 7 filter/method controls & vague CTA when 0 actions exist */}
+              {liveActions.length > 0 && (
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-testid="actions-toolbar-controls">
+                  <div className="segmented" role="group" aria-label="按阶段筛选交接动作">
+                    {(
+                      [
+                        { k: 'all', l: '全部' },
+                        { k: 'in_progress', l: '待落地' },
+                        { k: 'launched', l: '21天追踪中' },
+                        { k: 'closed', l: '已复检闭环' },
+                      ] as const
+                    ).map((st) => (
+                      <button
+                        key={st.k}
+                        type="button"
+                        aria-pressed={statusFilter === st.k}
+                        className={`segmented-btn ${statusFilter === st.k ? 'active' : ''}`}
+                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        onClick={() => setStatusFilter(st.k)}
+                      >
+                        {st.l}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="segmented" role="group" aria-label="归因视角">
+                    {EVAL_MODES.map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        title={m.tip}
+                        aria-pressed={evalMode === m.key}
+                        className={`segmented-btn ${evalMode === m.key ? 'active' : ''}`}
+                        style={{ fontSize: 12, padding: '4px 10px' }}
+                        onClick={() => setEvalMode(m.key)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {liveActions.length > 0 && (
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }} data-testid="actions-eval-mode-tip">
+                当前归因口径说明（{activeEvalDef.label}）：{activeEvalDef.tip}
+              </div>
+            )}
 
             {actionsRes.state === 'loading' ? (
               <StateView kind="loading" skeletonRows={4} loadingLabel="正在读取交接动作与专项归因…" />
@@ -419,7 +444,7 @@ export const ActionsPage: React.FC<Props> = ({
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={handleOpenFirstFinding}
+                        onClick={handleOpenActionFinding}
                       >
                         查看原话包 →
                       </button>
@@ -585,7 +610,7 @@ export const ActionsPage: React.FC<Props> = ({
                       <BeforeAfterEffectChart
                         title={`${activeAttr.metric_label} · 专项周度走势`}
                         ownLabel="本品该主题负面率"
-                        controlLabel="竞品同主题对照"
+                        controlLabel="10 款竞品同主题对照"
                         unit="%"
                         series={activeAttr.series}
                         showControl={evalMode === 'deduct_comp'}
@@ -607,7 +632,7 @@ export const ActionsPage: React.FC<Props> = ({
                             <div key={`pre-${q.voice_id}`} className="quote-card">
                               <div className="quote-meta">
                                 <span>{q.platform_label} · {q.lang_cn}</span>
-                                <span>{q.rating !== null ? `${q.rating}★` : q.platform_label} · {q.occurred_at}</span>
+                                <span>{q.rating !== null ? `${q.rating}★ · ` : ''}{q.occurred_at}</span>
                               </div>
                               <p className="quote-original">{q.original}</p>
                               {q.zh && <p className="quote-zh">{q.zh}</p>}
@@ -628,7 +653,7 @@ export const ActionsPage: React.FC<Props> = ({
                             <div key={`post-${q.voice_id}`} className="quote-card" style={{ borderLeft: '3px solid var(--status-success)' }}>
                               <div className="quote-meta">
                                 <span>{q.platform_label} · {q.lang_cn}</span>
-                                <span>{q.rating !== null ? `${q.rating}★` : q.platform_label} · {q.occurred_at}</span>
+                                <span>{q.rating !== null ? `${q.rating}★ · ` : ''}{q.occurred_at}</span>
                               </div>
                               <p className="quote-original">{q.original}</p>
                               {q.zh && <p className="quote-zh">{q.zh}</p>}
@@ -643,31 +668,47 @@ export const ActionsPage: React.FC<Props> = ({
             )}
           </section>
 
-          {/* Workspace overall reputation curve */}
-          <section className="card stack-sm" aria-label="本工作区整体口碑走势">
+          {/* Workspace overall reputation curve — unified full-site caliber (Median + aligned NPS) */}
+          <section className="card stack-sm" aria-label="本工作区整体口碑走势" data-testid="actions-reputation-curve">
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
               <div>
-                <strong style={{ fontSize: 'var(--text-sm)' }}>本品与竞品对照周度口碑曲线（真实数据）</strong>
+                <strong style={{ fontSize: 'var(--text-sm)' }}>本品 vs 10 款竞品中位 · 周度正面口碑走势（真实数据）</strong>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                  按工作区真实评论每周计算，空周如实留空不补齐 · 本品整体正向指数{' '}
-                  {attribution?.own_positive_pct !== null && attribution?.own_positive_pct !== undefined
-                    ? `${attribution.own_positive_pct.toFixed(1)}%`
-                    : '样本不足'}
-                  ，对照竞品均值{' '}
-                  {attribution?.control_positive_pct !== null && attribution?.control_positive_pct !== undefined
-                    ? `${attribution.control_positive_pct.toFixed(1)}%`
-                    : '暂无'}
+                  按全渠道已打标可计数样本每周计算（空周留空不补齐，括号内标注单周样本量 n）：
+                  本品正面口碑占比{' '}
+                  <strong>
+                    {attribution?.own_positive_pct !== null && attribution?.own_positive_pct !== undefined
+                      ? `${attribution.own_positive_pct.toFixed(1)}%`
+                      : '样本不足'}
+                  </strong>
+                  {attribution?.own_samples
+                    ? `（样本 ${attribution.own_samples} 条）`
+                    : ''}
+                  ，10 款竞品中位{' '}
+                  <strong>
+                    {attribution?.control_positive_pct !== null && attribution?.control_positive_pct !== undefined
+                      ? `${attribution.control_positive_pct.toFixed(1)}%`
+                      : '暂无'}
+                  </strong>
+                  {attribution?.own_nps_estimate !== null && attribution?.own_nps_estimate !== undefined && (
+                    <>
+                      {' · '}估算 NPS <strong>{fmtNps(attribution.own_nps_estimate)}</strong>
+                      {attribution.comp_nps_median !== null && attribution.comp_nps_median !== undefined
+                        ? `（竞品中位 ${fmtNps(attribution.comp_nps_median)}）`
+                        : ''}
+                    </>
+                  )}
                 </div>
               </div>
             </div>
 
-            {attribution?.has_live_series && attribution.series.length > 0 ? (
+            {attribution?.has_live_series && workspaceSeries.length > 0 ? (
               <BeforeAfterEffectChart
-                title="工作区整体周度口碑指数（正向率）"
-                ownLabel="本品正向指数"
-                controlLabel="竞品对照基线"
+                title="工作区周度正面口碑占比（本品 vs 10 款竞品中位）"
+                ownLabel="本品正面口碑占比"
+                controlLabel="10 款竞品中位"
                 unit="%"
-                series={attribution.series}
+                series={workspaceSeries}
                 showControl={evalMode === 'deduct_comp'}
               />
             ) : (
@@ -675,7 +716,7 @@ export const ActionsPage: React.FC<Props> = ({
                 kind="empty"
                 variant="inline"
                 title="暂无可绘制的周度口碑数据"
-                message="评论入库后会自动生成本品与竞品对照趋势曲线。"
+                message="评论入库后会自动生成本品与 10 款竞品中位对照趋势曲线。"
               />
             )}
           </section>

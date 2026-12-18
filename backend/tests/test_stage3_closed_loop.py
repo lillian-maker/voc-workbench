@@ -65,36 +65,36 @@ class Stage3ClosedLoopTests(unittest.TestCase):
         self.assertEqual(st, 200)
         urgent = {f["theme_id"]: f for f in ov["findings"] if f["layer"] == "urgent"}
 
-        # THM-PQ-10: own 10.00% (4/40) vs comp median 12.50% -> better by 2.5pp (NEVER worse +50pp!)
+        # THM-PQ-10: own 10.42% (5/48) vs comp median 12.50% -> better by 2.1pp (NEVER worse +50pp!)
         leak = urgent["THM-PQ-10"]
-        self.assertAlmostEqual(leak["rate_pct"], 10.0)
+        self.assertAlmostEqual(leak["rate_pct"], 10.42)
         self.assertAlmostEqual(leak["competitor_median_rate_pct"], 12.5)
-        self.assertAlmostEqual(leak["delta_vs_comp_pp"], -2.5)
-        self.assertIn("优于竞品中位 2.5pp", leak["priority_reason"])
+        self.assertAlmostEqual(leak["delta_vs_comp_pp"], -2.1)
+        self.assertIn("优于竞品中位 2.1pp", leak["priority_reason"])
         self.assertNotIn("差于竞品", leak["priority_reason"])
         self.assertNotIn("近 21 天上升", leak["priority_reason"])
 
-        # THM-PQ-05: own 12.50% (5/40) vs comp median 12.50% -> flat 0.0pp
+        # THM-PQ-05: own 14.58% (7/48) vs comp median 12.50% -> worse by +2.1pp
         core = urgent["THM-PQ-05"]
-        self.assertAlmostEqual(core["rate_pct"], 12.5)
+        self.assertAlmostEqual(core["rate_pct"], 14.58)
         self.assertAlmostEqual(core["competitor_median_rate_pct"], 12.5)
-        self.assertAlmostEqual(core["delta_vs_comp_pp"], 0.0)
-        self.assertIn("与竞品中位持平", core["priority_reason"])
+        self.assertAlmostEqual(core["delta_vs_comp_pp"], 2.1)
+        self.assertIn("差于竞品中位 +2.1pp", core["priority_reason"])
 
-        # THM-UD-06: own 7.50% (3/40) vs comp median 0.00% -> worse by +7.5pp
+        # THM-UD-06: own 10.42% (5/48) vs comp median 0.00% -> worse by +10.4pp
         fit = urgent["THM-UD-06"]
-        self.assertAlmostEqual(fit["rate_pct"], 7.5)
+        self.assertAlmostEqual(fit["rate_pct"], 10.42)
         self.assertAlmostEqual(fit["competitor_median_rate_pct"], 0.0)
-        self.assertAlmostEqual(fit["delta_vs_comp_pp"], 7.5)
-        self.assertIn("差于竞品中位 +7.5pp", fit["priority_reason"])
+        self.assertAlmostEqual(fit["delta_vs_comp_pp"], 10.4)
+        self.assertIn("差于竞品中位 +10.4pp", fit["priority_reason"])
 
     def test_countable_voice_breakdown_explains_38_vs_40(self) -> None:
         st, ov = self._get("/api/v1/workbench/overview")
         self.assertEqual(st, 200)
         self.assertEqual(ov["own_review_voices_count"], 38)
         self.assertEqual(ov["own_private_voices_count"], 10)
-        self.assertEqual(ov["own_countable_voices_count"], 40)
-        self.assertEqual(ov["own_countable_private_count"], 2)
+        self.assertEqual(ov["own_countable_voices_count"], 48)
+        self.assertEqual(ov["own_countable_private_count"], 10)
         self.assertEqual(ov["own_review_voices_count"] + ov["own_countable_private_count"], ov["own_countable_voices_count"])
 
     def test_handoff_idempotency_append_note_and_direction_separation(self) -> None:
@@ -186,7 +186,7 @@ class Stage3ClosedLoopTests(unittest.TestCase):
             },
         )
         self.assertEqual(st_opp, 201)
-        self.assertAlmostEqual(r_opp["baseline_snapshot"]["baseline_rate_pct"], 7.5)
+        self.assertAlmostEqual(r_opp["baseline_snapshot"]["baseline_rate_pct"], 6.25)
         st_urg, _ = self._post(
             "/api/v1/workbench/actions/handoff",
             {
