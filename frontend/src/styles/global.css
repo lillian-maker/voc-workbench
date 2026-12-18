@@ -1494,3 +1494,80 @@ input[type='radio'] {
     grid-template-columns: 1fr;
   }
 }
+
+/* Stage 1 Overview Layout Skeleton & Compact Bars (structure-only, zero theme changes) */
+.overview-top-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.overview-header {
+  align-items: center;
+}
+
+.overview-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.quick-query-wrap {
+  position: relative;
+}
+
+.quick-query-bar {
+  padding: 3px 6px 3px 10px;
+  min-width: 280px;
+}
+
+.quick-query-bar .query-input {
+  min-height: 26px;
+  font-size: var(--text-sm);
+}
+
+.quick-query-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-nav);
+  min-width: 360px;
+  max-width: min(460px, 90vw);
+  padding: 10px 12px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.stale-banner-compact {
+  padding: 7px 12px;
+  gap: 8px 12px;
+}
+
+.stale-banner-compact .state-view-actions {
+  margin-left: auto;
+}
+
+.slice-filter-bar--compact {
+  padding: 7px 12px;
+  gap: 8px 12px;
+}
+
+.slice-filter-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.overview-matrix-strip,
+.overview-effect-empty-bar {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+}

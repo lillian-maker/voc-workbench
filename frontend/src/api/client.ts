@@ -651,6 +651,7 @@ export interface OverviewFinding {
 export interface OverviewStats {
   data_freshness?: DataFreshness;
   monitored_products_count: number;
+  own_products_count?: number;
   competitor_products_count: number;
   total_voices: number;
   raw_total_voices?: number;

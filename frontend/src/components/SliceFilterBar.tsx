@@ -6,6 +6,8 @@ interface Props {
   available?: AvailableFilters;
   vineExcludedCount?: number;
   onChange: (next: SliceFilters) => void;
+  leadingSlot?: React.ReactNode;
+  compact?: boolean;
 }
 
 const WINDOWS: { value: number | null; label: string }[] = [
@@ -24,6 +26,8 @@ export const SliceFilterBar: React.FC<Props> = ({
   available,
   vineExcludedCount = 0,
   onChange,
+  leadingSlot,
+  compact = false,
 }) => {
   const countries = available?.countries ?? [];
   const sources = available?.sources ?? [];
@@ -31,26 +35,57 @@ export const SliceFilterBar: React.FC<Props> = ({
   const active = hasActiveSliceFilters(filters);
 
   return (
-    <div className="slice-filter-bar" role="region" aria-label="数据范围筛选">
-      <div className="slice-filter-group">
-        <span className="slice-filter-label">时间窗</span>
-        <div className="segmented" role="group" aria-label="按时间窗筛选">
-          {WINDOWS.map((w) => {
-            const selected = (filters.window_days ?? null) === w.value;
-            return (
-              <button
-                key={w.label}
-                type="button"
-                aria-pressed={selected}
-                className={`segmented-btn ${selected ? 'active' : ''}`}
-                onClick={() => onChange({ ...filters, window_days: w.value })}
-              >
+    <div
+      className={`slice-filter-bar ${compact ? 'slice-filter-bar--compact' : ''}`}
+      role="region"
+      aria-label={leadingSlot ? '视角与数据范围筛选' : '数据范围筛选'}
+    >
+      {leadingSlot && (
+        <>
+          {leadingSlot}
+          <span className="slice-filter-divider" aria-hidden="true" />
+        </>
+      )}
+
+      {compact ? (
+        <label className="slice-filter-group">
+          <span className="slice-filter-label">时间窗</span>
+          <select
+            className="slice-select"
+            aria-label="按时间窗筛选"
+            value={filters.window_days ? String(filters.window_days) : ''}
+            onChange={(e) =>
+              onChange({ ...filters, window_days: e.target.value ? Number(e.target.value) : null })
+            }
+          >
+            {WINDOWS.map((w) => (
+              <option key={w.label} value={w.value ?? ''}>
                 {w.label}
-              </button>
-            );
-          })}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <div className="slice-filter-group">
+          <span className="slice-filter-label">时间窗</span>
+          <div className="segmented" role="group" aria-label="按时间窗筛选">
+            {WINDOWS.map((w) => {
+              const selected = (filters.window_days ?? null) === w.value;
+              return (
+                <button
+                  key={w.label}
+                  type="button"
+                  aria-pressed={selected}
+                  className={`segmented-btn ${selected ? 'active' : ''}`}
+                  onClick={() => onChange({ ...filters, window_days: w.value })}
+                >
+                  {w.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {countries.length > 0 && (
         <label className="slice-filter-group">

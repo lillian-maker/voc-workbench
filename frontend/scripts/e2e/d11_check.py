@@ -41,21 +41,23 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg = browser.new_page()
         pg.goto(f"{base_url}/#/workbench")
         pg.wait_for_timeout(1500)
-        pg.get_by_role("button", name="展开全部 4 项").click()
+        kpi_nps = pg.locator(".kpi-pulse-tile", has_text="综合估算 NPS").first
+        kpi_nps_text = kpi_nps.inner_text()
+        runner.check(
+            "overview NPS KPI tile = API",
+            nps_str in kpi_nps_text and f"95% 区间 {lo_str} 至 {hi_str}" in kpi_nps_text,
+            kpi_nps_text.replace("\n", " ")[:200],
+        )
+        pg.get_by_role("button", name="展开全部 3 项").click()
         sec = pg.locator("section", has=pg.get_by_role("heading", name="3. 其他经营场景"))
         tiles = sec.inner_text()
-        runner.check(
-            "overview NPS tile = API",
-            f"估算净推荐值 {nps_str}" in tiles and f"95% 区间 {lo_str} 至 {hi_str}" in tiles,
-            tiles.replace("\n", " ")[:200],
-        )
         runner.check("overview logistics tile = 未接入", "物流与包装破损\n未接入" in tiles or "未接入\n未接入" in tiles)
         runner.check("sample tiles labelled", tiles.count("示例数据") == 2)
 
-        pg.get_by_role("button", name=re.compile("推荐意愿")).click()
+        kpi_nps.click()
         pg.wait_for_timeout(1500)
         runner.check(
-            "NPS tile opens own product",
+            "NPS KPI tile opens own product",
             pg.url.endswith("#/products/prod_ws_01") and "健康分" in pg.locator("main").inner_text(),
             pg.url,
         )

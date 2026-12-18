@@ -37,6 +37,7 @@ import e7_check
 import first_use_check
 import g1_check
 import main_flow
+import stage1_overview_check
 
 
 def _run_a11y(base_url: str) -> int:
@@ -73,6 +74,7 @@ def main() -> int:
         "g1": lambda: g1_check.run(base),
         "batch1": lambda: batch1_check.run(base),
         "batch2": lambda: batch2_check.run(base),
+        "stage1": lambda: stage1_overview_check.run(base),
         "db_stress": lambda: db_stress.run(args.stress_seconds),
         "a11y": lambda: _run_a11y(base),
     }
@@ -84,7 +86,7 @@ def main() -> int:
             print(f"Unknown suite(s): {', '.join(unknown)}. Valid: {', '.join(registry)}", file=sys.stderr)
             return 2
     else:
-        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e6", "e7", "g1", "batch1", "batch2", "db_stress"]
+        selected = ["main_flow", "first_use", "d11", "d13", "d15", "d16", "e6", "e7", "g1", "batch1", "batch2", "stage1", "db_stress"]
         if args.with_a11y:
             selected.append("a11y")
 

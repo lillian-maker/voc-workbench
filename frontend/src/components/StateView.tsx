@@ -111,6 +111,8 @@ export interface StateViewProps {
   loadingLabel?: string;
   /** Request text copied for the 无权限 state, e.g. which page the seller is asking for. */
   requestSubject?: string;
+  /** Whether mounting this view should announce into the global live region. */
+  announceOnMount?: boolean;
   className?: string;
 }
 
@@ -138,6 +140,7 @@ export const StateView: React.FC<StateViewProps> = ({
   skeletonRows = 3,
   loadingLabel,
   requestSubject,
+  announceOnMount = true,
   className = '',
 }) => {
   const meta = STATE_META[kind];
@@ -159,13 +162,13 @@ export const StateView: React.FC<StateViewProps> = ({
   }, [kind]);
 
   useEffect(() => {
-    if (kind === 'loading') return;
+    if (kind === 'loading' || !announceOnMount) return;
     const urgent = kind === 'error' || kind === 'unauthorized' || kind === 'forbidden' || kind === 'rate_limited';
     const progressText = progress ? `，已处理 ${progress.done} / ${progress.total}${progress.unit ?? ''}` : '';
     announce(`${resolvedTag}：${resolvedTitle}${progressText}`, urgent ? 'assertive' : 'polite');
     // Announce on state entry and progress steps only, not on every re-render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, resolvedTag, resolvedTitle, progress?.done, progress?.total]);
+  }, [kind, resolvedTag, resolvedTitle, progress?.done, progress?.total, announceOnMount]);
 
   const defaultAction = (): (() => void) | undefined => {
     switch (kind) {
@@ -352,25 +355,52 @@ export function formatAge(hours: number | null): string {
   return `${Math.floor(hours / 24)} 天前`;
 }
 
+function compactSourceName(name: string): string {
+  return name.replace(/\s*(独立站|客服工单)$/, '').trim() || name;
+}
+
 /** Warning strip shown when data is older than 48 hours. Renders nothing for fresh data. */
-export const StaleBanner: React.FC<{ freshness?: DataFreshness; onRefresh: () => void; refreshing?: boolean }> = ({
-  freshness,
-  onRefresh,
-  refreshing = false,
-}) => {
+export const StaleBanner: React.FC<{
+  freshness?: DataFreshness;
+  onRefresh: () => void;
+  refreshing?: boolean;
+  compact?: boolean;
+}> = ({ freshness, onRefresh, refreshing = false, compact = false }) => {
   if (!freshness || !freshness.is_stale) return null;
   const sources = freshness.stale_sources;
   const oldest = sources.some((s) => s.age_hours === null)
     ? null
     : Math.max(0, ...sources.map((s) => s.age_hours ?? 0));
+  const ageText = formatAge(oldest);
+  if (compact) {
+    const names = sources.map((s) => compactSourceName(s.name_cn)).join('、');
+    const hasTicket = sources.some((s) => s.platform === 'zendesk' || s.platform === 'edesk' || s.name_cn.includes('工单'));
+    const compactTitle =
+      sources.length > 0
+        ? `${names} 更新于 ${ageText}，${hasTicket ? '相关工单结论可能滞后' : '相关结论可能滞后'}`
+        : `数据更新于 ${formatAge(freshness.age_hours)}，相关结论可能滞后`;
+    return (
+      <StateView
+        kind="stale"
+        variant="bar"
+        announceOnMount={false}
+        className="stale-banner-compact"
+        title={compactTitle}
+        message=""
+        actionLabel={refreshing ? '更新中…' : undefined}
+        onAction={refreshing ? () => undefined : onRefresh}
+      />
+    );
+  }
   const title =
     sources.length > 0
-      ? `${sources.map((s) => s.name_cn).join('、')} 数据更新于 ${formatAge(oldest)}`
+      ? `${sources.map((s) => s.name_cn).join('、')} 数据更新于 ${ageText}`
       : `数据更新于 ${formatAge(freshness.age_hours)}`;
   return (
     <StateView
       kind="stale"
       variant="bar"
+      announceOnMount={false}
       title={title}
       message={`超过 ${freshness.stale_after_hours} 小时未更新，相关结论可能滞后。立即更新不扣费。`}
       actionLabel={refreshing ? '更新中…' : undefined}
