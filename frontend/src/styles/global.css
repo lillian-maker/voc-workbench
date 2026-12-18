@@ -1290,9 +1290,10 @@ input[type='radio'] {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  padding-top: 5px;
+  padding-top: 4px;
   border-top: 1px solid var(--border-hairline);
   font-size: var(--text-xs);
+  line-height: 1.35;
   color: var(--ink-secondary);
 }
 
@@ -1600,8 +1601,12 @@ input[type='radio'] {
 }
 
 .slice-filter-bar--compact {
-  padding: 7px 12px;
-  gap: 6px;
+  padding: 6px 10px;
+  gap: 4px;
+}
+
+.slice-filter-bar--compact .slice-filter-main-row {
+  gap: 6px 10px;
 }
 
 .slice-filter-divider {

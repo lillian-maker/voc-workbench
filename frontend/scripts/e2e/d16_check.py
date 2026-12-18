@@ -117,7 +117,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
                 f"{urgent_api[1]['rate_pct']:.2f}%" in main_text
                 and f"{urgent_api[1]['numerator']} / {urgent_api[1]['denominator']}" in main_text
                 and urgent_api[1]["delta_text"] in main_text
-                and urgent_api[1]["quotes"][0]["original"] in main_text
+                and urgent_api[1]["quotes"][0]["zh"] in main_text
                 and f"推荐交给：{urgent_api[0]['handoff_target']}" in main_text,
             )
 

@@ -304,7 +304,7 @@ export const FindingDrawer: React.FC<Props> = ({
               <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
                 {finding.insufficientSample
                   ? '样本情况（当前样本不足，仅展示条数与原话，不出比例）'
-                  : '核心指标拆解（分子 / 分母 / 95% 稳定区间 / 变化 / 基线）'}
+                  : '核心指标拆解（分子 / 分母 / 95% 置信区间 / 变化 / 基线）'}
               </div>
               <div className="tuple-strip">
                 <div className="tuple-item">
@@ -322,7 +322,7 @@ export const FindingDrawer: React.FC<Props> = ({
                 {!finding.insufficientSample && (
                   <>
                     <div className="tuple-item">
-                      <span className="tuple-label">95% 稳定区间</span>
+                      <span className="tuple-label">95% 置信区间</span>
                       <span className="tuple-value">{finding.metric.range95}</span>
                     </div>
                     <div className="tuple-item">

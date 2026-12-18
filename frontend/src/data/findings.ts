@@ -47,6 +47,7 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
     metric: {
       rateLabel: item.rate_label,
       rate: insufficient || item.rate_pct === null ? '样本不足' : `${item.rate_pct.toFixed(2)}%`,
+      ratePct: insufficient ? null : item.rate_pct,
       numerator: item.numerator,
       denominator: item.denominator,
       range95:
@@ -54,6 +55,7 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
           ? '样本不足（不出区间）'
           : `${item.ci_pct[0].toFixed(2)}% – ${item.ci_pct[1].toFixed(2)}%`,
       delta: item.delta_text,
+      deltaPp: insufficient ? null : item.delta_pp,
       deltaWindowLabel: item.delta_window_label,
       deltaDetail: item.delta_detail,
       baseline: item.baseline_text,

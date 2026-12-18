@@ -43,18 +43,18 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.wait_for_timeout(1500)
         kpi_nps = pg.locator(".kpi-pulse-tile", has_text="综合估算 NPS").first
         kpi_nps_text = kpi_nps.inner_text()
-        # Boss lens hides 95% CI on KPI 3; Product lens reveals exact 95% CI matching API
+        # Boss lens hides 95% CI on KPI 3; Product lens exposes NPS 95% CI on its Sample & Stat KPI tile
         pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="产品").click()
         pg.wait_for_timeout(200)
-        kpi_nps_prod_text = kpi_nps.inner_text()
+        kpi_stat_prod_text = pg.locator(".kpi-pulse-tile", has_text="可计数样本与统计口径").first.inner_text()
         pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="老板").click()
         pg.wait_for_timeout(200)
         runner.check(
-            "overview NPS KPI tile = API (老板隐藏区间、产品显式展示 95% 稳定区间)",
+            "overview NPS KPI tile = API (老板隐藏区间、产品显式展示 95% 置信区间)",
             nps_str in kpi_nps_text
-            and "95% 稳定区间" not in kpi_nps_text
-            and f"95% 稳定区间 {lo_str} 至 {hi_str}" in kpi_nps_prod_text,
-            f"boss={kpi_nps_text.replace(chr(10), ' ')[:90]} | prod={kpi_nps_prod_text.replace(chr(10), ' ')[:100]}",
+            and "95% 置信区间" not in kpi_nps_text
+            and f"95% 置信区间 {lo_str} 至 {hi_str}" in kpi_stat_prod_text,
+            f"boss={kpi_nps_text.replace(chr(10), ' ')[:90]} | prod={kpi_stat_prod_text.replace(chr(10), ' ')[:100]}",
         )
         pg.get_by_role("button", name="查看演示示例与开通说明").click()
         sec = pg.locator("section", has=pg.get_by_role("heading", name="3. 可扩展监测场景（待接入）"))
@@ -75,7 +75,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.get_by_role("tab", name="口碑与履约").click()
         pg.wait_for_timeout(400)
         main_text = pg.locator("main").inner_text()
-        runner.check("product NPS tab = API", nps_str in main_text and f"95% 区间 {lo_str} 至 {hi_str}" in main_text)
+        runner.check("product NPS tab = API", nps_str in main_text and f"95% 置信区间 {lo_str} 至 {hi_str}" in main_text)
         runner.check("product logistics tab = 未接入", "未接入订单与物流数据" in main_text)
 
         pg.goto(f"{base_url}/#/products")

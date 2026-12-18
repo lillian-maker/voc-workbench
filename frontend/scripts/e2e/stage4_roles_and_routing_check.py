@@ -78,8 +78,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             role_group = pg.get_by_role("group", name="角色视角切换")
-            urgent_sec = pg.locator("section", has=pg.locator("#urgent-heading"))
-            opp_sec = pg.locator("section", has=pg.get_by_role("heading", name="2. 值得抓住的机会"))
+            urgent_sec = pg.locator("section[data-section='urgent']")
+            opp_sec = pg.locator("section[data-section='opportunity']")
             kpi_nps = pg.locator(".kpi-pulse-tile", has_text="综合估算 NPS").first
             q_input = pg.get_by_label("输入数据问题")
 
@@ -95,11 +95,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 if re.search(r"\[老板建议\]\s*(.+)", card.inner_text())
             ]
             runner.check(
-                "任务 1（老板视角）：隐藏 KPI 3 与卡片 95% 区间、机会默认 2 张、建议各异且占位词精准",
+                "任务 1（老板视角）：隐藏 KPI 3 与卡片 95% 置信区间、机会默认 2 张、建议各异且占位词精准",
                 "老板视角" in boss_summary
-                and "95% 稳定区间" not in boss_kpi_nps
+                and "95% 置信区间" not in boss_kpi_nps
                 and "竞品中位" in boss_kpi_nps
-                and "95% 稳定区间" not in boss_p0_text
+                and "95% 置信区间" not in boss_p0_text
                 and boss_opp_count == 2
                 and boss_ph == EXPECTED_PLACEHOLDERS["老板"]
                 and len(boss_notes) == len(set(boss_notes)) >= 5,
@@ -110,43 +110,43 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             role_group.get_by_role("button", name="产品").click()
             pg.wait_for_timeout(350)
             prod_summary = pg.locator("[data-testid=role-focus-summary]").inner_text()
-            prod_kpi_nps = kpi_nps.inner_text()
+            prod_kpi_stat = pg.locator(".kpi-pulse-tile", has_text="可计数样本与统计口径").first.inner_text()
             prod_cards = urgent_sec.locator("article")
             prod_p0_h3 = prod_cards.nth(0).locator("h3").inner_text().strip()
             prod_p1_h3 = prod_cards.nth(1).locator("h3").inner_text().strip()
             prod_p1_text = prod_cards.nth(1).inner_text()
             prod_ph = q_input.get_attribute("placeholder")
             runner.check(
-                "任务 1（产品视角）：P0 仍置顶 + 硬件故障优先 + 显式展开 95% 稳定区间与样本分母拆解",
+                "任务 1（产品视角）：P0 仍置顶 + 硬件故障优先 + 显式展开 95% 置信区间与样本分母拆解",
                 "产品视角" in prod_summary
-                and "95% 稳定区间" in prod_kpi_nps
-                and "95% 稳定区间" in prod_p1_text
+                and "95% 置信区间" in prod_kpi_stat
+                and "95% 置信区间" in prod_p1_text
                 and "38 公开评论 + 2 退货/消息" in prod_p1_text
                 and prod_p0_h3 == "电气与过热安全隐患"
                 and prod_p1_h3 == "核心功能失效与故障"
                 and prod_ph == EXPECTED_PLACEHOLDERS["产品"],
-                f"p0={prod_p0_h3}, p1={prod_p1_h3}, kpi={prod_kpi_nps.replace(chr(10), ' ')[:80]}",
+                f"p0={prod_p0_h3}, p1={prod_p1_h3}, kpi={prod_kpi_stat.replace(chr(10), ' ')[:80]}",
             )
 
-            # Brand lens (auto-expands all 3 opportunity cards!)
+            # Brand lens (P0 pinned top + promoted opportunities all 3 expanded!)
             role_group.get_by_role("button", name="品牌").click()
-            pg.wait_for_timeout(800)
+            pg.wait_for_timeout(400)
             brand_summary = pg.locator("[data-testid=role-focus-summary]").inner_text()
             brand_opp_count = opp_sec.locator("article").count()
             brand_opp_head = opp_sec.locator(".section-heading").inner_text()
             brand_ph = q_input.get_attribute("placeholder")
-            brand_p0_h3 = urgent_sec.locator("article").first.locator("h3").inner_text().strip()
+            brand_p0_h3 = pg.locator("section[data-section='p0-pin'] article h3").first.inner_text().strip()
             brand_notes = [
                 re.search(r"\[品牌建议\]\s*(.+)", card.inner_text()).group(1).strip()
                 for card in opp_sec.locator("article").all()
                 if re.search(r"\[品牌建议\]\s*(.+)", card.inner_text())
             ]
             runner.check(
-                "任务 1（品牌视角）：默认展开全部 3 项机会、隐藏 95% 区间、3 张机会卡建议无重复且 P0 置顶",
+                "任务 1（品牌视角）：P0 单独置顶 + 卖点机会区上移全展开 3 项 + 3 张机会卡建议无重复",
                 "品牌视角" in brand_summary
                 and brand_opp_count == 3
-                and "品牌视角重点 · 默认全部展开" in brand_opp_head
-                and "95% 稳定区间" not in kpi_nps.inner_text()
+                and "品牌主推位 · 已全部展开" in brand_opp_head
+                and "95% 置信区间" not in kpi_nps.inner_text()
                 and brand_p0_h3 == "电气与过热安全隐患"
                 and brand_ph == EXPECTED_PLACEHOLDERS["品牌"]
                 and len(brand_notes) == len(set(brand_notes)) == 3,
@@ -155,7 +155,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             # Ops lens
             role_group.get_by_role("button", name="运营").click()
-            pg.wait_for_timeout(400)
+            pg.wait_for_timeout(350)
             ops_summary = pg.locator("[data-testid=role-focus-summary]").inner_text()
             ops_kpi1 = pg.locator(".kpi-pulse-tile").nth(0).inner_text()
             ops_vine_focus = pg.locator(".slice-vine-toggle--focus").count() == 1
@@ -163,7 +163,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "任务 1（运营视角）：突出近 30 天星级波动、高亮 Vine 过滤开关与专属问数占位词",
                 "运营视角" in ops_summary
-                and "运营重点" in ops_kpi1
+                and "本品综合星级波动" in ops_kpi1
                 and ops_vine_focus
                 and ops_ph == EXPECTED_PLACEHOLDERS["运营"],
                 f"kpi1={ops_kpi1.replace(chr(10), ' ')[:70]}, vine_focus={ops_vine_focus}",
@@ -171,14 +171,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             # CS lens
             role_group.get_by_role("button", name="客服").click()
-            pg.wait_for_timeout(400)
+            pg.wait_for_timeout(350)
             cs_summary = pg.locator("[data-testid=role-focus-summary]").inner_text()
             cs_p0_card = urgent_sec.locator("article").first
             cs_lang_highlighted = cs_p0_card.locator(".badge-info", has_text="覆盖：").count() == 1
-            cs_date_badge = "最新 1★ 客诉" in cs_p0_card.inner_text()
+            cs_date_badge = "最近：2026-12-10" in cs_p0_card.inner_text()
             cs_ph = q_input.get_attribute("placeholder")
             runner.check(
-                "任务 1（客服视角）：提示优先关注工单滞后、高亮语种覆盖与最新 1★ 客诉日期",
+                "任务 1（客服视角）：提示优先关注工单滞后、高亮语种覆盖与最近反馈日期",
                 "客服视角" in cs_summary
                 and "优先关注退货原因 / 客服工单 / 买家消息" in cs_summary
                 and cs_lang_highlighted
@@ -222,16 +222,16 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.locator("[data-testid=slice-hit-summary]").count() == 0,
             )
 
-            # Vine interactive toggle clearly shows active/default state
-            vine_cb = pg.get_by_label("纳入 Vine 赠品评价对比")
-            vine_cb.check()
+            # Vine interactive toggle (checked by default = exclude Vine; unchecking includes Vine)
+            vine_cb = pg.get_by_label("排除 Vine 赠品评价")
+            vine_cb.uncheck()
             pg.wait_for_timeout(600)
-            vine_checked_text = pg.locator(".slice-vine-toggle").inner_text()
+            vine_unchecked_text = pg.locator(".slice-vine-toggle").inner_text()
             runner.check(
-                "任务 3.3：Vine 开关清晰展示当前纳入状态并触发命中摘要与重置按钮",
-                "已纳入 Vine 赠品评价对比" in vine_checked_text
+                "任务 3.3：Vine 开关默认已勾选排除，取消勾选后清晰显示已纳入并触发命中摘要与重置",
+                "已纳入 0 条 Vine" in vine_unchecked_text
                 and pg.locator("[data-testid=slice-hit-summary]").count() == 1,
-                vine_checked_text,
+                vine_unchecked_text,
             )
             pg.get_by_role("button", name="重置筛选").click()
             pg.wait_for_timeout(600)

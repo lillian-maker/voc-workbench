@@ -104,18 +104,19 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 and "帮我写一封德国站致歉邮件" not in main_text,
             )
 
-            # Vine isolation toggle
+            # Vine isolation toggle (checked by default = excluded; unchecking includes Vine)
             default_rating = pulse_tiles.nth(0).locator(".kpi-pulse-value").inner_text().strip()
+            vine_cb = pg.locator(".slice-vine-toggle input[type='checkbox']")
             runner.check(
-                "总览：默认排除 Vine 赠品评价并透明标注条数",
-                "已默认排除 4 条 Vine 评价" in main_text,
+                "总览：默认勾选排除 Vine 赠品评价并透明标注条数",
+                vine_cb.is_checked() and "已排除 4 条 Vine" in main_text,
             )
-            pg.locator(".slice-vine-toggle input[type='checkbox']").check()
+            vine_cb.uncheck()
             pg.wait_for_timeout(800)
             vine_rating = pulse_tiles.nth(0).locator(".kpi-pulse-value").inner_text().strip()
             runner.check(
-                "总览：勾选纳入 Vine 对比后星级变化并可重置",
-                "已纳入 4 条 Vine 赠品评价对比" in pg.locator("main").inner_text()
+                "总览：取消勾选纳入 Vine 对比后星级变化并可重置",
+                "已纳入 4 条 Vine" in pg.locator("main").inner_text()
                 and vine_rating != default_rating,
                 f"{default_rating} -> {vine_rating}",
             )

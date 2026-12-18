@@ -90,8 +90,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(400)
             dlg_text = pg.get_by_role("dialog").inner_text()
             runner.check(
-                "任务 1：95% 稳定区间与近 21 天环比明细完整保留在原话抽屉中",
-                "95% 稳定区间" in dlg_text and "近 21 天环比" in dlg_text,
+                "任务 1：95% 置信区间与近 21 天环比明细完整保留在原话抽屉中",
+                "95% 置信区间" in dlg_text and "近 21 天环比" in dlg_text,
             )
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)
@@ -134,7 +134,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
             runner.check(
                 "口径 3：便携性与收纳设计 8 / 40 原话闭环（1 条代表原话 + 其余 7 条原话 = 8 条）",
-                "8 / 40 条可计数样本" in opp1_text and "+ 其余 7 条原话" in opp1_text,
+                "8 / 40 条可计数样本" in opp1_text and "+ 其余 7 条原话（抽屉核验）" in opp1_text,
                 opp1_text.replace("\n", " ")[:220],
             )
             opp_cards.nth(0).locator("button.card-link-btn").click()

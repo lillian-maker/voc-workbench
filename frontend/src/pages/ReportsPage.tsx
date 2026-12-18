@@ -390,7 +390,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast }) => {
                       </span>
                     </div>
                     <div className="tuple-item">
-                      <span className="tuple-label">95% 稳定区间</span>
+                      <span className="tuple-label">95% 置信区间</span>
                       <span className="tuple-value">
                         {formatValue(t.metric_name, t.ci_low)} – {formatValue(t.metric_name, t.ci_high)}
                       </span>

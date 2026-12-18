@@ -24,7 +24,7 @@ import { LENS_KEY, trackEvent } from '../api/events';
 import { clearAnnouncements } from '../a11y/announce';
 import { LiveActionList } from '../components/LiveActionList';
 import { hasActiveSliceFilters, SliceFilterBar } from '../components/SliceFilterBar';
-import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
+import { FailureState, failureToastMessage, formatAge, StaleBanner, StateView } from '../components/StateView';
 
 interface Props {
   refreshVersion?: number;
@@ -42,12 +42,33 @@ function compactSourceName(name: string): string {
   return name.replace(/\s*(独立站|客服工单)$/, '').trim() || name;
 }
 
+function latestQuoteDate(item: FindingItem): string {
+  let latest = '';
+  for (const q of item.quotes) {
+    if (q.date && q.date > latest) latest = q.date;
+  }
+  return latest;
+}
+
+function extractQuoteSites(item: FindingItem): string[] {
+  const sites = new Set<string>();
+  for (const q of item.quotes) {
+    const m = q.langLabel.match(/\(([A-Z]{2})\)/) || q.platform.match(/\b(US|DE|JP|UK|FR|CA|ES|IT)\b/);
+    if (m?.[1]) sites.add(m[1]);
+  }
+  return Array.from(sites);
+}
+
+function hasOneStarQuote(item: FindingItem): boolean {
+  return item.quotes.some((q) => q.rating === 1);
+}
+
 const ROLE_FOCUS_SUMMARY: Record<RolePerspective, string> = {
-  老板: '聚焦经营风险定级、竞品位次与闭环推进度（隐藏统计学明细）。',
-  产品: '聚焦硬件/功能故障根因、样本统计严谨度与 95% 稳定区间。',
-  品牌: '聚焦口碑心智（NPS）、竞品短板反击机会与跨站点差异（默认展开全部机会项）。',
-  运营: '聚焦星级波动、近 21 天环比变化、Vine 过滤与 Listing 卖点优化。',
-  客服: '聚焦高危安全客诉、私有渠道工单时效与多语种一星客诉响应优先级。',
+  老板: '聚焦经营风险定级、竞品位次与闭环推进度（精简经营视图，隐藏统计学明细与外语原文）。',
+  产品: '聚焦硬件/功能故障根因、样本统计严谨度与 95% 置信区间（完整展开分母拆解与中英原话）。',
+  品牌: '聚焦竞品短板反击、正向卖点放大与口碑心智（P0 保底置顶，卖点机会区自动上移并全展开）。',
+  运营: '聚焦星级波动、近 21 天环比升温最快风险、Vine 过滤与 Listing 可写卖点（全展开 3 项卖点）。',
+  客服: '聚焦高危安全客诉、私有渠道工单时效与多语种近期一星客诉（按最新反馈倒序，卖点区默认折叠）。',
 };
 
 const ROLE_QUERY_PLACEHOLDER: Record<RolePerspective, string> = {
@@ -64,6 +85,22 @@ const SCENARIO_FOCUS_PARAM: Record<string, string> = {
   'os-ai-vis': 'ai_visibility',
 };
 
+const URGENT_SECTION_TITLES: Record<RolePerspective, string> = {
+  老板: '1. 现在要你处理',
+  产品: '1. 硬件与功能风险排查',
+  品牌: '2. 品牌口碑减分项',
+  运营: '1. 影响星级与转化的高优风险',
+  客服: '1. 高危与多语种客诉优先响应',
+};
+
+const OPP_SECTION_TITLES: Record<RolePerspective, string> = {
+  老板: '2. 值得抓住的机会',
+  产品: '2. 体验优势与规格留存',
+  品牌: '1. 值得抓住的卖点与竞品反击机会',
+  运营: '2. 可写入 Listing 的差异化卖点',
+  客服: '2. 正向口碑参考',
+};
+
 export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFinding, onNavigate, onToast }) => {
   const [role, setRole] = useState<RolePerspective>('老板');
   const [query, setQuery] = useState('');
@@ -71,8 +108,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
   const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
   const [otherExpanded, setOtherExpanded] = useState(false);
   const [showAllUrgent, setShowAllUrgent] = useState(false);
-  const [showAllOppOverride, setShowAllOppOverride] = useState<boolean | null>(null);
-  const showAllOpportunities = showAllOppOverride ?? role === '品牌';
+  const [oppDisplayOverride, setOppDisplayOverride] = useState<'collapsed' | 'default' | 'all' | null>(null);
   const [filters, setFilters] = useState<SliceFilters>({
     window_days: null,
     country: null,
@@ -88,10 +124,11 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
   const syncedTimer = useRef<number | null>(null);
 
   const filtersKey = JSON.stringify(filters);
-  const needAllFindings = showAllUrgent || showAllOpportunities;
+  // Always fetch the full workspace finding set (all: true) so switching between the 5 role lenses
+  // re-ranks, restructures KPIs, and expands/collapses instantaneously with zero network flash.
   const [statsRes, reloadStats] = useResource(
-    () => getOverview({ ...filters, all: needAllFindings }),
-    [handoffCount, refreshVersion, filtersKey, needAllFindings]
+    () => getOverview({ ...filters, all: true }),
+    [handoffCount, refreshVersion, filtersKey]
   );
   const stats = statsRes.state === 'ready' ? statsRes.data : null;
   const [productsRes] = useResource(() => getProducts(filters), [filtersKey]);
@@ -102,7 +139,16 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     productsRes.state === 'ready' ? productsRes.data.own_products[0] ?? null : null;
   const primaryProductId = stats?.primary_product_id ?? primaryOwn?.product_id ?? null;
 
-  // Clear any prior transient error announcements once overview data loads cleanly.
+  const isBossRole = role === '老板';
+  const isProductRole = role === '产品';
+  const isBrandRole = role === '品牌';
+  const isOpsRole = role === '运营';
+  const isCsRole = role === '客服';
+
+  const defaultOppMode: 'collapsed' | 'default' | 'all' =
+    isBrandRole || isOpsRole ? 'all' : isCsRole ? 'collapsed' : 'default';
+  const oppMode = oppDisplayOverride ?? defaultOppMode;
+
   useEffect(() => {
     if (statsRes.state === 'ready') {
       clearAnnouncements();
@@ -116,13 +162,11 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     };
   }, []);
 
-  // Sample cards belong to the demo seller, so they must not open a drawer that hands off to this workspace.
   const selectFinding = (item: FindingItem): void =>
     firstUse || item.isSample
       ? onToast('这是示例数据。接入你的商品后，就能核验原话并交给专家。')
       : onSelectFinding(item);
 
-  // Section 3 holds only not-yet-connected extensible capabilities (never peer NPS or real KPIs).
   const scenarioTiles = useMemo<OtherScenarioTile[]>(() => {
     const logistics: OtherScenarioTile = {
       id: 'os-logistics',
@@ -136,7 +180,6 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     return [logistics, ...SAMPLE_SCENARIO_TILES];
   }, []);
 
-  // Header split strictly matches BOTH channel filter totals (158 + 10 = 168) AND countable denominator (40).
   const headerSubtitle = useMemo(() => {
     if (stats && setupStage === 'not_started') {
       return '还没有监测商品 · 接入数据后，这里按你的角色排序问题，安全项始终置顶。';
@@ -146,8 +189,8 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     }
     if (!stats) {
       return statsRes.state === 'loading'
-        ? '正在读取监测范围 · 视角切换仅调整优先级，安全项始终置顶。'
-        : '监测范围暂未读取成功 · 视角切换仅调整优先级，安全项始终置顶。';
+        ? '正在读取监测范围 · 安全项始终置顶 · 切换视角将自动调整关注重点与信息粒度。'
+        : '监测范围暂未读取成功 · 安全项始终置顶 · 切换视角将自动调整关注重点与信息粒度。';
     }
     const ownProductCount =
       stats.own_products_count ??
@@ -194,25 +237,63 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     return stats.findings.map(findingFromApi);
   }, [firstUse, showSample, stats?.findings]);
 
-  const urgentItems = useMemo(() => {
-    const sorted = [...activeFindings.filter((f) => f.layer === 'urgent')].sort((a, b) => {
+  // Role-driven ordering of ALL urgent findings (P0 safety ALWAYS pinned first!)
+  const allUrgentSorted = useMemo(() => {
+    const priRank = (p: string) => (p === 'P0' ? 0 : p === 'P1' ? 1 : 2);
+    return [...activeFindings.filter((f) => f.layer === 'urgent')].sort((a, b) => {
       if (a.isSafety && !b.isSafety) return -1;
       if (!a.isSafety && b.isSafety) return 1;
+      if (role === '产品') {
+        const pr = priRank(a.priority) - priRank(b.priority);
+        if (pr !== 0) return pr;
+        if (b.metric.numerator !== a.metric.numerator) return b.metric.numerator - a.metric.numerator;
+      }
+      if (role === '运营') {
+        const da = a.metric.deltaPp ?? -999;
+        const db = b.metric.deltaPp ?? -999;
+        if (db !== da) return db - da;
+        const oa = hasOneStarQuote(a) ? 1 : 0;
+        const ob = hasOneStarQuote(b) ? 1 : 0;
+        if (ob !== oa) return ob - oa;
+      }
+      if (role === '客服') {
+        const la = latestQuoteDate(a);
+        const lb = latestQuoteDate(b);
+        if (lb !== la) return lb.localeCompare(la);
+        const oa = hasOneStarQuote(a) ? 1 : 0;
+        const ob = hasOneStarQuote(b) ? 1 : 0;
+        if (ob !== oa) return ob - oa;
+      }
       return a.roleOrder[role] - b.roleOrder[role];
     });
-    if (firstUse || showAllUrgent) return sorted;
-    const safety = sorted.filter((f) => f.isSafety);
-    const nonSafety = sorted.filter((f) => !f.isSafety);
-    return [...safety, ...nonSafety.slice(0, Math.max(0, 3 - safety.length))];
-  }, [activeFindings, role, firstUse, showAllUrgent]);
+  }, [activeFindings, role]);
 
-  const opportunityItems = useMemo(() => {
-    const sorted = [...activeFindings.filter((f) => f.layer === 'opportunity')].sort(
+  const safetyItems = useMemo(() => allUrgentSorted.filter((f) => f.isSafety), [allUrgentSorted]);
+  const nonSafetyUrgent = useMemo(() => allUrgentSorted.filter((f) => !f.isSafety), [allUrgentSorted]);
+
+  const urgentItems = useMemo(() => {
+    if (firstUse || showAllUrgent) return allUrgentSorted;
+    return [...safetyItems, ...nonSafetyUrgent.slice(0, Math.max(0, 3 - safetyItems.length))];
+  }, [allUrgentSorted, safetyItems, nonSafetyUrgent, firstUse, showAllUrgent]);
+
+  // Brand role renders P0 pinned separately at top, and non-P0 detractors (default 2) in Section 2 below opportunities
+  const brandDetractorItems = useMemo(() => {
+    if (firstUse || showAllUrgent) return nonSafetyUrgent;
+    return nonSafetyUrgent.slice(0, 2);
+  }, [nonSafetyUrgent, firstUse, showAllUrgent]);
+
+  const allOppSorted = useMemo(() => {
+    return [...activeFindings.filter((f) => f.layer === 'opportunity')].sort(
       (a, b) => a.roleOrder[role] - b.roleOrder[role]
     );
-    if (firstUse || showAllOpportunities) return sorted;
-    return sorted.slice(0, 2);
-  }, [activeFindings, role, firstUse, showAllOpportunities]);
+  }, [activeFindings, role]);
+
+  const opportunityItems = useMemo(() => {
+    if (firstUse) return allOppSorted;
+    if (oppMode === 'collapsed') return [];
+    if (oppMode === 'all') return allOppSorted;
+    return allOppSorted.slice(0, 2);
+  }, [allOppSorted, firstUse, oppMode]);
 
   const spotlightFinding = (findingId: string) => {
     setHighlightedFindingId(findingId);
@@ -228,7 +309,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
   };
 
   const jumpToP0 = () => {
-    const target = urgentItems.find((f) => f.isSafety) ?? urgentItems[0];
+    const target = safetyItems[0] ?? allUrgentSorted[0];
     if (target) {
       spotlightFinding(target.id);
       return;
@@ -249,14 +330,21 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     document.getElementById('urgent-heading')?.focus();
   };
 
+  const jumpToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    el.focus();
+  };
+
   useEffect(() => {
     if (!pendingJumpP0 || statsRes.state !== 'ready') return;
-    const target = urgentItems.find((f) => f.isSafety) ?? urgentItems[0];
+    const target = safetyItems[0] ?? allUrgentSorted[0];
     if (target) {
       setPendingJumpP0(false);
       spotlightFinding(target.id);
     }
-  }, [pendingJumpP0, statsRes.state, urgentItems]);
+  }, [pendingJumpP0, statsRes.state, safetyItems, allUrgentSorted]);
 
   const handleRefresh = async () => {
     if (syncingFreshness) return;
@@ -280,17 +368,16 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     onToast(failureToastMessage(res.kind, '本次未能同步数据源。', '请稍后重试或前往「数据源与设置」检查授权状态。'));
   };
 
-  // Pick a single leading competitor-gap takeaway for the matrix entry bar without repeating the cards.
   const leadingGap = useMemo(() => {
     const gaps = stats?.competitor_gap_opportunities ?? [];
     if (gaps.length === 0) return null;
-    const shownThemeIds = new Set(opportunityItems.map((item) => item.themeId).filter(Boolean));
-    return gaps.find((g) => !shownThemeIds.has(g.theme_id)) ?? gaps[0];
-  }, [stats?.competitor_gap_opportunities, opportunityItems]);
+    return gaps[0];
+  }, [stats?.competitor_gap_opportunities]);
 
-  const allUrgentCount = stats?.all_urgent_count ?? urgentItems.length;
+  const allUrgentCount = stats?.all_urgent_count ?? allUrgentSorted.length;
   const remainingUrgentCount = Math.max(0, allUrgentCount - urgentItems.length);
-  const allOpportunityCount = stats?.all_opportunity_count ?? opportunityItems.length;
+  const remainingBrandDetractorCount = Math.max(0, nonSafetyUrgent.length - brandDetractorItems.length);
+  const allOpportunityCount = stats?.all_opportunity_count ?? allOppSorted.length;
   const remainingOppCount = Math.max(0, allOpportunityCount - opportunityItems.length);
 
   const totalActionsCount = stats?.kpi_pulse?.total_actions_count ?? stats?.open_action_items ?? 0;
@@ -299,7 +386,6 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
   const improvedActionsCount = stats?.kpi_pulse?.improved_actions_count ?? 0;
   const relapsedActionsCount = stats?.kpi_pulse?.relapsed_actions_count ?? 0;
 
-  // 3-state Effect Review: A (0 actions) -> compact empty bar; B (>0 handed off, 0 launched); C (>0 launched or sample)
   const effectState: 'empty' | 'waiting_launch' | 'active_attribution' =
     firstUse && showSample
       ? 'active_attribution'
@@ -315,10 +401,9 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     homeViewSent.current = true;
     trackEvent('wb_home_view', {
       lens_selected: LENS_KEY[role],
-      p0_count: urgentItems.filter((f) => f.isSafety).length,
+      p0_count: safetyItems.length,
       focus_count: urgentItems.length + opportunityItems.length,
     });
-    // One event per visit to the overview, once real stats are loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statsRes.state]);
 
@@ -326,7 +411,8 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     if (next === role) return;
     trackEvent('wb_lens_switch', { from_lens: LENS_KEY[role], to_lens: LENS_KEY[next] });
     setRole(next);
-    setShowAllOppOverride(null);
+    setShowAllUrgent(false);
+    setOppDisplayOverride(null);
   };
 
   const runQuickQuery = (raw: string) => {
@@ -376,11 +462,6 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
       ? `${stats.own_review_voices_count} 公开评论 + ${stats.own_countable_private_count} 退货/消息`
       : null;
 
-  const isProductRole = role === '产品';
-  const isBrandRole = role === '品牌';
-  const isOpsRole = role === '运营';
-  const isCsRole = role === '客服';
-
   const activeFilterHitSummary = stats
     ? `当前筛选命中：${stats.total_voices} 条样本 · ${allUrgentCount + allOpportunityCount} 项发现`
     : undefined;
@@ -423,6 +504,874 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
     }
     return null;
   };
+
+  // Dynamic metrics computed strictly from real workspace data for role-specific 4-tile KPIs
+  const roleKpiMetrics = useMemo(() => {
+    const p0Item = safetyItems[0] ?? null;
+    const p0SubIssue = p0Item?.subIssues?.[0]?.label ?? (p0Item ? '高危安全项' : '暂无安全预警');
+    const p0Date = p0Item ? latestQuoteDate(p0Item) : '';
+    const p0Sites = p0Item ? extractQuoteSites(p0Item) : [];
+    const p0SiteLabel = p0Sites.length > 0 ? `${p0Sites.join(' / ')} 站` : '全站点';
+
+    // Product role: top hardware/functional P1 focus (core function + seal leakage, fallback to top 2 non-P0 urgent)
+    const hwTargets = nonSafetyUrgent.filter((f) => f.themeId === 'THM-PQ-05' || f.themeId === 'THM-PQ-10');
+    const hwFocusItems = hwTargets.length > 0 ? hwTargets : nonSafetyUrgent.slice(0, 2);
+    const hwNegCount = hwFocusItems.reduce((acc, f) => acc + f.metric.numerator, 0);
+    const hwDenom = stats?.own_countable_voices_count ?? hwFocusItems[0]?.metric.denominator ?? 0;
+    const hwNegPct = hwDenom > 0 ? ((hwNegCount / hwDenom) * 100).toFixed(1) : '0.0';
+    const hwNamesShort =
+      hwFocusItems.length > 0
+        ? hwFocusItems.map((f) => `${f.title.slice(0, 6)} ${f.metric.numerator} 条`).join(' + ')
+        : '暂无硬件/功能负面';
+    const rdActiveCount = allUrgentSorted.filter((f) => f.handoffState === 'in_progress').length;
+
+    // Ops role: fastest rising risk by 21d delta (non-P0 first so KPI 2 does not duplicate KPI 4 P0)
+    const fastestNonP0 =
+      [...nonSafetyUrgent].sort((a, b) => (b.metric.deltaPp ?? -999) - (a.metric.deltaPp ?? -999))[0] ??
+      allUrgentSorted[0] ??
+      null;
+    const topOpp = [...allOppSorted].sort((a, b) => (b.metric.ratePct ?? 0) - (a.metric.ratePct ?? 0))[0] ?? null;
+
+    // CS role: private channels breakdown + stale count + multilingual 1-star highlight
+    const sources = stats?.available_filters?.sources ?? [];
+    const privateSources = sources.filter((s) => s.domain !== 'review');
+    const privateTotal = privateSources.reduce((acc, s) => acc + s.count, 0);
+    const shortDomainName: Record<string, string> = {
+      return: '退货',
+      service_ticket: '工单',
+      buyer_message: '消息',
+      order: '订单',
+    };
+    const privateBreakdown =
+      privateSources.length > 0
+        ? privateSources.map((s) => `${shortDomainName[s.domain] ?? s.label_cn} ${s.count}`).join(' · ')
+        : '暂无私有渠道记录';
+    const staleDomainsMap = stats?.data_freshness?.is_stale ? stats?.data_freshness?.stale_domains ?? {} : {};
+    const staleDomainEntries = Object.values(staleDomainsMap);
+    const maxStaleHours = staleDomainEntries.reduce((m, item) => Math.max(m, item.age_hours ?? 0), 0);
+    const stalePrivateBadge =
+      staleDomainEntries.length > 0
+        ? `${staleDomainEntries.length} 渠道滞后 ${formatAge(maxStaleHours).replace(/前$/, '')}`
+        : '全渠道已同步最新';
+
+    const countries = stats?.available_filters?.countries ?? [];
+    const csSiteOrder = ['US', 'DE', 'JP'].filter((c) => countries.includes(c));
+    const remainingCountries = countries.filter((c) => !csSiteOrder.includes(c));
+    const orderedSites = [...csSiteOrder, ...remainingCountries];
+    const nonEnOneStar = allUrgentSorted.find(
+      (f) => !f.isSafety && f.quotes.some((q) => q.rating === 1 && q.lang !== 'EN')
+    );
+    const nonEnSite = nonEnOneStar ? extractQuoteSites(nonEnOneStar).find((s) => s !== 'US') ?? '' : '';
+    const nonEnSpecificSub = nonEnOneStar?.subIssues?.find((s) => s.label !== '其他细节反馈')?.label?.split(' / ')[0];
+    const nonEnHint = nonEnOneStar
+      ? `${nonEnSite === 'DE' ? '德站' : nonEnSite === 'JP' ? '日站' : nonEnSite || '多语'} 1★ ${nonEnSpecificSub || nonEnOneStar.title.slice(0, 4)}客诉`
+      : '暂无非英语 1★ 客诉';
+
+    return {
+      p0Item,
+      p0SubIssue,
+      p0Date,
+      p0SiteLabel,
+      hwNegCount,
+      hwNegPct,
+      hwNamesShort,
+      rdActiveCount,
+      fastestNonP0,
+      topOpp,
+      privateTotal,
+      privateBreakdown,
+      stalePrivateBadge,
+      hasStalePrivate: staleDomainEntries.length > 0,
+      orderedSitesStr: orderedSites.length > 0 ? orderedSites.join(' / ') : '全站点',
+      nonEnHint,
+    };
+  }, [safetyItems, nonSafetyUrgent, allUrgentSorted, allOppSorted, stats]);
+
+  const handleActionsKpiClick = () => {
+    if (totalActionsCount === 0) {
+      jumpToP0();
+      onToast('当前暂无进行中交接：请从下方任意发现点击「核验并交给专家」发起首次交接。');
+    } else {
+      onNavigate('/actions');
+    }
+  };
+
+  const renderRoleKpiGrid = () => {
+    if (firstUse || !stats?.kpi_pulse) return null;
+    const kp = stats.kpi_pulse;
+    const productDetailRoute = buildRouteWithContext(
+      primaryOwn ? `/products/${primaryOwn.product_id}` : '/products',
+      filters
+    );
+    const matrixRoute = buildRouteWithContext('/products', filters, { section: 'matrix' });
+
+    if (isProductRole) {
+      const ownCountable = stats.own_countable_voices_count ?? stats.total_voices;
+      return (
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="产品">
+          <button
+            type="button"
+            className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
+            onClick={jumpToP0}
+          >
+            <span className="kpi-pulse-label">安全预警（P0 硬件隐患）</span>
+            <div className="kpi-pulse-value-row">
+              <strong
+                className="kpi-pulse-value"
+                style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+              >
+                {kp.p0_safety_count} 项
+              </strong>
+              <span className="badge badge-danger">{roleKpiMetrics.p0SubIssue}</span>
+            </div>
+            <span className="kpi-pulse-sub">安全项始终置顶 · 点击定位 P0 硬件排查</span>
+          </button>
+
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            onClick={() => jumpToSection('urgent-heading')}
+          >
+            <span className="kpi-pulse-label">硬件/功能类负面聚焦</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{roleKpiMetrics.hwNegCount} 条</strong>
+              <span className="badge badge-warning">占可计数 {roleKpiMetrics.hwNegPct}%</span>
+            </div>
+            <span className="kpi-pulse-sub">{roleKpiMetrics.hwNamesShort} · 点击定位第 1 区</span>
+          </button>
+
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            onClick={() => onNavigate(productDetailRoute)}
+          >
+            <span className="kpi-pulse-label">可计数样本与统计口径</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{ownCountable} 条</strong>
+              {countableShort && <span className="badge badge-info">{countableShort}</span>}
+            </div>
+            <span className="kpi-pulse-sub">
+              {primaryOwn?.nps_ci
+                ? `NPS 95% 置信区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}`
+                : '点看单品统计明细与 95% 置信区间'}
+            </span>
+          </button>
+
+          <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
+            <span className="kpi-pulse-label">待研发闭环项</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{roleKpiMetrics.rdActiveCount} 项进行中</strong>
+              {kp.relapsed_actions_count > 0 && (
+                <span className="badge badge-danger">复发 {kp.relapsed_actions_count}</span>
+              )}
+            </div>
+            <span className="kpi-pulse-sub">
+              {totalActionsCount === 0
+                ? '研发/品控/安全闭环 · 点击定位 P0 发起交接'
+                : `累计交接 ${totalActionsCount} 项 · 已改善 ${kp.improved_actions_count} 项`}
+            </span>
+          </button>
+        </section>
+      );
+    }
+
+    if (isBrandRole) {
+      return (
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="品牌">
+          <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(matrixRoute)}>
+            <span className="kpi-pulse-label">竞品短板最大领先</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value" style={{ color: 'var(--status-success)' }}>
+                {leadingGap ? `+${leadingGap.advantage_pp.toFixed(1)}pp` : '—'}
+              </strong>
+              {leadingGap && <span className="badge badge-success">{leadingGap.theme_name}</span>}
+            </div>
+            <span className="kpi-pulse-sub">
+              {leadingGap
+                ? `本品负面 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}% vs 竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}% · 直达对比矩阵`
+                : '点击查看 1+10 竞品对比矩阵'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            title={
+              primaryOwn?.nps_ci
+                ? `95% 置信区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}（点击进入单品页查看完整 NPS 归因）`
+                : undefined
+            }
+            onClick={() => onNavigate(productDetailRoute)}
+          >
+            <span className="kpi-pulse-label">综合估算 NPS（口碑心智）</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{fmtNps(kp.own_nps_estimate)}</strong>
+              {kp.nps_gap_vs_comp !== null && (
+                <span className={`badge ${kp.nps_gap_vs_comp >= 0 ? 'badge-success' : 'badge-warning'}`}>
+                  较竞品中位数 {kp.nps_gap_vs_comp >= 0 ? '+' : ''}
+                  {kp.nps_gap_vs_comp.toFixed(1)}
+                </span>
+              )}
+            </div>
+            <span className="kpi-pulse-sub">
+              {kp.competitor_nps_median !== null
+                ? `竞品中位 ${fmtNps(kp.competitor_nps_median)} · 公开评论推算`
+                : '竞品不足 3 款，暂不出中位数对照'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            onClick={() => jumpToSection('opportunity-heading')}
+          >
+            <span className="kpi-pulse-label">可放大正向卖点</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{allOpportunityCount} 项机会</strong>
+              <span className="badge badge-info">已默认全展开</span>
+            </div>
+            <span className="kpi-pulse-sub">
+              {roleKpiMetrics.topOpp
+                ? `最高正面提及 ${roleKpiMetrics.topOpp.metric.rate}（${roleKpiMetrics.topOpp.title}）`
+                : '卖点反击机会已置顶展示'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
+            onClick={jumpToP0}
+          >
+            <span className="kpi-pulse-label">品牌安全红线（P0 置顶）</span>
+            <div className="kpi-pulse-value-row">
+              <strong
+                className="kpi-pulse-value"
+                style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+              >
+                {kp.p0_safety_count} 项
+              </strong>
+              <span className="badge badge-danger">高危安全风险</span>
+            </div>
+            <span className="kpi-pulse-sub">安全项始终置顶 · 点击定位处理</span>
+          </button>
+        </section>
+      );
+    }
+
+    if (isOpsRole) {
+      const fast = roleKpiMetrics.fastestNonP0;
+      return (
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="运营">
+          <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
+            <span className="kpi-pulse-label">本品综合星级波动</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">
+                {kp.own_avg_rating !== null ? `${kp.own_avg_rating.toFixed(2)}★` : '—'}
+              </strong>
+              {kp.rating_delta_30d !== null && (
+                <span className={`badge ${kp.rating_delta_30d >= 0 ? 'badge-success' : 'badge-danger'}`}>
+                  近30天 {kp.rating_delta_30d >= 0 ? '+' : ''}
+                  {kp.rating_delta_30d.toFixed(2)}
+                </span>
+              )}
+            </div>
+            <span className="kpi-pulse-sub">
+              健康分 {kp.own_health_score !== null ? kp.own_health_score.toFixed(1) : '—'} · 突出星级预警 · 点击看单品
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            onClick={() => (fast ? spotlightFinding(fast.id) : jumpToSection('urgent-heading'))}
+          >
+            <span className="kpi-pulse-label">近期升温最快风险</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value" style={{ color: 'var(--status-warning)' }}>
+                {fast ? fast.metric.delta : '—'}
+              </strong>
+              <span className="badge badge-warning">近 21 天环比</span>
+            </div>
+            <span className="kpi-pulse-sub">
+              {fast
+                ? `${fast.title}${roleKpiMetrics.p0Item ? ` · P0 ${roleKpiMetrics.p0Item.metric.delta}` : ''}`
+                : '暂无升温风险'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            onClick={() => jumpToSection('opportunity-heading')}
+          >
+            <span className="kpi-pulse-label">Listing 卖点反击机会</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{allOpportunityCount} 项</strong>
+              {roleKpiMetrics.topOpp && (
+                <span className="badge badge-success">最高正面 {roleKpiMetrics.topOpp.metric.rate}</span>
+              )}
+            </div>
+            <span className="kpi-pulse-sub">已默认展开 3 项可写卖点 · 点击定位</span>
+          </button>
+
+          <button
+            type="button"
+            className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
+            onClick={jumpToP0}
+          >
+            <span className="kpi-pulse-label">安全合规底线（P0 置顶）</span>
+            <div className="kpi-pulse-value-row">
+              <strong
+                className="kpi-pulse-value"
+                style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+              >
+                {kp.p0_safety_count} 项
+              </strong>
+              <span className="badge badge-danger">防下架 / 安全投诉</span>
+            </div>
+            <span className="kpi-pulse-sub">安全项始终置顶 · 点击定位处理</span>
+          </button>
+        </section>
+      );
+    }
+
+    if (isCsRole) {
+      return (
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="客服">
+          <button
+            type="button"
+            className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
+            onClick={jumpToP0}
+          >
+            <span className="kpi-pulse-label">高危安全客诉（P0 置顶）</span>
+            <div className="kpi-pulse-value-row">
+              <strong
+                className="kpi-pulse-value"
+                style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+              >
+                {kp.p0_safety_count} 项
+              </strong>
+              <span className="badge badge-danger">
+                {roleKpiMetrics.p0Date ? `${roleKpiMetrics.p0Date} · ${roleKpiMetrics.p0SiteLabel}` : roleKpiMetrics.p0SiteLabel}
+              </span>
+            </div>
+            <span className="kpi-pulse-sub">{roleKpiMetrics.p0SubIssue} · 点击定位优先响应</span>
+          </button>
+
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            onClick={() => {
+              if (roleKpiMetrics.hasStalePrivate) {
+                void handleRefresh();
+              } else {
+                setFilters((prev) => ({ ...prev, source_domain: 'service_ticket' }));
+              }
+            }}
+          >
+            <span className="kpi-pulse-label">私有渠道待关注</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{roleKpiMetrics.privateTotal} 条</strong>
+              <span className={`badge ${roleKpiMetrics.hasStalePrivate ? 'badge-warning' : 'badge-success'}`}>
+                {roleKpiMetrics.stalePrivateBadge}
+              </span>
+            </div>
+            <span className="kpi-pulse-sub">{roleKpiMetrics.privateBreakdown}</span>
+          </button>
+
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            onClick={() => jumpToSection('urgent-heading')}
+          >
+            <span className="kpi-pulse-label">多语种差评站点覆盖</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{roleKpiMetrics.orderedSitesStr}</strong>
+              <span className="badge badge-info">{roleKpiMetrics.nonEnHint}</span>
+            </div>
+            <span className="kpi-pulse-sub">已按最新反馈日期倒序排列 · 点击定位</span>
+          </button>
+
+          <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
+            <span className="kpi-pulse-label">已转交专家跟进</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{kp.active_actions_count} 项进行中</strong>
+              {kp.relapsed_actions_count > 0 && (
+                <span className="badge badge-danger">复发 {kp.relapsed_actions_count}</span>
+              )}
+            </div>
+            <span className="kpi-pulse-sub">
+              {totalActionsCount === 0
+                ? '暂无转交 · 点击定位 P0 发起转交'
+                : `已改善 ${kp.improved_actions_count} 项 · 累计交接 ${totalActionsCount} 项`}
+            </span>
+          </button>
+        </section>
+      );
+    }
+
+    // Default: 老板视角（经营全局）
+    return (
+      <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="老板">
+        <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
+          <span className="kpi-pulse-label">本品综合星级 · 健康分</span>
+          <div className="kpi-pulse-value-row">
+            <strong className="kpi-pulse-value">
+              {kp.own_avg_rating !== null ? `${kp.own_avg_rating.toFixed(2)}★` : '—'}
+            </strong>
+            {kp.rating_delta_30d !== null && (
+              <span className={`badge ${kp.rating_delta_30d >= 0 ? 'badge-success' : 'badge-danger'}`}>
+                近30天 {kp.rating_delta_30d >= 0 ? '+' : ''}
+                {kp.rating_delta_30d.toFixed(2)}
+              </span>
+            )}
+          </div>
+          <span className="kpi-pulse-sub">
+            健康分 {kp.own_health_score !== null ? kp.own_health_score.toFixed(1) : '—'} · 点击看单品详情
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
+          onClick={jumpToP0}
+        >
+          <span className="kpi-pulse-label">安全预警（P0 置顶）</span>
+          <div className="kpi-pulse-value-row">
+            <strong
+              className="kpi-pulse-value"
+              style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+            >
+              {kp.p0_safety_count} 项
+            </strong>
+            <span className="badge badge-neutral">共 {kp.urgent_count} 项待处理</span>
+          </div>
+          <span className="kpi-pulse-sub">安全项始终置顶 · 点击定位处理</span>
+        </button>
+
+        <button
+          type="button"
+          className="kpi-pulse-tile"
+          title={
+            primaryOwn?.nps_ci
+              ? `95% 置信区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}（点击进入单品页查看完整 NPS 归因）`
+              : undefined
+          }
+          onClick={() => onNavigate(productDetailRoute)}
+        >
+          <span className="kpi-pulse-label">综合估算 NPS（公开评论推算）</span>
+          <div className="kpi-pulse-value-row">
+            <strong className="kpi-pulse-value">{fmtNps(kp.own_nps_estimate)}</strong>
+            {kp.nps_gap_vs_comp !== null && (
+              <span className={`badge ${kp.nps_gap_vs_comp >= 0 ? 'badge-success' : 'badge-warning'}`}>
+                较竞品中位数 {kp.nps_gap_vs_comp >= 0 ? '+' : ''}
+                {kp.nps_gap_vs_comp.toFixed(1)}
+              </span>
+            )}
+          </div>
+          <span className="kpi-pulse-sub">
+            {kp.competitor_nps_median !== null
+              ? `竞品中位 ${fmtNps(kp.competitor_nps_median)} · 公开评论推算`
+              : '竞品不足 3 款，暂不出中位数对照'}
+          </span>
+        </button>
+
+        <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
+          <span className="kpi-pulse-label">改良闭环进度（同步自专家）</span>
+          <div className="kpi-pulse-value-row">
+            <strong className="kpi-pulse-value">{kp.active_actions_count} 项进行中</strong>
+            {kp.relapsed_actions_count > 0 && (
+              <span className="badge badge-danger">复发 {kp.relapsed_actions_count}</span>
+            )}
+          </div>
+          <span className="kpi-pulse-sub">
+            {totalActionsCount === 0
+              ? '暂无交接 · 点击定位首条发现发起交接'
+              : `已改善 ${kp.improved_actions_count} 项 · 累计交接 ${totalActionsCount} 项`}
+          </span>
+        </button>
+      </section>
+    );
+  };
+
+  // Unified finding card renderer adapting information granularity to the active role lens
+  const renderFindingCard = (item: FindingItem) => {
+    const isUrgent = item.layer === 'urgent';
+    const totalQuotes = item.totalQuotesCount ?? item.quotes.length;
+    const extraQuotes = Math.max(0, totalQuotes - 1);
+    const metricTooltip = item.insufficientSample
+      ? `样本不足（${item.metric.numerator} / ${item.metric.denominator}），点击核验原话`
+      : `${countableHint}；${item.metric.deltaDetail ? `${item.metric.deltaDetail}；` : ''}95% 置信区间 ${item.metric.range95}（点开抽屉查看完整统计明细）`;
+    const spotlight = highlightedFindingId === item.id;
+    const sites = extractQuoteSites(item);
+    const latestDate = latestQuoteDate(item);
+    const q0 = isCsRole
+      ? [...item.quotes].sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0]
+      : item.quotes[0];
+    // Boss role uses concise Chinese-only quote summary on cards (unless insufficient sample or missing zh)
+    const showBossZhOnly = isBossRole && !item.insufficientSample && Boolean(q0?.zh);
+
+    return (
+      <article
+        key={item.id}
+        data-finding-id={item.id}
+        data-handoff-state={item.handoffState ?? 'none'}
+        className={`card card-clickable finding-card-compact ${spotlight ? 'finding-card-spotlight' : ''}`}
+        data-insufficient={item.insufficientSample ? 'true' : 'false'}
+        style={
+          isUrgent
+            ? { borderLeft: item.isSafety ? '4px solid var(--status-danger)' : '4px solid var(--status-warning)' }
+            : { borderTop: '3px solid var(--chart-blue-2)' }
+        }
+        onClick={() => selectFinding(item)}
+      >
+        {/* Layer 1: Role-focused status badges + unified top-right CTA */}
+        <div className="row-between" style={{ marginBottom: 6, gap: 8, alignItems: 'flex-start' }}>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+            {isUrgent ? (
+              item.isSafety ? (
+                <span className="badge badge-danger">安全置顶 · P0</span>
+              ) : (
+                <span className="badge badge-warning">{item.priority} 风险</span>
+              )
+            ) : (
+              <span className={`badge ${item.opportunityType === '竞品短板反击' ? 'badge-success' : 'badge-info'}`}>
+                机会 · {item.opportunityType ?? item.category}
+              </span>
+            )}
+            <span className="badge badge-neutral">{item.sku}</span>
+
+            {/* Ops lens front-loads 21-day delta & site distribution */}
+            {isOpsRole && !item.insufficientSample && item.metric.delta && (
+              <span
+                className={`badge ${
+                  isUrgent
+                    ? (item.metric.deltaPp ?? 0) > 0
+                      ? 'badge-danger'
+                      : 'badge-neutral'
+                    : (item.metric.deltaPp ?? 0) > 0
+                      ? 'badge-success'
+                      : 'badge-info'
+                }`}
+              >
+                {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
+                {item.metric.delta}
+              </span>
+            )}
+            {isOpsRole && sites.length > 0 && (
+              <span className="badge badge-info">站点：{sites.join(' / ')}</span>
+            )}
+
+            {/* Non-Ops urgency reason */}
+            {isUrgent && !isOpsRole && item.priorityReason && !item.isSafety && (
+              <span className="badge badge-neutral">{item.priorityReason}</span>
+            )}
+
+            {/* CS lens highlights latest feedback date + language coverage + sites */}
+            {isCsRole && latestDate && (
+              <span className="badge badge-warning">最近：{latestDate}</span>
+            )}
+            {item.langsSummary && (
+              <span className={`badge ${isCsRole ? 'badge-info' : 'badge-neutral'}`}>
+                覆盖：{item.langsSummary}
+              </span>
+            )}
+            {isCsRole && sites.length > 0 && (
+              <span className="badge badge-neutral">站点：{sites.join(' / ')}</span>
+            )}
+
+            {renderHandoffBadge(item)}
+            {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
+            {item.isSample && <span className="sample-note">示例数据</span>}
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm card-link-btn"
+            style={{ flexShrink: 0 }}
+            aria-label={`${cardCtaLabel(item)}：${item.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              selectFinding(item);
+            }}
+          >
+            {cardCtaLabel(item)}
+          </button>
+        </div>
+
+        {/* Layer 2: Focused title + single fact metric line adapted to role rigor */}
+        {isUrgent ? (
+          <div className="finding-headline-row" style={{ marginBottom: 8 }}>
+            <h3 style={{ margin: 0, fontSize: 'var(--text-md)', fontWeight: 700 }}>{item.title}</h3>
+            <div className="finding-metric-inline" title={metricTooltip}>
+              <span
+                className="finding-metric-big"
+                style={{ color: item.isSafety ? 'var(--status-danger)' : 'var(--chart-blue-1)' }}
+              >
+                {item.insufficientSample ? '样本不足' : item.metric.rate}
+              </span>
+              <span className="finding-metric-meta">
+                {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
+                {isProductRole && countableShort && `（${countableShort}）`}
+                {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${item.metric.range95}`}
+                {!item.insufficientSample && !isOpsRole && (
+                  <>
+                    {' · '}
+                    {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
+                    {item.metric.delta}
+                  </>
+                )}
+                {!item.insufficientSample &&
+                  item.competitorMedianRatePct !== null &&
+                  item.competitorMedianRatePct !== undefined &&
+                  ` · 竞品同口径中位 ${item.competitorMedianRatePct.toFixed(2)}%`}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <>
+            <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-base)', fontWeight: 700, lineHeight: 1.45 }}>
+              {item.title}
+            </h3>
+            <div className="finding-metric-inline" style={{ marginBottom: 8 }} title={metricTooltip}>
+              <span className="finding-metric-big" style={{ color: 'var(--chart-blue-1)' }}>
+                {item.insufficientSample ? '样本不足' : item.metric.rate}
+              </span>
+              <span className="finding-metric-meta">
+                {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
+                {isProductRole && countableShort && `（${countableShort}）`}
+                {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${item.metric.range95}`}
+                {!item.insufficientSample && !isOpsRole && (
+                  <>
+                    {' · '}
+                    {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
+                    {item.metric.delta}
+                  </>
+                )}
+                {item.competitorPainRatePct !== null &&
+                  item.competitorPainRatePct !== undefined &&
+                  ` · 同期 ${item.competitorCount ?? ''} 款竞品该主题负面占比中位 ${item.competitorPainRatePct.toFixed(1)}%`}
+              </span>
+            </div>
+          </>
+        )}
+
+        {/* Layer 3: Representative quote (Boss concise Chinese-only; other roles full multilingual + zh) */}
+        {q0 && (
+          <div className="card-subtle" style={{ padding: '7px 10px', fontSize: 'var(--text-xs)', marginBottom: 8 }}>
+            <div className="row-between" style={{ color: 'var(--ink-muted)', marginBottom: 2, gap: 6 }}>
+              <span>
+                代表原话：{q0.platform} · {q0.langLabel}
+                {q0.rating !== null ? ` · ${q0.rating}★` : ''} · {q0.date}
+              </span>
+              {extraQuotes > 0 ? (
+                <span style={{ color: 'var(--chart-blue-1)', fontWeight: 600 }}>
+                  + 其余 {extraQuotes} 条原话（抽屉核验）
+                </span>
+              ) : (
+                showBossZhOnly && (
+                  <span style={{ color: 'var(--ink-muted)' }}>外语原文见抽屉</span>
+                )
+              )}
+            </div>
+            {showBossZhOnly ? (
+              <div style={{ color: 'var(--ink-primary)' }}>中文对照：{q0.zh}</div>
+            ) : (
+              <>
+                <div style={{ color: 'var(--ink-primary)' }}>{q0.original}</div>
+                {q0.zh && (
+                  <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>中文对照：{q0.zh}</div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Layer 4: Theme x Role decision sentence + unified handoff footer */}
+        <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
+          <span style={{ color: 'var(--chart-blue-6)', fontWeight: 500 }}>
+            [{role}建议] {item.roleNote[role]}
+          </span>
+          <span style={{ color: 'var(--ink-muted)' }}>{cardFooterTarget(item)}</span>
+        </div>
+      </article>
+    );
+  };
+
+  const matrixLeadStrip = !firstUse ? (
+    <div className="card-subtle overview-matrix-strip" style={{ marginTop: isBrandRole ? 0 : 12, marginBottom: isBrandRole ? 12 : 0 }}>
+      <div className="row" style={{ gap: 8, minWidth: 0 }}>
+        <span className="badge badge-success">竞品对比领先</span>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+          {leadingGap
+            ? `「${leadingGap.theme_name}」本品该主题负面占比 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}%（${leadingGap.competitor_count} 款竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}%，领先约 ${leadingGap.advantage_pp.toFixed(1)}pp）`
+            : '在商品页查看本品与竞品在高频主题上的短板、卖点与热度对照'}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={() => onNavigate(buildRouteWithContext('/products', filters, { section: 'matrix' }))}
+      >
+        查看 1+10 竞品对比矩阵 →
+      </button>
+    </div>
+  ) : null;
+
+  const urgentSection = (
+    <section data-section="urgent">
+      <div className="section-heading">
+        <h2 className="section-title" id="urgent-heading" tabIndex={-1}>
+          <span>{URGENT_SECTION_TITLES[role]}</span>
+          <span className="badge badge-danger">
+            {isBrandRole
+              ? showAllUrgent
+                ? `共 ${brandDetractorItems.length} 项口碑减分项`
+                : `${brandDetractorItems.length} 项重点${
+                    nonSafetyUrgent.length > brandDetractorItems.length
+                      ? ` / 共 ${nonSafetyUrgent.length} 项`
+                      : ''
+                  }`
+              : showAllUrgent
+                ? `共 ${urgentItems.length} 项待处理`
+                : `${urgentItems.length} 项重点${
+                    allUrgentCount > urgentItems.length ? ` / 共 ${allUrgentCount} 项待处理` : ''
+                  }`}
+          </span>
+        </h2>
+        <div className="row" style={{ gap: 8 }}>
+          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+            {isOpsRole
+              ? '按近 21 天环比增幅与一星冲击排序 · P0 始终置顶'
+              : isCsRole
+                ? '按最新客诉日期倒序排列 · P0 高危安全始终置顶'
+                : isBrandRole
+                  ? '非安全类口碑减分项（P0 已单独置顶于顶部）'
+                  : '安全风险始终置顶 · 点开卡片核验原话并交给专家'}
+          </span>
+          {!firstUse &&
+            stats &&
+            (isBrandRole ? remainingBrandDetractorCount > 0 || showAllUrgent : remainingUrgentCount > 0 || showAllUrgent) && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ border: '1px solid var(--border-hairline)' }}
+                onClick={() => setShowAllUrgent((v) => !v)}
+              >
+                {showAllUrgent
+                  ? isBrandRole
+                    ? '收起至重点减分项'
+                    : '收起至重点风险'
+                  : isBrandRole
+                    ? `展开其余 ${remainingBrandDetractorCount} 项口碑减分项（共 ${nonSafetyUrgent.length} 项）`
+                    : `展开其余 ${remainingUrgentCount} 项低优风险（共 ${allUrgentCount} 项）`}
+              </button>
+            )}
+        </div>
+      </div>
+
+      <div className="stack-md">
+        {!firstUse && statsRes.state === 'loading' && (
+          <StateView kind="loading" variant="block" skeletonRows={2} loadingLabel="正在读取本工作区重点发现…" />
+        )}
+        {!firstUse && statsRes.state === 'ready' && (isBrandRole ? brandDetractorItems : urgentItems).length === 0 && (
+          <StateView
+            kind="empty"
+            variant="inline"
+            title="当前暂无需要立刻处理的负面发现"
+            message="已收集的可计数样本中暂无明显负面集中项，系统会持续监测并自动置顶任何安全提醒。"
+          />
+        )}
+        {(isBrandRole ? brandDetractorItems : urgentItems).map(renderFindingCard)}
+      </div>
+    </section>
+  );
+
+  const opportunitySection = (
+    <section data-section="opportunity">
+      {isCsRole && oppMode === 'collapsed' && !firstUse ? (
+        <div className="card-subtle overview-matrix-strip" data-testid="cs-opp-collapsed-bar">
+          <div className="row" style={{ gap: 8, minWidth: 0 }}>
+            <h2 className="section-title" id="opportunity-heading" tabIndex={-1} style={{ margin: 0 }}>
+              {OPP_SECTION_TITLES[role]}
+            </h2>
+            <span className="badge badge-info">{allOpportunityCount} 项正向卖点</span>
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+              客服视角优先处理客诉，售前答疑参考可按需展开
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => setOppDisplayOverride('all')}
+          >
+            展开 {allOpportunityCount} 项正向卖点
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="section-heading">
+            <h2 className="section-title" id="opportunity-heading" tabIndex={-1}>
+              <span>{OPP_SECTION_TITLES[role]}</span>
+              <span className="badge badge-info">
+                {oppMode === 'all'
+                  ? `共 ${opportunityItems.length} 项机会`
+                  : `${opportunityItems.length} 项重点${
+                      allOpportunityCount > opportunityItems.length ? ` / 共 ${allOpportunityCount} 项机会` : ''
+                    }`}
+              </span>
+              {isBrandRole && !firstUse && (
+                <span className="badge badge-success">品牌主推位 · 已全部展开</span>
+              )}
+              {isOpsRole && !firstUse && (
+                <span className="badge badge-success">Listing 卖点已全展开</span>
+              )}
+            </h2>
+            <div className="row" style={{ gap: 8 }}>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                按「{role}」视角排序 · 同样支持核验原话并交给专家
+              </span>
+              {!firstUse && stats && (remainingOppCount > 0 || oppMode === 'all') && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ border: '1px solid var(--border-hairline)' }}
+                  onClick={() => {
+                    if (isCsRole) {
+                      setOppDisplayOverride('collapsed');
+                    } else {
+                      setOppDisplayOverride(oppMode === 'all' ? 'default' : 'all');
+                    }
+                  }}
+                >
+                  {isCsRole
+                    ? '折叠正向口碑参考'
+                    : oppMode === 'all'
+                      ? '收起至重点机会'
+                      : `展开其余 ${remainingOppCount} 项机会（共 ${allOpportunityCount} 项）`}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Brand lens pins the 1+10 competitor-lead summary strip RIGHT AT THE TOP of the promoted opportunities section */}
+          {isBrandRole && matrixLeadStrip}
+
+          {!firstUse && statsRes.state === 'ready' && opportunityItems.length === 0 ? (
+            <StateView
+              kind="empty"
+              variant="inline"
+              title="当前暂无可展示的正向卖点机会"
+              message="随着更多好评与多语种评论入库，系统会自动汇总高频优势主题。"
+            />
+          ) : (
+            <div className="grid-2">{opportunityItems.map(renderFindingCard)}</div>
+          )}
+
+          {!isBrandRole && matrixLeadStrip}
+        </>
+      )}
+    </section>
+  );
 
   return (
     <div className="stack-md">
@@ -595,7 +1544,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
           />
         )}
 
-        {/* Merged Perspective & Global Slice Control Bar (with per-channel lag labels, hit summary & role focus) */}
+        {/* Merged Perspective & Global Slice Control Bar */}
         {!firstUse && stats && (
           <SliceFilterBar
             compact
@@ -614,128 +1563,8 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
           />
         )}
 
-        {/* 4-Tile Executive Health Pulse */}
-        {!firstUse && stats?.kpi_pulse && (
-          <section className="kpi-pulse-grid" aria-label="经营健康脉搏">
-            <button
-              type="button"
-              className="kpi-pulse-tile"
-              onClick={() =>
-                onNavigate(
-                  buildRouteWithContext(primaryOwn ? `/products/${primaryOwn.product_id}` : '/products', filters)
-                )
-              }
-            >
-              <span className="kpi-pulse-label">
-                本品综合星级 · 健康分{isOpsRole ? '（运营重点）' : ''}
-              </span>
-              <div className="kpi-pulse-value-row">
-                <strong className="kpi-pulse-value">
-                  {stats.kpi_pulse.own_avg_rating !== null ? `${stats.kpi_pulse.own_avg_rating.toFixed(2)}★` : '—'}
-                </strong>
-                {stats.kpi_pulse.rating_delta_30d !== null && (
-                  <span
-                    className={`badge ${stats.kpi_pulse.rating_delta_30d >= 0 ? 'badge-success' : 'badge-danger'}`}
-                  >
-                    近30天 {stats.kpi_pulse.rating_delta_30d >= 0 ? '+' : ''}
-                    {stats.kpi_pulse.rating_delta_30d.toFixed(2)}
-                  </span>
-                )}
-              </div>
-              <span className="kpi-pulse-sub">
-                健康分 {stats.kpi_pulse.own_health_score !== null ? stats.kpi_pulse.own_health_score.toFixed(1) : '—'}
-                {isOpsRole ? ' · 含近30天波动与筛选口径' : ' · 点击看单品详情'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className={`kpi-pulse-tile ${stats.kpi_pulse.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
-              onClick={jumpToP0}
-            >
-              <span className="kpi-pulse-label">安全预警（P0 置顶）</span>
-              <div className="kpi-pulse-value-row">
-                <strong
-                  className="kpi-pulse-value"
-                  style={{
-                    color: stats.kpi_pulse.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)',
-                  }}
-                >
-                  {stats.kpi_pulse.p0_safety_count} 项
-                </strong>
-                <span className="badge badge-neutral">共 {stats.kpi_pulse.urgent_count} 项待处理</span>
-              </div>
-              <span className="kpi-pulse-sub">安全项始终置顶 · 点击定位处理</span>
-            </button>
-
-            <button
-              type="button"
-              className="kpi-pulse-tile"
-              title={
-                primaryOwn?.nps_ci
-                  ? `95% 稳定区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}（点击进入单品页查看完整 NPS 归因）`
-                  : undefined
-              }
-              onClick={() =>
-                onNavigate(
-                  buildRouteWithContext(primaryOwn ? `/products/${primaryOwn.product_id}` : '/products', filters)
-                )
-              }
-            >
-              <span className="kpi-pulse-label">
-                综合估算 NPS{isBrandRole ? '（品牌心智重点）' : '（公开评论推算）'}
-              </span>
-              <div className="kpi-pulse-value-row">
-                <strong className="kpi-pulse-value">{fmtNps(stats.kpi_pulse.own_nps_estimate)}</strong>
-                {stats.kpi_pulse.nps_gap_vs_comp !== null && (
-                  <span
-                    className={`badge ${stats.kpi_pulse.nps_gap_vs_comp >= 0 ? 'badge-success' : 'badge-warning'}`}
-                  >
-                    较竞品中位数 {stats.kpi_pulse.nps_gap_vs_comp >= 0 ? '+' : ''}
-                    {stats.kpi_pulse.nps_gap_vs_comp.toFixed(1)}
-                  </span>
-                )}
-              </div>
-              <span className="kpi-pulse-sub">
-                {isProductRole && primaryOwn?.nps_ci
-                  ? `95% 稳定区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}${
-                      stats.kpi_pulse.competitor_nps_median !== null
-                        ? ` · 竞品中位 ${fmtNps(stats.kpi_pulse.competitor_nps_median)}`
-                        : ''
-                    }`
-                  : stats.kpi_pulse.competitor_nps_median !== null
-                    ? `竞品中位 ${fmtNps(stats.kpi_pulse.competitor_nps_median)} · 公开评论推算`
-                    : '竞品不足 3 款，暂不出中位数对照'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              className="kpi-pulse-tile"
-              onClick={() => {
-                if (totalActionsCount === 0) {
-                  jumpToP0();
-                  onToast('当前暂无进行中交接：请从下方任意发现点击「核验并交给专家」发起首次交接。');
-                } else {
-                  onNavigate('/actions');
-                }
-              }}
-            >
-              <span className="kpi-pulse-label">改良闭环进度（同步自专家）</span>
-              <div className="kpi-pulse-value-row">
-                <strong className="kpi-pulse-value">{stats.kpi_pulse.active_actions_count} 项进行中</strong>
-                {stats.kpi_pulse.relapsed_actions_count > 0 && (
-                  <span className="badge badge-danger">复发 {stats.kpi_pulse.relapsed_actions_count}</span>
-                )}
-              </div>
-              <span className="kpi-pulse-sub">
-                {totalActionsCount === 0
-                  ? '暂无交接 · 点击定位首条发现发起交接'
-                  : `已改善 ${stats.kpi_pulse.improved_actions_count} 项 · 累计交接 ${stats.kpi_pulse.total_actions_count} 项`}
-              </span>
-            </button>
-          </section>
-        )}
+        {/* Role-Specific 4-Tile KPI Pulse */}
+        {renderRoleKpiGrid()}
       </div>
 
       {!firstUse && stats && stats.total_voices === 0 && hasActiveSliceFilters(filters) && (
@@ -799,348 +1628,35 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
         </section>
       )}
 
-      {/* Main Decision-Urgency Flow */}
+      {/* Main Decision Flow — dynamically reordered per active role while keeping P0 safety pinned at top */}
       {(!firstUse || showSample) && (
         <div className="stack-lg">
-          {/* Zone 2: 第一核心区 — 1. 现在要你处理 */}
-          <section>
-            <div className="section-heading">
-              <h2 className="section-title" id="urgent-heading" tabIndex={-1}>
-                <span>1. 现在要你处理</span>
-                <span className="badge badge-danger">
-                  {showAllUrgent
-                    ? `共 ${urgentItems.length} 项待处理`
-                    : `${urgentItems.length} 项重点${
-                        allUrgentCount > urgentItems.length ? ` / 共 ${allUrgentCount} 项待处理` : ''
-                      }`}
-                </span>
-              </h2>
-              <div className="row" style={{ gap: 8 }}>
-                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  安全风险始终置顶 · 点开卡片核验原话并交给专家
-                </span>
-                {!firstUse && stats && (remainingUrgentCount > 0 || showAllUrgent) && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ border: '1px solid var(--border-hairline)' }}
-                    onClick={() => setShowAllUrgent((v) => !v)}
-                  >
-                    {showAllUrgent
-                      ? '收起至重点风险'
-                      : `展开其余 ${remainingUrgentCount} 项低优风险（共 ${allUrgentCount} 项）`}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div className="stack-md">
-              {!firstUse && statsRes.state === 'loading' && (
-                <StateView kind="loading" variant="block" skeletonRows={2} loadingLabel="正在读取本工作区重点发现…" />
+          {isBrandRole ? (
+            <>
+              {/* Brand lens: P0 Safety Red-Line Pin ALWAYS at top -> Promoted Opportunities (#1) -> Brand Detractors (#2) */}
+              {safetyItems.length > 0 && (
+                <section data-section="p0-pin" aria-label="P0 安全红线置顶">
+                  <div className="section-heading">
+                    <h2 className="section-title" id="p0-pin-heading" tabIndex={-1}>
+                      <span>P0 安全红线置顶</span>
+                      <span className="badge badge-danger">{safetyItems.length} 项高危 · 永不隐藏</span>
+                    </h2>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                      任何视角下安全项始终保底置顶，优先处理后再放大品牌卖点
+                    </span>
+                  </div>
+                  <div className="stack-md">{safetyItems.map(renderFindingCard)}</div>
+                </section>
               )}
-              {!firstUse && statsRes.state === 'ready' && urgentItems.length === 0 && (
-                <StateView
-                  kind="empty"
-                  variant="inline"
-                  title="当前暂无需要立刻处理的负面发现"
-                  message="已收集的可计数样本中暂无明显负面集中项，系统会持续监测并自动置顶任何安全提醒。"
-                />
-              )}
-              {urgentItems.map((item) => {
-                const totalQuotes = item.totalQuotesCount ?? item.quotes.length;
-                const extraQuotes = Math.max(0, totalQuotes - 1);
-                const metricTooltip = item.insufficientSample
-                  ? `样本不足（${item.metric.numerator} / ${item.metric.denominator}），点击核验原话`
-                  : `${countableHint}；${item.metric.deltaDetail ? `${item.metric.deltaDetail}；` : ''}95% 稳定区间 ${item.metric.range95}（点开抽屉查看完整统计明细）`;
-                const spotlight = highlightedFindingId === item.id;
-                return (
-                  <article
-                    key={item.id}
-                    data-finding-id={item.id}
-                    data-handoff-state={item.handoffState ?? 'none'}
-                    className={`card card-clickable finding-card-compact ${spotlight ? 'finding-card-spotlight' : ''}`}
-                    data-insufficient={item.insufficientSample ? 'true' : 'false'}
-                    style={{
-                      borderLeft: item.isSafety
-                        ? '4px solid var(--status-danger)'
-                        : '4px solid var(--status-warning)',
-                    }}
-                    onClick={() => selectFinding(item)}
-                  >
-                    {/* Layer 1: 头部定位层 + 统一右上角行动 CTA */}
-                    <div className="row-between" style={{ marginBottom: 6, gap: 8, alignItems: 'flex-start' }}>
-                      <div className="row" style={{ gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
-                        {item.isSafety ? (
-                          <span className="badge badge-danger">安全置顶 · P0</span>
-                        ) : (
-                          <span className="badge badge-warning">{item.priority} 风险</span>
-                        )}
-                        <span className="badge badge-neutral">{item.sku}</span>
-                        {item.priorityReason && !item.isSafety && (
-                          <span className="badge badge-neutral">{item.priorityReason}</span>
-                        )}
-                        {item.langsSummary && (
-                          <span className={`badge ${isCsRole ? 'badge-info' : 'badge-neutral'}`}>
-                            覆盖：{item.langsSummary}
-                          </span>
-                        )}
-                        {isCsRole && item.quotes[0]?.date && (
-                          <span className="badge badge-warning">
-                            {item.quotes[0].rating === 1 ? '最新 1★ 客诉' : '最新客诉'}：{item.quotes[0].date}
-                          </span>
-                        )}
-                        {renderHandoffBadge(item)}
-                        {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
-                        {item.isSample && <span className="sample-note">示例数据</span>}
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm card-link-btn"
-                        style={{ flexShrink: 0 }}
-                        aria-label={`${cardCtaLabel(item)}：${item.title}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          selectFinding(item);
-                        }}
-                      >
-                        {cardCtaLabel(item)}
-                      </button>
-                    </div>
-
-                    {/* Layer 2: 精简标题 + 单一事实指标行（同口径竞品对照，不含 95% 区间噪音） */}
-                    <div className="finding-headline-row" style={{ marginBottom: 8 }}>
-                      <h3 style={{ margin: 0, fontSize: 'var(--text-md)', fontWeight: 700 }}>{item.title}</h3>
-                      <div className="finding-metric-inline" title={metricTooltip}>
-                        <span
-                          className="finding-metric-big"
-                          style={{ color: item.isSafety ? 'var(--status-danger)' : 'var(--chart-blue-1)' }}
-                        >
-                          {item.insufficientSample ? '样本不足' : item.metric.rate}
-                        </span>
-                        <span className="finding-metric-meta">
-                          {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
-                          {isProductRole && countableShort && `（${countableShort}）`}
-                          {!item.insufficientSample && isProductRole && ` · 95% 稳定区间 ${item.metric.range95}`}
-                          {!item.insufficientSample && (
-                            <>
-                              {' · '}
-                              <span style={isOpsRole ? { color: 'var(--chart-blue-6)', fontWeight: 700 } : undefined}>
-                                {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
-                                {item.metric.delta}
-                              </span>
-                            </>
-                          )}
-                          {!item.insufficientSample &&
-                            item.competitorMedianRatePct !== null &&
-                            item.competitorMedianRatePct !== undefined &&
-                            ` · 竞品同口径中位 ${item.competitorMedianRatePct.toFixed(2)}%`}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Layer 3 & 4: 代表原话 + 精简决策句 */}
-                    {item.quotes.length > 0 && (
-                      <div className="card-subtle" style={{ padding: '7px 10px', fontSize: 'var(--text-xs)', marginBottom: 8 }}>
-                        <div className="row-between" style={{ color: 'var(--ink-muted)', marginBottom: 2, gap: 6 }}>
-                          <span>
-                            代表原话：{item.quotes[0].platform} · {item.quotes[0].langLabel}
-                            {item.quotes[0].rating !== null ? ` · ${item.quotes[0].rating}★` : ''} · {item.quotes[0].date}
-                          </span>
-                          {extraQuotes > 0 && (
-                            <span style={{ color: 'var(--chart-blue-1)', fontWeight: 600 }}>
-                              + 其余 {extraQuotes} 条原话在抽屉核验
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ color: 'var(--ink-primary)' }}>{item.quotes[0].original}</div>
-                        {item.quotes[0].zh && (
-                          <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>中文对照：{item.quotes[0].zh}</div>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
-                      <span style={{ color: 'var(--chart-blue-6)', fontWeight: 500 }}>
-                        [{role}建议] {item.roleNote[role]}
-                      </span>
-                      <span style={{ color: 'var(--ink-muted)' }}>{cardFooterTarget(item)}</span>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Zone 3: 第二核心区 — 2. 值得抓住的机会（与第 1 区完全统一的右上角 CTA 与交接闭环） */}
-          <section>
-            <div className="section-heading">
-              <h2 className="section-title">
-                <span>2. 值得抓住的机会</span>
-                <span className="badge badge-info">
-                  {showAllOpportunities
-                    ? `共 ${opportunityItems.length} 项机会`
-                    : `${opportunityItems.length} 项重点${
-                        allOpportunityCount > opportunityItems.length ? ` / 共 ${allOpportunityCount} 项机会` : ''
-                      }`}
-                </span>
-                {isBrandRole && !firstUse && (
-                  <span className="badge badge-success">品牌视角重点 · 默认全部展开</span>
-                )}
-              </h2>
-              <div className="row" style={{ gap: 8 }}>
-                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  按「{role}」视角排序 · 同样支持核验原话并交给专家
-                </span>
-                {!firstUse && stats && (remainingOppCount > 0 || showAllOpportunities) && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ border: '1px solid var(--border-hairline)' }}
-                    onClick={() => setShowAllOppOverride(!showAllOpportunities)}
-                  >
-                    {showAllOpportunities
-                      ? '收起至重点机会'
-                      : `展开其余 ${remainingOppCount} 项机会（共 ${allOpportunityCount} 项）`}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {!firstUse && statsRes.state === 'ready' && opportunityItems.length === 0 ? (
-              <StateView
-                kind="empty"
-                variant="inline"
-                title="当前暂无可展示的正向卖点机会"
-                message="随着更多好评与多语种评论入库，系统会自动汇总高频优势主题。"
-              />
-            ) : (
-              <div className="grid-2">
-                {opportunityItems.map((item) => {
-                  const totalQuotes = item.totalQuotesCount ?? item.quotes.length;
-                  const extraQuotes = Math.max(0, totalQuotes - 1);
-                  const metricTooltip = item.insufficientSample
-                    ? `样本不足（${item.metric.numerator} / ${item.metric.denominator}），点击核验原话`
-                    : `${countableHint}；${item.metric.deltaDetail ? `${item.metric.deltaDetail}；` : ''}95% 稳定区间 ${item.metric.range95}（点开抽屉查看完整统计明细）`;
-                  return (
-                    <article
-                      key={item.id}
-                      data-finding-id={item.id}
-                      data-handoff-state={item.handoffState ?? 'none'}
-                      className="card card-clickable finding-card-compact"
-                      data-insufficient={item.insufficientSample ? 'true' : 'false'}
-                      style={{ borderTop: '3px solid var(--chart-blue-2)' }}
-                      onClick={() => selectFinding(item)}
-                    >
-                      {/* Layer 1: 头部定位层 + 与第 1 区完全统一的右上角 CTA */}
-                      <div className="row-between" style={{ marginBottom: 6, gap: 8, alignItems: 'flex-start' }}>
-                        <div className="row" style={{ gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
-                          <span className={`badge ${item.opportunityType === '竞品短板反击' ? 'badge-success' : 'badge-info'}`}>
-                            机会 · {item.opportunityType ?? item.category}
-                          </span>
-                          <span className="badge badge-neutral">{item.sku}</span>
-                          {item.langsSummary && (
-                            <span className={`badge ${isCsRole ? 'badge-info' : 'badge-neutral'}`}>
-                              覆盖：{item.langsSummary}
-                            </span>
-                          )}
-                          {renderHandoffBadge(item)}
-                          {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
-                          {item.isSample && <span className="sample-note">示例数据</span>}
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm card-link-btn"
-                          style={{ flexShrink: 0 }}
-                          aria-label={`${cardCtaLabel(item)}：${item.title}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            selectFinding(item);
-                          }}
-                        >
-                          {cardCtaLabel(item)}
-                        </button>
-                      </div>
-
-                      {/* Layer 2: 精简正向标题 + 单一事实指标行 */}
-                      <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-base)', fontWeight: 700, lineHeight: 1.45 }}>
-                        {item.title}
-                      </h3>
-                      <div className="finding-metric-inline" style={{ marginBottom: 8 }} title={metricTooltip}>
-                        <span className="finding-metric-big" style={{ color: 'var(--chart-blue-1)' }}>
-                          {item.insufficientSample ? '样本不足' : item.metric.rate}
-                        </span>
-                        <span className="finding-metric-meta">
-                          {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
-                          {isProductRole && countableShort && `（${countableShort}）`}
-                          {!item.insufficientSample && isProductRole && ` · 95% 稳定区间 ${item.metric.range95}`}
-                          {!item.insufficientSample && (
-                            <>
-                              {' · '}
-                              <span style={isOpsRole ? { color: 'var(--chart-blue-6)', fontWeight: 700 } : undefined}>
-                                {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
-                                {item.metric.delta}
-                              </span>
-                            </>
-                          )}
-                          {item.competitorPainRatePct !== null &&
-                            item.competitorPainRatePct !== undefined &&
-                            ` · 同期 ${item.competitorCount ?? ''} 款竞品该主题负面占比中位 ${item.competitorPainRatePct.toFixed(1)}%`}
-                        </span>
-                      </div>
-
-                      {/* Layer 3 & 4: 代表原话 + 精简决策句 */}
-                      {item.quotes.length > 0 && (
-                        <div className="card-subtle" style={{ padding: '6px 10px', fontSize: 'var(--text-xs)', marginBottom: 8 }}>
-                          <div className="row-between" style={{ color: 'var(--ink-muted)', marginBottom: 2 }}>
-                            <span>
-                              代表原话：{item.quotes[0].platform} · {item.quotes[0].langLabel}
-                              {item.quotes[0].rating !== null ? ` · ${item.quotes[0].rating}★` : ''}
-                            </span>
-                            {extraQuotes > 0 && (
-                              <span style={{ color: 'var(--chart-blue-1)', fontWeight: 600 }}>
-                                + 其余 {extraQuotes} 条原话
-                              </span>
-                            )}
-                          </div>
-                          <div style={{ color: 'var(--ink-primary)' }}>{item.quotes[0].original}</div>
-                          {item.quotes[0].zh && (
-                            <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>中文对照：{item.quotes[0].zh}</div>
-                          )}
-                        </div>
-                      )}
-                      <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
-                        <span style={{ color: 'var(--chart-blue-6)', fontWeight: 500 }}>
-                          [{role}建议] {item.roleNote[role]}
-                        </span>
-                        <span style={{ color: 'var(--ink-muted)' }}>{cardFooterTarget(item)}</span>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Single compact 1+10 Competitor Matrix entry strip (mathematically rigorous same-polarity benchmark) */}
-            {!firstUse && (
-              <div className="card-subtle overview-matrix-strip" style={{ marginTop: 12 }}>
-                <div className="row" style={{ gap: 8, minWidth: 0 }}>
-                  <span className="badge badge-success">竞品对比领先</span>
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                    {leadingGap
-                      ? `「${leadingGap.theme_name}」本品该主题负面占比 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}%（${leadingGap.competitor_count} 款竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}%，领先约 ${leadingGap.advantage_pp.toFixed(1)}pp）`
-                      : '在商品页查看本品与竞品在高频主题上的短板、卖点与热度对照'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => onNavigate(buildRouteWithContext('/products', filters, { section: 'matrix' }))}
-                >
-                  查看 1+10 竞品对比矩阵 →
-                </button>
-              </div>
-            )}
-          </section>
+              {opportunitySection}
+              {urgentSection}
+            </>
+          ) : (
+            <>
+              {urgentSection}
+              {opportunitySection}
+            </>
+          )}
 
           {/* Zone 4: 第三扩展区（严格隔离待接入/演示示例 + 3 态自适应口碑效果回看） */}
           <div className="stack-md">
@@ -1244,7 +1760,7 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
               )}
             </section>
 
-            {/* 口碑效果回看：严格 3 态条件渲染（状态 A 空态单行 / 状态 B 已交接待落地 / 状态 C 已落地归因） */}
+            {/* 口碑效果回看：严格 3 态条件渲染 */}
             {effectState === 'empty' ? (
               <section className="card-subtle overview-effect-empty-bar" aria-label="口碑效果回看">
                 <div className="row" style={{ gap: 8, minWidth: 0 }}>

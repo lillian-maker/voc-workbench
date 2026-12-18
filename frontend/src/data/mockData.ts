@@ -5,10 +5,12 @@ export const ROLES: RolePerspective[] = ['老板', '产品', '品牌', '运营',
 export interface FiveTupleMetric {
   rateLabel: string;
   rate: string;
+  ratePct?: number | null;
   numerator: number;
   denominator: number;
   range95: string;
   delta: string;
+  deltaPp?: number | null;
   deltaWindowLabel?: string;
   deltaDetail?: string;
   baseline: string;

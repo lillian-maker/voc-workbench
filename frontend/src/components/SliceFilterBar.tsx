@@ -54,13 +54,15 @@ export const SliceFilterBar: React.FC<Props> = ({
     : null;
   const selectedStaleInfo = filters.source_domain ? staleDomains?.[filters.source_domain] ?? null : null;
 
-  const vineLabel = filters.include_vine
+  // Positive-semantics binding: checked [x] means Vine is EXCLUDED (default); unchecked [ ] means Vine is INCLUDED.
+  const excludeVine = !filters.include_vine;
+  const vineLabel = excludeVine
     ? vineCount > 0
-      ? `已纳入 ${vineCount} 条 Vine 赠品评价对比${typeof totalVoicesCount === 'number' ? `（总样本 ${totalVoicesCount} 条）` : ''}`
-      : `已纳入 Vine 赠品评价对比（当前 +0 条 Vine${typeof totalVoicesCount === 'number' ? ` · 总样本 ${totalVoicesCount} 条` : ''}）`
+      ? `排除 Vine 赠品评价（已排除 ${vineExcludedCount || vineCount} 条 Vine）`
+      : '排除 Vine 赠品评价（当前样本含 0 条 Vine）'
     : vineCount > 0
-      ? `已默认排除 ${vineExcludedCount || vineCount} 条 Vine 评价（勾选可对比）`
-      : '已默认排除 Vine 赠品评价（当前 0 条 Vine，勾选可切换）';
+      ? `排除 Vine 赠品评价（已纳入 ${vineCount} 条 Vine${typeof totalVoicesCount === 'number' ? ` · 总样本 ${totalVoicesCount} 条` : ''}）`
+      : `排除 Vine 赠品评价（已纳入 0 条 Vine${typeof totalVoicesCount === 'number' ? ` · 总样本 ${totalVoicesCount} 条` : ''}）`;
 
   return (
     <div
@@ -160,13 +162,13 @@ export const SliceFilterBar: React.FC<Props> = ({
 
         <label
           className={`check-label slice-vine-toggle ${highlightVine ? 'slice-vine-toggle--focus' : ''}`}
-          title="Amazon Vine 赠品评价默认不计入主指标，避免拉高星级与推荐意愿；勾选可对比纳入后的变化"
+          title="默认勾选：排除 Amazon Vine 赠品评价以避免拉高星级与推荐意愿；取消勾选可纳入对比"
         >
           <input
             type="checkbox"
-            aria-label="纳入 Vine 赠品评价对比"
-            checked={Boolean(filters.include_vine)}
-            onChange={(e) => onChange({ ...filters, include_vine: e.target.checked })}
+            aria-label="排除 Vine 赠品评价"
+            checked={excludeVine}
+            onChange={(e) => onChange({ ...filters, include_vine: !e.target.checked })}
             style={{ accentColor: 'var(--chart-blue-1)' }}
           />
           <span>{vineLabel}</span>

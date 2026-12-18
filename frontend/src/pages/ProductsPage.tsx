@@ -281,7 +281,7 @@ export const ProductsPage: React.FC<Props> = ({ productId, routeSearch = '', onN
                   <span className="tuple-value">{fmtPct(p.negative_rate_pct)}</span>
                 </div>
                 <div className="tuple-item">
-                  <span className="tuple-label">95% 稳定区间</span>
+                  <span className="tuple-label">95% 置信区间</span>
                   <span className="tuple-value">
                     {fmtPct(p.negative_rate_ci_pct[0])}–{fmtPct(p.negative_rate_ci_pct[1])}
                   </span>
@@ -548,7 +548,7 @@ export const ProductsPage: React.FC<Props> = ({ productId, routeSearch = '', onN
                     {fmtNps(d.nps.estimate)}
                   </div>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-                    95% 区间 {fmtNps(d.nps.ci[0])} 至 {fmtNps(d.nps.ci[1])} · 样本 {d.nps.samples} 条
+                    95% 置信区间 {fmtNps(d.nps.ci[0])} 至 {fmtNps(d.nps.ci[1])} · 样本 {d.nps.samples} 条
                   </div>
                 </div>
                 <div className="card">
@@ -925,7 +925,7 @@ export const ProductsPage: React.FC<Props> = ({ productId, routeSearch = '', onN
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
                 {cellModal.cell.insufficient
                   ? `样本不足：仅 ${cellModal.cell.samples} 条，不计算占比 · 以下为全部原话`
-                  : `差评 ${cellModal.cell.negative_count}/${cellModal.cell.samples} 条 · 95% 区间 ${fmtPct(
+                  : `差评 ${cellModal.cell.negative_count}/${cellModal.cell.samples} 条 · 95% 置信区间 ${fmtPct(
                       cellModal.cell.ci_pct?.[0] ?? 0
                     )}–${fmtPct(cellModal.cell.ci_pct?.[1] ?? 0)} · 以下为抽样原话`}
               </div>
