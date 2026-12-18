@@ -67,6 +67,7 @@ export interface QueryFilters {
   source_lang?: string;
   rating?: number | null;
   window_days?: number | null;
+  include_vine?: boolean;
   keyword?: string;
   limit?: number;
 }
@@ -216,6 +217,7 @@ export async function postSmartQuery(
       if (f.source_lang) bodyPayload.source_lang = f.source_lang;
       if (f.rating !== undefined && f.rating !== null) bodyPayload.rating = f.rating;
       if (f.window_days && f.window_days > 0) bodyPayload.window_days = f.window_days;
+      if (f.include_vine) bodyPayload.include_vine = true;
       if (f.keyword) bodyPayload.keyword = f.keyword;
       if (f.limit) bodyPayload.limit = f.limit;
     }

@@ -5,6 +5,7 @@ import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
 import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
 import { SliceFilterBar } from '../components/SliceFilterBar';
 import { getProduct, getProducts, MatrixCell, postActionHandoff, ProductDetail, ProductQuote, SliceFilters } from '../api/client';
+import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { trackEvent } from '../api/events';
 import { LabelFeedback } from '../components/LabelFeedback';
@@ -12,6 +13,7 @@ import { fmtNps } from '../data/format';
 
 interface Props {
   productId?: string;
+  routeSearch?: string;
   onNavigate: (path: string) => void;
   onToast: (msg: string) => void;
 }
@@ -51,19 +53,15 @@ const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => (
   </div>
 );
 
-export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }) => {
+export const ProductsPage: React.FC<Props> = ({ productId, routeSearch = '', onNavigate, onToast }) => {
   const [activeTab, setActiveTab] = useState<ProductTab>('健康与问题诊断');
   const [matrixMode, setMatrixMode] = useState<MatrixMode>('negative');
+  const [matrixHighlighted, setMatrixHighlighted] = useState(false);
   const [quoteThemeFilter, setQuoteThemeFilter] = useState<string>('');
   const [quoteSentFilter, setQuoteSentFilter] = useState<string>('');
   const [quoteRatingFilter, setQuoteRatingFilter] = useState<string>('');
   const [quoteLangFilter, setQuoteLangFilter] = useState<string>('');
-  const [filters, setFilters] = useState<SliceFilters>({
-    window_days: null,
-    country: null,
-    source_domain: null,
-    include_vine: false,
-  });
+  const [filters, setFilters] = useState<SliceFilters>(() => parseSliceFiltersFromHash(routeSearch));
   const filtersKey = JSON.stringify(filters);
   const [view, loadView] = useResource(() => getProducts(filters), [filtersKey]);
   const [detail, loadDetail] = useResource(
@@ -73,6 +71,32 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
   const [cellModal, setCellModal] = useState<{ title: string; claimId: string; themeId: string; cell: MatrixCell } | null>(
     null
   );
+  const matrixSectionRef = useRef<HTMLElement | null>(null);
+
+  // Sync inherited filters whenever hash query params change (e.g. from Overview KPI or 1+10 matrix link).
+  useEffect(() => {
+    if (!routeSearch) return;
+    const sp = parseHashSearchParams(routeSearch);
+    if (sp.has('window_days') || sp.has('country') || sp.has('source_domain') || sp.has('include_vine')) {
+      setFilters(parseSliceFiltersFromHash(routeSearch));
+    }
+  }, [routeSearch]);
+
+  // Smoothly scroll to & highlight 1+10 Competitor Matrix when navigated via ?section=matrix.
+  useEffect(() => {
+    if (productId || view.state !== 'ready') return;
+    const sp = parseHashSearchParams(routeSearch);
+    if (sp.get('section') !== 'matrix') return;
+    setMatrixHighlighted(true);
+    const scrollTimer = window.setTimeout(() => {
+      matrixSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+    const clearTimer = window.setTimeout(() => setMatrixHighlighted(false), 2600);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [productId, routeSearch, view.state]);
 
   const openCell = (row: { product_id: string; title: string }, dim: { theme_id: string; name: string }, cell: MatrixCell) => {
     const quotes = cell.quotes ?? [];
@@ -115,7 +139,7 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
 
   const refreshFreshness = () => {
     loadView();
-    onToast('已重新读取最新数据，不扣费。若仍显示过期，请到「连接与设置」检查对应数据源的同步。');
+    onToast('已重新读取最新数据，不扣费。若仍显示过期，请到「数据源与设置」检查对应数据源的同步。');
   };
 
   const handoffTopIssue = async (d: ProductDetail) => {
@@ -663,7 +687,7 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => onNavigate(`/products/${p.product_id}`)}
+                        onClick={() => onNavigate(buildRouteWithContext(`/products/${p.product_id}`, filters))}
                       >
                         单品详情<span className="sr-only">：{p.title}</span> <span aria-hidden="true">→</span>
                       </button>
@@ -676,7 +700,11 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
         )}
       </section>
 
-      <section className="stack-sm">
+      <section
+        id="competitor-matrix-section"
+        ref={matrixSectionRef}
+        className={`stack-sm ${matrixHighlighted ? 'finding-card-spotlight' : ''}`}
+      >
         <div className="section-heading" style={{ flexWrap: 'wrap', gap: 10 }}>
           <div className="stack-xs">
             <h2 className="section-title">

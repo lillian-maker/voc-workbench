@@ -165,8 +165,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.locator(".quick-query-popover").get_by_role("button", name="近期差评主题").click()
             pg.wait_for_timeout(800)
             runner.check(
-                "快捷查数跳转：点击短意图词直达查数页",
-                pg.url.endswith("#/workbench/new"),
+                "快捷查数跳转：点击短意图词携带上下文直达查数页",
+                "#/workbench/new" in pg.url,
                 pg.url,
             )
 

@@ -173,11 +173,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # 6) ConnectorsPage: Data coverage & capability unlock panel
-            pg.get_by_role("button", name="连接与设置").click()
+            pg.get_by_role("button", name="数据源与设置").click()
             pg.wait_for_timeout(1200)
             c_text = pg.locator("main").inner_text()
             runner.check(
-                "连接与设置：顶部展示数据覆盖与能力解锁概览面板（4 大类声源）",
+                "数据源与设置：顶部展示数据覆盖与能力解锁概览面板（4 大类声源）",
                 "数据覆盖与能力解锁概览" in c_text
                 and "公开评论与多语口碑" in c_text
                 and "订单与退货原因" in c_text

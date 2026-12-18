@@ -1254,13 +1254,55 @@ input[type='radio'] {
 /* Batch 1: Global Slice Filter Bar */
 .slice-filter-bar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   padding: 10px 14px;
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
+}
+
+.slice-filter-main-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.slice-stale-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  font-size: var(--text-xs);
+  color: var(--status-warning);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  border-radius: var(--radius-sm);
+}
+
+.role-focus-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+}
+
+.slice-vine-toggle--focus {
+  padding: 2px 8px;
+  background: var(--bg-subtle-blue);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  color: var(--chart-blue-6);
+  font-weight: 600;
 }
 
 .slice-filter-group {
@@ -1290,6 +1332,13 @@ input[type='radio'] {
 .slice-vine-toggle {
   font-size: var(--text-xs);
   color: var(--ink-secondary);
+}
+
+.slice-vine-toggle input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  flex-shrink: 0;
 }
 
 .slice-governance-pill {
@@ -1552,7 +1601,7 @@ input[type='radio'] {
 
 .slice-filter-bar--compact {
   padding: 7px 12px;
-  gap: 8px 12px;
+  gap: 6px;
 }
 
 .slice-filter-divider {

@@ -105,14 +105,14 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         m = pg.locator("main").inner_text()
         runner.check("效果回看：刚交接的事项出现", "待交给 App" in m or "专家已接收" in m, m[:120])
 
-        # 7 连接专家
-        pg.get_by_role("button", name=re.compile("连接专家")).first.click()
+        # 7 Sage App 专家（授权弹窗）
+        pg.get_by_role("button", name=re.compile("Sage App 专家")).first.click()
         pg.wait_for_timeout(400)
         dlg = pg.get_by_role("dialog")
-        runner.check("连接专家：授权弹窗打开", dlg.count() == 1 and "授权" in dlg.inner_text())
+        runner.check("Sage App 专家：授权弹窗打开", dlg.count() == 1 and "授权" in dlg.inner_text())
         pg.keyboard.press("Escape")
         pg.wait_for_timeout(300)
-        runner.check("连接专家：Esc 关闭", pg.get_by_role("dialog").count() == 0)
+        runner.check("Sage App 专家：Esc 关闭", pg.get_by_role("dialog").count() == 0)
         browser.close()
 
     runner.check("全程无前端报错", not errors, errors)

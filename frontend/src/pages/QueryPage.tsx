@@ -10,6 +10,7 @@ import {
   QueryFilters,
   QueryQuote,
 } from '../api/client';
+import { parseHashSearchParams } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { HorizontalBarChart } from '../components/Charts';
 import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
@@ -18,6 +19,7 @@ import { isExecutionCommand } from '../data/mockData';
 
 interface Props {
   initialQuery?: string;
+  routeSearch?: string;
   onToast: (msg: string) => void;
   onNavigate: (path: string) => void;
   onLabelCorrected?: () => void;
@@ -51,8 +53,9 @@ function quotesToCsv(quotes: QueryQuote[]): string {
   return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
 }
 
-export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavigate, onLabelCorrected }) => {
-  const [query, setQuery] = useState(initialQuery || '');
+export const QueryPage: React.FC<Props> = ({ initialQuery = '', routeSearch = '', onToast, onNavigate, onLabelCorrected }) => {
+  const initialParams = useMemo(() => parseHashSearchParams(routeSearch), [routeSearch]);
+  const [query, setQuery] = useState(() => initialParams.get('q') || initialQuery || '');
   const [remainingToday, setRemainingToday] = useState<number | null>(null);
   const [dailyLimit, setDailyLimit] = useState(100);
   const [liveQuotes, setLiveQuotes] = useState<QueryQuote[] | null>(null);
@@ -61,13 +64,18 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
   const [queryFailure, setQueryFailure] = useState<{ kind: FailureKind; text: string } | null>(null);
   const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
   const [activeQueryTitle, setActiveQueryTitle] = useState('');
+  const [inheritedRole, setInheritedRole] = useState<string>(() => initialParams.get('role') || '');
 
-  // Structured multi-filter lab state
+  // Structured multi-filter lab state (inherits context from Overview hash params when present)
   const [productId, setProductId] = useState('');
   const [themeId, setThemeId] = useState('');
   const [sentiment, setSentiment] = useState('');
-  const [country, setCountry] = useState('');
-  const [sourceDomain, setSourceDomain] = useState('');
+  const [country, setCountry] = useState(() => initialParams.get('country') || '');
+  const [windowDays, setWindowDays] = useState<string>(() => initialParams.get('window_days') || '');
+  const [sourceDomain, setSourceDomain] = useState(() => initialParams.get('source_domain') || '');
+  const [includeVine, setIncludeVine] = useState<boolean>(
+    () => initialParams.get('include_vine') === '1' || initialParams.get('include_vine') === 'true'
+  );
   const [rating, setRating] = useState<string>('');
   const [keyword, setKeyword] = useState('');
 
@@ -93,7 +101,9 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
     theme_id: themeId || undefined,
     sentiment: sentiment || undefined,
     country: country || undefined,
+    window_days: windowDays ? Number(windowDays) : undefined,
     source_domain: sourceDomain || undefined,
+    include_vine: includeVine || undefined,
     rating: rating ? Number(rating) : undefined,
     keyword: keyword.trim() || undefined,
     limit: 50,
@@ -138,17 +148,40 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
   }, []);
 
   useEffect(() => {
-    if (initialQuery) {
-      setQuery(initialQuery);
-      if (isExecutionCommand(initialQuery)) {
-        setHandoffPrompt(initialQuery);
-      } else if (lastAutoQuery.current !== initialQuery) {
-        lastAutoQuery.current = initialQuery;
-        void runLiveQuery(initialQuery, { limit: 50 });
+    const sp = parseHashSearchParams(routeSearch);
+    const paramQ = sp.get('q') || '';
+    const effectiveQ = paramQ || initialQuery || '';
+    const paramCountry = sp.get('country') || '';
+    const paramWin = sp.get('window_days') || '';
+    const paramSource = sp.get('source_domain') || '';
+    const paramRole = sp.get('role') || '';
+    const paramVine = sp.get('include_vine') === '1' || sp.get('include_vine') === 'true';
+
+    if (paramRole) setInheritedRole(paramRole);
+    if (paramCountry) setCountry(paramCountry);
+    if (paramWin) setWindowDays(paramWin);
+    if (paramSource) setSourceDomain(paramSource);
+    if (paramVine) setIncludeVine(true);
+
+    if (effectiveQ) {
+      setQuery(effectiveQ);
+      const runKey = `${effectiveQ}|${routeSearch}`;
+      if (isExecutionCommand(effectiveQ)) {
+        setHandoffPrompt(effectiveQ);
+      } else if (lastAutoQuery.current !== runKey) {
+        lastAutoQuery.current = runKey;
+        const inheritedFilters: QueryFilters = {
+          country: paramCountry || undefined,
+          window_days: paramWin && /^\d+$/.test(paramWin) ? Number(paramWin) : undefined,
+          source_domain: paramSource || undefined,
+          include_vine: paramVine || undefined,
+          limit: 50,
+        };
+        void runLiveQuery(effectiveQ, inheritedFilters);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialQuery]);
+  }, [initialQuery, routeSearch]);
 
   const handleRunQuery = (e: React.FormEvent) => {
     e.preventDefault();
@@ -166,7 +199,10 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
     setThemeId('');
     setSentiment('');
     setCountry('');
+    setWindowDays('');
     setSourceDomain('');
+    setIncludeVine(false);
+    setInheritedRole('');
     setRating('');
     setKeyword('');
   };
@@ -214,7 +250,16 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
     return { total, posPct, neuPct, negPct, bars };
   }, [liveQuotes]);
 
-  const hasFilters = Boolean(productId || themeId || sentiment || country || sourceDomain || rating || keyword.trim());
+  const hasFilters = Boolean(
+    productId || themeId || sentiment || country || windowDays || sourceDomain || includeVine || rating || keyword.trim()
+  );
+
+  const contextTags: string[] = [];
+  if (inheritedRole) contextTags.push(`${inheritedRole}视角`);
+  if (windowDays) contextTags.push(`近 ${windowDays} 天`);
+  if (country) contextTags.push(`${country} 站`);
+  if (sourceDomain) contextTags.push(DOMAIN_CN[sourceDomain] ?? sourceDomain);
+  if (includeVine) contextTags.push('含 Vine 评价');
 
   return (
     <div className="stack-lg">
@@ -263,9 +308,30 @@ export const QueryPage: React.FC<Props> = ({ initialQuery = '', onToast, onNavig
           </button>
         </form>
 
+        {contextTags.length > 0 && (
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} data-testid="query-inherited-context">
+            <span className="badge badge-info">已承接总览上下文：{contextTags.join(' · ')}</span>
+          </div>
+        )}
+
         {/* Structured Multi-Filter Bar */}
         {!isFirstUse && (
           <div className="query-filter-grid" role="region" aria-label="多维原话筛选条件">
+            <label className="slice-filter-group">
+              <span className="slice-filter-label">时间窗</span>
+              <select
+                className="slice-select"
+                aria-label="按时间窗筛选"
+                value={windowDays}
+                onChange={(e) => setWindowDays(e.target.value)}
+              >
+                <option value="">全部时间</option>
+                <option value="30">近 30 天</option>
+                <option value="90">近 90 天</option>
+                <option value="180">近 180 天</option>
+              </select>
+            </label>
+
             <label className="slice-filter-group">
               <span className="slice-filter-label">商品</span>
               <select

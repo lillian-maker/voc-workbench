@@ -78,8 +78,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             nav_btn_text = nav_btn.inner_text().strip()
             nav_visible_text = nav_btn.locator("span:not(.sr-only)").inner_text().strip()
             runner.check(
-                "顶栏按钮保留「连接专家」且去掉 L4 技术后缀",
-                nav_visible_text == "连接专家" and "L4" not in nav_btn_text,
+                "顶栏按钮显示「Sage App 专家」且去掉 L4 技术后缀",
+                nav_visible_text == "Sage App 专家" and "L4" not in nav_btn_text,
                 repr((nav_visible_text, nav_btn_text)),
             )
             nav_btn.click()

@@ -43,10 +43,18 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.wait_for_timeout(1500)
         kpi_nps = pg.locator(".kpi-pulse-tile", has_text="综合估算 NPS").first
         kpi_nps_text = kpi_nps.inner_text()
+        # Boss lens hides 95% CI on KPI 3; Product lens reveals exact 95% CI matching API
+        pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="产品").click()
+        pg.wait_for_timeout(200)
+        kpi_nps_prod_text = kpi_nps.inner_text()
+        pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="老板").click()
+        pg.wait_for_timeout(200)
         runner.check(
-            "overview NPS KPI tile = API",
-            nps_str in kpi_nps_text and f"95% 区间 {lo_str} 至 {hi_str}" in kpi_nps_text,
-            kpi_nps_text.replace("\n", " ")[:200],
+            "overview NPS KPI tile = API (老板隐藏区间、产品显式展示 95% 稳定区间)",
+            nps_str in kpi_nps_text
+            and "95% 稳定区间" not in kpi_nps_text
+            and f"95% 稳定区间 {lo_str} 至 {hi_str}" in kpi_nps_prod_text,
+            f"boss={kpi_nps_text.replace(chr(10), ' ')[:90]} | prod={kpi_nps_prod_text.replace(chr(10), ' ')[:100]}",
         )
         pg.get_by_role("button", name="查看演示示例与开通说明").click()
         sec = pg.locator("section", has=pg.get_by_role("heading", name="3. 可扩展监测场景（待接入）"))

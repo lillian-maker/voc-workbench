@@ -59,7 +59,7 @@ def run(
                 and "1218" not in m
                 and "暖芽 Pro" not in m,
             )
-            runner.check("新用户：副标题不提视角切换", "视角切换" not in m)
+            runner.check("新用户：副标题不提切换视角", "切换视角" not in m and "视角切换" not in m)
             _maybe_shot(pg, shots, "11_新用户_总览.png")
 
             pg.get_by_role("button", name="先看示例总览").click()
@@ -117,7 +117,7 @@ def run(
                 "WarmSprout · 客户声音总览" in m
                 and "1. 现在要你处理" in m
                 and "还没有接入" not in m
-                and "视角切换" in m,
+                and "切换视角" in m,
             )
             pg.locator("button.card-link-btn").first.click()
             pg.wait_for_timeout(500)

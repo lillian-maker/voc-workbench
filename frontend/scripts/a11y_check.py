@@ -100,7 +100,7 @@ class Checker:
             return
         dialogs = [
             ("#/workbench", "button.card-link-btn", "发现详情抽屉"),
-            ("#/workbench", "button[aria-haspopup=dialog]:has-text('连接专家')", "连接专家弹窗"),
+            ("#/workbench", "button[aria-haspopup=dialog]:has-text('Sage App 专家')", "Sage App 专家弹窗"),
             ("#/products", "button.matrix-cell-btn", "矩阵原话弹窗"),
             ("#/connectors", "button:has-text('断开连接')", "断开连接弹窗"),
             ("#/reports", "button:has-text('数据异议申诉')", "申诉弹窗"),
@@ -190,7 +190,7 @@ class Checker:
         self.check("keyboard", "总览页 Tab 顺序与视觉顺序一致（主栏内无上跳）", order["inversions"] == 0, json.dumps(order))
 
         self.dialog_keyboard(page, "#/workbench", "button.card-link-btn", "发现详情抽屉")
-        self.dialog_keyboard(page, "#/workbench", "button[aria-haspopup=dialog]:has-text('连接专家')", "连接专家弹窗")
+        self.dialog_keyboard(page, "#/workbench", "button[aria-haspopup=dialog]:has-text('Sage App 专家')", "Sage App 专家弹窗")
         self.dialog_keyboard(page, "#/products", "button.matrix-cell-btn", "矩阵原话弹窗")
         self.dialog_keyboard(page, "#/connectors", "button:has-text('断开连接')", "断开连接弹窗")
         self.open(page, "#/reports", 1500)

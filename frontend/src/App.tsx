@@ -25,8 +25,15 @@ function parseHashPath(): string {
   return pathOnly || '/workbench';
 }
 
+function parseHashSearch(): string {
+  const raw = window.location.hash.replace(/^#/, '');
+  const idx = raw.indexOf('?');
+  return idx >= 0 ? raw.slice(idx) : '';
+}
+
 export const App: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>(parseHashPath);
+  const [hashSearch, setHashSearch] = useState<string>(parseHashSearch);
   const [pendingQuery, setPendingQuery] = useState<string>('');
   const [selectedFinding, setSelectedFinding] = useState<FindingItem | null>(null);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
@@ -44,6 +51,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const onHashChange = () => {
       setCurrentPath(parseHashPath());
+      setHashSearch(parseHashSearch());
       // Back/forward while a dialog is open must not leave it covering the new page.
       setSelectedFinding(null);
       setConnectModalOpen(false);
@@ -60,6 +68,7 @@ export const App: React.FC = () => {
         const nextHash = `#/reports?new=1&${hashQuery}`;
         window.history.replaceState(null, '', nextHash);
         setCurrentPath('/reports');
+        setHashSearch(`?new=1&${hashQuery}`);
       }
     }
   }, [currentPath]);
@@ -72,8 +81,13 @@ export const App: React.FC = () => {
 
   const navigate = (path: string, query?: string) => {
     if (query !== undefined) setPendingQuery(query);
+    else if (!path.startsWith('/workbench/new')) setPendingQuery('');
+    const idx = path.indexOf('?');
+    const pathOnly = idx >= 0 ? path.slice(0, idx) || '/workbench' : path || '/workbench';
+    const searchOnly = idx >= 0 ? path.slice(idx) : '';
     window.location.hash = `#${path}`;
-    setCurrentPath(path);
+    setCurrentPath(pathOnly);
+    setHashSearch(searchOnly);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -83,7 +97,7 @@ export const App: React.FC = () => {
     opts?: { forceDuplicate?: boolean; duplicateReason?: string }
   ) => {
     if (!authLevels.l1Summary) {
-      showToast('请先在右上角「连接专家」中至少开启 L1 授权，再打包交给专家。');
+      showToast('请先在右上角「Sage App 专家」中至少开启 L1 授权，再打包交给专家。');
       setConnectModalOpen(true);
       return;
     }
@@ -152,13 +166,13 @@ export const App: React.FC = () => {
     }
     if (currentPath === '/products') {
       return (
-        <ProductsPage onNavigate={navigate} onToast={showToast} />
+        <ProductsPage routeSearch={hashSearch} onNavigate={navigate} onToast={showToast} />
       );
     }
     if (currentPath.startsWith('/products/')) {
       const pid = currentPath.replace('/products/', '');
       return (
-        <ProductsPage productId={pid} onNavigate={navigate} onToast={showToast} />
+        <ProductsPage productId={pid} routeSearch={hashSearch} onNavigate={navigate} onToast={showToast} />
       );
     }
     if (currentPath === '/workbench/new') {
@@ -169,6 +183,7 @@ export const App: React.FC = () => {
       return (
         <QueryPage
           initialQuery={pendingQuery}
+          routeSearch={hashSearch}
           onToast={showToast}
           onNavigate={navigate}
           onLabelCorrected={() => setOverviewVersion((v) => v + 1)}
@@ -182,7 +197,7 @@ export const App: React.FC = () => {
       return <ReportsPage onToast={showToast} onNavigate={navigate} />;
     }
     if (currentPath === '/connectors') {
-      return <ConnectorsPage onToast={showToast} />;
+      return <ConnectorsPage routeSearch={hashSearch} onToast={showToast} />;
     }
     return (
       <OverviewPage

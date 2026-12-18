@@ -16,10 +16,35 @@ import {
 } from '../api/client';
 import { Dialog } from '../components/Dialog';
 import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
+import { parseHashSearchParams } from '../api/routeParams';
 
 interface Props {
+  routeSearch?: string;
   onToast: (msg: string) => void;
 }
+
+const FOCUS_META: Record<string, { title: string; hint: string; pillarIdx: number }> = {
+  logistics: {
+    title: '已定位待接入模块：物流与包装破损',
+    hint: '请在下方连接 Shopify / Amazon 订单数据源或上传过渡期退货与物流 CSV，接入后总览与单品页将自动解锁物流矩阵。',
+    pillarIdx: 1,
+  },
+  qa: {
+    title: '已定位待接入模块：站内问答与售前顾虑',
+    hint: '公开商品问答通道就绪后，将归入「公开评论与多语口碑」自动计算高频售前顾虑并点亮总览扩展场景。',
+    pillarIdx: 0,
+  },
+  ai_visibility: {
+    title: '已定位待接入模块：AI 搜索口碑可见度',
+    hint: '配置 4 个 AI 平台监测账号后，系统将自动跑测 30 问口碑可见度并点亮总览扩展场景。',
+    pillarIdx: 3,
+  },
+  extensible: {
+    title: '已定位待接入模块：可扩展监测场景',
+    hint: '补齐下方标为「未接入」的数据通道或上传过渡期 CSV，即可自动解锁对应监测能力。',
+    pillarIdx: 1,
+  },
+};
 
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
 
@@ -48,7 +73,10 @@ const badgeFor = (state: string) =>
         ? 'badge-danger'
         : 'badge-neutral';
 
-export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
+export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onToast }) => {
+  const focusKey = parseHashSearchParams(routeSearch).get('focus') || '';
+  const focusMeta = focusKey ? FOCUS_META[focusKey] ?? FOCUS_META.extensible : null;
+  const coverageRef = useRef<HTMLElement | null>(null);
   const [platforms, setPlatforms] = useState<PlatformConnection[] | null>(null);
   const [failure, setFailure] = useState<FailureKind | null>(null);
   const [datasets, setDatasets] = useState<UploadDataset[]>([]);
@@ -97,6 +125,14 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!focusMeta || !platforms) return;
+    const t = window.setTimeout(() => {
+      coverageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+    return () => window.clearTimeout(t);
+  }, [focusMeta, platforms]);
 
   const selectedDataset = datasets.find((d) => d.dataset_code === datasetCode);
 
@@ -232,7 +268,7 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
   if (failure || !platforms) {
     return (
       <div className="stack-md">
-        <h1 className="page-title">连接与设置</h1>
+        <h1 className="page-title">数据源与设置</h1>
         {failure ? (
           <FailureState kind={failure} what="连接状态" onRetry={() => void load()} />
         ) : (
@@ -284,15 +320,40 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
-          <h1 className="page-title">连接与设置</h1>
+          <h1 className="page-title">数据源与设置</h1>
           <p className="page-subtitle">
             管理店铺只读授权、邮件中继与过渡期 CSV 上传。所有文本入库前先自动脱敏，断开连接可选择立即删除对应数据。
           </p>
         </div>
       </div>
 
+      {focusMeta && (
+        <div
+          className="card-subtle row-between finding-card-spotlight"
+          role="status"
+          data-testid="connectors-focus-callout"
+          style={{ padding: '10px 14px', gap: 10, flexWrap: 'wrap' }}
+        >
+          <div>
+            <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--chart-blue-6)' }}>{focusMeta.title}</strong>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginTop: 2 }}>
+              {focusMeta.hint}
+            </div>
+          </div>
+          {focusKey === 'logistics' && (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+            >
+              前往上传物流/退货 CSV →
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Data Coverage & Capability Unlock Panel */}
-      <section className="card stack-sm" aria-label="数据覆盖与能力解锁面板">
+      <section ref={coverageRef} className="card stack-sm" aria-label="数据覆盖与能力解锁面板">
         <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
           <div>
             <h2 className="section-title">数据覆盖与能力解锁概览</h2>
@@ -309,10 +370,10 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
           </button>
         </div>
         <div className="grid-4">
-          {coveragePillars.map((c) => (
+          {coveragePillars.map((c, idx) => (
             <div
               key={c.title}
-              className="card-subtle"
+              className={`card-subtle ${focusMeta?.pillarIdx === idx ? 'finding-card-spotlight' : ''}`}
               style={{
                 padding: 12,
                 borderColor: c.ready ? 'var(--status-success-border)' : 'var(--border-hairline)',

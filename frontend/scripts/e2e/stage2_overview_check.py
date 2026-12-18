@@ -162,9 +162,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(200)
             sec3_expanded = sec3.inner_text()
             runner.check(
-                "任务 4：展开后带强演示提醒与直达连接与设置开通按钮",
+                "任务 4：展开后带强演示提醒与直达数据源与设置开通按钮",
                 "演示示例 · 非真实店铺数据" in sec3_expanded
-                and "前往连接与设置开通" in sec3_expanded,
+                and "前往数据源与设置开通" in sec3_expanded,
             )
 
             # Task 5: Effect Review 3-state transitions (A empty -> B waiting launch -> C launched tracking)

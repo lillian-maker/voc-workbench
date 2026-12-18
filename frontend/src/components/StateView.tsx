@@ -343,7 +343,7 @@ export const FailureState: React.FC<{
 
 /** Toast copy for a failed write action (handoff, upload, appeal…), by HTTP outcome. */
 export function failureToastMessage(kind: FailureKind | undefined, failed: string, retryHint = '请稍后重试。'): string {
-  if (kind === 'unauthorized') return `未授权：登录状态或店铺授权已过期，${failed}请到「连接与设置」重新授权。`;
+  if (kind === 'unauthorized') return `未授权：登录状态或店铺授权已过期，${failed}请到「数据源与设置」重新授权。`;
   if (kind === 'forbidden') return `无权限：你的角色不能执行此操作，${failed}可向工作区管理员申请开通。`;
   if (kind === 'rate_limited') return rateLimitMessage();
   if (kind === 'offline') return `设备已离线，${failed}恢复网络后重试。`;
