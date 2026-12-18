@@ -1445,3 +1445,52 @@ input[type='radio'] {
     grid-template-columns: 1fr;
   }
 }
+
+/* Batch 2: 3-Tab Drawer, Query Lab Filters, Report TOC, Master-Detail Actions */
+.drawer-subbar {
+  padding: 10px var(--space-6) 0;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.drawer-tabs {
+  margin-bottom: -1px;
+  border-bottom: none;
+}
+
+.query-filter-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+
+.report-toc {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.action-master-detail {
+  display: grid;
+  grid-template-columns: 340px minmax(0, 1fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (max-width: 1024px) {
+  .action-master-detail {
+    grid-template-columns: 1fr;
+  }
+}

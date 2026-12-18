@@ -219,9 +219,11 @@ def tag_workspace_voices(
     with db.transaction():
         for out in batch_res.outputs:
             pred = pred_cache.get(out.voice_id)
-            sent = (pred.sentiment if pred and pred.sentiment else "neutral")
-            intent = "defect" if sent == "negative" else ("praise" if sent == "positive" else "general")
+            overall_sent = (pred.sentiment if pred and pred.sentiment else "neutral")
+            theme_sents = pred.theme_sentiments if pred else {}
             for lbl in out.label_results:
+                sent = str(theme_sents.get(lbl.theme_id) or overall_sent)
+                intent = "defect" if sent == "negative" else ("praise" if sent == "positive" else "general")
                 theme_def = router.themes.get(lbl.theme_id)
                 if theme_def is not None:
                     db.execute(

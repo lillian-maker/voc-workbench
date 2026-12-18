@@ -242,16 +242,96 @@ export const ConnectorsPage: React.FC<Props> = ({ onToast }) => {
     );
   }
 
+  const publicReviewTotal = platforms.reduce((acc, p) => acc + (p.public_reviews || 0), 0);
+  const ownedCommerceTotal = platforms
+    .filter((p) => p.platform === 'shopify' || p.platform === 'amazon')
+    .reduce((acc, p) => acc + (p.owned_records || 0), 0);
+  const supportTotal = platforms
+    .filter((p) => p.platform === 'zendesk' || p.platform === 'edesk' || p.platform === 'amazon_messages')
+    .reduce((acc, p) => acc + (p.owned_records || 0), 0);
+  const adsRows = platforms
+    .filter((p) => p.platform === 'amazon_ads')
+    .reduce((acc, p) => acc + (p.structured_rows || 0), 0);
+
+  const coveragePillars = [
+    {
+      title: '公开评论与多语口碑',
+      ready: publicReviewTotal > 0,
+      countText: publicReviewTotal > 0 ? `已入库 ${publicReviewTotal} 条` : '待采集入库',
+      unlocks: '总览重点发现 · 1+10 竞品对比 · 估算 NPS',
+    },
+    {
+      title: '订单与退货原因',
+      ready: ownedCommerceTotal > 0,
+      countText: ownedCommerceTotal > 0 ? `已入库 ${ownedCommerceTotal} 条` : '未接入（支持 CSV 上传）',
+      unlocks: '真实退货率计入健康分 · 退货与差评交叉归因',
+    },
+    {
+      title: '买家消息与客服工单',
+      ready: supportTotal > 0,
+      countText: supportTotal > 0 ? `已入库 ${supportTotal} 条` : '未接入',
+      unlocks: '安全隐患提前预警 · 售后高频排查沉淀',
+    },
+    {
+      title: '广告搜索词',
+      ready: adsRows > 0,
+      countText: adsRows > 0 ? `已入库 ${adsRows} 条` : '未接入',
+      unlocks: '搜索意图与评论痛点对照 · 高花费低转化诊断',
+    },
+  ];
+
   return (
     <div className="stack-lg">
       <div className="page-header" style={{ marginBottom: 0 }}>
         <div>
           <h1 className="page-title">连接与设置</h1>
           <p className="page-subtitle">
-            查看每个数据源的真实连接状态与数据量。断开时可选择保留已脱敏数据，或删除来自该数据源的全部数据。上传文件会先剔除买家姓名、电话、邮箱与地址列。
+            管理店铺只读授权、邮件中继与过渡期 CSV 上传。所有文本入库前先自动脱敏，断开连接可选择立即删除对应数据。
           </p>
         </div>
       </div>
+
+      {/* Data Coverage & Capability Unlock Panel */}
+      <section className="card stack-sm" aria-label="数据覆盖与能力解锁面板">
+        <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div>
+            <h2 className="section-title">数据覆盖与能力解锁概览</h2>
+            <p style={{ margin: '2px 0 0', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+              已点亮 {coveragePillars.filter((x) => x.ready).length} / 4 类核心声源 · 补齐未接入通道后相关分析维度自动解锁
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+          >
+            上传过渡期 CSV →
+          </button>
+        </div>
+        <div className="grid-4">
+          {coveragePillars.map((c) => (
+            <div
+              key={c.title}
+              className="card-subtle"
+              style={{
+                padding: 12,
+                borderColor: c.ready ? 'var(--status-success-border)' : 'var(--border-hairline)',
+              }}
+            >
+              <div className="row-between" style={{ marginBottom: 4 }}>
+                <strong style={{ fontSize: 'var(--text-sm)' }}>{c.title}</strong>
+                <span className={`badge ${c.ready ? 'badge-success' : 'badge-neutral'}`}>
+                  {c.ready ? '已解锁' : '未接入'}
+                </span>
+              </div>
+              <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--chart-blue-6)', marginBottom: 4 }}>
+                {c.countText}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{c.unlocks}</div>
+            </div>
+          ))}
+        </div>
+      </section>
 
       <section className="stack-sm" aria-label="平台数据源">
         <div className="section-heading">

@@ -130,8 +130,10 @@ def build_60_theme_system_prompt(themes_path: Path = THEMES_60_PATH) -> Tuple[st
         '3. "first_theme": the single primary theme ID (from the 60-theme catalog below), or null if none applies.\n'
         '4. "theme_ids": array of 1 to 5 theme IDs (primary theme first) chosen ONLY from the closed 60-theme catalog below.\n'
         '5. "theme_confidences": optional object mapping each selected theme_id to a confidence score in [0.0, 1.0].\n'
+        '6. "theme_sentiments": optional object mapping each selected theme_id to its aspect-level sentiment '
+        '("positive", "neutral", or "negative") so mixed reviews retain separate praise and defect polarities.\n'
         "Never invent new theme IDs. Never include personal data. Return ONLY a single valid JSON object "
-        'with keys "overall_sentiment", "proxy_nps", "first_theme", "theme_ids", "theme_confidences".\n\n'
+        'with keys "overall_sentiment", "proxy_nps", "first_theme", "theme_ids", "theme_confidences", "theme_sentiments".\n\n'
         "60 Core Themes Catalog:\n"
         + "\n".join(lines)
     )
@@ -441,6 +443,33 @@ class OpenAICompatiblePredictor:
                     if 0.0 <= score <= 1.0:
                         conf_map[key] = round(score, 4)
 
+        sent_map: Dict[str, str] = {}
+        raw_theme_sents = parsed.get("theme_sentiments")
+        if isinstance(raw_theme_sents, Mapping):
+            for tid, val in raw_theme_sents.items():
+                key = str(tid).strip()
+                sval = str(val or "").strip().lower()
+                if key in clean_tags and sval in VALID_SENTIMENTS:
+                    sent_map[key] = sval
+        # Also accept inline objects inside theme_ids/themes (e.g. {"theme_id": "...", "sentiment": "negative", "confidence": 0.9})
+        if isinstance(raw_tags, list):
+            for t in raw_tags:
+                if not isinstance(t, Mapping):
+                    continue
+                tid = str(t.get("theme_id") or t.get("tag_id") or "").strip()
+                if tid not in clean_tags:
+                    continue
+                sval = str(t.get("sentiment") or "").strip().lower()
+                if sval in VALID_SENTIMENTS and tid not in sent_map:
+                    sent_map[tid] = sval
+                if "confidence" in t and tid not in conf_map:
+                    try:
+                        sc = float(t["confidence"])
+                        if 0.0 <= sc <= 1.0:
+                            conf_map[tid] = round(sc, 4)
+                    except (TypeError, ValueError):
+                        pass
+
         if not sentiment and not nps_class and not clean_tags:
             self.stats.failed_calls += 1
             self._record_error(f"{item.item_id}: empty_prediction")
@@ -453,6 +482,7 @@ class OpenAICompatiblePredictor:
             tags=frozenset(clean_tags),
             first_theme=first_theme,
             confidences=conf_map,
+            theme_sentiments=sent_map,
         )
 
     def binding_fingerprint(self) -> Dict[str, str]:

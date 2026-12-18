@@ -527,6 +527,9 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                       ) : (
                         <span className="badge badge-warning">{item.priority} · {item.category}</span>
                       )}
+                      {item.priorityReason && !item.isSafety && (
+                        <span className="badge badge-neutral">{item.priorityReason}</span>
+                      )}
                       {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
                       {item.actionStatusLabel && <span className="badge badge-info">{item.actionStatusLabel}</span>}
                       {item.isSample && <span className="sample-note">示例数据</span>}
@@ -626,7 +629,9 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 >
                   <div className="row-between" style={{ marginBottom: 6, gap: 6, flexWrap: 'wrap' }}>
                     <div className="row" style={{ gap: 6 }}>
-                      <span className="badge badge-info">{item.category}</span>
+                      <span className={`badge ${item.opportunityType === '竞品短板反击' ? 'badge-success' : 'badge-info'}`}>
+                        {item.opportunityType ?? item.category}
+                      </span>
                       {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
                       {item.actionStatusLabel && <span className="badge badge-success">{item.actionStatusLabel}</span>}
                       {item.isSample && <span className="sample-note">示例数据</span>}
@@ -684,6 +689,39 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                 </article>
               ))}
             </div>
+            )}
+
+            {!firstUse && (stats?.competitor_gap_opportunities?.length ?? 0) > 0 && (
+              <div className="card-subtle stack-sm" style={{ marginTop: 12 }}>
+                <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <span className="badge badge-success">竞品短板反击机会</span>
+                    <strong style={{ fontSize: 'var(--text-sm)' }}>竞品高频差评、本品占优的差异化打点</strong>
+                  </div>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/products')}>
+                    看 1+10 对比矩阵 →
+                  </button>
+                </div>
+                <div className="grid-2">
+                  {stats!.competitor_gap_opportunities!.slice(0, 2).map((gap) => (
+                    <div key={gap.theme_id} className="card" style={{ padding: 12 }}>
+                      <div className="row-between" style={{ marginBottom: 4 }}>
+                        <strong style={{ fontSize: 'var(--text-sm)' }}>{gap.theme_name}</strong>
+                        <span className="badge badge-success">领先约 {gap.advantage_pp.toFixed(1)}pp</span>
+                      </div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginBottom: 6 }}>
+                        {gap.competitor_count} 款竞品中位负面率 {gap.competitor_median_neg_pct.toFixed(1)}%
+                        {gap.own_neg_pct !== null ? ` · 本品仅 ${gap.own_neg_pct.toFixed(1)}%` : ' · 本品暂无同类负面'}
+                      </div>
+                      {gap.pain_quotes[0] && (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          竞品痛点原话：「{gap.pain_quotes[0].zh || gap.pain_quotes[0].original}」
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </section>
 
@@ -759,6 +797,39 @@ export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFind
                     </div>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {!firstUse && (stats?.competitor_gap_opportunities?.length ?? 0) > 0 && (
+              <div className="card-subtle stack-sm" style={{ marginTop: 12 }}>
+                <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <span className="badge badge-success">竞品短板反击机会</span>
+                    <strong style={{ fontSize: 'var(--text-sm)' }}>竞品高频差评、本品占优的差异化打点</strong>
+                  </div>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/products')}>
+                    看 1+10 对比矩阵 →
+                  </button>
+                </div>
+                <div className="grid-2">
+                  {stats!.competitor_gap_opportunities!.slice(0, 2).map((gap) => (
+                    <div key={gap.theme_id} className="card" style={{ padding: 12 }}>
+                      <div className="row-between" style={{ marginBottom: 4 }}>
+                        <strong style={{ fontSize: 'var(--text-sm)' }}>{gap.theme_name}</strong>
+                        <span className="badge badge-success">领先约 {gap.advantage_pp.toFixed(1)}pp</span>
+                      </div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginBottom: 6 }}>
+                        {gap.competitor_count} 款竞品中位负面率 {gap.competitor_median_neg_pct.toFixed(1)}%
+                        {gap.own_neg_pct !== null ? ` · 本品仅 ${gap.own_neg_pct.toFixed(1)}%` : ' · 本品暂无同类负面'}
+                      </div>
+                      {gap.pain_quotes[0] && (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          竞品痛点原话：「{gap.pain_quotes[0].zh || gap.pain_quotes[0].original}」
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </section>

@@ -53,16 +53,18 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             trend_rows = dlg.locator(".chart-frame table tbody tr").count()
             runner.check("抽屉：12 周趋势切换数据表包含 12 周数据", trend_rows == 12, f"rows={trend_rows}")
 
-            # Counter-quotes + source breakdown + labeling method
+            # Counter-quotes live in Tab 2 (原话核验); source breakdown & labeling method live on Tab 1
+            runner.check(
+                "抽屉：展示来源构成与打标方式（已排除规则兜底）",
+                "来源构成：" in dlg_text and "模型打标" in dlg_text,
+            )
+            dlg.get_by_role("tab", name="② 原话核验", exact=False).click()
+            pg.wait_for_timeout(300)
             counter_sec = dlg.locator("section[aria-label='反面原话']").inner_text()
             runner.check(
                 "抽屉：展示反面原话与机器翻译对照",
                 "反面原话" in counter_sec and "[机器翻译]" in counter_sec,
                 counter_sec.replace("\n", " ")[:160],
-            )
-            runner.check(
-                "抽屉：展示来源构成与打标方式（已排除规则兜底）",
-                "来源构成：" in dlg_text and "模型打标" in dlg_text,
             )
             pg.keyboard.press("Escape")
 

@@ -91,7 +91,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # Switch to template 4 (usd_cost_cap = 3.0) -> 全量 tier ($4.20) is disabled cleanly
-            pg.get_by_role("button", name="竞品动态与情绪周报").click()
+            pg.get_by_role("group", name="报告模板").get_by_role("button", name="竞品动态与情绪周报").click()
             pg.wait_for_timeout(400)
             full_tier_btn = pg.locator("button.card:has-text('全量')").first
             runner.check(

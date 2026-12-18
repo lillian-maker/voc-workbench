@@ -62,14 +62,11 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         main_text = pg.locator("main").inner_text()
         runner.check("product header health = API", f"健康分 {hs_str}" in main_text)
 
-        pg.get_by_role("tab", name="NPS").click()
+        pg.get_by_role("tab", name="口碑与履约").click()
         pg.wait_for_timeout(400)
         main_text = pg.locator("main").inner_text()
         runner.check("product NPS tab = API", nps_str in main_text and f"95% 区间 {lo_str} 至 {hi_str}" in main_text)
-
-        pg.get_by_role("tab", name="物流矩阵").click()
-        pg.wait_for_timeout(300)
-        runner.check("product logistics tab = 未接入", "未接入" in pg.locator("main").inner_text())
+        runner.check("product logistics tab = 未接入", "未接入订单与物流数据" in main_text)
 
         pg.goto(f"{base_url}/#/products")
         pg.wait_for_timeout(1500)

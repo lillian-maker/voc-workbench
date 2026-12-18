@@ -51,6 +51,17 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
+  useEffect(() => {
+    if (currentPath === '/workbench/new') {
+      const hashQuery = window.location.hash.split('?')[1] ?? '';
+      if (new URLSearchParams(hashQuery).get('template')) {
+        const nextHash = `#/reports?new=1&${hashQuery}`;
+        window.history.replaceState(null, '', nextHash);
+        setCurrentPath('/reports');
+      }
+    }
+  }, [currentPath]);
+
   const showToast = (msg: string) => {
     setToastMsg(msg);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -64,7 +75,7 @@ export const App: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleHandoff = async (finding: FindingItem) => {
+  const handleHandoff = async (finding: FindingItem, confirmedCauseNote?: string) => {
     if (!authLevels.l1Summary) {
       showToast('请先在右上角「连接专家」中至少开启 L1 授权，再打包交接给 Sage App 的专家。');
       setConnectModalOpen(true);
@@ -81,6 +92,7 @@ export const App: React.FC = () => {
       title: finding.title,
       severity: finding.priority,
       item_type: finding.isSafety ? 'risk' : 'improve',
+      confirmed_cause_note: confirmedCauseNote,
     });
     if (result.live && result.data) {
       setOverviewVersion((v) => v + 1);
@@ -122,11 +134,16 @@ export const App: React.FC = () => {
       );
     }
     if (currentPath === '/workbench/new') {
+      const hashQuery = window.location.hash.split('?')[1] ?? '';
+      if (new URLSearchParams(hashQuery).get('template')) {
+        return <ReportsPage onToast={showToast} onNavigate={navigate} />;
+      }
       return (
         <QueryPage
           initialQuery={pendingQuery}
           onToast={showToast}
           onNavigate={navigate}
+          onLabelCorrected={() => setOverviewVersion((v) => v + 1)}
         />
       );
     }
@@ -181,6 +198,10 @@ export const App: React.FC = () => {
         onClose={() => setSelectedFinding(null)}
         onHandoff={handleHandoff}
         onCauseConfirmed={() => setOverviewVersion((v) => v + 1)}
+        onLabelCorrected={() => {
+          setOverviewVersion((v) => v + 1);
+          showToast('标签已人工改判并写入，全工作台指标已实时重算。');
+        }}
       />
 
       <ConnectExpertModal

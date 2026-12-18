@@ -19,6 +19,8 @@ from ..analytics.effect_review import (
 )
 from ..analytics.sound_base import dual_sort_themes
 from ..analytics.workspace_views import (
+    _CORE_THEMES_BY_ID,
+    build_action_attribution,
     build_effect_attribution_series,
     build_overview_findings,
     build_product_detail,
@@ -114,7 +116,7 @@ def _required_roles(method: str, path: str) -> Optional[frozenset]:
     if method != "POST":
         return None
     wb = "/api/v1/workbench/"
-    if path in (wb + "reports/generate", wb + "actions/handoff", wb + "onboarding/submit") or (
+    if path in (wb + "reports/generate", wb + "actions/handoff", wb + "onboarding/submit", wb + "labels/correct") or (
         path.startswith(wb + "reports/") and path.endswith("/appeal")
     ):
         return _OPERATOR_ROLES
@@ -463,9 +465,30 @@ class VocApiRouter:
         theme_id = str(params.get("theme_id") or "").strip()
         sentiment = str(params.get("sentiment") or "").strip().lower()
         keyword = str(params.get("keyword") or "").strip().lower()
+        source_lang = str(params.get("source_lang") or params.get("lang") or "").strip().lower()
+        raw_rating = params.get("rating")
+        rating_exact: Optional[int] = None
+        if raw_rating not in (None, "", "all"):
+            try:
+                rating_exact = int(raw_rating)
+            except (TypeError, ValueError):
+                rating_exact = None
+        raw_rmin = params.get("rating_min")
+        raw_rmax = params.get("rating_max")
+        rating_min = int(raw_rmin) if raw_rmin not in (None, "") else None
+        rating_max = int(raw_rmax) if raw_rmax not in (None, "") else None
+
         include_vine = _parse_bool(params.get("include_vine"))
         slice_filters = _parse_slice_filters(params)
-        has_slice = bool(slice_filters["window_days"] or slice_filters["country_code"] or not include_vine)
+        has_slice = bool(
+            slice_filters["window_days"]
+            or slice_filters["country_code"]
+            or source_lang
+            or rating_exact is not None
+            or rating_min is not None
+            or rating_max is not None
+            or not include_vine
+        )
         needs_post_filter = bool(theme_id or sentiment or keyword or has_slice)
         voices = self.db.tenant_select(
             "voices",
@@ -483,15 +506,28 @@ class VocApiRouter:
             country_code=slice_filters["country_code"],
             source_domain=slice_filters["source_domain"],
         )
-        if theme_id or sentiment:
-            lbls = countable_labels(
-                self.db.tenant_select(
-                    "label_results",
-                    tenant_id=tenant_id,
-                    workspace_id=workspace_id,
-                    where="is_countable = 1",
-                )
+        lbls = countable_labels(
+            self.db.tenant_select(
+                "label_results",
+                tenant_id=tenant_id,
+                workspace_id=workspace_id,
+                where="is_countable = 1",
             )
+        )
+        themes_rows = self.db.tenant_select(
+            "theme_trees", tenant_id=tenant_id, workspace_id=workspace_id
+        )
+        theme_name_map = {
+            **{tid: str(t["name_cn"]) for tid, t in _CORE_THEMES_BY_ID.items()},
+            **{str(t["theme_id"]): str(t["name_cn"]) for t in themes_rows},
+        }
+        primary_label_by_vid: Dict[str, Mapping[str, Any]] = {}
+        for lb in lbls:
+            vid = str(lb["voice_id"])
+            if vid not in primary_label_by_vid or str(lb.get("label_method")) == "human":
+                primary_label_by_vid[vid] = lb
+
+        if theme_id or sentiment:
             matched_ids = {
                 str(lb["voice_id"])
                 for lb in lbls
@@ -499,6 +535,17 @@ class VocApiRouter:
                 and (not sentiment or str(lb.get("sentiment") or "").lower() == sentiment)
             }
             voices = [v for v in voices if str(v["voice_id"]) in matched_ids]
+        if source_lang and source_lang != "all":
+            voices = [v for v in voices if str(v.get("source_lang") or "").lower() == source_lang]
+        if rating_exact is not None:
+            voices = [
+                v for v in voices
+                if v.get("rating") is not None and int(round(float(v["rating"]))) == rating_exact
+            ]
+        if rating_min is not None:
+            voices = [v for v in voices if v.get("rating") is not None and float(v["rating"]) >= rating_min]
+        if rating_max is not None:
+            voices = [v for v in voices if v.get("rating") is not None and float(v["rating"]) <= rating_max]
         if keyword:
             voices = [
                 v
@@ -522,9 +569,31 @@ class VocApiRouter:
                     "product_id": v["product_id"],
                     "source_domain": v["source_domain"],
                     "source_lang": v.get("source_lang"),
+                    "country_code": v.get("country_code"),
+                    "occurred_at": str(v.get("occurred_at") or "")[:10],
                     "rating": v["rating"],
                     "content_redacted": v["content_redacted"],
                     "translated_zh": v.get("translated_zh"),
+                    "theme_id": (
+                        str(primary_label_by_vid[str(v["voice_id"])]["theme_id"])
+                        if str(v["voice_id"]) in primary_label_by_vid
+                        else None
+                    ),
+                    "theme_name": (
+                        theme_name_map.get(str(primary_label_by_vid[str(v["voice_id"])]["theme_id"]))
+                        if str(v["voice_id"]) in primary_label_by_vid
+                        else None
+                    ),
+                    "sentiment": (
+                        str(primary_label_by_vid[str(v["voice_id"])].get("sentiment"))
+                        if str(v["voice_id"]) in primary_label_by_vid
+                        else None
+                    ),
+                    "label_method": (
+                        str(primary_label_by_vid[str(v["voice_id"])].get("label_method"))
+                        if str(v["voice_id"]) in primary_label_by_vid
+                        else None
+                    ),
                 }
                 for v in voices
             ],
@@ -591,19 +660,48 @@ class VocApiRouter:
             workspace_id=workspace_id,
             order_by="created_at DESC",
         )
+        snaps = self.db.tenant_select(
+            "action_handoff_snapshots",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+        )
+        snap_by_aid = {str(s["action_id"]): dict(s) for s in snaps}
+        products, raw_voices, labels, themes, _ = self._product_tables(tenant_id, workspace_id)
+        voices, _ = filter_voices(raw_voices, include_vine=_parse_bool(params.get("include_vine")))
+        prod_title_by_id = {str(p["product_id"]): str(p["title"]) for p in products}
+        theme_name_by_id = {
+            **{tid: str(t["name_cn"]) for tid, t in _CORE_THEMES_BY_ID.items()},
+            **{str(t["theme_id"]): str(t["name_cn"]) for t in themes},
+        }
+
         enriched = []
         for a in actions:
             item = dict(a)
             item["status_cn"] = STATUS_CN_MAP.get(str(a["status"]), str(a["status"]))
+            item["product_title"] = prod_title_by_id.get(str(a.get("product_id") or ""), str(a.get("product_id") or ""))
+            tid = str(a.get("theme_id") or "").strip() or None
+            item["theme_name"] = theme_name_by_id.get(tid) if tid else None
+            snap = snap_by_aid.get(str(a["action_id"]))
+            item["baseline_snapshot"] = snap
+            item["action_attribution"] = build_action_attribution(
+                item, products, voices, labels, themes, snapshot=snap
+            )
             enriched.append(item)
-        products, voices, labels, _themes, _ = self._product_tables(tenant_id, workspace_id)
         attribution = build_effect_attribution_series(products, voices, labels, enriched)
+        requested_aid = str(params.get("action_id") or "").strip()
+        selected_attr = None
+        if requested_aid:
+            matched_act = next((a for a in enriched if str(a["action_id"]) == requested_aid), None)
+            selected_attr = matched_act["action_attribution"] if matched_act else None
+        elif enriched:
+            selected_attr = enriched[0]["action_attribution"]
         return {
             "capability": "voc.get_effect_review",
             "total_actions": len(enriched),
             "relapsed_count": sum(1 for a in enriched if int(a.get("is_relapsed") or 0) == 1),
             "actions": enriched,
             "attribution": attribution,
+            "selected_action_attribution": selected_attr,
         }
 
     def _cap_get_report(
@@ -1153,6 +1251,7 @@ class VocApiRouter:
             overview["findings"] = findings_view["findings"]
             overview["all_urgent_count"] = findings_view["all_urgent_count"]
             overview["all_opportunity_count"] = findings_view["all_opportunity_count"]
+            overview["competitor_gap_opportunities"] = findings_view["competitor_gap_opportunities"]
             overview["kpi_pulse"] = findings_view["kpi_pulse"]
             overview["available_filters"] = findings_view["available_filters"]
             overview["active_filters"] = findings_view["active_filters"]
@@ -1167,6 +1266,22 @@ class VocApiRouter:
                 confirmed_keys=self._confirmed_cause_keys(tenant_id, workspace_id),
                 include_all=_parse_bool(params.get("all")),
             )
+
+        if m == "GET" and clean_path == "/api/v1/workbench/themes":
+            return 200, {
+                "themes": [
+                    {
+                        "theme_id": tid,
+                        "name_cn": str(t["name_cn"]),
+                        "dept_owner": str(t.get("dept_owner") or ""),
+                        "risk_level": str(t.get("risk_level") or "P2"),
+                    }
+                    for tid, t in sorted(_CORE_THEMES_BY_ID.items())
+                ]
+            }
+
+        if m == "POST" and clean_path == "/api/v1/workbench/labels/correct":
+            return self._correct_voice_label(tenant_id, workspace_id, user_id, role, params)
 
         if m == "GET" and clean_path == "/api/v1/workbench/onboarding":
             return 200, get_onboarding_status(self.db, tenant_id, workspace_id)
@@ -1402,6 +1517,36 @@ class VocApiRouter:
             sla_hours = _SLA_HOURS_BY_SEVERITY.get(severity, 72)
             sla_due_at = (datetime.now(timezone.utc) + timedelta(hours=sla_hours)).isoformat()
 
+            # Compute immutable baseline snapshot at handoff time for accurate post-launch attribution
+            _prods, raw_vs, all_lbs, _ths, _acts = self._product_tables(tenant_id, workspace_id)
+            clean_vs, _ = filter_voices(raw_vs, include_vine=False)
+            prod_vs = [v for v in clean_vs if str(v["product_id"]) == product_id]
+            prod_vids = {str(v["voice_id"]) for v in prod_vs}
+            cnt_lbs = [lb for lb in countable_labels(all_lbs) if str(lb["voice_id"]) in prod_vids]
+            rated_vals = [float(v["rating"]) for v in prod_vs if v.get("rating") is not None]
+            baseline_avg_rating = round(sum(rated_vals) / len(rated_vals), 2) if rated_vals else None
+            if theme_id and cnt_lbs:
+                baseline_samples = len(cnt_lbs)
+                neg_lbs = [
+                    lb for lb in cnt_lbs
+                    if str(lb["theme_id"]) == str(theme_id) and str(lb.get("sentiment")) == "negative"
+                ]
+                baseline_rate_pct = round((len(neg_lbs) / baseline_samples) * 100.0, 2)
+                quote_ids = [str(lb["voice_id"]) for lb in neg_lbs[:5]]
+            elif rated_vals:
+                baseline_samples = len(rated_vals)
+                neg_vs = [v for v in prod_vs if v.get("rating") is not None and float(v["rating"]) <= 2.0]
+                baseline_rate_pct = round((len(neg_vs) / baseline_samples) * 100.0, 2)
+                quote_ids = [str(v["voice_id"]) for v in neg_vs[:5]]
+            else:
+                baseline_samples = 0
+                baseline_rate_pct = None
+                quote_ids = []
+
+            raw_note = str(params.get("confirmed_cause_note") or "").strip()
+            safe_note = redact_pii(raw_note)[0] if raw_note else None
+            snapshot_id = f"snap_{uuid.uuid4().hex[:12]}"
+
             with self.db.transaction():
                 self.db.execute(
                     """
@@ -1424,6 +1569,29 @@ class VocApiRouter:
                         sla_due_at,
                     ),
                 )
+                self.db.execute(
+                    """
+                    INSERT INTO action_handoff_snapshots (
+                        snapshot_id, tenant_id, workspace_id, action_id, product_id, theme_id,
+                        baseline_rate_pct, baseline_avg_rating, baseline_samples,
+                        quote_ids_json, confirmed_cause_note
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        snapshot_id,
+                        tenant_id,
+                        workspace_id,
+                        action_id,
+                        product_id,
+                        theme_id,
+                        baseline_rate_pct,
+                        baseline_avg_rating,
+                        baseline_samples,
+                        json.dumps(quote_ids, ensure_ascii=False),
+                        safe_note,
+                    ),
+                )
 
             write_audit_log(
                 self.db,
@@ -1435,8 +1603,20 @@ class VocApiRouter:
                 resource_type="action_items",
                 resource_id=action_id,
                 status="allowed",
-                details={"app_task_id": app_task_id, "severity": severity},
+                details={"app_task_id": app_task_id, "severity": severity, "snapshot_id": snapshot_id},
             )
+
+            baseline_snapshot = {
+                "snapshot_id": snapshot_id,
+                "action_id": action_id,
+                "product_id": product_id,
+                "theme_id": theme_id,
+                "baseline_rate_pct": baseline_rate_pct,
+                "baseline_avg_rating": baseline_avg_rating,
+                "baseline_samples": baseline_samples,
+                "quote_ids": quote_ids,
+                "confirmed_cause_note": safe_note,
+            }
 
             return 201, {
                 "action_id": action_id,
@@ -1445,6 +1625,7 @@ class VocApiRouter:
                 "status_cn": STATUS_CN_MAP["pending_handoff"],
                 "severity": severity,
                 "sla_due_at": sla_due_at,
+                "baseline_snapshot": baseline_snapshot,
                 "sage_app_handoff_package": {
                     "source": "voc_workbench",
                     "action_id": action_id,
@@ -1454,6 +1635,7 @@ class VocApiRouter:
                     "title": safe_title,
                     "severity": severity,
                     "sla_due_at": sla_due_at,
+                    "baseline_snapshot": baseline_snapshot,
                 },
             }
 
@@ -1494,6 +1676,174 @@ class VocApiRouter:
             return self._action_callback(clean_path, params, tenant_id, workspace_id, user_id, role)
 
         return 404, {"error": "not_found", "message": f"No route for {m} {clean_path}"}
+
+    def _correct_voice_label(
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        user_id: str,
+        role: str,
+        params: Mapping[str, Any],
+    ) -> Tuple[int, Dict[str, Any]]:
+        """Write seller human label correction directly into label_results (label_method='human', is_countable=1)."""
+        voice_id = str(params.get("voice_id") or "").strip()
+        theme_id = str(params.get("theme_id") or "").strip()
+        prev_theme_id = str(params.get("previous_theme_id") or "").strip() or None
+        raw_sent = str(params.get("sentiment") or "").strip().lower()
+        claim_id = str(params.get("claim_id") or voice_id).strip()
+
+        if not voice_id or not theme_id:
+            return 400, {"error": "bad_request", "message": "voice_id and theme_id are required"}
+
+        voices = self.db.tenant_select(
+            "voices",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="voice_id = ?",
+            params=(voice_id,),
+        )
+        if not voices:
+            return 404, {"error": "not_found", "message": f"Voice '{voice_id}' not found"}
+        voice = voices[0]
+
+        tenant_themes = {
+            str(t["theme_id"]): t
+            for t in self.db.tenant_select("theme_trees", tenant_id=tenant_id, workspace_id=workspace_id)
+        }
+        tmeta = tenant_themes.get(theme_id) or _CORE_THEMES_BY_ID.get(theme_id)
+        if tmeta is None:
+            return 400, {"error": "bad_request", "message": f"Unknown theme_id '{theme_id}'"}
+
+        if raw_sent and raw_sent not in ("positive", "neutral", "negative", "mixed"):
+            return 400, {"error": "bad_request", "message": "sentiment must be positive/neutral/negative/mixed"}
+
+        existing_labels = self.db.tenant_select(
+            "label_results",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="voice_id = ?",
+            params=(voice_id,),
+        )
+        target_row = None
+        if prev_theme_id:
+            target_row = next((r for r in existing_labels if str(r["theme_id"]) == prev_theme_id), None)
+        if target_row is None:
+            target_row = next(
+                (r for r in existing_labels if int(r.get("is_countable") or 0) == 1),
+                existing_labels[0] if existing_labels else None,
+            )
+
+        if raw_sent:
+            sentiment = raw_sent
+        elif target_row is not None:
+            sentiment = str(target_row.get("sentiment") or "neutral")
+        elif voice.get("rating") is not None:
+            r = float(voice["rating"])
+            sentiment = "positive" if r >= 4.0 else ("negative" if r <= 2.0 else "neutral")
+        else:
+            sentiment = "neutral"
+
+        intent = "defect" if sentiment == "negative" else ("praise" if sentiment == "positive" else "general")
+
+        with self.db.transaction():
+            if theme_id not in tenant_themes:
+                self.db.execute(
+                    """
+                    INSERT OR IGNORE INTO theme_trees (
+                        theme_id, tenant_id, workspace_id, layer, parent_id,
+                        name_cn, name_en, definition, dept_owner, risk_level,
+                        gate_status, confidence_floor
+                    ) VALUES (?, ?, ?, 'core', NULL, ?, ?, ?, ?, ?, 'passed', ?)
+                    """,
+                    (
+                        theme_id,
+                        tenant_id,
+                        workspace_id,
+                        str(tmeta.get("name_cn") or theme_id),
+                        str(tmeta.get("name_en") or theme_id),
+                        str(tmeta.get("definition") or ""),
+                        str(tmeta.get("dept_owner") or "Quality & Compliance"),
+                        str(tmeta.get("risk_level") or "P2"),
+                        float(tmeta.get("confidence_floor") or 0.7),
+                    ),
+                )
+            if target_row is not None:
+                label_id = str(target_row["label_id"])
+                self.db.execute(
+                    """
+                    UPDATE label_results
+                    SET theme_id = ?,
+                        sentiment = ?,
+                        intent = ?,
+                        confidence = 1.0,
+                        label_method = 'human',
+                        is_countable = 1,
+                        model_version = 'human_correction',
+                        api_route = 'HUMAN'
+                    WHERE label_id = ? AND tenant_id = ? AND workspace_id = ?
+                    """,
+                    (theme_id, sentiment, intent, label_id, tenant_id, workspace_id),
+                )
+            else:
+                label_id = f"lbl_hum_{uuid.uuid4().hex[:10]}"
+                self.db.execute(
+                    """
+                    INSERT INTO label_results (
+                        label_id, tenant_id, workspace_id, voice_id, theme_id,
+                        sentiment, intensity, intent, persona, confidence,
+                        label_method, is_countable, model_version, api_route
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'parent', 1.0, 'human', 1, 'human_correction', 'HUMAN')
+                    """,
+                    (
+                        label_id,
+                        tenant_id,
+                        workspace_id,
+                        voice_id,
+                        theme_id,
+                        sentiment,
+                        4 if sentiment == "negative" else 3,
+                        intent,
+                    ),
+                )
+
+        record_event(
+            self.db,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            user_role=role,
+            event_name="wb_label_feedback",
+            props={"theme_id": theme_id, "feedback_type": "wrong_label", "claim_id": claim_id},
+            origin="client",
+        )
+        write_audit_log(
+            self.db,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            actor_id=user_id,
+            actor_type="user",
+            action="workbench_label_correct",
+            resource_type="label_results",
+            resource_id=label_id,
+            status="allowed",
+            details={
+                "voice_id": voice_id,
+                "previous_theme_id": prev_theme_id,
+                "theme_id": theme_id,
+                "sentiment": sentiment,
+            },
+        )
+        return 200, {
+            "label_id": label_id,
+            "voice_id": voice_id,
+            "product_id": voice["product_id"],
+            "theme_id": theme_id,
+            "theme_name_cn": str(tmeta.get("name_cn") or theme_id),
+            "sentiment": sentiment,
+            "label_method": "human",
+            "is_countable": 1,
+            "updated": True,
+        }
 
     def _action_callback(
         self,

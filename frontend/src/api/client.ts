@@ -8,6 +8,19 @@ export interface HandoffPayload {
   severity: string;
   item_type?: HandoffItemType;
   theme_id?: string;
+  confirmed_cause_note?: string;
+}
+
+export interface BaselineSnapshot {
+  snapshot_id: string;
+  action_id: string;
+  product_id: string;
+  theme_id: string | null;
+  baseline_rate_pct: number | null;
+  baseline_avg_rating: number | null;
+  baseline_samples: number;
+  quote_ids?: string[];
+  confirmed_cause_note?: string | null;
 }
 
 export interface HandoffResponse {
@@ -15,6 +28,7 @@ export interface HandoffResponse {
   app_task_id: string;
   status_cn: string;
   sla_due_at?: string;
+  baseline_snapshot?: BaselineSnapshot;
 }
 
 export interface QueryQuote {
@@ -22,9 +36,28 @@ export interface QueryQuote {
   product_id: string;
   source_domain: string;
   source_lang?: string | null;
+  country_code?: string | null;
+  occurred_at?: string | null;
   rating: number | null;
   content_redacted: string;
   translated_zh?: string | null;
+  theme_id?: string | null;
+  theme_name?: string | null;
+  sentiment?: string | null;
+  label_method?: string | null;
+}
+
+export interface QueryFilters {
+  product_id?: string;
+  theme_id?: string;
+  sentiment?: string;
+  country?: string;
+  source_domain?: string;
+  source_lang?: string;
+  rating?: number | null;
+  window_days?: number | null;
+  keyword?: string;
+  limit?: number;
 }
 
 /**
@@ -121,11 +154,25 @@ export async function postActionHandoff(
 
 export async function postSmartQuery(
   query: string,
-  productId?: string
+  productIdOrFilters?: string | QueryFilters
 ): Promise<SmartQueryResult> {
   try {
-    const bodyPayload: Record<string, string> = { query };
-    if (productId) bodyPayload.product_id = productId;
+    const bodyPayload: Record<string, unknown> = { query };
+    if (typeof productIdOrFilters === 'string' && productIdOrFilters) {
+      bodyPayload.product_id = productIdOrFilters;
+    } else if (productIdOrFilters && typeof productIdOrFilters === 'object') {
+      const f = productIdOrFilters;
+      if (f.product_id) bodyPayload.product_id = f.product_id;
+      if (f.theme_id) bodyPayload.theme_id = f.theme_id;
+      if (f.sentiment) bodyPayload.sentiment = f.sentiment;
+      if (f.country) bodyPayload.country = f.country;
+      if (f.source_domain) bodyPayload.source_domain = f.source_domain;
+      if (f.source_lang) bodyPayload.source_lang = f.source_lang;
+      if (f.rating !== undefined && f.rating !== null) bodyPayload.rating = f.rating;
+      if (f.window_days && f.window_days > 0) bodyPayload.window_days = f.window_days;
+      if (f.keyword) bodyPayload.keyword = f.keyword;
+      if (f.limit) bodyPayload.limit = f.limit;
+    }
     const res = await fetchWithTimeout(
       '/api/v1/workbench/query',
       { method: 'POST', headers: authHeaders(), body: JSON.stringify(bodyPayload) },
@@ -356,25 +403,55 @@ export const postReportAppeal = (reportId: string, reason: string) =>
     { reason }
   );
 
+export interface AttributionPoint {
+  label: string;
+  treatment: number | null;
+  control: number | null;
+  own_samples: number;
+  control_samples: number;
+  isIntervention?: boolean;
+}
+
+export interface ActionAttribution {
+  action_id: string;
+  product_id: string;
+  product_title: string;
+  theme_id: string | null;
+  theme_name: string | null;
+  scope_label: string;
+  metric_label: string;
+  has_live_series: boolean;
+  has_intervention: boolean;
+  before_rate_pct: number | null;
+  after_rate_pct: number | null;
+  own_delta_pp: number | null;
+  control_delta_pp: number | null;
+  net_delta_pp: number | null;
+  before_samples: number;
+  after_samples: number;
+  before_quotes: OverviewQuote[];
+  after_quotes: OverviewQuote[];
+  baseline_snapshot?: BaselineSnapshot | null;
+  series: AttributionPoint[];
+}
+
 export interface LiveAction {
   action_id: string;
+  product_id?: string;
+  product_title?: string;
+  theme_id?: string | null;
+  theme_name?: string | null;
   title: string;
   severity: string;
   item_type: string;
   status: string;
   status_cn: string;
   sla_due_at: string | null;
+  launched_at?: string | null;
   created_at: string;
   is_relapsed: number;
-}
-
-export interface AttributionPoint {
-  label: string;
-  treatment: number;
-  control: number;
-  own_samples: number;
-  control_samples: number;
-  isIntervention?: boolean;
+  baseline_snapshot?: BaselineSnapshot | null;
+  action_attribution?: ActionAttribution | null;
 }
 
 export interface EffectAttribution {
@@ -387,13 +464,40 @@ export interface EffectAttribution {
   series: AttributionPoint[];
 }
 
-export const getActions = () =>
+export const getActions = (actionId?: string) =>
   getJson<{
     total_actions: number;
     relapsed_count: number;
     actions: LiveAction[];
     attribution?: EffectAttribution;
-  }>('/api/v1/workbench/actions');
+    selected_action_attribution?: ActionAttribution | null;
+  }>(actionId ? `/api/v1/workbench/actions?action_id=${encodeURIComponent(actionId)}` : '/api/v1/workbench/actions');
+
+export interface ThemeCatalogItem {
+  theme_id: string;
+  name_cn: string;
+  dept_owner: string;
+  risk_level: string;
+}
+
+export const getThemes = () => getJson<{ themes: ThemeCatalogItem[] }>('/api/v1/workbench/themes');
+
+export const postCorrectLabel = (payload: {
+  voice_id: string;
+  theme_id: string;
+  previous_theme_id?: string | null;
+  sentiment?: 'positive' | 'neutral' | 'negative';
+  claim_id?: string;
+}) =>
+  postJson<{
+    label_id: string;
+    voice_id: string;
+    theme_id: string;
+    theme_name_cn: string;
+    sentiment: string;
+    label_method: string;
+    updated: boolean;
+  }>('/api/v1/workbench/labels/correct', payload);
 
 export interface DataFreshness {
   updated_at: string | null;
@@ -484,10 +588,29 @@ export function buildSliceQuery(filters?: SliceFilters & { all?: boolean }): str
   return s ? `?${s}` : '';
 }
 
+export interface SubIssueItem {
+  label: string;
+  count: number;
+}
+
+export interface CompetitorGapOpportunity {
+  theme_id: string;
+  theme_name: string;
+  competitor_count: number;
+  competitor_median_neg_pct: number;
+  own_neg_pct: number | null;
+  advantage_pp: number;
+  pain_quotes: OverviewQuote[];
+  handoff_target: string;
+}
+
 export interface OverviewFinding {
   finding_id: string;
   layer: 'urgent' | 'opportunity';
+  opportunity_type?: '主图卖点放大' | '竞品短板反击';
   priority: 'P0' | 'P1' | 'P2';
+  priority_score?: number;
+  priority_reason?: string;
   is_safety: boolean;
   product_id: string;
   product_title: string;
@@ -507,6 +630,11 @@ export interface OverviewFinding {
   delta_pp: number | null;
   delta_text: string;
   baseline_text: string;
+  competitor_median_rate_pct?: number | null;
+  delta_vs_comp_pp?: number | null;
+  competitor_pain_rate_pct?: number | null;
+  competitor_pain_quotes?: OverviewQuote[];
+  sub_issues?: SubIssueItem[];
   quotes: OverviewQuote[];
   counter_quotes?: OverviewQuote[];
   weekly_trend?: WeeklyTrendPoint[];
@@ -539,6 +667,7 @@ export interface OverviewStats {
   findings?: OverviewFinding[];
   all_urgent_count?: number;
   all_opportunity_count?: number;
+  competitor_gap_opportunities?: CompetitorGapOpportunity[];
   kpi_pulse?: KpiPulse;
   available_filters?: AvailableFilters;
   active_filters?: ActiveFilters;
@@ -699,7 +828,11 @@ export interface ProductQuote {
   occurred_at: string;
   source_domain: string;
   platform: string;
+  country_code?: string | null;
+  theme_id?: string | null;
   theme_name: string | null;
+  sentiment?: string | null;
+  label_method?: string | null;
 }
 
 export interface MatrixCell {
@@ -762,6 +895,7 @@ export interface ProductThemeRow {
   ci_pct: [number, number];
   positive_rate_pct: number;
   recommendation: string | null;
+  sub_issues?: SubIssueItem[];
 }
 
 export interface ProductDetail {

@@ -81,20 +81,23 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             f"{before and before.group(1)} -> {after and after.group(1)}",
         )
 
-        # 5 报告（从查数页深度分析生成）
+        # 5 报告（在报告中心 2 步新建并生成）
+        pg.get_by_role("navigation", name="主导航").get_by_role("button", name="报告").click()
+        pg.wait_for_timeout(1200)
+        pg.get_by_role("button", name="新建深度报告").first.click()
+        pg.wait_for_timeout(300)
         pg.get_by_role("group", name="报告模板").get_by_role("button").first.click()
         pg.wait_for_timeout(300)
         pg.get_by_role("button", name="确认规划并生成报告").click()
         try:
-            pg.get_by_role("button", name="查看报告 →").click(timeout=30000)
-            pg.wait_for_url(re.compile(r"#/reports\?id=rpt_"), timeout=8000)
+            pg.wait_for_url(re.compile(r"#/reports\?id=rpt_"), timeout=30000)
             ok = True
         except Exception as exc:
             ok = False
             print(exc, flush=True)
         pg.wait_for_timeout(2000)
         m = pg.locator("main").inner_text()
-        runner.check("报告：生成后跳到报告页并显示六段正文", ok and "结论摘要" in m, pg.url)
+        runner.check("报告：报告中心 2 步生成并直接打开六段正文", ok and "结论摘要" in m, pg.url)
 
         # 6 效果回看
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="效果回看").click()

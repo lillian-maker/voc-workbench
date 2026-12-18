@@ -4,11 +4,14 @@ import {
   getOverview,
   getReport,
   getReports,
+  getReportTemplates,
   postActionHandoff,
+  postGenerateReport,
   postReportAppeal,
   ReportBody,
   ReportDetail,
   ReportSummary,
+  ReportTier,
 } from '../api/client';
 import { useResource } from '../api/useResource';
 import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data/reportCatalog';
@@ -24,6 +27,36 @@ interface Props {
 
 type LoadState = 'loading' | 'ready' | 'failed';
 
+const BUDGET_TIERS: {
+  id: ReportTier;
+  sampleScope: string;
+  eta: string;
+  desc: string;
+  quoteCap: string;
+}[] = [
+  {
+    id: '标准',
+    sampleScope: '近 30 天本品与竞品全部声音',
+    eta: '约 3 分钟',
+    desc: '适合周会与月度例行查看，附分子分母、区间与原话抽样。',
+    quoteCap: '最多引用 15 条原话',
+  },
+  {
+    id: '深度',
+    sampleScope: '近 90 天，加深 1+10 竞品对照',
+    eta: '约 8 分钟',
+    desc: '主题细分到子问题，竞品逐个对照。',
+    quoteCap: '最多引用 40 条原话',
+  },
+  {
+    id: '全量',
+    sampleScope: '近 180 天跨平台，联合退货表与工单表',
+    eta: '约 15 分钟',
+    desc: '做根因归因与批次排查。',
+    quoteCap: '最多引用 100 条原话',
+  },
+];
+
 const METRIC_LABELS: Record<string, string> = {
   calibrated_nps: '推荐意愿（估算）',
   over_promise_ratio: '卖点过度承诺占比',
@@ -35,6 +68,15 @@ const OWNER_LABELS: Record<string, string> = {
   product_rd: '产品研发',
   ops_quality: '运营品控',
 };
+
+const REPORT_SECTIONS = [
+  { id: 'rpt-sec-1', label: '1. 结论摘要' },
+  { id: 'rpt-sec-2', label: '2. 关键发现' },
+  { id: 'rpt-sec-3', label: '3. 主题与原话' },
+  { id: 'rpt-sec-4', label: '4. 竞品对照' },
+  { id: 'rpt-sec-5', label: '5. 建议动作' },
+  { id: 'rpt-sec-6', label: '6. 口径与局限' },
+];
 
 function metricLabel(name: string): string {
   if (METRIC_LABELS[name]) return METRIC_LABELS[name];
@@ -81,7 +123,11 @@ function reportToCsv(body: ReportBody): string {
   return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
 }
 
-export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
+export const ReportsPage: React.FC<Props> = ({ onToast }) => {
+  const initialTplParam = Number(readHashParam('template'));
+  const initialTemplate = REPORT_CATALOG.some((c) => c.code === initialTplParam) ? initialTplParam : 1;
+  const openGeneratorOnMount = Boolean(readHashParam('new') === '1' || readHashParam('template'));
+
   const [group, setGroup] = useState<'全部' | ReportGroup>('全部');
   const [reports, setReports] = useState<ReportSummary[]>([]);
   const [listState, setListState] = useState<LoadState>('loading');
@@ -95,7 +141,41 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
   const [appealText, setAppealText] = useState('');
   const [appealSubmitting, setAppealSubmitting] = useState(false);
 
-  const loadList = useCallback(async () => {
+  // Streamlined 2-step report generator state
+  const [generatorOpen, setGeneratorOpen] = useState<boolean>(openGeneratorOnMount);
+  const [selectedCode, setSelectedCode] = useState<number>(initialTemplate);
+  const [budgetTier, setBudgetTier] = useState<ReportTier>('标准');
+  const [generating, setGenerating] = useState(false);
+  const [generateFailure, setGenerateFailure] = useState<FailureKind | null>(null);
+  const [templatesRes, reloadTemplates] = useResource(getReportTemplates);
+
+  const tierInfo = templatesRes.state === 'ready' ? templatesRes.data.templates : null;
+  const firstReportFree = templatesRes.state === 'ready' ? Boolean(templatesRes.data.first_report_free_available) : false;
+  const subscriptionName = templatesRes.state === 'ready' ? templatesRes.data.subscription_name_cn : undefined;
+  const selectedTemplate = catalogItem(selectedCode);
+  const selectedBudget = BUDGET_TIERS.find((b) => b.id === budgetTier) ?? BUDGET_TIERS[0];
+
+  const findTierQuote = (code: number, tier: ReportTier) => {
+    const info = tierInfo?.find((t) => t.template_code === code);
+    return info?.tiers.find((t) => t.tier === tier);
+  };
+
+  const tierAvailable = (code: number, tier: ReportTier): boolean => {
+    const q = findTierQuote(code, tier);
+    return q ? q.available : true;
+  };
+
+  const formatBillingLabel = (code: number, tier: ReportTier): string => {
+    const q = findTierQuote(code, tier);
+    if (!q) return '按价目表计费，超预算不扣费';
+    if (q.is_first_free) return '首份报告免费（0 点）';
+    if (q.pricing_pending_t1 || (q.catalog_credits_price ?? 0) === 0) {
+      return '按价目表计 0 点（正式定价待定，超预算不扣费）';
+    }
+    return `预计消耗 ${q.effective_credits_price ?? q.catalog_credits_price} 点（超预算不扣费）`;
+  };
+
+  const loadList = useCallback(async (selectId?: string) => {
     setListState('loading');
     const res = await getReports();
     if (!res.data || res.kind) {
@@ -105,7 +185,11 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
     }
     setReports(res.data.reports);
     setListState('ready');
-    setActiveId((cur) => cur ?? res.data?.reports[0]?.report_id ?? null);
+    if (selectId) {
+      setActiveId(selectId);
+    } else {
+      setActiveId((cur) => cur ?? res.data?.reports[0]?.report_id ?? null);
+    }
   }, []);
 
   useEffect(() => {
@@ -136,6 +220,42 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
       cancelled = true;
     };
   }, [activeId, detailNonce]);
+
+  const handleGenerate = async () => {
+    setGenerating(true);
+    setGenerateFailure(null);
+    const res = await postGenerateReport(selectedCode, budgetTier);
+    setGenerating(false);
+    if (res.status === 200 && res.data) {
+      const freeNote = res.data.budget?.is_first_free ? '（已享首份免费）' : '';
+      onToast(`《${res.data.template_name_cn}》已生成并发布${freeNote}。`);
+      reloadTemplates();
+      window.history.replaceState(null, '', `#/reports?id=${res.data.report_id}`);
+      await loadList(res.data.report_id);
+      return;
+    }
+    if (res.status === 402) {
+      onToast('该档位超出本报告的预算上限，已取消，不扣费。请换低一档。');
+      return;
+    }
+    if (res.status === 422) {
+      onToast('数据自检未通过，报告未发布。请补充数据后重试。');
+      return;
+    }
+    if (res.kind === 'unauthorized' || res.kind === 'forbidden') {
+      setGenerateFailure(res.kind);
+      return;
+    }
+    if (!res.live) setGenerateFailure('server_error');
+    onToast(res.live ? '报告生成失败，请稍后重试。' : '服务暂不可用，报告未生成。');
+  };
+
+  const openGeneratorFor = (code: number) => {
+    setSelectedCode(code);
+    if (!tierAvailable(code, budgetTier)) setBudgetTier('标准');
+    setGeneratorOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const latestByCode = useMemo(() => {
     const map = new Map<number, ReportSummary[]>();
@@ -217,6 +337,11 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
     );
   };
 
+  const scrollToSection = (secId: string) => {
+    const el = document.getElementById(secId);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const renderBody = (body: ReportBody) => {
     const s = body.sections;
     const findings = s.关键发现与数据口径.findings.filter((f) => f.five_tuple);
@@ -225,12 +350,26 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
     const bench = Object.entries(s.竞品与市场对照);
     return (
       <div className="stack-md">
-        <section className="card-subtle">
+        <nav className="report-toc no-print" aria-label="报告六段目录">
+          {REPORT_SECTIONS.map((sec) => (
+            <button
+              key={sec.id}
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ border: '1px solid var(--border-hairline)', fontSize: 12 }}
+              onClick={() => scrollToSection(sec.id)}
+            >
+              {sec.label}
+            </button>
+          ))}
+        </nav>
+
+        <section id="rpt-sec-1" className="card-subtle">
           <h3 className="report-section-title">1. 结论摘要</h3>
           <p className="report-text">{s.结论摘要.summary}</p>
         </section>
 
-        <section className="card-subtle">
+        <section id="rpt-sec-2" className="card-subtle">
           <h3 className="report-section-title">2. 关键发现与数据口径</h3>
           {findings.length === 0 ? (
             <p className="muted report-text">本期没有可计数的发现。</p>
@@ -267,7 +406,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
           )}
         </section>
 
-        <section className="card-subtle">
+        <section id="rpt-sec-3" className="card-subtle">
           <h3 className="report-section-title">3. 重点主题与原话</h3>
           <div className="grid-2">
             <div>
@@ -307,7 +446,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
           </div>
         </section>
 
-        <section className="card-subtle">
+        <section id="rpt-sec-4" className="card-subtle">
           <h3 className="report-section-title">4. 竞品与市场对照</h3>
           {bench.length === 0 ? (
             <p className="muted report-text">本期没有竞品对照数据。</p>
@@ -323,7 +462,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
           )}
         </section>
 
-        <section className="card-subtle">
+        <section id="rpt-sec-5" className="card-subtle">
           <h3 className="report-section-title">5. 建议动作包</h3>
           {s.建议动作包.actions.length === 0 ? (
             <p className="muted report-text">本期没有建议动作。</p>
@@ -356,7 +495,7 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
           )}
         </section>
 
-        <section className="card-subtle">
+        <section id="rpt-sec-6" className="card-subtle">
           <h3 className="report-section-title">6. 口径与局限声明</h3>
           <ul className="report-list">
             {s.口径与局限声明.disclaimers.map((d) => (
@@ -374,13 +513,149 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
         <div>
           <h1 className="page-title">报告中心</h1>
           <p className="page-subtitle">
-            8 类标准报告，统一六段式阅读：结论、发现与口径、主题与原话、竞品对照、建议动作、口径与局限。支持导出与发布后 72 小时内申诉。
+            8 类标准报告按 4 组管理，支持 2 步直达生成、六段式结构阅读、导出 CSV/PDF 与发布后 72 小时内数据异议申诉。
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => onNavigate('/workbench/new')}>
-          新建深度分析
+        <button
+          type="button"
+          className="btn btn-primary"
+          aria-expanded={generatorOpen}
+          onClick={() => setGeneratorOpen((v) => !v)}
+        >
+          {generatorOpen ? '收起新建报告面板' : '新建深度报告'}
         </button>
       </div>
+
+      {/* Streamlined 2-Step Report Generator */}
+      {generatorOpen && (
+        <section className="card stack-md" aria-label="新建深度报告" style={{ borderColor: 'var(--chart-blue-3)' }}>
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <div>
+              <h2 className="section-title">2 步生成标准深度报告</h2>
+              <p className="page-subtitle">
+                选报告模板与分析档位后直接生成，系统自动完成数据自检与脱敏发布；超预算上限或未通过自检严格不扣费。
+              </p>
+            </div>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {subscriptionName && <span className="badge badge-neutral">当前订阅：{subscriptionName}</span>}
+              {firstReportFree && <span className="badge badge-success">首份报告免费</span>}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 8 }}>
+              第 1 步：选择报告类型（4 组 8 类）
+            </div>
+            <div className="grid-4" role="group" aria-label="报告模板">
+              {REPORT_CATALOG.map((item) => {
+                const selected = item.code === selectedCode;
+                return (
+                  <button
+                    key={item.code}
+                    type="button"
+                    aria-pressed={selected}
+                    className="card card-clickable card-button"
+                    style={{
+                      padding: 12,
+                      borderColor: selected ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
+                      background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                    }}
+                    onClick={() => {
+                      setSelectedCode(item.code);
+                      if (!tierAvailable(item.code, budgetTier)) setBudgetTier('标准');
+                    }}
+                  >
+                    <div className="row-between" style={{ marginBottom: 4 }}>
+                      <span className="badge badge-neutral">{item.group}</span>
+                      {(latestByCode.get(item.code)?.length ?? 0) > 0 && (
+                        <span style={{ fontSize: 11, color: 'var(--status-success)', fontWeight: 600 }}>已有历史版</span>
+                      )}
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', marginBottom: 4 }}>{item.title}</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{item.scope}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)', marginBottom: 8 }}>
+              第 2 步：选择分析深度档位与计费确认
+            </div>
+            <div className="grid-3">
+              {BUDGET_TIERS.map((tier) => {
+                const available = tierAvailable(selectedCode, tier.id);
+                const selected = budgetTier === tier.id;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    disabled={!available || generating}
+                    aria-pressed={selected}
+                    className="card card-clickable card-button"
+                    style={{
+                      padding: 14,
+                      opacity: available ? 1 : 0.55,
+                      borderColor: selected ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
+                      background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                    }}
+                    onClick={() => setBudgetTier(tier.id)}
+                  >
+                    <div className="row-between" style={{ marginBottom: 4 }}>
+                      <strong style={{ fontSize: 'var(--text-base)' }}>{tier.id}档</strong>
+                      <span className="badge badge-neutral">{tier.eta}</span>
+                    </div>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginBottom: 6 }}>
+                      {tier.sampleScope} · {tier.quoteCap}
+                    </div>
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)', fontWeight: 600 }}>
+                      {available ? formatBillingLabel(selectedCode, tier.id) : '本报告不提供此档位（超出预算上限）'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {generating && (
+            <StateView
+              kind="computing"
+              variant="bar"
+              title={`正在生成《${selectedTemplate.title}》（${selectedBudget.id}档，${selectedBudget.eta}）`}
+              message="六段报告逐段计算并执行数据自检，完成后自动在下方打开正文。"
+              progress={{ done: 0, total: 1, unit: '份报告' }}
+            />
+          )}
+
+          {generateFailure && (
+            <FailureState kind={generateFailure} what={`生成《${selectedTemplate.title}》`} onRetry={() => void handleGenerate()} variant="bar" />
+          )}
+
+          <div className="row-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+              已选：<strong>《{selectedTemplate.title}》</strong> · {selectedBudget.id}档 · {formatBillingLabel(selectedCode, budgetTier)}
+            </span>
+            <div className="row" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => setGeneratorOpen(false)}
+              >
+                收起
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={generating || !tierAvailable(selectedCode, budgetTier)}
+                onClick={() => void handleGenerate()}
+              >
+                {generating ? '生成中…' : '确认规划并生成报告'}
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       <div className="row" style={{ gap: 8 }} role="group" aria-label="报告分组">
         {(['全部', ...REPORT_GROUPS] as const).map((g) => (
@@ -418,10 +693,10 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      aria-label={`去生成：${c.title}`}
-                      onClick={() => onNavigate(`/workbench/new?template=${c.code}`)}
+                      aria-label={`立即生成：${c.title}`}
+                      onClick={() => openGeneratorFor(c.code)}
                     >
-                      去生成
+                      立即生成
                     </button>
                   </div>
                 </div>
@@ -467,9 +742,9 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
             <StateView
               kind="empty"
               title="没有找到这份报告"
-              message="它可能已被删除或链接有误。可以从左侧选择其他报告。"
-              actionLabel="新建深度分析"
-              onAction={() => onNavigate('/workbench/new')}
+              message="它可能已被删除或链接有误。可以从左侧选择其他报告或立即新建。"
+              actionLabel="新建深度报告"
+              onAction={() => setGeneratorOpen(true)}
             />
           )}
           {detailState === 'empty' && listState !== 'failed' && (
@@ -478,11 +753,11 @@ export const ReportsPage: React.FC<Props> = ({ onToast, onNavigate }) => {
               title={listState === 'ready' && reports.length === 0 ? '还没有生成过报告' : '还没有选中的报告'}
               message={
                 listState === 'ready' && reports.length === 0
-                  ? '先在查数页确认规划并生成第一份报告，生成后会出现在左侧列表。'
-                  : '从左侧选择一份已生成的报告，或去查数页新建深度分析。'
+                  ? '点击「新建深度报告」，2 步即可生成首份免费标准报告。'
+                  : '从左侧选择一份已生成的报告，或点击「新建深度报告」。'
               }
-              actionLabel="新建深度分析"
-              onAction={() => onNavigate('/workbench/new')}
+              actionLabel="新建深度报告"
+              onAction={() => setGeneratorOpen(true)}
             />
           )}
           {detailState === 'ready' && detail && (

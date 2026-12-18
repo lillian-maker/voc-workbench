@@ -83,6 +83,8 @@ class CrossTenantIsolationTest(unittest.TestCase):
         reqs = [
             ("GET", "/api/v1/workbench/overview", None),
             ("GET", "/api/v1/workbench/findings", None),
+            ("GET", "/api/v1/workbench/themes", None),
+            ("POST", "/api/v1/workbench/labels/correct", {"voice_id": "v_01", "theme_id": "THM-PQ-02", "sentiment": "negative"}),
             ("GET", "/api/v1/workbench/onboarding", None),
             ("GET", "/api/v1/workbench/collections/jobs", None),
             ("POST", "/api/v1/workbench/collections/ingest", {"items": [{"product_id": "prod_ws_01", "text": "leak"}]}),
@@ -141,6 +143,8 @@ class CrossTenantIsolationTest(unittest.TestCase):
             ("POST", f"/api/v1/workbench/uploads/{self.upload_id}/withdraw", None, 404),
             ("POST", "/api/v1/workbench/actions/handoff",
              {"product_id": "prod_ws_01", "title": "x", "severity": "P1", "item_type": "improve"}, 404),
+            ("POST", "/api/v1/workbench/labels/correct",
+             {"voice_id": "v_01", "theme_id": "THM-PQ-02", "sentiment": "negative"}, 404),
         ]
         for method, path, body, expected in cases:
             self.assertEqual(self._req("rival", method, path, body)[0], expected, path)

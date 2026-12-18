@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from collections import Counter, defaultdict
 from datetime import timedelta
@@ -547,9 +548,13 @@ def build_product_detail(
     health = s["_health"]
     nps = s["_nps"]
 
-    label_theme = {}
+    label_meta_by_vid: Dict[str, Mapping[str, Any]] = {}
+    voices_by_theme: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
     for lb in idx.labels_by_product.get(product_id, []):
-        label_theme.setdefault(lb["voice_id"], idx.theme_names.get(str(lb["theme_id"])))
+        vid = lb["voice_id"]
+        label_meta_by_vid.setdefault(vid, lb)
+        if vid in idx.voice_by_id:
+            voices_by_theme[str(lb["theme_id"])].append(idx.voice_by_id[vid])
     product_voices = idx.voices_by_product.get(product_id, [])
     langs = Counter(str(v.get("source_lang") or "en") for v in product_voices)
 
@@ -568,8 +573,20 @@ def build_product_detail(
                 "ci_pct": [_pct(lo), _pct(hi)],
                 "positive_rate_pct": _pct(t["positive_count"] / t["total_count"]) if t["total_count"] else 0.0,
                 "recommendation": recs.get(t["theme_id"]),
+                "sub_issues": _extract_sub_issues(voices_by_theme.get(t["theme_id"], []), limit=3),
             }
         )
+
+    enriched_quotes = []
+    for v in _sort_quotes(product_voices)[:60]:
+        lb = label_meta_by_vid.get(v["voice_id"])
+        tid = str(lb["theme_id"]) if lb else None
+        q = _quote(v, idx.theme_names.get(tid) if tid else None)
+        q["theme_id"] = tid
+        q["sentiment"] = str(lb.get("sentiment")) if lb else None
+        q["label_method"] = str(lb.get("label_method")) if lb else None
+        q["country_code"] = v.get("country_code")
+        enriched_quotes.append(q)
 
     nps_view = None
     if nps:
@@ -591,7 +608,7 @@ def build_product_detail(
             {"lang": k, "lang_cn": _LANG_CN.get(k, k), "samples": c}
             for k, c in sorted(langs.items(), key=lambda kv: (-kv[1], kv[0]))
         ],
-        "quotes": [_quote(v, label_theme.get(v["voice_id"])) for v in _sort_quotes(product_voices)[:20]],
+        "quotes": enriched_quotes,
         **filter_meta,
     }
 
@@ -954,6 +971,79 @@ def build_kpi_pulse(
     }
 
 
+_SUB_ISSUE_RULES: Tuple[Tuple[str, re.Pattern], ...] = (
+    ("接口 / 充电发烫", re.compile(r"(hot|overheat|warm\s+cable|usb-?c|发烫|过热|冒烟|smoke|burnt|烫手)", re.I)),
+    ("密封圈漏水 / 渗漏", re.compile(r"(leak|seal|gasket|drip|spill|漏水|渗漏|密封|洒)", re.I)),
+    ("温控偏差 / 加热偏慢", re.compile(r"(cold|temp|37|slow|heat|显示|偏凉|加热慢|温度|不准)", re.I)),
+    ("转接环 / 奶瓶不适配", re.compile(r"(adapter|wide-?neck|fit|glass\s+bottle|转接环|不适配|宽口|玻璃奶瓶)", re.I)),
+    ("电池续航 / 充电故障", re.compile(r"(battery|charge|drain|power|续航|电量|充不进|掉电)", re.I)),
+    ("材质单薄 / 做工瑕疵", re.compile(r"(plastic|cheap|thin|flimsy|crack|塑料|单薄|做工|廉价|破损)", re.I)),
+    ("清洗不便 / 异味残留", re.compile(r"(clean|wash|smell|odor|mold|清洗|异味|难洗|发霉)", re.I)),
+    ("便携小巧 / 夜间喂奶省心", re.compile(r"(compact|travel|light|night|car|portable|轻便|旅行|便携|夜奶|车载)", re.I)),
+    ("恒温精准 / 升温迅速", re.compile(r"(accurate|fast|quick|right\s+temp|精准|恒温|升温快|很快)", re.I)),
+)
+
+
+def _extract_sub_issues(voices: Sequence[Mapping[str, Any]], limit: int = 3) -> List[Dict[str, Any]]:
+    """Deterministically group concrete sub-issues from redacted voice text (zero fabricated claims)."""
+    counts: Counter = Counter()
+    for v in voices:
+        blob = f"{v.get('content_redacted') or ''} {v.get('translated_zh') or ''}"
+        matched = False
+        for label, pat in _SUB_ISSUE_RULES:
+            if pat.search(blob):
+                counts[label] += 1
+                matched = True
+        if not matched and blob.strip():
+            counts["其他细节反馈"] += 1
+    return [
+        {"label": lbl, "count": cnt}
+        for lbl, cnt in counts.most_common(limit)
+        if cnt > 0
+    ]
+
+
+def _competitor_theme_baselines(idx: _Index) -> Dict[str, Dict[str, Any]]:
+    """Compute per-theme competitor median negative rate (PRD: >= 3 qualifying competitors) + pain quotes."""
+    comp_products = [p for p in idx.products if int(p["is_own_product"]) == 0]
+    prod_by_id = {str(p["product_id"]): p for p in comp_products}
+    comp_rates: Dict[str, List[float]] = defaultdict(list)
+    comp_neg_voices: Dict[str, List[Tuple[Mapping[str, Any], Mapping[str, Any]]]] = defaultdict(list)
+
+    for p in comp_products:
+        pid = str(p["product_id"])
+        by_t: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
+        for lb in idx.labels_by_product.get(pid, []):
+            if lb["voice_id"] in idx.voice_by_id:
+                by_t[str(lb["theme_id"])].append(lb)
+        for tid, lbs in by_t.items():
+            if len(lbs) >= MATRIX_MIN_SAMPLES:
+                neg = sum(1 for lb in lbs if str(lb.get("sentiment")) == "negative")
+                comp_rates[tid].append(_pct(neg / len(lbs)))
+            for lb in lbs:
+                if str(lb.get("sentiment")) == "negative":
+                    comp_neg_voices[tid].append((idx.voice_by_id[lb["voice_id"]], prod_by_id[pid]))
+
+    baselines: Dict[str, Dict[str, Any]] = {}
+    for tid, rates in comp_rates.items():
+        if len(rates) < 3:
+            continue
+        tname = idx.theme_names.get(tid, "未命名主题")
+        pain_pairs = comp_neg_voices.get(tid, [])
+        pain_voices = [v for v, _ in pain_pairs]
+        prod_for_vid = {v["voice_id"]: prod for v, prod in pain_pairs}
+        picked = _pick_multilingual_quotes(pain_voices, prefer_positive=False, limit=3)
+        baselines[tid] = {
+            "theme_id": tid,
+            "theme_name": tname,
+            "competitor_count": len(rates),
+            "median_negative_rate_pct": round(float(statistics.median(rates)), 2),
+            "pain_count": len(pain_pairs),
+            "pain_quotes": [_format_finding_quote(v, tname, prod_for_vid[v["voice_id"]]) for v in picked],
+        }
+    return baselines
+
+
 def build_effect_attribution_series(
     products: Sequence[Mapping[str, Any]],
     voices: Sequence[Mapping[str, Any]],
@@ -962,7 +1052,10 @@ def build_effect_attribution_series(
     *,
     weeks: int = 7,
 ) -> Dict[str, Any]:
-    """Build real weekly reputation trend series (own vs competitor control) from workspace voices."""
+    """Build real weekly reputation trend series (own vs competitor control).
+
+    Empty weeks return None (never mean-imputed) so charts honestly display data gaps.
+    """
     own_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 1}
     comp_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 0}
     countable = countable_labels(labels)
@@ -1001,8 +1094,8 @@ def build_effect_attribution_series(
 
     own_all = [_score_voice(v) for _, v in dated_voices if str(v["product_id"]) in own_ids]
     comp_all = [_score_voice(v) for _, v in dated_voices if str(v["product_id"]) in comp_ids]
-    own_avg = round(sum(own_all) / len(own_all), 1) if own_all else 50.0
-    comp_avg = round(sum(comp_all) / len(comp_all), 1) if comp_all else own_avg
+    own_avg = round(sum(own_all) / len(own_all), 1) if own_all else None
+    comp_avg = round(sum(comp_all) / len(comp_all), 1) if comp_all else None
 
     series: List[Dict[str, Any]] = []
     has_intervention = False
@@ -1019,8 +1112,8 @@ def build_effect_attribution_series(
             for dt, v in dated_voices
             if start_dt < dt <= end_dt and str(v["product_id"]) in comp_ids
         ]
-        t_val = round(sum(own_scores) / len(own_scores), 1) if own_scores else own_avg
-        c_val = round(sum(comp_scores) / len(comp_scores), 1) if comp_scores else comp_avg
+        t_val = round(sum(own_scores) / len(own_scores), 1) if own_scores else None
+        c_val = round(sum(comp_scores) / len(comp_scores), 1) if comp_scores else None
         is_int = bool(intervention_dt and start_dt < intervention_dt <= end_dt)
         if is_int:
             has_intervention = True
@@ -1040,8 +1133,177 @@ def build_effect_attribution_series(
         "has_intervention": has_intervention,
         "own_samples": len(own_all),
         "control_samples": len(comp_all),
-        "own_positive_pct": own_avg if own_all else None,
-        "control_positive_pct": comp_avg if comp_all else None,
+        "own_positive_pct": own_avg,
+        "control_positive_pct": comp_avg,
+        "series": series,
+    }
+
+
+def build_action_attribution(
+    action: Mapping[str, Any],
+    products: Sequence[Mapping[str, Any]],
+    voices: Sequence[Mapping[str, Any]],
+    labels: Sequence[Mapping[str, Any]],
+    themes: Sequence[Mapping[str, Any]],
+    *,
+    snapshot: Optional[Mapping[str, Any]] = None,
+    weeks: int = 7,
+) -> Dict[str, Any]:
+    """Build per-action attribution scoped to (product_id, theme_id) with real before/after quotes and null empty weeks."""
+    idx = _Index(products, voices, labels, themes, [action])
+    pid = str(action.get("product_id") or "")
+    tid = str(action.get("theme_id") or "").strip() or None
+    product = next((p for p in idx.products if str(p["product_id"]) == pid), None)
+    product_title = str(product["title"]) if product else pid
+    theme_name = idx.theme_names.get(tid, tid) if tid else None
+    comp_ids = {str(p["product_id"]) for p in idx.products if int(p["is_own_product"]) == 0}
+
+    # Build (dt, voice, is_negative_target) pairs for own product and competitor control pool
+    def _collect_records(target_pids: Set[str]) -> List[Tuple[Any, Mapping[str, Any], bool]]:
+        out: List[Tuple[Any, Mapping[str, Any], bool]] = []
+        if tid:
+            for tpid in target_pids:
+                for lb in idx.labels_by_product.get(tpid, []):
+                    v = idx.voice_by_id.get(lb["voice_id"])
+                    if not v or not v.get("occurred_at"):
+                        continue
+                    is_neg = str(lb["theme_id"]) == tid and str(lb.get("sentiment")) == "negative"
+                    out.append((_parse_iso(v["occurred_at"]), v, is_neg))
+        else:
+            for tpid in target_pids:
+                for v in idx.voices_by_product.get(tpid, []):
+                    if not v.get("occurred_at") or v.get("rating") is None:
+                        continue
+                    out.append((_parse_iso(v["occurred_at"]), v, float(v["rating"]) <= 2.0))
+        return out
+
+    own_recs = _collect_records({pid})
+    comp_recs = _collect_records(comp_ids)
+    all_dts = [dt for dt, _, _ in own_recs] + [dt for dt, _, _ in comp_recs]
+    launched_dt = _parse_iso(action["launched_at"]) if action.get("launched_at") else None
+    created_dt = _parse_iso(action["created_at"]) if action.get("created_at") else None
+    anchor_dt = launched_dt or created_dt
+
+    scope_label = f"{product_title} · {theme_name}" if theme_name else f"{product_title} · 整体负面率"
+
+    if not all_dts:
+        return {
+            "action_id": action["action_id"],
+            "product_id": pid,
+            "product_title": product_title,
+            "theme_id": tid,
+            "theme_name": theme_name,
+            "scope_label": scope_label,
+            "metric_label": f"「{theme_name}」负面提及率" if theme_name else "商品差评率",
+            "has_live_series": False,
+            "has_intervention": launched_dt is not None,
+            "before_rate_pct": snapshot.get("baseline_rate_pct") if snapshot else None,
+            "after_rate_pct": None,
+            "own_delta_pp": None,
+            "control_delta_pp": None,
+            "net_delta_pp": None,
+            "before_samples": int(snapshot.get("baseline_samples") or 0) if snapshot else 0,
+            "after_samples": 0,
+            "before_quotes": [],
+            "after_quotes": [],
+            "baseline_snapshot": dict(snapshot) if snapshot else None,
+            "series": [],
+        }
+
+    max_dt = max(all_dts + ([launched_dt] if launched_dt else []))
+
+    series: List[Dict[str, Any]] = []
+    has_int_in_series = False
+    for i in range(weeks - 1, -1, -1):
+        end_dt = max_dt - timedelta(days=i * 7)
+        start_dt = end_dt - timedelta(days=7)
+        w_own = [neg for dt, _, neg in own_recs if start_dt < dt <= end_dt]
+        w_cmp = [neg for dt, _, neg in comp_recs if start_dt < dt <= end_dt]
+        t_val = round((sum(1 for x in w_own if x) / len(w_own)) * 100.0, 1) if w_own else None
+        c_val = round((sum(1 for x in w_cmp if x) / len(w_cmp)) * 100.0, 1) if w_cmp else None
+        is_int = bool(launched_dt and start_dt < launched_dt <= end_dt)
+        if is_int:
+            has_int_in_series = True
+        series.append(
+            {
+                "label": end_dt.strftime("%m/%d"),
+                "treatment": t_val,
+                "control": c_val,
+                "own_samples": len(w_own),
+                "control_samples": len(w_cmp),
+                "isIntervention": is_int,
+            }
+        )
+
+    # Before vs after split around launched_dt (or created_dt if not yet launched)
+    if anchor_dt is not None:
+        pre_own = [(v, neg) for dt, v, neg in own_recs if dt <= anchor_dt]
+        post_own = [(v, neg) for dt, v, neg in own_recs if dt > anchor_dt]
+        pre_cmp = [neg for dt, _, neg in comp_recs if dt <= anchor_dt]
+        post_cmp = [neg for dt, _, neg in comp_recs if dt > anchor_dt]
+    else:
+        pre_own, post_own, pre_cmp, post_cmp = [(v, neg) for _, v, neg in own_recs], [], [], []
+
+    computed_pre_rate = (
+        round((sum(1 for _, n in pre_own if n) / len(pre_own)) * 100.0, 1) if pre_own else None
+    )
+    before_rate = (
+        round(float(snapshot["baseline_rate_pct"]), 1)
+        if snapshot and snapshot.get("baseline_rate_pct") is not None
+        else computed_pre_rate
+    )
+    after_rate = (
+        round((sum(1 for _, n in post_own if n) / len(post_own)) * 100.0, 1) if post_own else None
+    )
+    own_delta = (
+        round(after_rate - before_rate, 1)
+        if (before_rate is not None and after_rate is not None)
+        else None
+    )
+    pre_cmp_rate = (sum(1 for n in pre_cmp if n) / len(pre_cmp)) * 100.0 if pre_cmp else None
+    post_cmp_rate = (sum(1 for n in post_cmp if n) / len(post_cmp)) * 100.0 if post_cmp else None
+    control_delta = (
+        round(post_cmp_rate - pre_cmp_rate, 1)
+        if (pre_cmp_rate is not None and post_cmp_rate is not None)
+        else None
+    )
+    net_delta = (
+        round(own_delta - control_delta, 1)
+        if (own_delta is not None and control_delta is not None)
+        else own_delta
+    )
+
+    dummy_prod = product or {"product_id": pid, "title": product_title, "external_sku_or_asin": ""}
+    pre_neg_voices = [v for v, neg in pre_own if neg]
+    post_neg_voices = [v for v, neg in post_own if neg]
+    post_sample_voices = post_neg_voices or [v for v, _ in post_own]
+
+    return {
+        "action_id": action["action_id"],
+        "product_id": pid,
+        "product_title": product_title,
+        "theme_id": tid,
+        "theme_name": theme_name,
+        "scope_label": scope_label,
+        "metric_label": f"「{theme_name}」负面提及率" if theme_name else "商品差评率",
+        "has_live_series": True,
+        "has_intervention": has_int_in_series or launched_dt is not None,
+        "before_rate_pct": before_rate,
+        "after_rate_pct": after_rate,
+        "own_delta_pp": own_delta,
+        "control_delta_pp": control_delta,
+        "net_delta_pp": net_delta,
+        "before_samples": len(pre_own) or (int(snapshot.get("baseline_samples") or 0) if snapshot else 0),
+        "after_samples": len(post_own),
+        "before_quotes": [
+            _format_finding_quote(v, theme_name or "问题原话", dummy_prod)
+            for v in _pick_multilingual_quotes(pre_neg_voices, prefer_positive=False, limit=3)
+        ],
+        "after_quotes": [
+            _format_finding_quote(v, theme_name or "改后原话", dummy_prod)
+            for v in _pick_multilingual_quotes(post_sample_voices, prefer_positive=False, limit=3)
+        ],
+        "baseline_snapshot": dict(snapshot) if snapshot else None,
         "series": series,
     }
 
@@ -1084,8 +1346,10 @@ def build_overview_findings(
     if not candidate_products:
         candidate_products = [p for p in idx.products if idx.labels_by_product.get(str(p["product_id"]))]
 
+    comp_baselines = _competitor_theme_baselines(idx)
     urgent_candidates: List[Dict[str, Any]] = []
     opp_candidates: List[Dict[str, Any]] = []
+    own_theme_neg_rates: Dict[str, Optional[float]] = {}
 
     for product in candidate_products:
         pid = str(product["product_id"])
@@ -1113,6 +1377,10 @@ def build_overview_findings(
             pos_items = [(lb, v) for lb, v in items if str(lb.get("sentiment")) == "positive"]
             voices_with_sent = [(v, str(lb.get("sentiment") or "neutral")) for lb, v in items]
             is_safety = _is_safety_group(tmeta, voices_with_sent)
+            theme_neg_rate_within = _pct(len(neg_items) / len(items)) if items else 0.0
+            if int(product["is_own_product"]) == 1:
+                own_theme_neg_rates[tid] = theme_neg_rate_within
+            comp_base = comp_baselines.get(tid)
 
             # Urgent candidate: safety (even single non-positive voice) or negative mentions
             if is_safety or neg_items:
@@ -1132,6 +1400,40 @@ def build_overview_findings(
                     expert = _recommended_expert(dept_owner, is_safety, "urgent")
                     picked = _pick_multilingual_quotes(urgent_voices, prefer_positive=False, limit=6)
                     langs_cn = " / ".join(dict.fromkeys(_LANG_CN.get(str(v.get("source_lang") or "en"), str(v.get("source_lang") or "en")) for v in urgent_voices))
+
+                    # Explainable composite priority: safety always first; else volume + trend + star damage + competitor gap
+                    neg_ratings = [float(v["rating"]) for v in urgent_voices if v.get("rating") is not None]
+                    avg_neg_rating = (sum(neg_ratings) / len(neg_ratings)) if neg_ratings else 2.0
+                    one_star_ratio = (
+                        sum(1 for r in neg_ratings if r <= 1.5) / len(neg_ratings) if neg_ratings else 0.0
+                    )
+                    comp_med_neg = comp_base["median_negative_rate_pct"] if comp_base else None
+                    delta_vs_comp = (
+                        round(theme_neg_rate_within - comp_med_neg, 1)
+                        if (comp_med_neg is not None and len(items) >= MATRIX_MIN_SAMPLES)
+                        else None
+                    )
+                    priority_score = round(
+                        (1000.0 if is_safety else 0.0)
+                        + (rate_pct or 0.0) * 0.6
+                        + min(num, 25) * 1.4
+                        + max(0.0, float(delta_pp or 0.0)) * 1.5
+                        + max(0.0, 3.0 - avg_neg_rating) * 8.0
+                        + max(0.0, float(delta_vs_comp or 0.0)) * 0.6,
+                        2,
+                    )
+                    reasons: List[str] = []
+                    if is_safety:
+                        reasons.append("安全风险置顶")
+                    if delta_pp is not None and delta_pp >= 3.0:
+                        reasons.append(f"近 21 天上升 +{delta_pp:.1f}pp")
+                    if one_star_ratio >= 0.5 and len(neg_ratings) >= 2:
+                        reasons.append("一星差评占比高")
+                    if delta_vs_comp is not None and delta_vs_comp >= 5.0:
+                        reasons.append(f"差于竞品中位数 +{delta_vs_comp:.1f}pp")
+                    if not reasons:
+                        reasons.append(f"高频负面集中（{num} 条）")
+
                     summary = (
                         f"「{product['title']}」在「{tname}」下共有 {num} 条相关原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
                         if insufficient
@@ -1146,6 +1448,8 @@ def build_overview_findings(
                             "finding_id": fid,
                             "layer": "urgent",
                             "priority": priority,
+                            "priority_score": priority_score,
+                            "priority_reason": " · ".join(reasons),
                             "is_safety": is_safety,
                             "product_id": pid,
                             "product_title": product["title"],
@@ -1166,6 +1470,9 @@ def build_overview_findings(
                             "delta_pp": delta_pp,
                             "delta_text": delta_text,
                             "baseline_text": baseline_text,
+                            "competitor_median_rate_pct": comp_med_neg,
+                            "delta_vs_comp_pp": delta_vs_comp,
+                            "sub_issues": _extract_sub_issues(urgent_voices),
                             "quotes": [_format_finding_quote(v, tname, product) for v in picked],
                             "counter_quotes": _counter_quotes(
                                 items,
@@ -1176,7 +1483,7 @@ def build_overview_findings(
                             ),
                             "weekly_trend": _weekly_trend_12w(prod_labels, tid, "negative"),
                             "source_breakdown": _source_breakdown(urgent_voices),
-                            "label_method_note": "模型打标（已排除规则兜底，支持卖家纠正）",
+                            "label_method_note": "模型打标（已排除规则兜底，支持卖家直接纠正回写）",
                             "workflow_step": wf_step,
                             "cause_confirmed": cause_confirmed,
                             "action_status_cn": wf_status,
@@ -1184,7 +1491,7 @@ def build_overview_findings(
                             "_sort_key": (
                                 0 if is_safety else 1,
                                 {"P0": 0, "P1": 1, "P2": 2, "P3": 3}.get(priority, 3),
-                                -num,
+                                -priority_score,
                                 pid,
                                 tid,
                             ),
@@ -1204,14 +1511,22 @@ def build_overview_findings(
                 delta_pp, delta_text, baseline_text = _period_delta(
                     prod_labels, tid, "positive", insufficient=insufficient
                 )
+                is_comp_counter = bool(
+                    comp_base and float(comp_base["median_negative_rate_pct"]) >= 20.0
+                )
+                opp_type = "竞品短板反击" if is_comp_counter else "主图卖点放大"
                 expert = _recommended_expert(dept_owner, False, "opportunity")
                 picked = _pick_multilingual_quotes(pos_voices, prefer_positive=True, limit=6)
                 langs_cn = " / ".join(dict.fromkeys(_LANG_CN.get(str(v.get("source_lang") or "en"), str(v.get("source_lang") or "en")) for v in pos_voices))
-                summary = (
-                    f"「{product['title']}」在「{tname}」下收到 {num} 条正面原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
-                    if insufficient
-                    else f"「{product['title']}」在「{tname}」下收获 {num} 条正面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
-                )
+                if insufficient:
+                    summary = f"「{product['title']}」在「{tname}」下收到 {num} 条正面原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
+                elif is_comp_counter and comp_base:
+                    summary = (
+                        f"「{product['title']}」在「{tname}」收获 {num} 条正面原话（{rate_pct:.2f}%），"
+                        f"同期 {comp_base['competitor_count']} 款竞品中位负面率达 {comp_base['median_negative_rate_pct']:.1f}%，适合前置对比反击。"
+                    )
+                else:
+                    summary = f"「{product['title']}」在「{tname}」下收获 {num} 条正面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
                 fid_opp = f"f_opp_{pid}_{tid}"
                 wf_step, wf_status, cause_confirmed = _finding_workflow_state(
                     actions, pid, tid, finding_id=fid_opp, confirmed_keys=confirmed_keys
@@ -1220,7 +1535,14 @@ def build_overview_findings(
                     {
                         "finding_id": fid_opp,
                         "layer": "opportunity",
+                        "opportunity_type": opp_type,
                         "priority": "P2",
+                        "priority_score": round((rate_pct or 0.0) + (20.0 if is_comp_counter else 0.0), 2),
+                        "priority_reason": (
+                            f"竞品中位差评 {comp_base['median_negative_rate_pct']:.1f}% · 本品口碑占优"
+                            if (is_comp_counter and comp_base)
+                            else f"高频正面卖点（{num} 条）"
+                        ),
                         "is_safety": False,
                         "product_id": pid,
                         "product_title": product["title"],
@@ -1229,8 +1551,12 @@ def build_overview_findings(
                         "theme_id": tid,
                         "theme_name": tname,
                         "dept_owner": dept_owner,
-                        "category": "核心卖点机会",
-                        "title": f"{product['title']}：{tname}好评突出",
+                        "category": opp_type,
+                        "title": (
+                            f"{product['title']}：{tname}（竞品短板反击）"
+                            if is_comp_counter
+                            else f"{product['title']}：{tname}好评突出"
+                        ),
                         "summary": summary,
                         "insufficient_sample": insufficient,
                         "rate_label": "好评提及率",
@@ -1241,6 +1567,9 @@ def build_overview_findings(
                         "delta_pp": delta_pp,
                         "delta_text": delta_text,
                         "baseline_text": baseline_text,
+                        "competitor_pain_rate_pct": comp_base["median_negative_rate_pct"] if comp_base else None,
+                        "competitor_pain_quotes": comp_base["pain_quotes"] if (is_comp_counter and comp_base) else [],
+                        "sub_issues": _extract_sub_issues(pos_voices),
                         "quotes": [_format_finding_quote(v, tname, product) for v in picked],
                         "counter_quotes": _counter_quotes(
                             items,
@@ -1251,14 +1580,36 @@ def build_overview_findings(
                         ),
                         "weekly_trend": _weekly_trend_12w(prod_labels, tid, "positive"),
                         "source_breakdown": _source_breakdown(pos_voices),
-                        "label_method_note": "模型打标（已排除规则兜底，支持卖家纠正）",
+                        "label_method_note": "模型打标（已排除规则兜底，支持卖家直接纠正回写）",
                         "workflow_step": wf_step,
                         "cause_confirmed": cause_confirmed,
                         "action_status_cn": wf_status,
                         "handoff_target": expert,
-                        "_sort_key": (-num, pid, tid),
+                        "_sort_key": (0 if is_comp_counter else 1, -num, pid, tid),
                     }
                 )
+
+    # Also surface pure competitor pain points where >= 3 competitors struggle (>= 25% median neg) and own product beats them
+    competitor_gap_opportunities: List[Dict[str, Any]] = []
+    for tid, cb in sorted(
+        comp_baselines.items(),
+        key=lambda kv: (-float(kv[1]["median_negative_rate_pct"]), kv[0]),
+    ):
+        comp_med = float(cb["median_negative_rate_pct"])
+        own_neg = own_theme_neg_rates.get(tid)
+        if comp_med >= 25.0 and (own_neg is None or own_neg <= comp_med - 8.0):
+            competitor_gap_opportunities.append(
+                {
+                    "theme_id": tid,
+                    "theme_name": cb["theme_name"],
+                    "competitor_count": cb["competitor_count"],
+                    "competitor_median_neg_pct": comp_med,
+                    "own_neg_pct": own_neg,
+                    "advantage_pp": round(comp_med - (own_neg or 0.0), 1),
+                    "pain_quotes": cb["pain_quotes"][:2],
+                    "handoff_target": "品牌增长与详情页专家",
+                }
+            )
 
     urgent_candidates.sort(key=lambda x: x["_sort_key"])
     opp_candidates.sort(key=lambda x: x["_sort_key"])
@@ -1300,6 +1651,7 @@ def build_overview_findings(
         "findings": findings,
         "all_urgent_count": len(urgent_candidates),
         "all_opportunity_count": len(opp_candidates),
+        "competitor_gap_opportunities": competitor_gap_opportunities[:4],
         "kpi_pulse": kpi_pulse,
         **filter_meta,
     }

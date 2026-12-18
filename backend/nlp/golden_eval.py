@@ -69,6 +69,7 @@ class Prediction:
     tags: frozenset = field(default_factory=frozenset)
     first_theme: Optional[str] = None
     confidences: Mapping[str, float] = field(default_factory=dict)
+    theme_sentiments: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def is_missing(self) -> bool:

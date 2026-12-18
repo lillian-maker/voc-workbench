@@ -44,7 +44,9 @@ export interface FindingItem {
   productId: string;
   themeId?: string;
   layer: 'urgent' | 'opportunity';
+  opportunityType?: '主图卖点放大' | '竞品短板反击';
   priority: 'P0' | 'P1' | 'P2';
+  priorityReason?: string;
   isSafety?: boolean;
   insufficientSample?: boolean;
   isSample?: boolean;
@@ -55,6 +57,9 @@ export interface FindingItem {
   metric: FiveTupleMetric;
   roleOrder: Record<RolePerspective, number>;
   roleNote: Record<RolePerspective, string>;
+  subIssues?: { label: string; count: number }[];
+  competitorPainRatePct?: number | null;
+  competitorPainQuotes?: OriginalQuote[];
   quotes: OriginalQuote[];
   counterQuotes?: OriginalQuote[];
   weeklyTrend?: FindingTrendPoint[];

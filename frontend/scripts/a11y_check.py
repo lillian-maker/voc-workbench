@@ -118,7 +118,7 @@ class Checker:
         for route, label in (("#/actions", "效果图·查看数据"), (f"#/products/{product_id}", "星级分布·查看数据")):
             self.open(page, route, 1500)
             if route.startswith("#/products/"):
-                page.get_by_role("tab", name="NPS").click()
+                page.get_by_role("tab", name="口碑与履约").click()
             toggle = page.locator("button.chart-toggle").first
             toggle.click()
             page.wait_for_timeout(200)
@@ -200,10 +200,10 @@ class Checker:
             self.results["keyboard"].append({"name": "申诉弹窗", "ok": True, "detail": "跳过：当前没有已生成的报告"})
 
         self.open(page, f"#/products/{product_id}", 1500)
-        page.get_by_role("tab", name="健康改良").focus()
+        page.get_by_role("tab", name="健康与问题诊断").focus()
         page.keyboard.press("ArrowRight")
         sel = page.evaluate("() => [document.activeElement.textContent, document.activeElement.getAttribute('aria-selected')]")
-        self.check("keyboard", "单品页签：方向键切换并移动焦点", sel == ["NPS", "true"], json.dumps(sel, ensure_ascii=False))
+        self.check("keyboard", "单品页签：方向键切换并移动焦点", sel == ["卖点与竞品对比", "true"], json.dumps(sel, ensure_ascii=False))
 
         small_all: List[str] = []
         for route in routes_for(product_id):
@@ -326,7 +326,7 @@ class Checker:
             page.keyboard.press("Escape")
 
         self.open(page, f"#/products/{product_id}", 1200)
-        page.get_by_role("tab", name="物流矩阵").click()
+        page.get_by_role("tab", name="口碑与履约").click()
         self.state_present(page, "物流矩阵 → 未接入（不写 0）", "not_connected", ["未接入", "去连接"])
 
         def slow_generate(route: Route) -> None:
@@ -334,7 +334,7 @@ class Checker:
             route.fulfill(status=500, content_type="application/json", body="{}")
 
         page.route("**/api/v1/workbench/reports/generate", slow_generate)
-        self.open(page, "#/workbench/new", 800)
+        self.open(page, "#/reports?new=1", 800)
         page.click("button:has-text('确认规划并生成报告')")
         self.state_present(page, "生成报告 → 计算中（已处理/总数）", "computing", ["计算中", "已处理 0 / 1"], timeout=2000)
         page.wait_for_timeout(2600)
