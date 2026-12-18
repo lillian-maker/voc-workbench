@@ -71,16 +71,69 @@ class FailClosedTaggerAndServingTest(unittest.TestCase):
             transport=ok_transport,
         )
 
-    def _write_receipt(self, predictor: OpenAICompatiblePredictor, *, passed: bool = True, prd_passed: bool = True, override_prompt: str = "") -> Path:
+    def _write_receipt(
+        self,
+        predictor: OpenAICompatiblePredictor,
+        *,
+        passed: bool = True,
+        prd_passed: bool = True,
+        override_prompt: str = "",
+        items: int = 246,
+        coverage: float = 0.96,
+        strict_closed_set: bool = True,
+        gold_sha256: str = "a" * 64,
+        min_tag_support: int = 30,
+        verified_themes: int = 5,
+        annotator_n: int = 246,
+        missing_annotators: int = 0,
+        failed_tags: list | None = None,
+        force_tags_passed: bool | None = None,
+        force_inter_passed: bool | None = None,
+        tag_name: str = "ok",
+    ) -> Path:
         fp = predictor.binding_fingerprint()
         if override_prompt:
             fp["prompt_sha256"] = override_prompt
+        tags_ok = (
+            force_tags_passed
+            if force_tags_passed is not None
+            else (prd_passed and verified_themes >= 4 and not failed_tags)
+        )
+        inter_ok = (
+            force_inter_passed
+            if force_inter_passed is not None
+            else (prd_passed and missing_annotators == 0 and annotator_n >= items)
+        )
         doc = {
+            "items": items,
+            "coverage": coverage,
+            "strict_closed_set": strict_closed_set,
+            "gold_sha256": gold_sha256,
             "passed": passed,
             "prd_three_layer_gate": {"status": "passed" if prd_passed else "failed", "passed": prd_passed},
+            "inter_annotator": {
+                "n": annotator_n,
+                "total_items": items,
+                "missing_annotators": missing_annotators,
+                "kappa": 0.78,
+                "passed": inter_ok,
+            },
+            "tags": {
+                "min_tag_support": min_tag_support,
+                "min_verified_themes": 4,
+                "tags_with_support": verified_themes,
+                "tags_passing_wilson": verified_themes,
+                "failed_tags": list(failed_tags or []),
+                "passed": tags_ok,
+            },
+            "thresholds": {
+                "min_tag_support": min_tag_support,
+                "min_coverage": 0.90,
+                "min_verified_themes": 4,
+            },
             "adapter_stats": fp,
         }
-        p = Path(self.tmp.name) / f"receipt_{passed}_{prd_passed}_{override_prompt or 'ok'}.json"
+        p = Path(self.tmp.name) / f"receipt_{passed}_{prd_passed}_{override_prompt or tag_name}.json"
         p.write_text(json.dumps(doc), encoding="utf-8")
         return p
 
@@ -211,6 +264,94 @@ class FailClosedTaggerAndServingTest(unittest.TestCase):
         self.assertGreaterEqual(len(findings["findings"]), 1)
         self.assertEqual(findings["findings"][0]["theme_id"], "THM-PQ-01")
         self.assertTrue(findings["findings"][0]["is_safety"])
+
+    def test_serving_gate_rejects_toy_and_weakened_receipts(self) -> None:
+        """Vectors 1 & 2 (+ contract bounds): 30-row toy receipt or min_tag_support=1 MUST be rejected."""
+        import os
+        from unittest import mock
+
+        predictor = self._mock_predictor()
+        router = VocApiRouter(
+            self.db,
+            {"tok_admin": {"tenant_id": "tenant_live", "workspace_id": "ws_live", "user_id": "u_admin", "role": "admin"}},
+            tagger_predictor=predictor,
+        )
+
+        # Attack vectors: (label, receipt_kwargs, expected_msg_fragment)
+        vectors = [
+            ("toy_30_rows", {"items": 30, "annotator_n": 30}, "sample count 30 < required minimum 246"),
+            ("weak_support_1", {"min_tag_support": 1}, "min_tag_support`=1 < required floor 30"),
+            ("single_verified_theme", {"verified_themes": 1, "force_tags_passed": True}, "< required minimum 4"),
+            ("partial_annotators", {"annotator_n": 50, "missing_annotators": 196, "force_inter_passed": True}, "dual-annotator coverage"),
+            ("unclosed_set", {"strict_closed_set": False}, "strict_closed_set=True"),
+            ("missing_gold_sha", {"gold_sha256": ""}, "gold_sha256"),
+            ("low_coverage", {"coverage": 0.85}, "coverage 0.8500 < required floor 0.90"),
+        ]
+
+        for label, kwargs, expected_msg in vectors:
+            receipt = self._write_receipt(predictor, tag_name=label, **kwargs)
+            with self.assertRaises(ServingGateError, msg=label) as ctx:
+                tag_workspace_voices(
+                    self.db,
+                    tenant_id="tenant_live",
+                    workspace_id="ws_live",
+                    actor_id="u_admin",
+                    predictor=predictor,
+                    approval_enabled=True,
+                    receipt_path=receipt,
+                )
+            self.assertIn(expected_msg, str(ctx.exception), msg=label)
+
+            # Also verify production HTTP endpoint enforces the exact same floor (503 fail-closed)
+            with mock.patch.dict(
+                os.environ,
+                {"VOC_REAL_TAGGER_ENABLED": "true", "VOC_TAGGER_GATE_RECEIPT": str(receipt)},
+                clear=False,
+            ):
+                status, body = router.handle_request(
+                    "POST",
+                    "/api/v1/workbench/tagging/run",
+                    headers={"Authorization": "Bearer tok_admin"},
+                    body={},
+                )
+            self.assertEqual(status, 503, msg=label)
+            self.assertEqual(body["error"], "real_tagger_not_approved", msg=label)
+
+        # End-to-end: an actual 36-row golden_eval report passing with --min-tag-support 1 MUST still fail serving gate
+        from backend.nlp.golden_eval import GoldItem, Prediction, evaluate
+        from backend.nlp.serving import verify_serving_gate_receipt
+
+        toy_themes = ("THM-PQ-01", "THM-PQ-05", "THM-UD-03", "THM-CS-01")
+        sent_nps = (("negative", "detractor"), ("neutral", "passive"), ("positive", "promoter"))
+        toy_items = [
+            GoldItem(
+                f"toy_{i}",
+                "sample",
+                "en",
+                sent_nps[i % 3][0],
+                sent_nps[i % 3][1],
+                frozenset({toy_themes[i % 4]}),
+                first_theme=toy_themes[i % 4],
+                annotator_a=toy_themes[i % 4],
+                annotator_b=toy_themes[i % 4] if i % 10 else toy_themes[(i + 1) % 4],
+            )
+            for i in range(36)
+        ]
+        toy_report = evaluate(
+            toy_items,
+            lambda it: Prediction(it.sentiment, it.nps_class, it.tags or frozenset(), first_theme=it.first_theme),
+            min_tag_support=1,
+            min_verified_themes=4,
+            require_prd_three_layer=True,
+            gold_sha256="c" * 64,
+            strict_closed_set=True,
+        )
+        toy_report["adapter_stats"] = predictor.binding_fingerprint()
+        self.assertTrue(toy_report["passed"])
+        toy_path = Path(self.tmp.name) / "real_toy_eval_report.json"
+        toy_path.write_text(json.dumps(toy_report), encoding="utf-8")
+        with self.assertRaises(ServingGateError):
+            verify_serving_gate_receipt(toy_path, predictor.binding_fingerprint(), approval_enabled=True)
 
     def test_collection_ingest_rejects_cross_tenant_product_id(self) -> None:
         seed_demo_database(self.db)

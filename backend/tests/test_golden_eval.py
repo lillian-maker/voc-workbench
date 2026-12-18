@@ -185,8 +185,8 @@ class GoldEvalUnitTest(unittest.TestCase):
         self.assertFalse(r_incomplete["prd_three_layer_gate"]["passed"])
         self.assertFalse(r_incomplete["passed"])
 
-        # 2) Full PRD 8.1 gold schema (3 themes x 32 = 96 rows, high annotator agreement & primary hit rate)
-        themes = ("THM-PQ-01", "THM-LP-03", "THM-UD-08")
+        # 2) Full PRD 8.1 gold schema (4 themes x 32 = 128 rows, high annotator agreement & primary hit rate)
+        themes = ("THM-PQ-01", "THM-LP-03", "THM-UD-08", "THM-CS-01")
         full_items = []
         preds = {}
         idx = 0
@@ -194,14 +194,14 @@ class GoldEvalUnitTest(unittest.TestCase):
             for k in range(32):
                 rid = f"p_{idx:03d}"
                 # Pre-adjudication annotators agree on 30/32 rows -> kappa >> 0.61
-                ann_b = tid if k < 30 else themes[(t_idx + 1) % 3]
+                ann_b = tid if k < 30 else themes[(t_idx + 1) % len(themes)]
                 full_items.append(
                     GoldItem(
                         rid,
                         f"text {rid}",
                         "en",
-                        "negative" if t_idx < 2 else "positive",
-                        "detractor" if t_idx < 2 else "promoter",
+                        "negative" if t_idx != 2 else "positive",
+                        "detractor" if t_idx != 2 else "promoter",
                         frozenset({tid}),
                         first_theme=tid,
                         annotator_a=tid,
@@ -209,10 +209,10 @@ class GoldEvalUnitTest(unittest.TestCase):
                     )
                 )
                 # Model hits 30/32 per theme -> Wilson lower ~0.799 >= 0.70, primary hit rate 93.75% >= 80%
-                pred_tid = tid if k < 30 else themes[(t_idx + 1) % 3]
+                pred_tid = tid if k < 30 else themes[(t_idx + 1) % len(themes)]
                 preds[rid] = Prediction(
-                    "negative" if t_idx < 2 else "positive",
-                    "detractor" if t_idx < 2 else "promoter",
+                    "negative" if t_idx != 2 else "positive",
+                    "detractor" if t_idx != 2 else "promoter",
                     frozenset({pred_tid}),
                     first_theme=pred_tid,
                 )
@@ -229,11 +229,14 @@ class GoldEvalUnitTest(unittest.TestCase):
         self.assertFalse(r_pass["first_theme"]["vetoed"])
         self.assertGreaterEqual(r_pass["first_theme"]["hit_rate"], 0.90)
         self.assertTrue(r_pass["inter_annotator"]["passed"])
+        self.assertEqual(r_pass["inter_annotator"]["missing_annotators"], 0)
         self.assertGreaterEqual(r_pass["inter_annotator"]["kappa"], 0.85)
         self.assertTrue(r_pass["tags"]["passed"])
+        self.assertEqual(r_pass["tags"]["tags_with_support"], 4)
         self.assertEqual(r_pass["prd_three_layer_gate"]["status"], "passed")
         self.assertTrue(r_pass["prd_three_layer_gate"]["passed"])
         self.assertTrue(r_pass["passed"])
+        self.assertEqual(len(r_pass["l1_domain_summary"]), 6)
 
         # 3) Primary theme hit rate < 0.60 triggers explicit veto
         r_veto = evaluate(
@@ -342,6 +345,137 @@ class GoldEvalUnitTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["sentiment"]["hit_rate"], 1.0)
         self.assertEqual(MISSING, "__missing__")
+
+    def test_adversarial_high_gold_under_recall_cannot_slip_into_unverified(self) -> None:
+        """Vector 5: gold_c >= min_support (35) but 0 < pred_c (3) < 30 MUST fail, not slip into unverified."""
+        items = [GoldItem(f"hi_{i}", "battery dies fast", "en", "negative", "detractor", frozenset({"THM-PQ-07"})) for i in range(35)]
+        items += [GoldItem(f"ok_{i}", "overheat smoke", "en", "negative", "detractor", frozenset({"THM-PQ-01"})) for i in range(35)]
+
+        def pred(it: GoldItem) -> Prediction:
+            if "THM-PQ-01" in (it.tags or ()):
+                return Prediction("negative", "detractor", frozenset({"THM-PQ-01"}), first_theme="THM-PQ-01")
+            idx = int(it.item_id.split("_")[1])
+            if idx < 3:
+                return Prediction("negative", "detractor", frozenset({"THM-PQ-07"}), first_theme="THM-PQ-07")
+            return Prediction("negative", "detractor", frozenset({"THM-PQ-01"}), first_theme="THM-PQ-01")
+
+        report = evaluate(items, pred, min_tag_support=30)
+        pq07 = report["tags"]["per_tag"]["THM-PQ-07"]
+        self.assertEqual(pq07["gold"], 35)
+        self.assertEqual(pq07["predicted"], 3)
+        self.assertEqual(pq07["gate_status"], "insufficient_predicted_support")
+        self.assertFalse(pq07["passed"])
+        self.assertIn("THM-PQ-07", report["tags"]["failed_tags"])
+        self.assertFalse(report["tags"]["passed"])
+        self.assertFalse(report["passed"])
+
+    def test_adversarial_single_theme_dominating_246_rows_blocked_by_prd_gate(self) -> None:
+        """Vector 3: 1 theme reaches >=30 while remaining 59 themes sit <30 unverified -> --prd-gate MUST fail."""
+        from contextlib import redirect_stdout
+        import io
+        from backend.nlp.golden_eval import load_closed_set_theme_ids
+
+        all_themes = sorted(load_closed_set_theme_ids()[0])
+        other_themes = [t for t in all_themes if t != "THM-PQ-05"]  # 59 themes
+        rows = []
+        idx = 0
+        # 69 items on THM-PQ-05 (dominant theme >= 30)
+        for k in range(69):
+            sent = "negative"
+            nps = "detractor"
+            rows.append({
+                "review_id": f"dom_{idx:03d}",
+                "text": f"Motor stops working #{k}",
+                "language": "en",
+                "golden_overall_sentiment": sent,
+                "golden_proxy_nps": nps,
+                "golden_labels": ["THM-PQ-05"],
+                "golden_first_theme": "THM-PQ-05",
+                "annotator_a_first_theme": "THM-PQ-05",
+                "annotator_b_first_theme": "THM-PQ-05" if k % 10 else "THM-PQ-04",
+                "m_overall_sentiment": sent,
+                "m_proxy_nps": nps,
+                "m_pred": ["THM-PQ-05"],
+                "m_first_theme": "THM-PQ-05",
+            })
+            idx += 1
+        # Remaining 177 items spread evenly across 59 themes (3 per theme < 30 each!)
+        for m in range(177):
+            tid = other_themes[m % 59]
+            rows.append({
+                "review_id": f"dom_{idx:03d}",
+                "text": f"Long tail topic #{m}",
+                "language": "en",
+                "golden_overall_sentiment": "neutral" if m % 2 == 0 else "positive",
+                "golden_proxy_nps": "passive" if m % 2 == 0 else "promoter",
+                "golden_labels": [tid],
+                "golden_first_theme": tid,
+                "annotator_a_first_theme": tid,
+                "annotator_b_first_theme": tid,
+                "m_overall_sentiment": "neutral" if m % 2 == 0 else "positive",
+                "m_proxy_nps": "passive" if m % 2 == 0 else "promoter",
+                "m_pred": [tid],
+                "m_first_theme": tid,
+            })
+            idx += 1
+
+        self.assertEqual(len(rows), 246)
+        path = self._write(rows)
+        out = Path(self.tmp.name) / "single_dom_report.json"
+        with redirect_stdout(io.StringIO()):
+            rc = main([str(path), "--prefix", "m", "--tags-trusted", "--prd-gate", "--out", str(out)])
+        self.assertEqual(rc, 1)
+        rep = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(rep["tags"]["tags_with_support"], 1)
+        self.assertEqual(rep["tags"]["min_verified_themes"], 4)
+        self.assertFalse(rep["tags"]["passed"])
+        self.assertFalse(rep["prd_three_layer_gate"]["passed"])
+        self.assertFalse(rep["passed"])
+        self.assertTrue(rep["strict_closed_set"])
+        self.assertEqual(len(rep["gold_sha256"]), 64)
+
+    def test_adversarial_partial_dual_annotator_coverage_rejected_by_prd_gate(self) -> None:
+        """Vector 4: only 50/246 rows carrying annotator_a/b MUST fail with incomplete_annotator_coverage."""
+        from contextlib import redirect_stdout
+        import io
+
+        themes4 = ("THM-PQ-05", "THM-PQ-07", "THM-UD-03", "THM-CS-01")
+        rows = []
+        for idx in range(246):
+            tid = themes4[idx % 4]
+            row = {
+                "review_id": f"ann_{idx:03d}",
+                "text": f"sample text {idx}",
+                "language": "en",
+                "golden_overall_sentiment": "NEGATIVE" if idx % 3 else "POSITIVE",
+                "golden_proxy_nps": "DETRACTOR" if idx % 3 else "PROMOTER",
+                "golden_labels": [tid],
+                "golden_first_theme": tid,
+                "m_overall_sentiment": "NEGATIVE" if idx % 3 else "POSITIVE",
+                "m_proxy_nps": "DETRACTOR" if idx % 3 else "PROMOTER",
+                "m_pred": [tid],
+                "m_first_theme": tid,
+            }
+            if idx < 50:
+                row["annotator_a_first_theme"] = tid
+                row["annotator_b_first_theme"] = tid
+            rows.append(row)
+
+        path = self._write(rows)
+        out = Path(self.tmp.name) / "partial_ann_report.json"
+        with redirect_stdout(io.StringIO()):
+            rc = main([str(path), "--prefix", "m", "--tags-trusted", "--prd-gate", "--out", str(out)])
+        self.assertEqual(rc, 1)
+        rep = json.loads(out.read_text(encoding="utf-8"))
+        # stored_predictor also normalized uppercase POSITIVE/NEGATIVE/DETRACTOR/PROMOTER
+        self.assertEqual(rep["sentiment"]["hit_rate"], 1.0)
+        self.assertEqual(rep["nps_class"]["hit_rate"], 1.0)
+        self.assertEqual(rep["inter_annotator"]["n"], 50)
+        self.assertEqual(rep["inter_annotator"]["missing_annotators"], 196)
+        self.assertFalse(rep["inter_annotator"]["passed"])
+        self.assertEqual(rep["prd_three_layer_gate"]["status"], "incomplete_annotator_coverage")
+        self.assertFalse(rep["prd_three_layer_gate"]["passed"])
+        self.assertFalse(rep["passed"])
 
 
 class OpenAIPredictorAdapterTest(unittest.TestCase):

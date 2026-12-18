@@ -33,13 +33,31 @@ class ServingGateError(RuntimeError):
     """Raised when real-model serving is invoked without explicit approval or a matching gate receipt."""
 
 
+def _is_valid_sha256_hex(value: object) -> bool:
+    s = str(value or "").strip().lower()
+    if len(s) != 64:
+        return False
+    try:
+        int(s, 16)
+        return True
+    except ValueError:
+        return False
+
+
 def verify_serving_gate_receipt(
     receipt_path: Optional[Path],
     expected_fingerprint: Mapping[str, str],
     *,
     approval_enabled: bool,
+    min_gold_items: int = 246,
+    min_tag_support_floor: int = 30,
+    min_coverage_floor: float = 0.90,
+    min_verified_themes: int = 4,
+    require_strict_closed_set: bool = True,
+    require_full_annotator_coverage: bool = True,
+    require_gold_sha256: bool = True,
 ) -> Dict[str, Any]:
-    """Verify explicit approval + matching passed PRD 8.1 gold-gate receipt before serving counts."""
+    """Verify explicit approval + production-strength passed PRD 8.1 gold-gate receipt before serving counts."""
     if not approval_enabled:
         raise ServingGateError(
             "Real tagger serving is disabled (set VOC_REAL_TAGGER_ENABLED=true only after gate approval)."
@@ -58,8 +76,96 @@ def verify_serving_gate_receipt(
     if receipt.get("passed") is not True:
         raise ServingGateError("Gold-gate receipt top-level `passed` is not True.")
     prd_gate = receipt.get("prd_three_layer_gate")
-    if not isinstance(prd_gate, Mapping) or prd_gate.get("passed") is not True:
+    if (
+        not isinstance(prd_gate, Mapping)
+        or prd_gate.get("passed") is not True
+        or prd_gate.get("status") != "passed"
+    ):
         raise ServingGateError("Gold-gate receipt `prd_three_layer_gate.passed` is not True.")
+
+    try:
+        items_count = int(receipt.get("items") or 0)
+    except (TypeError, ValueError):
+        items_count = 0
+    if items_count < min_gold_items:
+        raise ServingGateError(
+            f"Gold-gate receipt sample count {items_count} < required minimum {min_gold_items}."
+        )
+
+    try:
+        coverage_val = float(receipt.get("coverage") or 0.0)
+    except (TypeError, ValueError):
+        coverage_val = 0.0
+    if coverage_val < min_coverage_floor:
+        raise ServingGateError(
+            f"Gold-gate receipt coverage {coverage_val:.4f} < required floor {min_coverage_floor:.2f}."
+        )
+
+    if require_strict_closed_set and receipt.get("strict_closed_set") is not True:
+        raise ServingGateError("Gold-gate receipt must be generated with strict_closed_set=True.")
+
+    gold_sha256 = str(receipt.get("gold_sha256") or "").strip().lower()
+    if require_gold_sha256 and not _is_valid_sha256_hex(gold_sha256):
+        raise ServingGateError("Gold-gate receipt is missing a valid 64-hex `gold_sha256` provenance digest.")
+
+    thresholds = receipt.get("thresholds")
+    if not isinstance(thresholds, Mapping):
+        raise ServingGateError("Gold-gate receipt is missing `thresholds` contract block.")
+    try:
+        thresh_support = int(thresholds.get("min_tag_support") or 0)
+        thresh_cov = float(thresholds.get("min_coverage") or 0.0)
+    except (TypeError, ValueError) as exc:
+        raise ServingGateError(f"Invalid `thresholds` numeric values in receipt: {exc}") from exc
+    if thresh_support < min_tag_support_floor:
+        raise ServingGateError(
+            f"Gold-gate receipt `thresholds.min_tag_support`={thresh_support} < required floor {min_tag_support_floor}."
+        )
+    if thresh_cov < min_coverage_floor:
+        raise ServingGateError(
+            f"Gold-gate receipt `thresholds.min_coverage`={thresh_cov:.4f} < required floor {min_coverage_floor:.2f}."
+        )
+
+    inter = receipt.get("inter_annotator")
+    if not isinstance(inter, Mapping) or inter.get("passed") is not True:
+        raise ServingGateError("Gold-gate receipt is missing a passing `inter_annotator` gate block.")
+    if require_full_annotator_coverage:
+        try:
+            inter_n = int(inter.get("n") or 0)
+            missing_ann = int(inter.get("missing_annotators") or 0)
+        except (TypeError, ValueError):
+            inter_n, missing_ann = 0, -1
+        if inter_n < items_count or missing_ann != 0:
+            raise ServingGateError(
+                f"Gold-gate receipt lacks 100% dual-annotator coverage (paired={inter_n}/{items_count}, missing={missing_ann})."
+            )
+
+    tags_block = receipt.get("tags")
+    if not isinstance(tags_block, Mapping) or tags_block.get("passed") is not True:
+        raise ServingGateError("Gold-gate receipt is missing a passing `tags` gate block.")
+    try:
+        tags_support = int(tags_block.get("min_tag_support") or 0)
+        verified_count = int(
+            tags_block.get("tags_with_support")
+            if tags_block.get("tags_with_support") is not None
+            else (tags_block.get("tags_passing_wilson") or 0)
+        )
+        passing_wilson = int(
+            tags_block.get("tags_passing_wilson")
+            if tags_block.get("tags_passing_wilson") is not None
+            else verified_count
+        )
+    except (TypeError, ValueError) as exc:
+        raise ServingGateError(f"Invalid `tags` metrics in gold-gate receipt: {exc}") from exc
+    if tags_support < min_tag_support_floor:
+        raise ServingGateError(
+            f"Gold-gate receipt `tags.min_tag_support`={tags_support} < required floor {min_tag_support_floor}."
+        )
+    if tags_block.get("failed_tags"):
+        raise ServingGateError("Gold-gate receipt contains failing tags in `tags.failed_tags`.")
+    if verified_count < min_verified_themes or passing_wilson < min_verified_themes:
+        raise ServingGateError(
+            f"Gold-gate receipt verified/passing theme count ({verified_count}/{passing_wilson}) < required minimum {min_verified_themes}."
+        )
 
     stats = receipt.get("adapter_stats")
     if not isinstance(stats, Mapping):
@@ -78,6 +184,8 @@ def verify_serving_gate_receipt(
         "approved": True,
         "receipt_path": str(receipt_path),
         "fingerprint": dict(expected_fingerprint),
+        "gold_sha256": gold_sha256,
+        "items": items_count,
     }
 
 
