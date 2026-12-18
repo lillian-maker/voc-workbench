@@ -11,6 +11,7 @@ interface Props {
   sourcePage: string;
   onClose: () => void;
   onHandoff: (finding: FindingItem) => void;
+  onCauseConfirmed?: (findingId: string) => void;
 }
 
 const WORKFLOW_STEPS = [
@@ -20,15 +21,21 @@ const WORKFLOW_STEPS = [
   { step: 4, label: '④ 口碑回看' },
 ];
 
-export const FindingDrawer: React.FC<Props> = ({ finding, sourcePage, onClose, onHandoff }) => {
+export const FindingDrawer: React.FC<Props> = ({
+  finding,
+  sourcePage,
+  onClose,
+  onHandoff,
+  onCauseConfirmed,
+}) => {
   const [langFilter, setLangFilter] = useState<string>('ALL');
   const [showTranslation, setShowTranslation] = useState(true);
-  const [confirmedCause, setConfirmedCause] = useState(false);
+  const [confirmedCause, setConfirmedCause] = useState(Boolean(finding?.causeConfirmed));
   const trackedId = useRef<string | null>(null);
 
   useEffect(() => {
     setLangFilter('ALL');
-    setConfirmedCause(false);
+    setConfirmedCause(Boolean(finding?.causeConfirmed));
     // The ref survives StrictMode's double effect run, so one opening sends one event.
     if (!finding) {
       trackedId.current = null;
@@ -44,7 +51,7 @@ export const FindingDrawer: React.FC<Props> = ({ finding, sourcePage, onClose, o
     });
     // Only a new finding counts as a new opening.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [finding?.id]);
+  }, [finding?.id, finding?.causeConfirmed]);
 
   if (!finding) return null;
 
@@ -58,7 +65,10 @@ export const FindingDrawer: React.FC<Props> = ({ finding, sourcePage, onClose, o
   const sources = finding.sourceBreakdown ?? [];
 
   const handleFeedback = (type: FeedbackType) => {
-    if (type === 'confirm_cause') setConfirmedCause(true);
+    if (type === 'confirm_cause') {
+      setConfirmedCause(true);
+      onCauseConfirmed?.(finding.id);
+    }
   };
 
   return (
@@ -89,8 +99,11 @@ export const FindingDrawer: React.FC<Props> = ({ finding, sourcePage, onClose, o
         <nav aria-label="发现处理 4 步进度">
           <ol className="drawer-stepper">
             {WORKFLOW_STEPS.map((s) => {
-              const done = s.step < currentStep || (s.step === 2 && confirmedCause);
-              const active = s.step === currentStep;
+              const done =
+                s.step < currentStep ||
+                (s.step === 2 && confirmedCause) ||
+                (s.step === 4 && currentStep === 4 && finding.actionStatusLabel === '已改善');
+              const active = s.step === currentStep && !done;
               return (
                 <li
                   key={s.step}
@@ -99,7 +112,11 @@ export const FindingDrawer: React.FC<Props> = ({ finding, sourcePage, onClose, o
                 >
                   <span className="drawer-step-label">{s.label}</span>
                   <span className="drawer-step-state">
-                    {done ? '已完成' : active ? '当前步骤' : '待进行'}
+                    {done
+                      ? '已完成'
+                      : active
+                        ? (s.step >= 3 && finding.actionStatusLabel ? finding.actionStatusLabel : '当前步骤')
+                        : '待进行'}
                   </span>
                 </li>
               );

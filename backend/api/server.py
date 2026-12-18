@@ -7,7 +7,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 from urllib.parse import parse_qs, urlparse
 
 from ..analytics.applications import evaluate_risk_alerts
@@ -24,6 +24,7 @@ from ..analytics.workspace_views import (
     build_product_detail,
     build_products_view,
     countable_labels,
+    filter_voices,
     product_health,
     product_nps,
     product_nps_inputs,
@@ -134,6 +135,38 @@ _SLA_HOURS_BY_SEVERITY: Dict[str, int] = {
 }
 
 
+def _parse_bool(val: Any) -> bool:
+    if isinstance(val, bool):
+        return val
+    return str(val or "").strip().lower() in ("1", "true", "yes")
+
+
+def _parse_slice_filters(params: Mapping[str, Any]) -> Dict[str, Any]:
+    """Parse global governance & slicing query params safely."""
+    raw_window = str(params.get("window_days") or "").strip().lower()
+    window_days: Optional[int] = None
+    if raw_window and raw_window != "all":
+        try:
+            parsed = int(raw_window)
+            if parsed > 0:
+                window_days = parsed
+        except ValueError:
+            window_days = None
+
+    raw_country = str(params.get("country") or params.get("country_code") or "").strip().upper()
+    country_code = None if raw_country in ("", "ALL") else raw_country
+
+    raw_source = str(params.get("source_domain") or "").strip().lower()
+    source_domain = None if raw_source in ("", "all") else raw_source
+
+    return {
+        "include_vine": _parse_bool(params.get("include_vine")),
+        "window_days": window_days,
+        "country_code": country_code,
+        "source_domain": source_domain,
+    }
+
+
 class VocApiRouter:
     """Testable HTTP router implementing A16 401 auth, 9 voc.* CR-13 capabilities, and Workbench REST."""
 
@@ -199,7 +232,7 @@ class VocApiRouter:
         products = self.db.tenant_select(
             "monitored_products", tenant_id=tenant_id, workspace_id=workspace_id
         )
-        voices = self.db.tenant_select(
+        raw_voices = self.db.tenant_select(
             "voices", tenant_id=tenant_id, workspace_id=workspace_id
         )
         actions = self.db.tenant_select(
@@ -208,6 +241,8 @@ class VocApiRouter:
         reports = self.db.tenant_select(
             "reports", tenant_id=tenant_id, workspace_id=workspace_id
         )
+        slice_filters = _parse_slice_filters(params)
+        voices, filter_meta = filter_voices(raw_voices, **slice_filters)
         neg_voices = [v for v in voices if v.get("rating") is not None and float(v["rating"]) <= 2.0]
         return {
             "capability": "voc.get_overview",
@@ -217,6 +252,7 @@ class VocApiRouter:
             "own_products_count": sum(1 for p in products if int(p["is_own_product"]) == 1),
             "competitor_products_count": sum(1 for p in products if int(p["is_own_product"]) == 0),
             "total_voices": len(voices),
+            "raw_total_voices": len(raw_voices),
             "negative_voices": len(neg_voices),
             "open_action_items": sum(1 for a in actions if a["status"] != "closed"),
             "published_reports": sum(1 for r in reports if r["publish_status"] == "published"),
@@ -224,7 +260,33 @@ class VocApiRouter:
                 {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
                 for v in neg_voices[:5]
             ],
+            **filter_meta,
         }
+
+    def _confirmed_cause_keys(self, tenant_id: str, workspace_id: str) -> Set[str]:
+        """Load persisted seller 'confirm_cause' feedback keys so step 2 survives page reload."""
+        rows = self.db.tenant_select(
+            "product_events",
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            where="event_name = ?",
+            params=("wb_label_feedback",),
+        )
+        keys: Set[str] = set()
+        for r in rows:
+            try:
+                props = json.loads(r.get("props_json") or "{}")
+            except (TypeError, ValueError):
+                continue
+            if props.get("feedback_type") != "confirm_cause":
+                continue
+            cid = str(props.get("claim_id") or "").strip()
+            tid = str(props.get("theme_id") or "").strip()
+            if cid:
+                keys.add(cid)
+            elif tid:
+                keys.add(tid)
+        return keys
 
     def _setup_status(
         self, tenant_id: str, workspace_id: str, overview: Mapping[str, Any]
@@ -234,7 +296,8 @@ class VocApiRouter:
         connected = self.db.tenant_select(
             "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, where="status = 'connected'"
         )
-        if overview["total_voices"] > 0:
+        raw_total = int(overview.get("raw_total_voices", overview["total_voices"]))
+        if raw_total > 0:
             stage = "ready"
         elif overview["monitored_products_count"] > 0 or connected:
             stage = "collecting"
@@ -317,7 +380,10 @@ class VocApiRouter:
             product_id = prods[0]["product_id"] if prods else "prod_default"
 
         products, voices, labels, themes, actions = self._product_tables(tenant_id, workspace_id)
-        health = product_health(product_id, products, voices, labels, themes, actions)
+        include_vine = _parse_bool(params.get("include_vine"))
+        health = product_health(
+            product_id, products, voices, labels, themes, actions, include_vine=include_vine
+        )
         if health is None:
             return {
                 "capability": "voc.get_product_health",
@@ -326,7 +392,8 @@ class VocApiRouter:
                 "message": "样本不足，暂无法评估",
                 "quotes": [],
             }
-        product_voices = [v for v in voices if str(v.get("product_id")) == product_id]
+        filtered_voices, _ = filter_voices(voices, include_vine=include_vine)
+        product_voices = [v for v in filtered_voices if str(v.get("product_id")) == product_id]
         health["capability"] = "voc.get_product_health"
         health["quotes"] = [
             {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
@@ -340,15 +407,17 @@ class VocApiRouter:
         products = self.db.tenant_select(
             "monitored_products", tenant_id=tenant_id, workspace_id=workspace_id
         )
+        include_vine = _parse_bool(params.get("include_vine"))
         comparison: List[Dict[str, Any]] = []
         for p in products:
-            voices = self.db.tenant_select(
+            raw_voices = self.db.tenant_select(
                 "voices",
                 tenant_id=tenant_id,
                 workspace_id=workspace_id,
                 where="product_id = ?",
                 params=(p["product_id"],),
             )
+            voices, _ = filter_voices(raw_voices, include_vine=include_vine)
             ratings = [float(v["rating"]) for v in voices if v.get("rating") is not None]
             avg_r = round(sum(ratings) / len(ratings), 3) if ratings else 0.0
             neg_r = round(sum(1 for r in ratings if r <= 2.0) / len(ratings), 4) if ratings else 0.0
@@ -394,7 +463,10 @@ class VocApiRouter:
         theme_id = str(params.get("theme_id") or "").strip()
         sentiment = str(params.get("sentiment") or "").strip().lower()
         keyword = str(params.get("keyword") or "").strip().lower()
-        needs_post_filter = bool(theme_id or sentiment or keyword)
+        include_vine = _parse_bool(params.get("include_vine"))
+        slice_filters = _parse_slice_filters(params)
+        has_slice = bool(slice_filters["window_days"] or slice_filters["country_code"] or not include_vine)
+        needs_post_filter = bool(theme_id or sentiment or keyword or has_slice)
         voices = self.db.tenant_select(
             "voices",
             tenant_id=tenant_id,
@@ -403,6 +475,13 @@ class VocApiRouter:
             params=bind_params,
             order_by="occurred_at DESC",
             limit=None if needs_post_filter else limit,
+        )
+        voices, _ = filter_voices(
+            voices,
+            include_vine=include_vine,
+            window_days=slice_filters["window_days"],
+            country_code=slice_filters["country_code"],
+            source_domain=slice_filters["source_domain"],
         )
         if theme_id or sentiment:
             lbls = countable_labels(
@@ -454,7 +533,8 @@ class VocApiRouter:
     def _cap_get_nps_report(
         self, tenant_id: str, workspace_id: str, params: Mapping[str, Any]
     ) -> Dict[str, Any]:
-        products, voices, labels, _themes, _actions = self._product_tables(tenant_id, workspace_id)
+        products, raw_voices, labels, _themes, _actions = self._product_tables(tenant_id, workspace_id)
+        voices, _ = filter_voices(raw_voices, include_vine=_parse_bool(params.get("include_vine")))
         own_ids = sorted(p["product_id"] for p in products if int(p["is_own_product"]) == 1)
         product_id = str(params.get("product_id") or (own_ids[0] if own_ids else ""))
         nps = product_nps(
@@ -676,7 +756,8 @@ class VocApiRouter:
     ) -> Dict[str, Any]:
         """Fill report inputs the caller did not supply from the workspace's own data."""
         payload: Dict[str, Any] = dict(base)
-        voices = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+        raw_voices = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+        voices, _ = filter_voices(raw_voices, include_vine=_parse_bool(base.get("include_vine")))
         labels = self.db.tenant_select(
             "label_results", tenant_id=tenant_id, workspace_id=workspace_id
         )
@@ -1056,18 +1137,36 @@ class VocApiRouter:
 
         # 3. Workbench REST endpoints
         if m == "GET" and clean_path == "/api/v1/workbench/overview":
+            slice_filters = _parse_slice_filters(params)
             overview = self._cap_get_overview(tenant_id, workspace_id, params)
             overview["price_catalog"] = get_price_catalog(self.db)
             overview["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
             overview.update(self._setup_status(tenant_id, workspace_id, overview))
-            findings_view = build_overview_findings(*self._product_tables(tenant_id, workspace_id))
+            findings_view = build_overview_findings(
+                *self._product_tables(tenant_id, workspace_id),
+                **slice_filters,
+                confirmed_keys=self._confirmed_cause_keys(tenant_id, workspace_id),
+                include_all=_parse_bool(params.get("all")),
+            )
             overview["primary_product_id"] = findings_view["primary_product_id"]
             overview["min_samples"] = findings_view["min_samples"]
             overview["findings"] = findings_view["findings"]
+            overview["all_urgent_count"] = findings_view["all_urgent_count"]
+            overview["all_opportunity_count"] = findings_view["all_opportunity_count"]
+            overview["kpi_pulse"] = findings_view["kpi_pulse"]
+            overview["available_filters"] = findings_view["available_filters"]
+            overview["active_filters"] = findings_view["active_filters"]
+            overview["vine_excluded_count"] = findings_view["vine_excluded_count"]
             return 200, overview
 
         if m == "GET" and clean_path == "/api/v1/workbench/findings":
-            return 200, build_overview_findings(*self._product_tables(tenant_id, workspace_id))
+            slice_filters = _parse_slice_filters(params)
+            return 200, build_overview_findings(
+                *self._product_tables(tenant_id, workspace_id),
+                **slice_filters,
+                confirmed_keys=self._confirmed_cause_keys(tenant_id, workspace_id),
+                include_all=_parse_bool(params.get("all")),
+            )
 
         if m == "GET" and clean_path == "/api/v1/workbench/onboarding":
             return 200, get_onboarding_status(self.db, tenant_id, workspace_id)
@@ -1213,13 +1312,17 @@ class VocApiRouter:
             return withdraw_upload(self.db, tenant_id, workspace_id, user_id, role, upload_id)
 
         if m == "GET" and clean_path == "/api/v1/workbench/products":
-            view = build_products_view(*self._product_tables(tenant_id, workspace_id))
+            slice_filters = _parse_slice_filters(params)
+            view = build_products_view(*self._product_tables(tenant_id, workspace_id), **slice_filters)
             view["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
             return 200, view
 
         if m == "GET" and clean_path.startswith("/api/v1/workbench/products/"):
             product_id = clean_path.rsplit("/", 1)[1]
-            detail = build_product_detail(product_id, *self._product_tables(tenant_id, workspace_id))
+            slice_filters = _parse_slice_filters(params)
+            detail = build_product_detail(
+                product_id, *self._product_tables(tenant_id, workspace_id), **slice_filters
+            )
             if detail is None:
                 return 404, {"error": "not_found", "message": f"Product '{product_id}' not found"}
             return 200, detail

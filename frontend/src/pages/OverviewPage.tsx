@@ -11,28 +11,41 @@ import {
 } from '../data/mockData';
 import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
-import { getOverview, getProducts, postActionHandoff } from '../api/client';
+import { getOverview, getProducts, postActionHandoff, SliceFilters } from '../api/client';
 import { useResource } from '../api/useResource';
 import { LENS_KEY, trackEvent } from '../api/events';
 import { LiveActionList } from '../components/LiveActionList';
+import { hasActiveSliceFilters, SliceFilterBar } from '../components/SliceFilterBar';
 import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
 
 interface Props {
+  refreshVersion?: number;
   onSelectFinding: (finding: FindingItem) => void;
   onNavigate: (path: string, query?: string) => void;
   onToast: (msg: string) => void;
 }
 
-export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onToast }) => {
+export const OverviewPage: React.FC<Props> = ({ refreshVersion = 0, onSelectFinding, onNavigate, onToast }) => {
   const [role, setRole] = useState<RolePerspective>('老板');
   const [query, setQuery] = useState('');
   const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
   const [otherExpanded, setOtherExpanded] = useState(false);
+  const [showAllFindings, setShowAllFindings] = useState(false);
+  const [filters, setFilters] = useState<SliceFilters>({
+    window_days: null,
+    country: null,
+    source_domain: null,
+    include_vine: false,
+  });
   const [handoffCount, setHandoffCount] = useState(0);
-  const [statsRes, reloadStats] = useResource(getOverview, [handoffCount]);
+  const filtersKey = JSON.stringify(filters);
+  const [statsRes, reloadStats] = useResource(
+    () => getOverview({ ...filters, all: showAllFindings }),
+    [handoffCount, refreshVersion, filtersKey, showAllFindings]
+  );
   const stats = statsRes.state === 'ready' ? statsRes.data : null;
   const [refreshRequested, setRefreshRequested] = useState(false);
-  const [productsRes] = useResource(getProducts);
+  const [productsRes] = useResource(() => getProducts(filters), [filtersKey]);
   const [showSample, setShowSample] = useState(false);
   const setupStage = stats?.setup_stage;
   const firstUse = setupStage === 'not_started' || setupStage === 'collecting';
@@ -194,6 +207,109 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
       )}
       <StaleBanner freshness={stats?.data_freshness} onRefresh={handleRefresh} />
 
+      {/* Global Governance & Slicing Bar */}
+      {!firstUse && stats && (
+        <SliceFilterBar
+          filters={filters}
+          available={stats.available_filters}
+          vineExcludedCount={stats.vine_excluded_count}
+          onChange={setFilters}
+        />
+      )}
+
+      {/* 4-Tile Executive Health Pulse */}
+      {!firstUse && stats?.kpi_pulse && (
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏">
+          <button
+            type="button"
+            className="kpi-pulse-tile"
+            onClick={() => onNavigate(primaryOwn ? `/products/${primaryOwn.product_id}` : '/products')}
+          >
+            <span className="kpi-pulse-label">本品综合星级 · 健康分</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">
+                {stats.kpi_pulse.own_avg_rating !== null ? `${stats.kpi_pulse.own_avg_rating.toFixed(2)}★` : '—'}
+              </strong>
+              {stats.kpi_pulse.rating_delta_30d !== null && (
+                <span
+                  className={`badge ${stats.kpi_pulse.rating_delta_30d >= 0 ? 'badge-success' : 'badge-danger'}`}
+                >
+                  近30天 {stats.kpi_pulse.rating_delta_30d >= 0 ? '+' : ''}
+                  {stats.kpi_pulse.rating_delta_30d.toFixed(2)}
+                </span>
+              )}
+            </div>
+            <span className="kpi-pulse-sub">
+              健康分 {stats.kpi_pulse.own_health_score !== null ? stats.kpi_pulse.own_health_score.toFixed(1) : '—'} · 点击看单品详情
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`kpi-pulse-tile ${stats.kpi_pulse.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
+            onClick={focusUrgent}
+          >
+            <span className="kpi-pulse-label">安全预警（P0 置顶）</span>
+            <div className="kpi-pulse-value-row">
+              <strong
+                className="kpi-pulse-value"
+                style={{
+                  color: stats.kpi_pulse.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)',
+                }}
+              >
+                {stats.kpi_pulse.p0_safety_count} 项
+              </strong>
+              <span className="badge badge-neutral">共 {stats.kpi_pulse.urgent_count} 项待处理</span>
+            </div>
+            <span className="kpi-pulse-sub">安全项始终置顶 · 点击定位处理</span>
+          </button>
+
+          <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate('/products')}>
+            <span className="kpi-pulse-label">综合估算 NPS（公开评论推算）</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{fmtNps(stats.kpi_pulse.own_nps_estimate)}</strong>
+              {stats.kpi_pulse.nps_gap_vs_comp !== null && (
+                <span
+                  className={`badge ${stats.kpi_pulse.nps_gap_vs_comp >= 0 ? 'badge-success' : 'badge-warning'}`}
+                >
+                  较竞品中位数 {stats.kpi_pulse.nps_gap_vs_comp >= 0 ? '+' : ''}
+                  {stats.kpi_pulse.nps_gap_vs_comp.toFixed(1)}
+                </span>
+              )}
+            </div>
+            <span className="kpi-pulse-sub">
+              {stats.kpi_pulse.competitor_nps_median !== null
+                ? `竞品中位数 ${fmtNps(stats.kpi_pulse.competitor_nps_median)} · 看 1+10 对比`
+                : '竞品不足 3 款，暂不出中位数对照'}
+            </span>
+          </button>
+
+          <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate('/actions')}>
+            <span className="kpi-pulse-label">改良闭环进度（同步自专家）</span>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{stats.kpi_pulse.active_actions_count} 项进行中</strong>
+              {stats.kpi_pulse.relapsed_actions_count > 0 && (
+                <span className="badge badge-danger">复发 {stats.kpi_pulse.relapsed_actions_count}</span>
+              )}
+            </div>
+            <span className="kpi-pulse-sub">
+              已改善 {stats.kpi_pulse.improved_actions_count} 项 · 累计交接 {stats.kpi_pulse.total_actions_count} 项
+            </span>
+          </button>
+        </section>
+      )}
+
+      {!firstUse && stats && stats.total_voices === 0 && hasActiveSliceFilters(filters) && (
+        <StateView
+          kind="empty"
+          variant="inline"
+          title="当前筛选范围内暂无符合条件的评价"
+          message="可放宽时间窗、站点或渠道条件查看完整结论。"
+          actionLabel="重置筛选"
+          onAction={() => setFilters({ window_days: null, country: null, source_domain: null, include_vine: false })}
+        />
+      )}
+
       {firstUse && stats && (
         <section className="stack-md" aria-label="开始使用">
           <StateView
@@ -267,7 +383,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
           {[
             `${primaryOwn?.title ?? '主力本品'} 近期差评集中在哪些主题`,
             `${primaryOwn?.title ?? '主力本品'} 与竞品好评对比`,
-            '帮我写一封德国站致歉邮件',
+            `${primaryOwn?.title ?? '主力本品'} 近 30 天退货与渗漏原话`,
           ].map((preset) => (
             <button
               key={preset}
@@ -348,11 +464,36 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
             <div className="section-heading">
               <h2 className="section-title" id="urgent-heading" tabIndex={-1}>
                 <span>1. 现在要你处理</span>
-                <span className="badge badge-danger">{urgentItems.length} 项紧急</span>
+                <span className="badge badge-danger">
+                  {showAllFindings
+                    ? `共 ${urgentItems.length} 项`
+                    : `${urgentItems.length} 项重点${
+                        stats && (stats.all_urgent_count ?? 0) > urgentItems.length
+                          ? ` / 共 ${stats.all_urgent_count} 项`
+                          : ''
+                      }`}
+                </span>
               </h2>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                安全风险始终置顶 · 点击卡片查看完整原话并打包交接
-              </span>
+              <div className="row" style={{ gap: 8 }}>
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                  安全风险始终置顶 · 点开卡片查看全部原话与 12 周趋势
+                </span>
+                {!firstUse &&
+                  stats &&
+                  ((stats.all_urgent_count ?? 0) + (stats.all_opportunity_count ?? 0) > activeFindings.length ||
+                    showAllFindings) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ border: '1px solid var(--border-hairline)' }}
+                      onClick={() => setShowAllFindings((v) => !v)}
+                    >
+                      {showAllFindings
+                        ? '收起至重点聚焦'
+                        : `展开全部发现（共 ${(stats.all_urgent_count ?? 0) + (stats.all_opportunity_count ?? 0)} 项）`}
+                    </button>
+                  )}
+              </div>
             </div>
 
             <div className="stack-md">
@@ -370,7 +511,7 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
               {urgentItems.map((item) => (
                 <article
                   key={item.id}
-                  className="card card-clickable"
+                  className="card card-clickable finding-card-compact"
                   data-insufficient={item.insufficientSample ? 'true' : 'false'}
                   style={{
                     borderLeft: item.isSafety
@@ -379,14 +520,15 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                   }}
                   onClick={() => selectFinding(item)}
                 >
-                  <div className="row-between" style={{ marginBottom: 8 }}>
-                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <div className="row-between" style={{ marginBottom: 6 }}>
+                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                       {item.isSafety ? (
                         <span className="badge badge-danger">安全置顶 · P0</span>
                       ) : (
                         <span className="badge badge-warning">{item.priority} · {item.category}</span>
                       )}
                       {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
+                      {item.actionStatusLabel && <span className="badge badge-info">{item.actionStatusLabel}</span>}
                       {item.isSample && <span className="sample-note">示例数据</span>}
                       <span className="badge badge-neutral">{item.sku}</span>
                     </div>
@@ -403,56 +545,40 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
                     </button>
                   </div>
 
-                  <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-md)', fontWeight: 700 }}>
-                    {item.title}
-                  </h3>
-                  <p style={{ margin: '0 0 12px', fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
+                  <div className="finding-headline-row">
+                    <h3 style={{ margin: 0, fontSize: 'var(--text-md)', fontWeight: 700 }}>{item.title}</h3>
+                    <div className="finding-metric-inline">
+                      <span className="finding-metric-big" style={{ color: item.isSafety ? 'var(--status-danger)' : 'var(--chart-blue-1)' }}>
+                        {item.insufficientSample ? '样本不足' : item.metric.rate}
+                      </span>
+                      <span className="finding-metric-meta">
+                        {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator}
+                        {!item.insufficientSample && ` · 95% 区间 ${item.metric.range95} · 环比 ${item.metric.delta}`}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p style={{ margin: '6px 0 8px', fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
                     {item.summary}
                   </p>
 
-                  <div className="tuple-strip" style={{ marginBottom: 10 }}>
-                    <div className="tuple-item">
-                      <span className="tuple-label">{item.metric.rateLabel}</span>
-                      <span className="tuple-value" style={{ color: item.isSafety ? 'var(--status-danger)' : 'var(--chart-blue-1)' }}>
-                        {item.insufficientSample ? '样本不足' : item.metric.rate}
-                      </span>
-                    </div>
-                    <div className="tuple-item">
-                      <span className="tuple-label">{item.insufficientSample ? '相关条数 / 总评价' : '分子 / 分母'}</span>
-                      <span className="tuple-value">
-                        {item.metric.numerator} / {item.metric.denominator}
-                      </span>
-                    </div>
-                    {!item.insufficientSample && (
-                      <>
-                        <div className="tuple-item">
-                          <span className="tuple-label">95% 稳定区间</span>
-                          <span className="tuple-value">{item.metric.range95}</span>
-                        </div>
-                        <div className="tuple-item">
-                          <span className="tuple-label">环比变化</span>
-                          <span className="tuple-value">{item.metric.delta}</span>
-                        </div>
-                      </>
-                    )}
-                  </div>
-
                   {item.quotes.length > 0 && (
-                    <div className="stack-xs" style={{ marginBottom: 10 }}>
-                      {item.quotes.slice(0, 3).map((q) => (
-                        <div
-                          key={q.id}
-                          className="card-subtle"
-                          style={{ padding: '6px 10px', fontSize: 'var(--text-xs)' }}
-                        >
-                          <div style={{ color: 'var(--ink-muted)', marginBottom: 2 }}>
-                            {q.platform} · {q.langLabel}
-                            {q.rating !== null ? ` · ${q.rating}★` : ''} · {q.date}
-                          </div>
-                          <div style={{ color: 'var(--ink-primary)' }}>{q.original}</div>
-                          {q.zh && <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>中文对照：{q.zh}</div>}
-                        </div>
-                      ))}
+                    <div className="card-subtle" style={{ padding: '7px 10px', fontSize: 'var(--text-xs)', marginBottom: 8 }}>
+                      <div className="row-between" style={{ color: 'var(--ink-muted)', marginBottom: 2, gap: 6 }}>
+                        <span>
+                          代表原话：{item.quotes[0].platform} · {item.quotes[0].langLabel}
+                          {item.quotes[0].rating !== null ? ` · ${item.quotes[0].rating}★` : ''} · {item.quotes[0].date}
+                        </span>
+                        {item.quotes.length > 1 && (
+                          <span style={{ color: 'var(--chart-blue-1)', fontWeight: 600 }}>
+                            + 其余 {item.quotes.length - 1} 条原话在抽屉核验
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ color: 'var(--ink-primary)' }}>{item.quotes[0].original}</div>
+                      {item.quotes[0].zh && (
+                        <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>中文对照：{item.quotes[0].zh}</div>
+                      )}
                     </div>
                   )}
 
@@ -493,66 +619,47 @@ export const OverviewPage: React.FC<Props> = ({ onSelectFinding, onNavigate, onT
               {opportunityItems.map((item) => (
                 <article
                   key={item.id}
-                  className="card card-clickable"
+                  className="card card-clickable finding-card-compact"
                   data-insufficient={item.insufficientSample ? 'true' : 'false'}
                   style={{ borderTop: '3px solid var(--chart-blue-2)' }}
                   onClick={() => selectFinding(item)}
                 >
-                  <div className="row-between" style={{ marginBottom: 8, gap: 6, flexWrap: 'wrap' }}>
+                  <div className="row-between" style={{ marginBottom: 6, gap: 6, flexWrap: 'wrap' }}>
                     <div className="row" style={{ gap: 6 }}>
                       <span className="badge badge-info">{item.category}</span>
                       {item.insufficientSample && <span className="badge badge-neutral">样本不足</span>}
+                      {item.actionStatusLabel && <span className="badge badge-success">{item.actionStatusLabel}</span>}
                       {item.isSample && <span className="sample-note">示例数据</span>}
                     </div>
                     <span className="badge badge-neutral">{item.sku}</span>
                   </div>
-                  <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-base)', fontWeight: 700, lineHeight: 1.45 }}>
+                  <h3 style={{ margin: '0 0 4px', fontSize: 'var(--text-base)', fontWeight: 700, lineHeight: 1.45 }}>
                     {item.title}
                   </h3>
-                  <p style={{ margin: '0 0 12px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                  <div className="finding-metric-inline" style={{ marginBottom: 6 }}>
+                    <span className="finding-metric-big" style={{ color: 'var(--chart-blue-1)' }}>
+                      {item.insufficientSample ? '样本不足' : item.metric.rate}
+                    </span>
+                    <span className="finding-metric-meta">
+                      {item.metric.rateLabel} · {item.metric.numerator}/{item.metric.denominator}
+                      {!item.insufficientSample && ` · 区间 ${item.metric.range95} · ${item.metric.delta}`}
+                    </span>
+                  </div>
+                  <p style={{ margin: '0 0 8px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                     {item.summary}
                   </p>
-                  <div className="tuple-strip" style={{ marginBottom: 10 }}>
-                    <div className="tuple-item">
-                      <span className="tuple-label">{item.metric.rateLabel}</span>
-                      <span className="tuple-value" style={{ color: 'var(--chart-blue-1)' }}>
-                        {item.insufficientSample ? '样本不足' : item.metric.rate}
-                      </span>
-                    </div>
-                    <div className="tuple-item">
-                      <span className="tuple-label">样本</span>
-                      <span className="tuple-value">
-                        {item.metric.numerator}/{item.metric.denominator}
-                      </span>
-                    </div>
-                    {!item.insufficientSample && (
-                      <>
-                        <div className="tuple-item">
-                          <span className="tuple-label">95% 区间</span>
-                          <span className="tuple-value">{item.metric.range95}</span>
-                        </div>
-                        <div className="tuple-item">
-                          <span className="tuple-label">环比</span>
-                          <span className="tuple-value">{item.metric.delta}</span>
-                        </div>
-                      </>
-                    )}
-                  </div>
                   {item.quotes.length > 0 && (
-                    <div className="stack-xs" style={{ marginBottom: 10 }}>
-                      {item.quotes.slice(0, 2).map((q) => (
-                        <div
-                          key={q.id}
-                          className="card-subtle"
-                          style={{ padding: '6px 10px', fontSize: 'var(--text-xs)' }}
-                        >
-                          <div style={{ color: 'var(--ink-muted)', marginBottom: 2 }}>
-                            {q.platform} · {q.langLabel}
-                          </div>
-                          <div style={{ color: 'var(--ink-primary)' }}>{q.original}</div>
-                          {q.zh && <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>中文对照：{q.zh}</div>}
-                        </div>
-                      ))}
+                    <div className="card-subtle" style={{ padding: '6px 10px', fontSize: 'var(--text-xs)', marginBottom: 8 }}>
+                      <div className="row-between" style={{ color: 'var(--ink-muted)', marginBottom: 2 }}>
+                        <span>
+                          {item.quotes[0].platform} · {item.quotes[0].langLabel}
+                        </span>
+                        {item.quotes.length > 1 && <span>+{item.quotes.length - 1} 条</span>}
+                      </div>
+                      <div style={{ color: 'var(--ink-primary)' }}>{item.quotes[0].original}</div>
+                      {item.quotes[0].zh && (
+                        <div style={{ color: 'var(--ink-secondary)', marginTop: 2 }}>中文对照：{item.quotes[0].zh}</div>
+                      )}
                     </div>
                   )}
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 6 }}>

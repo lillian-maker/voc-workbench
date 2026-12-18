@@ -36,6 +36,7 @@ export const App: React.FC = () => {
     l4AutoEffectSync: true,
   });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [overviewVersion, setOverviewVersion] = useState(0);
   const toastTimer = useRef<number | null>(null);
   const mainRef = useRef<HTMLElement>(null);
 
@@ -82,6 +83,7 @@ export const App: React.FC = () => {
       item_type: finding.isSafety ? 'risk' : 'improve',
     });
     if (result.live && result.data) {
+      setOverviewVersion((v) => v + 1);
       showToast(
         `已交给 Sage App「${finding.handoffTarget}」，当前状态：${result.data.status_cn}。执行进度将自动同步到效果回看。`
       );
@@ -139,6 +141,7 @@ export const App: React.FC = () => {
     }
     return (
       <OverviewPage
+        refreshVersion={overviewVersion}
         onSelectFinding={setSelectedFinding}
         onNavigate={navigate}
         onToast={showToast}
@@ -177,6 +180,7 @@ export const App: React.FC = () => {
         sourcePage={pageKey(currentPath)}
         onClose={() => setSelectedFinding(null)}
         onHandoff={handleHandoff}
+        onCauseConfirmed={() => setOverviewVersion((v) => v + 1)}
       />
 
       <ConnectExpertModal

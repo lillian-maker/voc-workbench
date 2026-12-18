@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import statistics
 from collections import Counter, defaultdict
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from .applications import _P0_SAFETY_RE, _parse_iso, compute_calibrated_nps, compute_product_health
+from .effect_review import STATUS_CN_MAP
 from .sound_base import wilson_ci
 
 _CORE_THEMES_PATH = Path(__file__).resolve().parent.parent / "nlp" / "themes_60_core.json"
@@ -73,6 +75,75 @@ def countable_labels(labels: Iterable[Mapping[str, Any]]) -> List[Mapping[str, A
         for lb in labels
         if int(lb.get("is_countable") or 0) == 1 and str(lb.get("label_method") or "") != "rule"
     ]
+
+
+def filter_voices(
+    voices: Sequence[Mapping[str, Any]],
+    *,
+    include_vine: bool = False,
+    window_days: Optional[int] = None,
+    country_code: Optional[str] = None,
+    source_domain: Optional[str] = None,
+) -> Tuple[List[Mapping[str, Any]], Dict[str, Any]]:
+    """Apply consistent global governance & slicing filters (Vine isolation, window, country, source).
+
+    By default (`include_vine=False`), Amazon Vine incentivized reviews (`is_vine=1`) are excluded
+    from primary scores per PRD 8.1 while reporting `vine_excluded_count` for transparent comparison.
+    """
+    all_voices = list(voices)
+    countries = sorted({str(v.get("country_code") or "").upper() for v in all_voices if v.get("country_code")})
+    source_counts: Counter = Counter(str(v.get("source_domain") or "review").lower() for v in all_voices)
+    sources = [
+        {"domain": dom, "label_cn": _DOMAIN_CN.get(dom, dom), "count": cnt}
+        for dom, cnt in sorted(source_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    ]
+    vine_total = sum(1 for v in all_voices if int(v.get("is_vine") or 0) == 1)
+
+    anchor_dt = None
+    if window_days is not None and int(window_days) > 0:
+        dts = [_parse_iso(v["occurred_at"]) for v in all_voices if v.get("occurred_at")]
+        anchor_dt = max(dts) if dts else None
+
+    country_norm = str(country_code or "").strip().upper()
+    if country_norm in ("", "ALL"):
+        country_norm = ""
+    source_norm = str(source_domain or "").strip().lower()
+    if source_norm in ("", "all"):
+        source_norm = ""
+
+    filtered: List[Mapping[str, Any]] = []
+    vine_excluded = 0
+    for v in all_voices:
+        if not include_vine and int(v.get("is_vine") or 0) == 1:
+            vine_excluded += 1
+            continue
+        if country_norm and str(v.get("country_code") or "").upper() != country_norm:
+            continue
+        if source_norm and str(v.get("source_domain") or "").lower() != source_norm:
+            continue
+        if anchor_dt is not None and window_days is not None:
+            raw_ts = v.get("occurred_at")
+            if not raw_ts or _parse_iso(raw_ts) < anchor_dt - timedelta(days=int(window_days)):
+                continue
+        filtered.append(v)
+
+    meta = {
+        "available_filters": {
+            "countries": countries,
+            "sources": sources,
+            "vine_count": vine_total,
+            "windows": [30, 90, 180],
+        },
+        "active_filters": {
+            "window_days": int(window_days) if (window_days is not None and int(window_days) > 0) else None,
+            "country": country_norm or None,
+            "source_domain": source_norm or None,
+            "include_vine": bool(include_vine),
+        },
+        "vine_excluded_count": vine_excluded,
+        "total_before_filter": len(all_voices),
+    }
+    return filtered, meta
 
 
 def product_nps_inputs(
@@ -206,6 +277,17 @@ class _Index:
         neg_rate, neg_lo, neg_hi = wilson_ci(negative, n)
         themes = self.theme_stats(pid)
 
+        return_count = sum(1 for v in voices if str(v.get("source_domain") or "") == "return")
+        order_count = sum(1 for v in voices if str(v.get("source_domain") or "") == "order")
+        ticket_count = sum(
+            1 for v in voices if str(v.get("source_domain") or "") in ("service_ticket", "buyer_message")
+        )
+        return_rate = (
+            round(min(1.0, return_count / max(order_count, n + return_count)), 4)
+            if return_count > 0
+            else 0.0
+        )
+
         stars, sents = product_nps_inputs(voices, self.labels_by_product.get(pid, []))
 
         health = None
@@ -219,7 +301,7 @@ class _Index:
                     "negative_reviews": negative,
                     "one_star_reviews": one_star,
                     "avg_rating": avg,
-                    "return_rate": 0.0,
+                    "return_rate": return_rate,
                     "p0_alerts": self.open_p0[pid],
                     "p1_alerts": self.open_p1[pid],
                     "themes": themes,
@@ -243,6 +325,9 @@ class _Index:
             "sku": product["external_sku_or_asin"],
             "category": product.get("category"),
             "samples": n,
+            "return_count": return_count,
+            "ticket_count": ticket_count,
+            "return_rate_pct": _pct(return_rate) if return_count > 0 else None,
             "avg_rating": avg,
             "negative_count": negative,
             "negative_rate_pct": _pct(neg_rate),
@@ -273,9 +358,12 @@ def product_health(
     labels: Sequence[Mapping[str, Any]],
     themes: Sequence[Mapping[str, Any]],
     actions: Sequence[Mapping[str, Any]],
+    *,
+    include_vine: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """The product page's health result, so capabilities and pages never disagree."""
-    idx = _Index(products, voices, labels, themes, actions)
+    filtered, _ = filter_voices(voices, include_vine=include_vine)
+    idx = _Index(products, filtered, labels, themes, actions)
     product = next((p for p in idx.products if str(p["product_id"]) == product_id), None)
     if product is None:
         return None
@@ -288,35 +376,54 @@ def build_products_view(
     labels: Sequence[Mapping[str, Any]],
     themes: Sequence[Mapping[str, Any]],
     actions: Sequence[Mapping[str, Any]],
+    *,
+    include_vine: bool = False,
+    window_days: Optional[int] = None,
+    country_code: Optional[str] = None,
+    source_domain: Optional[str] = None,
 ) -> Dict[str, Any]:
-    idx = _Index(products, voices, labels, themes, actions)
+    filtered_voices, filter_meta = filter_voices(
+        voices,
+        include_vine=include_vine,
+        window_days=window_days,
+        country_code=country_code,
+        source_domain=source_domain,
+    )
+    idx = _Index(products, filtered_voices, labels, themes, actions)
     summaries = [idx.summary(p) for p in idx.products]
 
     volume: Counter = Counter()
     for lb in idx.labels:
-        volume[str(lb["theme_id"])] += 1
+        if lb["voice_id"] in idx.voice_by_id:
+            volume[str(lb["theme_id"])] += 1
     dims = [
         {"theme_id": tid, "name": idx.theme_names.get(tid, "未命名主题")}
         for tid, _ in sorted(volume.items(), key=lambda kv: (-kv[1], kv[0]))[:MATRIX_DIMENSIONS]
     ]
 
     rows = []
+    comp_neg_vals: Dict[str, List[float]] = defaultdict(list)
+    comp_pos_vals: Dict[str, List[float]] = defaultdict(list)
+    comp_mention_vals: Dict[str, List[float]] = defaultdict(list)
+
     for s in summaries:
         pid = s["product_id"]
+        prod_labels = idx.labels_by_product.get(pid, [])
+        prod_total_labels = len(prod_labels)
         by_theme: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
-        for lb in idx.labels_by_product.get(pid, []):
+        for lb in prod_labels:
             by_theme[str(lb["theme_id"])].append(lb)
         cells: Dict[str, Any] = {}
         for d in dims:
-            lbs = by_theme.get(d["theme_id"], [])
+            tid = d["theme_id"]
+            lbs = by_theme.get(tid, [])
             n = len(lbs)
             if n == 0:
-                cells[d["theme_id"]] = {"samples": 0, "empty_reason": "暂无相关评论"}
+                cells[tid] = {"samples": 0, "empty_reason": "暂无相关评论"}
                 continue
             if n < MATRIX_MIN_SAMPLES:
-                # Too few to compute a rate, but the raw quotes are still shown so the seller can judge them directly.
                 few = _sort_quotes([idx.voice_by_id[lb["voice_id"]] for lb in lbs])
-                cells[d["theme_id"]] = {
+                cells[tid] = {
                     "samples": n,
                     "empty_reason": f"样本不足（{n} 条）",
                     "insufficient": True,
@@ -324,17 +431,32 @@ def build_products_view(
                 }
                 continue
             neg = sum(1 for lb in lbs if lb.get("sentiment") == "negative")
+            pos = sum(1 for lb in lbs if lb.get("sentiment") == "positive")
             rate, lo, hi = wilson_ci(neg, n)
+            pos_rate, pos_lo, pos_hi = wilson_ci(pos, n)
+            mention_rate_pct = _pct(n / prod_total_labels) if prod_total_labels > 0 else 0.0
             tone = "bad" if rate >= 0.35 else "warn" if rate >= 0.18 else "ok"
+            pos_tone = "good" if pos_rate >= 0.55 else "ok" if pos_rate >= 0.30 else "low"
             quote_voices = _sort_quotes([idx.voice_by_id[lb["voice_id"]] for lb in lbs])
-            cells[d["theme_id"]] = {
+            neg_pct = _pct(rate)
+            pos_pct = _pct(pos_rate)
+            cells[tid] = {
                 "samples": n,
                 "negative_count": neg,
-                "negative_rate_pct": _pct(rate),
+                "negative_rate_pct": neg_pct,
+                "positive_count": pos,
+                "positive_rate_pct": pos_pct,
+                "positive_ci_pct": [_pct(pos_lo), _pct(pos_hi)],
+                "mention_rate_pct": mention_rate_pct,
                 "ci_pct": [_pct(lo), _pct(hi)],
                 "tone": tone,
+                "positive_tone": pos_tone,
                 "quotes": [_quote(v, d["name"]) for v in quote_voices[:3]],
             }
+            if not s["is_own"]:
+                comp_neg_vals[tid].append(neg_pct)
+                comp_pos_vals[tid].append(pos_pct)
+                comp_mention_vals[tid].append(mention_rate_pct)
         rows.append(
             {
                 "product_id": pid,
@@ -346,6 +468,43 @@ def build_products_view(
             }
         )
 
+    # Competitor median baseline (PRD rule: benchmark requires >= 3 qualifying competitors)
+    competitor_median: Dict[str, Any] = {}
+    for d in dims:
+        tid = d["theme_id"]
+        c_neg = comp_neg_vals.get(tid, [])
+        if len(c_neg) < 3:
+            competitor_median[tid] = {
+                "insufficient": True,
+                "competitor_count": len(c_neg),
+                "empty_reason": f"达标竞品仅 {len(c_neg)} 款（需 ≥ 3 款）",
+            }
+        else:
+            competitor_median[tid] = {
+                "insufficient": False,
+                "competitor_count": len(c_neg),
+                "negative_rate_pct": round(float(statistics.median(c_neg)), 2),
+                "positive_rate_pct": round(float(statistics.median(comp_pos_vals[tid])), 2),
+                "mention_rate_pct": round(float(statistics.median(comp_mention_vals[tid])), 2),
+            }
+
+    # Annotate own product cells with relative gap vs competitor median
+    for row in rows:
+        if not row["is_own"]:
+            continue
+        for d in dims:
+            tid = d["theme_id"]
+            cell = row["cells"].get(tid)
+            med = competitor_median.get(tid)
+            if not cell or cell.get("insufficient") or cell.get("empty_reason") or not med or med.get("insufficient"):
+                continue
+            cell["delta_vs_comp_neg_pp"] = round(
+                float(cell["negative_rate_pct"]) - float(med["negative_rate_pct"]), 1
+            )
+            cell["delta_vs_comp_pos_pp"] = round(
+                float(cell["positive_rate_pct"]) - float(med["positive_rate_pct"]), 1
+            )
+
     return {
         "own_products": [_public(s) for s in summaries if s["is_own"]],
         "competitor_products": [_public(s) for s in summaries if not s["is_own"]],
@@ -353,8 +512,10 @@ def build_products_view(
             "metric": "负面提及率",
             "min_samples": MATRIX_MIN_SAMPLES,
             "dimensions": dims,
+            "competitor_median": competitor_median,
             "rows": rows,
         },
+        **filter_meta,
     }
 
 
@@ -365,11 +526,23 @@ def build_product_detail(
     labels: Sequence[Mapping[str, Any]],
     themes: Sequence[Mapping[str, Any]],
     actions: Sequence[Mapping[str, Any]],
+    *,
+    include_vine: bool = False,
+    window_days: Optional[int] = None,
+    country_code: Optional[str] = None,
+    source_domain: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     product = next((p for p in products if str(p["product_id"]) == product_id), None)
     if product is None:
         return None
-    idx = _Index(products, voices, labels, themes, actions)
+    filtered_voices, filter_meta = filter_voices(
+        voices,
+        include_vine=include_vine,
+        window_days=window_days,
+        country_code=country_code,
+        source_domain=source_domain,
+    )
+    idx = _Index(products, filtered_voices, labels, themes, actions)
     s = idx.summary(product)
     health = s["_health"]
     nps = s["_nps"]
@@ -419,6 +592,7 @@ def build_product_detail(
             for k, c in sorted(langs.items(), key=lambda kv: (-kv[1], kv[0]))
         ],
         "quotes": [_quote(v, label_theme.get(v["voice_id"])) for v in _sort_quotes(product_voices)[:20]],
+        **filter_meta,
     }
 
 
@@ -683,20 +857,101 @@ def _source_breakdown(voices: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any
 
 
 def _finding_workflow_state(
-    actions: Sequence[Mapping[str, Any]], product_id: str, theme_id: str
-) -> Tuple[int, Optional[str]]:
-    """Map real action_items for (product_id, theme_id) to the 4-step drawer progress bar."""
+    actions: Sequence[Mapping[str, Any]],
+    product_id: str,
+    theme_id: str,
+    *,
+    finding_id: Optional[str] = None,
+    confirmed_keys: Optional[Set[str]] = None,
+) -> Tuple[int, Optional[str], bool]:
+    """Map real action_items (aligned to CR-10 effect_review statuses) + persisted confirm_cause to 4 steps."""
+    confirmed = False
+    if confirmed_keys:
+        if (finding_id and finding_id in confirmed_keys) or f"{product_id}:{theme_id}" in confirmed_keys or theme_id in confirmed_keys:
+            confirmed = True
+
     matched = [
         a
         for a in actions
         if str(a.get("product_id")) == product_id and str(a.get("theme_id") or "") == theme_id
     ]
     if not matched:
-        return 1, None
-    statuses = {str(a.get("status") or "") for a in matched}
-    if statuses & {"tracking_21d", "retest_passed", "relapsed", "closed"}:
-        return 4, "21 天口碑回看中"
-    return 3, "已交给 Sage App 专家"
+        return (2, "已确认原因", True) if confirmed else (1, None, False)
+
+    # Prefer the most advanced status across actions for this (product, theme)
+    step4_order = ("relapsed", "improved", "ineffective", "uncertain", "launched_waiting", "closed")
+    statuses = [str(a.get("status") or "") for a in matched]
+    for st in step4_order:
+        if st in statuses:
+            return 4, STATUS_CN_MAP.get(st, "口碑回看中"), True
+    for st in ("app_in_progress", "pending_handoff"):
+        if st in statuses:
+            return 3, STATUS_CN_MAP.get(st, "已交给 Sage App 专家"), True
+    return 3, "已交给 Sage App 专家", True
+
+
+def build_kpi_pulse(
+    products: Sequence[Mapping[str, Any]],
+    voices: Sequence[Mapping[str, Any]],
+    labels: Sequence[Mapping[str, Any]],
+    themes: Sequence[Mapping[str, Any]],
+    actions: Sequence[Mapping[str, Any]],
+    *,
+    findings: Sequence[Mapping[str, Any]] = (),
+) -> Dict[str, Any]:
+    """Build 4-tile executive health pulse for the Overview cockpit."""
+    idx = _Index(products, voices, labels, themes, actions)
+    own_products = [p for p in idx.products if int(p["is_own_product"]) == 1]
+    comp_products = [p for p in idx.products if int(p["is_own_product"]) == 0]
+    own_summaries = [idx.summary(p) for p in own_products]
+    comp_summaries = [idx.summary(p) for p in comp_products]
+
+    own_ratings = [float(s["avg_rating"]) for s in own_summaries if s["avg_rating"] is not None]
+    own_healths = [float(s["health_score"]) for s in own_summaries if s["health_score"] is not None]
+    own_nps_vals = [float(s["nps_estimate"]) for s in own_summaries if s["nps_estimate"] is not None]
+    comp_nps_vals = [float(s["nps_estimate"]) for s in comp_summaries if s["nps_estimate"] is not None]
+
+    own_avg_rating = round(sum(own_ratings) / len(own_ratings), 2) if own_ratings else None
+    own_health_score = round(sum(own_healths) / len(own_healths), 1) if own_healths else None
+    own_nps = round(sum(own_nps_vals) / len(own_nps_vals), 1) if own_nps_vals else None
+    comp_nps_med = round(float(statistics.median(comp_nps_vals)), 1) if len(comp_nps_vals) >= 3 else None
+    nps_gap = round(own_nps - comp_nps_med, 1) if (own_nps is not None and comp_nps_med is not None) else None
+
+    # 30-day rating delta on own voices
+    own_ids = {str(p["product_id"]) for p in own_products}
+    dated_own = [
+        (_parse_iso(v["occurred_at"]), float(v["rating"]))
+        for v in voices
+        if str(v.get("product_id")) in own_ids and v.get("occurred_at") and v.get("rating") is not None
+    ]
+    rating_delta_30d: Optional[float] = None
+    if dated_own:
+        max_dt = max(dt for dt, _ in dated_own)
+        cur = [r for dt, r in dated_own if dt > max_dt - timedelta(days=30)]
+        prev = [r for dt, r in dated_own if max_dt - timedelta(days=60) < dt <= max_dt - timedelta(days=30)]
+        if cur and prev:
+            rating_delta_30d = round((sum(cur) / len(cur)) - (sum(prev) / len(prev)), 2)
+
+    p0_safety_count = sum(1 for f in findings if f.get("layer") == "urgent" and f.get("is_safety"))
+    urgent_count = sum(1 for f in findings if f.get("layer") == "urgent")
+    active_actions = sum(1 for a in actions if str(a.get("status") or "") not in ("closed", "improved"))
+    improved_actions = sum(1 for a in actions if str(a.get("status") or "") == "improved")
+    relapsed_actions = sum(1 for a in actions if str(a.get("status") or "") == "relapsed" or int(a.get("is_relapsed") or 0) == 1)
+
+    return {
+        "own_avg_rating": own_avg_rating,
+        "rating_delta_30d": rating_delta_30d,
+        "own_health_score": own_health_score,
+        "p0_safety_count": p0_safety_count,
+        "urgent_count": urgent_count,
+        "own_nps_estimate": own_nps,
+        "competitor_nps_median": comp_nps_med,
+        "nps_gap_vs_comp": nps_gap,
+        "active_actions_count": active_actions,
+        "improved_actions_count": improved_actions,
+        "relapsed_actions_count": relapsed_actions,
+        "total_actions_count": len(actions),
+    }
 
 
 def build_effect_attribution_series(
@@ -797,9 +1052,23 @@ def build_overview_findings(
     labels: Sequence[Mapping[str, Any]],
     themes: Sequence[Mapping[str, Any]],
     actions: Sequence[Mapping[str, Any]],
+    *,
+    include_vine: bool = False,
+    window_days: Optional[int] = None,
+    country_code: Optional[str] = None,
+    source_domain: Optional[str] = None,
+    confirmed_keys: Optional[Set[str]] = None,
+    include_all: bool = False,
 ) -> Dict[str, Any]:
     """Build real Layer-1 (urgent) and Layer-2 (opportunity) findings strictly from countable workspace labels."""
-    idx = _Index(products, voices, labels, themes, actions)
+    filtered_voices, filter_meta = filter_voices(
+        voices,
+        include_vine=include_vine,
+        window_days=window_days,
+        country_code=country_code,
+        source_domain=source_domain,
+    )
+    idx = _Index(products, filtered_voices, labels, themes, actions)
     theme_meta = idx.theme_meta
     product_by_id = {str(p["product_id"]): p for p in idx.products}
 
@@ -868,10 +1137,13 @@ def build_overview_findings(
                         if insufficient
                         else f"「{product['title']}」在「{tname}」下发现 {num} 条负面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
                     )
-                    wf_step, wf_status = _finding_workflow_state(actions, pid, tid)
+                    fid = f"f_urgent_{pid}_{tid}"
+                    wf_step, wf_status, cause_confirmed = _finding_workflow_state(
+                        actions, pid, tid, finding_id=fid, confirmed_keys=confirmed_keys
+                    )
                     urgent_candidates.append(
                         {
-                            "finding_id": f"f_urgent_{pid}_{tid}",
+                            "finding_id": fid,
                             "layer": "urgent",
                             "priority": priority,
                             "is_safety": is_safety,
@@ -906,6 +1178,7 @@ def build_overview_findings(
                             "source_breakdown": _source_breakdown(urgent_voices),
                             "label_method_note": "模型打标（已排除规则兜底，支持卖家纠正）",
                             "workflow_step": wf_step,
+                            "cause_confirmed": cause_confirmed,
                             "action_status_cn": wf_status,
                             "handoff_target": expert,
                             "_sort_key": (
@@ -939,10 +1212,13 @@ def build_overview_findings(
                     if insufficient
                     else f"「{product['title']}」在「{tname}」下收获 {num} 条正面原话（占本品 {denominator} 条可计数评价的 {rate_pct:.2f}%，语种覆盖：{langs_cn}）。"
                 )
-                wf_step, wf_status = _finding_workflow_state(actions, pid, tid)
+                fid_opp = f"f_opp_{pid}_{tid}"
+                wf_step, wf_status, cause_confirmed = _finding_workflow_state(
+                    actions, pid, tid, finding_id=fid_opp, confirmed_keys=confirmed_keys
+                )
                 opp_candidates.append(
                     {
-                        "finding_id": f"f_opp_{pid}_{tid}",
+                        "finding_id": fid_opp,
                         "layer": "opportunity",
                         "priority": "P2",
                         "is_safety": False,
@@ -977,6 +1253,7 @@ def build_overview_findings(
                         "source_breakdown": _source_breakdown(pos_voices),
                         "label_method_note": "模型打标（已排除规则兜底，支持卖家纠正）",
                         "workflow_step": wf_step,
+                        "cause_confirmed": cause_confirmed,
                         "action_status_cn": wf_status,
                         "handoff_target": expert,
                         "_sort_key": (-num, pid, tid),
@@ -988,8 +1265,12 @@ def build_overview_findings(
 
     safety_urgent = [c for c in urgent_candidates if c["is_safety"]]
     other_urgent = [c for c in urgent_candidates if not c["is_safety"]]
-    selected_urgent = safety_urgent + other_urgent[: max(0, 3 - len(safety_urgent))]
-    selected_opp = opp_candidates[:2]
+    if include_all:
+        selected_urgent = safety_urgent + other_urgent
+        selected_opp = opp_candidates
+    else:
+        selected_urgent = safety_urgent + other_urgent[: max(0, 3 - len(safety_urgent))]
+        selected_opp = opp_candidates[:2]
 
     findings: List[Dict[str, Any]] = []
     for rank, item in enumerate(selected_urgent + selected_opp, start=1):
@@ -1009,8 +1290,16 @@ def build_overview_findings(
         )
         findings.append(item)
 
+    kpi_pulse = build_kpi_pulse(
+        products, filtered_voices, labels, themes, actions, findings=urgent_candidates + opp_candidates
+    )
+
     return {
         "primary_product_id": primary_product_id,
         "min_samples": FINDING_MIN_SAMPLES,
         "findings": findings,
+        "all_urgent_count": len(urgent_candidates),
+        "all_opportunity_count": len(opp_candidates),
+        "kpi_pulse": kpi_pulse,
+        **filter_meta,
     }

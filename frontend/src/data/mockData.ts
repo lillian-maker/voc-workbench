@@ -61,6 +61,7 @@ export interface FindingItem {
   sourceBreakdown?: FindingSourceItem[];
   labelMethodNote?: string;
   workflowStep?: number;
+  causeConfirmed?: boolean;
   actionStatusLabel?: string | null;
   handoffTarget: string;
 }

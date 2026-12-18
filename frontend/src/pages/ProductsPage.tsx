@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { HorizontalBarChart } from '../components/Charts';
 import { Dialog } from '../components/Dialog';
 import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
-import { getProduct, getProducts, MatrixCell, postActionHandoff, ProductDetail, ProductQuote } from '../api/client';
+import { SliceFilterBar } from '../components/SliceFilterBar';
+import { getProduct, getProducts, MatrixCell, postActionHandoff, ProductDetail, ProductQuote, SliceFilters } from '../api/client';
 import { useResource } from '../api/useResource';
 import { trackEvent } from '../api/events';
 import { LabelFeedback } from '../components/LabelFeedback';
@@ -16,6 +17,13 @@ interface Props {
 
 type ProductTab = '健康改良' | 'NPS' | '主题原话' | '营销卖点' | '物流矩阵' | '竞品品牌';
 const PRODUCT_TABS: ProductTab[] = ['健康改良', 'NPS', '主题原话', '营销卖点', '物流矩阵', '竞品品牌'];
+
+type MatrixMode = 'negative' | 'positive' | 'mention';
+const MATRIX_MODES: { key: MatrixMode; label: string; hint: string }[] = [
+  { key: 'negative', label: '看短板（差评率）', hint: '差评率越低越好 · 本品已标注相对竞品中位数差值' },
+  { key: 'positive', label: '看卖点（好评率）', hint: '好评率越高越好 · 识别可放大的差异化卖点' },
+  { key: 'mention', label: '看热度（提及率）', hint: '占该商品全部已归类评价的占比 · 识别高关注维度' },
+];
 
 const fmtRating = (r: number | null) => (r === null ? '—' : `${r.toFixed(2)}★`);
 const fmtPct = (n: number) => `${n.toFixed(1)}%`;
@@ -44,10 +52,18 @@ const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => (
 
 export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }) => {
   const [activeTab, setActiveTab] = useState<ProductTab>('健康改良');
-  const [view, loadView] = useResource(getProducts);
+  const [matrixMode, setMatrixMode] = useState<MatrixMode>('negative');
+  const [filters, setFilters] = useState<SliceFilters>({
+    window_days: null,
+    country: null,
+    source_domain: null,
+    include_vine: false,
+  });
+  const filtersKey = JSON.stringify(filters);
+  const [view, loadView] = useResource(() => getProducts(filters), [filtersKey]);
   const [detail, loadDetail] = useResource(
-    () => (productId ? getProduct(productId) : Promise.resolve({ live: true, kind: 'not_found' as const })),
-    [productId]
+    () => (productId ? getProduct(productId, filters) : Promise.resolve({ live: true, kind: 'not_found' as const })),
+    [productId, filtersKey]
   );
   const [cellModal, setCellModal] = useState<{ title: string; claimId: string; themeId: string; cell: MatrixCell } | null>(
     null
@@ -174,6 +190,13 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
 
         {view.state === 'ready' && <StaleBanner freshness={view.data.data_freshness} onRefresh={refreshFreshness} />}
 
+        <SliceFilterBar
+          filters={filters}
+          available={d.available_filters}
+          vineExcludedCount={d.vine_excluded_count}
+          onChange={setFilters}
+        />
+
         <div className="tabs-bar" role="tablist" aria-label="单品分析维度">
           {PRODUCT_TABS.map((tab, idx) => (
             <button
@@ -230,6 +253,14 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
                     {fmtPct(p.negative_rate_ci_pct[0])}–{fmtPct(p.negative_rate_ci_pct[1])}
                   </span>
                 </div>
+                {p.return_count && p.return_count > 0 && p.return_rate_pct != null && (
+                  <div className="tuple-item">
+                    <span className="tuple-label">关联退货率（已计入健康分）</span>
+                    <span className="tuple-value">
+                      {fmtPct(p.return_rate_pct)}（{p.return_count} 条）
+                    </span>
+                  </div>
+                )}
               </div>
               {d.one_star_gap && d.one_star_gap.one_star_reviews > 0 && (
                 <div className="card-subtle" style={{ fontSize: 'var(--text-sm)' }}>
@@ -471,6 +502,13 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
 
       <StaleBanner freshness={v.data_freshness} onRefresh={refreshFreshness} />
 
+      <SliceFilterBar
+        filters={filters}
+        available={v.available_filters}
+        vineExcludedCount={v.vine_excluded_count}
+        onChange={setFilters}
+      />
+
       <section className="stack-sm">
         <div className="section-heading">
           <h2 className="section-title">
@@ -538,11 +576,28 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
       </section>
 
       <section className="stack-sm">
-        <div className="section-heading">
-          <h2 className="section-title">1+10 竞品对比矩阵（{v.matrix.metric}）</h2>
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-            数值越低越好 · 点击数据格查看原话
-          </span>
+        <div className="section-heading" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div className="stack-xs">
+            <h2 className="section-title">
+              1+10 竞品对比矩阵（{MATRIX_MODES.find((m) => m.key === matrixMode)?.label ?? v.matrix.metric}）
+            </h2>
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+              {MATRIX_MODES.find((m) => m.key === matrixMode)?.hint} · 点击数据格查看原话
+            </span>
+          </div>
+          <div className="segmented" role="group" aria-label="对比矩阵指标视角">
+            {MATRIX_MODES.map((mode) => (
+              <button
+                key={mode.key}
+                type="button"
+                aria-pressed={matrixMode === mode.key}
+                className={`segmented-btn ${matrixMode === mode.key ? 'active' : ''}`}
+                onClick={() => setMatrixMode(mode.key)}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
         </div>
         {v.matrix.dimensions.length === 0 ? (
           <StateView
@@ -560,79 +615,171 @@ export const ProductsPage: React.FC<Props> = ({ productId, onNavigate, onToast }
                   <th style={{ minWidth: 165 }}>商品</th>
                   <th>星级 / 样本</th>
                   {v.matrix.dimensions.map((d) => (
-                    <th key={d.theme_id} style={{ minWidth: 130 }}>
+                    <th key={d.theme_id} style={{ minWidth: 138 }}>
                       {d.name}
                     </th>
                   ))}
                 </tr>
               </thead>
               <tbody>
-                {v.matrix.rows.map((row) => (
-                  <tr key={row.product_id} style={row.is_own ? { background: 'var(--bg-subtle-blue)' } : undefined}>
-                    <td>
-                      <div style={{ fontWeight: 700, color: row.is_own ? 'var(--chart-blue-6)' : 'var(--ink-primary)' }}>
-                        {row.title}
-                      </div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{row.is_own ? '本品' : '竞品'}</div>
-                    </td>
-                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>
-                      <strong>{fmtRating(row.avg_rating)}</strong>
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.samples} 条</div>
-                    </td>
-                    {v.matrix.dimensions.map((dim) => {
-                      const cell = row.cells[dim.theme_id];
-                      if (cell?.insufficient) {
+                {(() => {
+                  const ownRows = v.matrix.rows.filter((r) => r.is_own);
+                  const compRows = v.matrix.rows.filter((r) => !r.is_own);
+                  const med = v.matrix.competitor_median ?? {};
+
+                  const renderRow = (row: (typeof v.matrix.rows)[number]) => (
+                    <tr key={row.product_id} style={row.is_own ? { background: 'var(--bg-subtle-blue)' } : undefined}>
+                      <td>
+                        <div style={{ fontWeight: 700, color: row.is_own ? 'var(--chart-blue-6)' : 'var(--ink-primary)' }}>
+                          {row.title}
+                        </div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          {row.is_own ? '本品' : '竞品'}
+                        </div>
+                      </td>
+                      <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                        <strong>{fmtRating(row.avg_rating)}</strong>
+                        <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.samples} 条</div>
+                      </td>
+                      {v.matrix.dimensions.map((dim) => {
+                        const cell = row.cells[dim.theme_id];
+                        if (cell?.insufficient) {
+                          return (
+                            <td key={dim.theme_id}>
+                              <button
+                                type="button"
+                                className="matrix-cell-btn matrix-cell-insufficient"
+                                aria-label={`${row.title} · ${dim.name}：样本不足，仅 ${cell.samples} 条，查看原话`}
+                                onClick={() => openCell(row, dim, cell)}
+                              >
+                                <span className="state-tag state-tag--danger">
+                                  <span aria-hidden="true">◔</span>样本不足
+                                </span>
+                                <div style={{ marginTop: 2 }}>{cell.samples} 条 · 看原话</div>
+                              </button>
+                            </td>
+                          );
+                        }
+                        if (!cell || cell.empty_reason) {
+                          return (
+                            <td key={dim.theme_id}>
+                              <div className="matrix-cell-empty">{cell?.empty_reason ?? '暂无相关评论'}</div>
+                            </td>
+                          );
+                        }
+
+                        const cellStyle =
+                          matrixMode === 'negative'
+                            ? cell.tone === 'bad'
+                              ? { background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }
+                              : cell.tone === 'warn'
+                                ? { background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }
+                                : undefined
+                            : matrixMode === 'positive'
+                              ? cell.positive_tone === 'good'
+                                ? { background: 'var(--status-success-bg)', color: 'var(--status-success)' }
+                                : undefined
+                              : undefined;
+
+                        const mainValue =
+                          matrixMode === 'negative'
+                            ? `${cell.tone === 'bad' ? '▲▲ ' : cell.tone === 'warn' ? '▲ ' : ''}${fmtPct(cell.negative_rate_pct ?? 0)}${cell.tone === 'bad' ? ' 偏高' : cell.tone === 'warn' ? ' 关注' : ''}`
+                            : matrixMode === 'positive'
+                              ? `${cell.positive_tone === 'good' ? '★ ' : ''}${fmtPct(cell.positive_rate_pct ?? 0)}`
+                              : `${fmtPct(cell.mention_rate_pct ?? 0)}`;
+
+                        const countLine =
+                          matrixMode === 'negative'
+                            ? `${cell.negative_count}/${cell.samples} 条 · 看原话`
+                            : matrixMode === 'positive'
+                              ? `好评 ${cell.positive_count ?? 0}/${cell.samples} 条 · 看原话`
+                              : `提及 ${cell.samples} 条 · 看原话`;
+
+                        const deltaTag =
+                          row.is_own && matrixMode === 'negative' && cell.delta_vs_comp_neg_pp !== undefined
+                            ? cell.delta_vs_comp_neg_pp > 0
+                              ? { text: `差于竞品 +${cell.delta_vs_comp_neg_pp.toFixed(1)}pp`, worse: true }
+                              : { text: `优于竞品 ${cell.delta_vs_comp_neg_pp.toFixed(1)}pp`, worse: false }
+                            : row.is_own && matrixMode === 'positive' && cell.delta_vs_comp_pos_pp !== undefined
+                              ? cell.delta_vs_comp_pos_pp >= 0
+                                ? { text: `领先竞品 +${cell.delta_vs_comp_pos_pp.toFixed(1)}pp`, worse: false }
+                                : { text: `落后竞品 ${cell.delta_vs_comp_pos_pp.toFixed(1)}pp`, worse: true }
+                              : null;
+
                         return (
                           <td key={dim.theme_id}>
                             <button
                               type="button"
-                              className="matrix-cell-btn matrix-cell-insufficient"
-                              aria-label={`${row.title} · ${dim.name}：样本不足，仅 ${cell.samples} 条，查看原话`}
+                              className="matrix-cell-btn"
+                              style={cellStyle}
                               onClick={() => openCell(row, dim, cell)}
                             >
-                              <span className="state-tag state-tag--danger">
-                                <span aria-hidden="true">◔</span>样本不足
-                              </span>
-                              <div style={{ marginTop: 2 }}>{cell.samples} 条 · 看原话</div>
+                              <div>{mainValue}</div>
+                              {deltaTag && (
+                                <div
+                                  className={`matrix-delta-tag ${deltaTag.worse ? 'is-worse' : 'is-better'}`}
+                                >
+                                  {deltaTag.text}
+                                </div>
+                              )}
+                              <div style={{ fontSize: 11, marginTop: 2 }}>{countLine}</div>
                             </button>
                           </td>
                         );
-                      }
-                      if (!cell || cell.empty_reason) {
+                      })}
+                    </tr>
+                  );
+
+                  const medianRow = compRows.length > 0 && (
+                    <tr key="__competitor_median__" className="matrix-median-row">
+                      <td>
+                        <div style={{ fontWeight: 700, color: 'var(--ink-primary)' }}>竞品中位数基准</div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          基准线（需 ≥ 3 款达标竞品）
+                        </div>
+                      </td>
+                      <td className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                        {compRows.length} 款竞品
+                      </td>
+                      {v.matrix.dimensions.map((dim) => {
+                        const m = med[dim.theme_id];
+                        if (!m || m.insufficient) {
+                          return (
+                            <td key={dim.theme_id}>
+                              <div className="matrix-median-insufficient">
+                                {m?.empty_reason ?? '达标竞品不足 3 款'}
+                              </div>
+                            </td>
+                          );
+                        }
+                        const val =
+                          matrixMode === 'negative'
+                            ? m.negative_rate_pct ?? 0
+                            : matrixMode === 'positive'
+                              ? m.positive_rate_pct ?? 0
+                              : m.mention_rate_pct ?? 0;
                         return (
                           <td key={dim.theme_id}>
-                            <div className="matrix-cell-empty">{cell?.empty_reason ?? '暂无相关评论'}</div>
+                            <div className="matrix-median-val">
+                              <strong className="mono">{fmtPct(val)}</strong>
+                              <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                {m.competitor_count} 款中位数
+                              </span>
+                            </div>
                           </td>
                         );
-                      }
-                      return (
-                        <td key={dim.theme_id}>
-                          <button
-                            type="button"
-                            className="matrix-cell-btn"
-                            style={
-                              cell.tone === 'bad'
-                                ? { background: 'var(--status-danger-bg)', color: 'var(--status-danger)' }
-                                : cell.tone === 'warn'
-                                  ? { background: 'var(--status-warning-bg)', color: 'var(--status-warning)' }
-                                  : undefined
-                            }
-                            onClick={() => openCell(row, dim, cell)}
-                          >
-                            <div>
-                              {cell.tone === 'bad' ? '▲▲ ' : cell.tone === 'warn' ? '▲ ' : ''}
-                              {fmtPct(cell.negative_rate_pct ?? 0)}
-                              {cell.tone === 'bad' ? ' 偏高' : cell.tone === 'warn' ? ' 关注' : ''}
-                            </div>
-                            <div style={{ fontSize: 11, marginTop: 2 }}>
-                              {cell.negative_count}/{cell.samples} 条 · 看原话
-                            </div>
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                      })}
+                    </tr>
+                  );
+
+                  return (
+                    <>
+                      {ownRows.map(renderRow)}
+                      {medianRow}
+                      {compRows.map(renderRow)}
+                    </>
+                  );
+                })()}
               </tbody>
             </table>
           </div>

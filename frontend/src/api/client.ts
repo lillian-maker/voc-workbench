@@ -436,6 +436,54 @@ export interface OverviewQuote {
   relation_note?: string;
 }
 
+export interface SliceFilters {
+  window_days?: number | null;
+  country?: string | null;
+  source_domain?: string | null;
+  include_vine?: boolean;
+}
+
+export interface AvailableFilters {
+  countries: string[];
+  sources: { domain: string; label_cn: string; count: number }[];
+  vine_count: number;
+  windows: number[];
+}
+
+export interface ActiveFilters {
+  window_days: number | null;
+  country: string | null;
+  source_domain: string | null;
+  include_vine: boolean;
+}
+
+export interface KpiPulse {
+  own_avg_rating: number | null;
+  rating_delta_30d: number | null;
+  own_health_score: number | null;
+  p0_safety_count: number;
+  urgent_count: number;
+  own_nps_estimate: number | null;
+  competitor_nps_median: number | null;
+  nps_gap_vs_comp: number | null;
+  active_actions_count: number;
+  improved_actions_count: number;
+  relapsed_actions_count: number;
+  total_actions_count: number;
+}
+
+export function buildSliceQuery(filters?: SliceFilters & { all?: boolean }): string {
+  if (!filters) return '';
+  const qs = new URLSearchParams();
+  if (filters.window_days && filters.window_days > 0) qs.set('window_days', String(filters.window_days));
+  if (filters.country) qs.set('country', filters.country);
+  if (filters.source_domain) qs.set('source_domain', filters.source_domain);
+  if (filters.include_vine) qs.set('include_vine', 'true');
+  if (filters.all) qs.set('all', '1');
+  const s = qs.toString();
+  return s ? `?${s}` : '';
+}
+
 export interface OverviewFinding {
   finding_id: string;
   layer: 'urgent' | 'opportunity';
@@ -465,6 +513,7 @@ export interface OverviewFinding {
   source_breakdown?: SourceBreakdownItem[];
   label_method_note?: string;
   workflow_step?: number;
+  cause_confirmed?: boolean;
   action_status_cn?: string | null;
   handoff_target: string;
   role_order: Record<string, number>;
@@ -476,6 +525,7 @@ export interface OverviewStats {
   monitored_products_count: number;
   competitor_products_count: number;
   total_voices: number;
+  raw_total_voices?: number;
   negative_voices: number;
   open_action_items: number;
   published_reports: number;
@@ -487,6 +537,12 @@ export interface OverviewStats {
   primary_product_id?: string | null;
   min_samples?: number;
   findings?: OverviewFinding[];
+  all_urgent_count?: number;
+  all_opportunity_count?: number;
+  kpi_pulse?: KpiPulse;
+  available_filters?: AvailableFilters;
+  active_filters?: ActiveFilters;
+  vine_excluded_count?: number;
 }
 
 export interface OnboardingGoal {
@@ -597,11 +653,12 @@ export const postOnboardingSubmit = (payload: {
   default_role: string;
 }) => postJson<OnboardingSubmitResponse>('/api/v1/workbench/onboarding/submit', payload);
 
-export const getOverview = () => getJson<OverviewStats>('/api/v1/workbench/overview');
+export const getOverview = (filters?: SliceFilters & { all?: boolean }) =>
+  getJson<OverviewStats>(`/api/v1/workbench/overview${buildSliceQuery(filters)}`);
 
-export const getFindings = () =>
+export const getFindings = (filters?: SliceFilters & { all?: boolean }) =>
   getJson<{ primary_product_id: string | null; min_samples: number; findings: OverviewFinding[] }>(
-    '/api/v1/workbench/findings'
+    `/api/v1/workbench/findings${buildSliceQuery(filters)}`
   );
 
 export interface ProductSummary {
@@ -615,6 +672,9 @@ export interface ProductSummary {
   sku: string;
   category: string | null;
   samples: number;
+  return_count?: number;
+  ticket_count?: number;
+  return_rate_pct?: number | null;
   avg_rating: number | null;
   negative_count: number;
   negative_rate_pct: number;
@@ -647,20 +707,40 @@ export interface MatrixCell {
   empty_reason?: string;
   negative_count?: number;
   negative_rate_pct?: number;
+  positive_count?: number;
+  positive_rate_pct?: number;
+  positive_ci_pct?: [number, number];
+  positive_tone?: 'good' | 'ok' | 'low';
+  mention_rate_pct?: number;
+  delta_vs_comp_neg_pp?: number;
+  delta_vs_comp_pos_pp?: number;
   ci_pct?: [number, number];
   tone?: 'ok' | 'warn' | 'bad';
   insufficient?: boolean;
   quotes?: ProductQuote[];
 }
 
+export interface CompetitorMedianCell {
+  insufficient: boolean;
+  competitor_count: number;
+  empty_reason?: string;
+  negative_rate_pct?: number;
+  positive_rate_pct?: number;
+  mention_rate_pct?: number;
+}
+
 export interface ProductsView {
   data_freshness?: DataFreshness;
   own_products: ProductSummary[];
   competitor_products: ProductSummary[];
+  available_filters?: AvailableFilters;
+  active_filters?: ActiveFilters;
+  vine_excluded_count?: number;
   matrix: {
     metric: string;
     min_samples: number;
     dimensions: { theme_id: string; name: string }[];
+    competitor_median?: Record<string, CompetitorMedianCell>;
     rows: {
       product_id: string;
       title: string;
@@ -698,12 +778,16 @@ export interface ProductDetail {
   themes: ProductThemeRow[];
   languages: { lang: string; lang_cn: string; samples: number }[];
   quotes: ProductQuote[];
+  available_filters?: AvailableFilters;
+  active_filters?: ActiveFilters;
+  vine_excluded_count?: number;
 }
 
-export const getProducts = () => getJson<ProductsView>('/api/v1/workbench/products');
+export const getProducts = (filters?: SliceFilters) =>
+  getJson<ProductsView>(`/api/v1/workbench/products${buildSliceQuery(filters)}`);
 
-export const getProduct = (productId: string) =>
-  getJson<ProductDetail>(`/api/v1/workbench/products/${encodeURIComponent(productId)}`);
+export const getProduct = (productId: string, filters?: SliceFilters) =>
+  getJson<ProductDetail>(`/api/v1/workbench/products/${encodeURIComponent(productId)}${buildSliceQuery(filters)}`);
 
 export interface PlatformConnection {
   platform: string;

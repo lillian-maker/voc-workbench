@@ -119,6 +119,13 @@ def _synthetic_voices(product_ids: list) -> list:
     return rows
 
 
+_LANG_MARKET = {
+    "en": ("US", "amazon.com", "en-US"),
+    "de": ("DE", "amazon.de", "de-DE"),
+    "ja": ("JP", "amazon.co.jp", "ja-JP"),
+}
+
+
 def _insert_synthetic_voices(conn, themes: list) -> int:
     product_ids = ["prod_ws_01"] + [f"prod_comp_{s:02d}" for s in range(1, 11)]
     rows = _synthetic_voices(product_ids)
@@ -127,6 +134,7 @@ def _insert_synthetic_voices(conn, themes: list) -> int:
         assert_zero_pii(redacted)
         is_own = 1 if row["product_id"] == "prod_ws_01" else 0
         occurred = f"2026-11-{row['day']:02d}T09:00:00Z"
+        country, site, locale = _LANG_MARKET.get(row["lang"], ("US", "amazon.com", f"{row['lang']}-US"))
         conn.execute(
             """INSERT INTO voices(
                 voice_id, tenant_id, workspace_id, product_id, source_domain,
@@ -137,7 +145,7 @@ def _insert_synthetic_voices(conn, themes: list) -> int:
             ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 row["voice_id"], "tenant_ws", "ws_main", row["product_id"], "review",
-                "amazon", "amazon.com", "US", row["lang"], f"{row['lang']}-US",
+                "amazon", site, country, row["lang"], locale,
                 occurred, row["rating"], is_own, 0,
                 redacted, row["zh"], redacted if row["lang"] == "en" else row["zh"],
                 occurred, findings_cnt, f"hash_{row['voice_id']}",
@@ -301,6 +309,7 @@ def seed_demo_database(db: Database) -> dict:
         for vid, eid, pid, domain, lang, raw_txt, zh_txt, tid, sent, conf in sample_voices:
             redacted, findings_cnt = redact_pii(raw_txt)
             assert_zero_pii(redacted)
+            country, site, locale = _LANG_MARKET.get(lang, ("US", "amazon.com", f"{lang}-US"))
             conn.execute(
                 """INSERT INTO voices(
                     voice_id, tenant_id, workspace_id, product_id, source_domain,
@@ -311,7 +320,7 @@ def seed_demo_database(db: Database) -> dict:
                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     vid, "tenant_ws", "ws_main", pid, domain,
-                    "amazon", "amazon.com", "US", lang, f"{lang}-US",
+                    "amazon", site, country, lang, locale,
                     "2026-12-10T08:00:00Z", 1 if sent == "negative" else 5, 1, 0,
                     redacted, zh_txt, redacted if lang == "en" else zh_txt,
                     "2026-12-10T08:01:00Z", findings_cnt, f"hash_{vid}",

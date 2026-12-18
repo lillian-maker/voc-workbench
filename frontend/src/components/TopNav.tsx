@@ -71,18 +71,7 @@ export const TopNav: React.FC<TopNavProps> = ({
             aria-haspopup="dialog"
           >
             <span>连接专家</span>
-            <span className="sr-only">，已开启 {activeAuthCount} 级授权</span>
-            <span
-              aria-hidden="true"
-              style={{
-                border: '1px solid rgba(255,255,255,0.7)',
-                padding: '0 6px',
-                borderRadius: 'var(--radius-full)',
-                fontSize: 12,
-              }}
-            >
-              L{activeAuthCount}
-            </span>
+            <span className="sr-only">，当前已开启 {activeAuthCount} 项数据授权</span>
           </button>
         </div>
       </div>

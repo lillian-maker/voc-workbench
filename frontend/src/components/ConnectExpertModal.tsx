@@ -66,13 +66,20 @@ export const ConnectExpertModal: React.FC<Props> = ({
     onChange({ ...levels, [key]: !levels[key] });
   };
 
+  const enabledCount = Object.values(levels).filter(Boolean).length;
+
   return (
     <Dialog onClose={onClose} labelledBy="connect-expert-title">
         <div className="drawer-header">
           <div>
-            <h2 id="connect-expert-title" className="section-title" style={{ fontSize: 'var(--text-lg)' }}>
-              连接 Sage App 专家（4 级授权管理）
-            </h2>
+            <div className="row" style={{ gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
+              <h2 id="connect-expert-title" className="section-title" style={{ fontSize: 'var(--text-lg)' }}>
+                连接 Sage App 专家（4 级授权管理）
+              </h2>
+              <span className={`badge ${enabledCount > 0 ? 'badge-info' : 'badge-neutral'}`}>
+                已开启 {enabledCount}/4 项授权
+              </span>
+            </div>
             <p className="page-subtitle">
               本工作台专注客户声音洞察与效果回看；所有文案起草、详情页修改与对外执行均在 Sage App 完成。
             </p>

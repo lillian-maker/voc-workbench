@@ -69,6 +69,7 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
     })),
     labelMethodNote: item.label_method_note,
     workflowStep: item.workflow_step ?? 1,
+    causeConfirmed: Boolean(item.cause_confirmed),
     actionStatusLabel: item.action_status_cn ?? null,
     handoffTarget: item.handoff_target,
   };
