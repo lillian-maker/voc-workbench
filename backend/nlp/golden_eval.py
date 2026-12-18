@@ -39,6 +39,7 @@ VALID_NPS_CLASSES: FrozenSet[str] = frozenset({"promoter", "passive", "detractor
 PRIMARY_THEME_VETO_BELOW: float = 0.60
 DEFAULT_MIN_TAG_SUPPORT: int = 30
 DEFAULT_MIN_COVERAGE: float = 0.90
+DEFAULT_PRD_MIN_VERIFIED_THEMES: int = 4
 
 # Stands in for a prediction the model did not return, so a failed call counts as a miss rather than
 # silently shrinking the denominator.
@@ -84,14 +85,22 @@ class Prediction:
 Predictor = Callable[[GoldItem], Prediction]
 
 
-def load_closed_set_theme_ids(path: Path = THEMES_60_PATH) -> Tuple[FrozenSet[str], str, str]:
-    """Return (theme_ids, catalog_version, sha256_prefix) from themes_60_core.json."""
+def load_closed_set_catalog(
+    path: Path = THEMES_60_PATH,
+) -> Tuple[List[Dict[str, Any]], FrozenSet[str], str, str]:
+    """Return (theme_dicts, theme_ids, catalog_version, sha256_prefix) from themes_60_core.json."""
     raw_bytes = Path(path).read_bytes()
     sha_hex = hashlib.sha256(raw_bytes).hexdigest()[:16]
     data = json.loads(raw_bytes.decode("utf-8"))
-    themes = data["themes"] if isinstance(data, dict) else data
+    themes = list(data["themes"] if isinstance(data, dict) else data)
     version = str(data.get("version") or "unknown") if isinstance(data, dict) else "unknown"
-    return frozenset(str(t["theme_id"]) for t in themes), version, sha_hex
+    return themes, frozenset(str(t["theme_id"]) for t in themes), version, sha_hex
+
+
+def load_closed_set_theme_ids(path: Path = THEMES_60_PATH) -> Tuple[FrozenSet[str], str, str]:
+    """Return (theme_ids, catalog_version, sha256_prefix) from themes_60_core.json."""
+    _, valid_ids, version, sha_hex = load_closed_set_catalog(path)
+    return valid_ids, version, sha_hex
 
 
 def _tag_ids(raw: object) -> frozenset:
@@ -240,9 +249,11 @@ def stored_predictor(path: Path, prefix: str) -> Predictor:
                 first_theme = _optional_str(head)
             elif isinstance(head, Mapping):
                 first_theme = _optional_str(head.get("tag_id") or head.get("theme_id"))
+        raw_sent = _optional_str(row.get(f"{prefix}_overall_sentiment"))
+        raw_nps = _optional_str(row.get(f"{prefix}_proxy_nps"))
         saved[str(row["review_id"])] = Prediction(
-            sentiment=_optional_str(row.get(f"{prefix}_overall_sentiment")),
-            nps_class=_optional_str(row.get(f"{prefix}_proxy_nps")),
+            sentiment=raw_sent.lower() if raw_sent else None,
+            nps_class=raw_nps.lower() if raw_nps else None,
             tags=tags,
             first_theme=first_theme,
         )
@@ -295,17 +306,36 @@ def _first_theme_gate(rows: Sequence[Tuple[str, str, str]]) -> Dict[str, Any]:
     }
 
 
-def _inter_annotator_gate(pairs: Sequence[Tuple[str, str]]) -> Dict[str, Any]:
+def _inter_annotator_gate(
+    pairs: Sequence[Tuple[str, str]],
+    *,
+    total_items: Optional[int] = None,
+    require_full_coverage: bool = False,
+) -> Dict[str, Any]:
     """PRD 8.1 Layer 2: pre-adjudication dual-annotator Cohen's kappa >= 0.61."""
     n = len(pairs)
+    denom_items = n if total_items is None else int(total_items)
+    missing_annotators = max(0, denom_items - n)
+    coverage = round(n / denom_items, 4) if denom_items else 0.0
     a_labels = [a for a, _ in pairs]
     b_labels = [b for _, b in pairs]
     kappa = round(compute_cohens_kappa(a_labels, b_labels), 4) if n else 0.0
     exact = round(sum(1 for a, b in pairs if a == b) / n, 4) if n else 0.0
-    passed = n > 0 and kappa >= GATE_COHENS_KAPPA_MIN
-    reasons = [] if passed else [f"Pre-adjudication annotator kappa {kappa:.4f} < {GATE_COHENS_KAPPA_MIN:.2f}"]
+    kappa_ok = n > 0 and kappa >= GATE_COHENS_KAPPA_MIN
+    coverage_ok = not require_full_coverage or (denom_items > 0 and missing_annotators == 0)
+    passed = kappa_ok and coverage_ok
+    reasons: List[str] = []
+    if require_full_coverage and missing_annotators > 0:
+        reasons.append(
+            f"incomplete_annotator_coverage: only {n}/{denom_items} items carry dual-annotator pairs"
+        )
+    if not kappa_ok:
+        reasons.append(f"Pre-adjudication annotator kappa {kappa:.4f} < {GATE_COHENS_KAPPA_MIN:.2f}")
     return {
         "n": n,
+        "total_items": denom_items,
+        "missing_annotators": missing_annotators,
+        "coverage": coverage,
         "raw_agreement": exact,
         "kappa": kappa,
         "passed": passed,
@@ -317,14 +347,17 @@ def _tag_scores(
     rows: Sequence[Tuple[frozenset, frozenset, bool]],
     min_support: int,
     required_themes: FrozenSet[str] = frozenset(),
+    min_verified_themes: int = 1,
 ) -> Dict[str, Any]:
     """Multi-label theme scoring.
 
     Contract guarantees:
     - Every row carrying gold tags stays in recall & exact_match denominators (no missing-row shrinkage).
     - Failed calls (is_missing=True) count as empty prediction sets and never count as exact matches.
-    - Required or high-gold-support themes with 0 model predictions fail explicitly (`failed_zero_prediction`).
-    - Under-supported themes are marked `unverified` explicitly instead of silently disappearing.
+    - Required or high-gold-support themes with 0 predictions fail explicitly (`failed_zero_prediction`),
+      and under-predicted (`0 < pred < min_support`) fail explicitly (`unverified_required` /
+      `insufficient_predicted_support`) instead of sliding into plain `unverified`.
+    - At least `min_verified_themes` must reach `min_support` predictions and enter Wilson gating.
     """
     tp = fp = fn = 0
     per_tp: Counter = Counter()
@@ -356,6 +389,7 @@ def _tag_scores(
     all_tags = sorted(set(per_pred) | set(per_gold) | set(required_themes))
     per_tag: Dict[str, Dict[str, Any]] = {}
     gate_tags: List[str] = []
+    verified_tags: List[str] = []
     passing_tags: List[str] = []
     failed_tags: List[str] = []
     unverified_tags: List[str] = []
@@ -379,6 +413,7 @@ def _tag_scores(
             tag_passed = (wilson_val or 0.0) >= GATE_WILSON_LOWER_MIN
             status = "passed" if tag_passed else "failed_wilson"
             gate_tags.append(t)
+            verified_tags.append(t)
             if tag_passed:
                 passing_tags.append(t)
             else:
@@ -393,7 +428,16 @@ def _tag_scores(
             failed_tags.append(t)
             unverified_tags.append(t)
             failure_reasons.append(
-                f"Required theme '{t}' predicted {pred_c} < min_support {min_support} (unverified)"
+                f"Required theme '{t}' predicted {pred_c} < min_support {min_support} (unverified_required)"
+            )
+        elif gold_c >= min_support:
+            status = "insufficient_predicted_support"
+            tag_passed = False
+            gate_tags.append(t)
+            failed_tags.append(t)
+            unverified_tags.append(t)
+            failure_reasons.append(
+                f"Theme '{t}' gold support {gold_c} >= {min_support} but predicted {pred_c} < {min_support} (insufficient_predicted_support)"
             )
         else:
             status = "unverified"
@@ -417,9 +461,15 @@ def _tag_scores(
     elif not gate_tags and n > 0:
         failure_reasons.append(f"No theme reached min_tag_support={min_support}; all themes remain unverified")
 
+    eff_min_verified = max(1, int(min_verified_themes))
+    if n > 0 and len(verified_tags) < eff_min_verified:
+        failure_reasons.append(
+            f"Verified themes reaching min_tag_support={min_support} count {len(verified_tags)} < min_verified_themes={eff_min_verified}"
+        )
+
     tags_passed = (
         n > 0
-        and len(gate_tags) > 0
+        and len(verified_tags) >= eff_min_verified
         and len(failed_tags) == 0
         and total_predicted_instances > 0
     )
@@ -432,8 +482,11 @@ def _tag_scores(
         "micro_recall": round(recall, 4),
         "micro_f1": round(f1, 4),
         "min_tag_support": min_support,
+        "min_verified_themes": eff_min_verified,
         "required_themes": sorted(required_themes),
-        "tags_with_support": len(gate_tags),
+        "tags_with_support": len(verified_tags),
+        "verified_themes": verified_tags,
+        "gate_evaluated_tags": len(gate_tags),
         "tags_passing_wilson": len(passing_tags),
         "failed_tags": failed_tags,
         "unverified_tags": unverified_tags,
@@ -441,6 +494,71 @@ def _tag_scores(
         "failure_reasons": failure_reasons,
         "per_tag": per_tag,
     }
+
+
+def _l1_domain_summary(
+    preds: Sequence[Tuple[GoldItem, Prediction]],
+    catalog_themes: Sequence[Mapping[str, Any]],
+) -> Dict[str, Dict[str, Any]]:
+    """Aggregate gold/prediction support and full-denominator accuracy by L1 domain."""
+    theme_to_domain: Dict[str, str] = {}
+    domain_order: List[str] = []
+    domain_catalog_counts: Counter = Counter()
+    for entry in catalog_themes:
+        tid = str(entry.get("theme_id") or "")
+        dom = str(entry.get("domain") or "Unknown")
+        if dom not in domain_catalog_counts:
+            domain_order.append(dom)
+        if tid:
+            theme_to_domain[tid] = dom
+            domain_catalog_counts[dom] += 1
+
+    ft_gold: Counter = Counter()
+    ft_hits: Counter = Counter()
+    tag_gold: Counter = Counter()
+    tag_pred: Counter = Counter()
+    tag_tp: Counter = Counter()
+    covered: Dict[str, Set[str]] = {d: set() for d in domain_order}
+
+    for item, pred in preds:
+        if item.first_theme and item.first_theme in theme_to_domain:
+            dom = theme_to_domain[item.first_theme]
+            ft_gold[dom] += 1
+            covered[dom].add(item.first_theme)
+            if not pred.is_missing and pred.first_theme == item.first_theme:
+                ft_hits[dom] += 1
+        gold_tags = item.tags or frozenset()
+        pred_tags = frozenset() if pred.is_missing else pred.tags
+        for tid in gold_tags:
+            dom = theme_to_domain.get(tid)
+            if dom:
+                tag_gold[dom] += 1
+                covered[dom].add(tid)
+                if tid in pred_tags:
+                    tag_tp[dom] += 1
+        for tid in pred_tags:
+            dom = theme_to_domain.get(tid)
+            if dom:
+                tag_pred[dom] += 1
+
+    summary: Dict[str, Dict[str, Any]] = {}
+    for dom in domain_order:
+        fg = ft_gold[dom]
+        tg = tag_gold[dom]
+        tp_c = tag_pred[dom]
+        tp_hit = tag_tp[dom]
+        summary[dom] = {
+            "catalog_themes": domain_catalog_counts[dom],
+            "covered_catalog_themes": len(covered[dom]),
+            "first_theme_gold": fg,
+            "first_theme_hits": ft_hits[dom],
+            "first_theme_hit_rate": round(ft_hits[dom] / fg, 4) if fg else None,
+            "gold_tag_instances": tg,
+            "predicted_tag_instances": tp_c,
+            "tag_precision": round(tp_hit / tp_c, 4) if tp_c else None,
+            "tag_recall": round(tp_hit / tg, 4) if tg else None,
+        }
+    return summary
 
 
 def evaluate(
@@ -451,11 +569,19 @@ def evaluate(
     required_themes: Optional[Sequence[str]] = None,
     min_coverage: float = DEFAULT_MIN_COVERAGE,
     require_prd_three_layer: bool = False,
+    min_verified_themes: Optional[int] = None,
+    gold_sha256: Optional[str] = None,
+    strict_closed_set: bool = False,
 ) -> Dict[str, Any]:
     """Run all applicable evaluation layers and compute an explicit top-level `passed` verdict."""
     if not items:
         raise GoldValidationError("Cannot evaluate 0 gold items")
 
+    eff_min_verified = (
+        int(min_verified_themes)
+        if min_verified_themes is not None
+        else (DEFAULT_PRD_MIN_VERIFIED_THEMES if require_prd_three_layer else 1)
+    )
     req_set = frozenset(str(t).strip() for t in (required_themes or []) if str(t).strip())
     preds = [(item, predictor(item)) for item in items]
     missing_total = sum(1 for _, p in preds if p.is_missing)
@@ -467,6 +593,8 @@ def evaluate(
         "predicted": predicted_count,
         "missing_predictions": missing_total,
         "coverage": coverage,
+        "gold_sha256": gold_sha256,
+        "strict_closed_set": bool(strict_closed_set),
     }
 
     top_failures: List[str] = []
@@ -504,7 +632,11 @@ def evaluate(
         if i.annotator_a is not None and i.annotator_b is not None
     ]
     if annotator_pairs:
-        result["inter_annotator"] = _inter_annotator_gate(annotator_pairs)
+        result["inter_annotator"] = _inter_annotator_gate(
+            annotator_pairs,
+            total_items=len(items),
+            require_full_coverage=require_prd_three_layer,
+        )
         if not result["inter_annotator"]["passed"]:
             top_failures.extend(f"inter_annotator: {r}" for r in result["inter_annotator"]["failure_reasons"])
 
@@ -515,9 +647,17 @@ def evaluate(
         if i.tags is not None
     ]
     if tag_rows:
-        result["tags"] = _tag_scores(tag_rows, min_tag_support, required_themes=req_set)
+        result["tags"] = _tag_scores(
+            tag_rows,
+            min_tag_support,
+            required_themes=req_set,
+            min_verified_themes=eff_min_verified,
+        )
         if not result["tags"]["passed"]:
             top_failures.extend(f"tags: {r}" for r in result["tags"]["failure_reasons"])
+
+    catalog_themes, _, _ = load_closed_set_catalog()[:3]
+    result["l1_domain_summary"] = _l1_domain_summary(preds, catalog_themes)
 
     # Explicit PRD 8.1 three-layer status — never disguise sentiment/NPS as PRD theme-gate PASS.
     missing_prd_layers: List[str] = []
@@ -538,12 +678,29 @@ def evaluate(
             prd_reasons.append(f"Coverage {coverage:.4f} < {min_coverage:.2f}")
         if not result["first_theme"]["passed"]:
             prd_reasons.extend(result["first_theme"]["failure_reasons"])
+        if len(annotator_pairs) < len(items):
+            cov_msg = (
+                f"incomplete_annotator_coverage: dual-annotator pairs "
+                f"{len(annotator_pairs)}/{len(items)} < 100%"
+            )
+            if cov_msg not in prd_reasons:
+                prd_reasons.append(cov_msg)
         if not result["inter_annotator"]["passed"]:
-            prd_reasons.extend(result["inter_annotator"]["failure_reasons"])
+            for r in result["inter_annotator"]["failure_reasons"]:
+                if r.startswith("incomplete_annotator_coverage:") and any(
+                    x.startswith("incomplete_annotator_coverage:") for x in prd_reasons
+                ):
+                    continue
+                prd_reasons.append(r)
         if not result["tags"]["passed"]:
             prd_reasons.extend(result["tags"]["failure_reasons"])
         prd_passed = len(prd_reasons) == 0
-        prd_status = "passed" if prd_passed else "failed"
+        if prd_passed:
+            prd_status = "passed"
+        elif len(annotator_pairs) < len(items):
+            prd_status = "incomplete_annotator_coverage"
+        else:
+            prd_status = "failed"
 
     result["prd_three_layer_gate"] = {
         "status": prd_status,
@@ -569,6 +726,7 @@ def evaluate(
         "kappa_min": GATE_COHENS_KAPPA_MIN,
         "wilson_lower_min": GATE_WILSON_LOWER_MIN,
         "min_tag_support": min_tag_support,
+        "min_verified_themes": eff_min_verified,
         "min_coverage": min_coverage,
     }
     return result
@@ -616,6 +774,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default="",
         help="comma-separated theme IDs that must appear and pass Wilson gate",
     )
+    parser.add_argument(
+        "--min-verified-themes",
+        type=int,
+        default=None,
+        help="minimum distinct themes reaching min_tag_support (defaults to 4 under --prd-gate, 1 otherwise)",
+    )
     parser.add_argument("--out", type=Path, help="also write the JSON report to this path (creates parent dirs)")
     parser.add_argument(
         "--no-fail-exit",
@@ -653,6 +817,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         predictor = adapter
 
+    gold_sha256 = hashlib.sha256(args.gold.read_bytes()).hexdigest()
+    eff_min_verified = (
+        int(args.min_verified_themes)
+        if args.min_verified_themes is not None
+        else (DEFAULT_PRD_MIN_VERIFIED_THEMES if args.prd_gate else 1)
+    )
     required_list = [t.strip() for t in args.required_themes.split(",") if t.strip()]
     report = evaluate(
         items,
@@ -661,6 +831,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         required_themes=required_list,
         min_coverage=args.min_coverage,
         require_prd_three_layer=args.prd_gate,
+        min_verified_themes=eff_min_verified,
+        gold_sha256=gold_sha256,
+        strict_closed_set=validate_closed_set,
     )
     _, cat_ver, cat_sha = load_closed_set_theme_ids()
     report["catalog_binding"] = {"version": cat_ver, "sha256_prefix": cat_sha}

@@ -248,8 +248,15 @@ class AuditBatch2Test(unittest.TestCase):
             receipt.write_text(
                 json.dumps(
                     {
+                        "items": 246,
+                        "coverage": 0.96,
+                        "strict_closed_set": True,
+                        "gold_sha256": "b" * 64,
                         "passed": True,
                         "prd_three_layer_gate": {"status": "passed", "passed": True},
+                        "inter_annotator": {"n": 246, "total_items": 246, "missing_annotators": 0, "kappa": 0.78, "passed": True},
+                        "tags": {"min_tag_support": 30, "tags_with_support": 5, "tags_passing_wilson": 5, "failed_tags": [], "passed": True},
+                        "thresholds": {"min_tag_support": 30, "min_coverage": 0.90, "min_verified_themes": 4},
                         "adapter_stats": predictor.binding_fingerprint(),
                     }
                 ),
