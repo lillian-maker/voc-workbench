@@ -228,7 +228,16 @@ export const QueryPage: React.FC<Props> = ({
 
   const [overviewRes, reloadOverview] = useResource(() => getOverview({ all: true }), [refreshVersion]);
   const [productsRes] = useResource(() => getProducts(), [refreshVersion]);
-  const [themesRes] = useResource(getThemes, [refreshVersion]);
+  const themeQueryOpts = useMemo(() => {
+    if (productSelection === SCOPE_OWN) return { product_scope: 'own' };
+    if (productSelection === SCOPE_COMP) return { product_scope: 'competitors' };
+    if (productSelection === SCOPE_ALL || !productSelection) return { product_scope: 'all' };
+    return { product_id: productSelection };
+  }, [productSelection]);
+  const [themesRes] = useResource(
+    () => getThemes(themeQueryOpts),
+    [refreshVersion, productSelection]
+  );
 
   const overviewData = overviewRes.state === 'ready' ? overviewRes.data : null;
   const setupStage = overviewData?.setup_stage;
@@ -550,6 +559,8 @@ export const QueryPage: React.FC<Props> = ({
       return b[1].count - a[1].count;
     });
     const topBucket = sortedBuckets[0];
+    // Separate "highest-frequency theme" from "pinned P0 safety" so 1-hit P0 is never misreported as most frequent!
+    const mostFrequentBucket = [...sortedBuckets].sort((a, b) => b[1].count - a[1].count)[0];
     // Small-sample consistency: when total < 10, hide percentages in bar chart too!
     const isSmallSample = total < 10;
     const bars = sortedBuckets.slice(0, 8).map(([label, meta]) => ({
@@ -558,7 +569,7 @@ export const QueryPage: React.FC<Props> = ({
       rawLabel: label,
       value: isSmallSample ? meta.count : Math.round((meta.count / total) * 1000) / 10,
       displayValue: isSmallSample ? `${meta.count} 条` : `${((meta.count / total) * 100).toFixed(1)}% (${meta.count}/${total})`,
-      highlight: meta.isSafety || meta.count === (topBucket?.[1].count ?? 0),
+      highlight: meta.isSafety || meta.count === (mostFrequentBucket?.[1].count ?? 0),
     }));
     const channelSummary = Object.entries(byChannel)
       .sort((a, b) => b[1] - a[1])
@@ -568,11 +579,15 @@ export const QueryPage: React.FC<Props> = ({
     const dominantSent = neg >= pos ? 'negative' : 'positive';
     const dominantCount = dominantSent === 'negative' ? neg : pos;
     const dominantCi = wilsonRangePct(dominantCount, total);
-    const safetyPrefix =
-      safetyQuotes.length > 0 ? `【含 ${safetyQuotes.length} 条 P0 安全高危原话，已置顶】` : '';
+    const topFreqLabel = mostFrequentBucket?.[0] ?? '综合反馈';
+    const topFreqCount = mostFrequentBucket?.[1].count ?? total;
+    const safetyLead =
+      safetyQuotes.length > 0
+        ? `含 ${safetyQuotes.length} 条 P0 安全高危原话（已置顶），`
+        : '';
     const conclusionText = isSmallSample
-      ? `${safetyPrefix}本次共命中 ${total} 条脱敏原话（样本不足 10 条，暂不出统计比例），最集中议题为「${topBucket?.[0] ?? '综合反馈'}」（${topBucket?.[1].count ?? total} 条），其中负面 ${neg} 条、正面 ${pos} 条${siteList.length ? `，涉及站点 ${siteList.join(' / ')}` : ''}。`
-      : `${safetyPrefix}本次共命中 ${total} 条脱敏原话，最集中议题为「${topBucket?.[0] ?? '综合反馈'}」（${topBucket?.[1].count ?? 0}/${total} 条），整体负面占比 ${negPct}%、正面占比 ${posPct}%${siteList.length ? `，覆盖 ${siteList.join(' / ')} 站` : ''}。`;
+      ? `${safetyLead}本次共命中 ${total} 条脱敏原话（样本不足 10 条，暂不出统计比例），命中条数最集中议题为「${topFreqLabel}」（${topFreqCount} 条），其中负面 ${neg} 条、正面 ${pos} 条${siteList.length ? `，涉及站点 ${siteList.join(' / ')}` : ''}。`
+      : `${safetyLead}本次共命中 ${total} 条脱敏原话，命中条数最集中议题为「${topFreqLabel}」（${topFreqCount}/${total} 条），整体负面占比 ${negPct}%、正面占比 ${posPct}%${siteList.length ? `，覆盖 ${siteList.join(' / ')} 站` : ''}。`;
     return {
       total,
       isSmallSample,
@@ -1013,15 +1028,33 @@ export const QueryPage: React.FC<Props> = ({
                 aria-label="按商品筛选"
                 data-testid="query-product-select"
                 value={productSelection}
-                onChange={(e) => setProductSelection(e.target.value)}
+                onChange={(e) => {
+                  setProductSelection(e.target.value);
+                  setThemeId('');
+                }}
               >
-                <option value={SCOPE_OWN}>本品（主力商品）</option>
-                <option value={SCOPE_COMP}>全部竞品 (10)</option>
-                <option value={SCOPE_ALL}>全部监测商品 (11)</option>
+                <option value={SCOPE_OWN}>
+                  本品（主力商品
+                  {overviewData?.own_countable_voices_count
+                    ? ` · ${overviewData.own_countable_voices_count} 条`
+                    : ''}
+                  ）
+                </option>
+                <option value={SCOPE_COMP}>
+                  全部竞品 (10
+                  {overviewData?.competitor_voices_count
+                    ? ` · ${overviewData.competitor_voices_count} 条`
+                    : ''}
+                  )
+                </option>
+                <option value={SCOPE_ALL}>
+                  全部监测商品 (11
+                  {overviewData?.total_voices ? ` · ${overviewData.total_voices} 条` : ''})
+                </option>
                 {allProducts.map((p) => (
                   <option key={p.product_id} value={p.product_id}>
                     {p.is_own ? '【本品】' : '【竞品】'}
-                    {p.title}
+                    {p.title}（{p.countable_samples ?? p.samples} 条）
                   </option>
                 ))}
               </select>

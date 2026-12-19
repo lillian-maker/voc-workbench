@@ -65,7 +65,7 @@ PLATFORM_CATALOG: Tuple[Dict[str, Any], ...] = (
         "category": "品牌独立站",
         "mode": "oauth",
         "domains": ("order", "return", "review"),
-        "note_cn": "只读订单、退货与履约，不读取买家联系方式。",
+        "note_cn": "只读订单与退货原因，不读取买家联系方式（不含承运商轨迹与仓储破损理赔）。",
         "unlocks_cn": ("首购与复购人群口碑差异", "独立站退货原因与评论交叉验证"),
     },
     {

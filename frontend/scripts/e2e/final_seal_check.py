@@ -50,6 +50,12 @@ FORBIDDEN_RENDERED_COPY = [
     "商品运营与详情页专家",
     "▶",
     "暂无数据：还没有上传过文件",
+    "公开评分估算口径",
+    "只读订单、退货与履约",
+    "接入物流/退货明细后自动监测",
+    "待交给 App",
+    "若顶部提示数据滞后",
+    "数据过期：数据更新于",
 ]
 
 
@@ -103,17 +109,44 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 ov_ph = pg.locator("input[aria-label='输入数据问题']").get_attribute("placeholder") or ""
                 p0_first_title = pg.locator("section[data-section='urgent'] article").first.inner_text()
                 runner.check(
-                    "1.1 总览口径与 P0 置顶：48 条可计数、NPS -30.0（竞品中位 -12.5）、P0 含 2/48 且快速问数占位词精简",
+                    "1.1 总览口径与 P0 置顶：48 条可计数、NPS -30.0（竞品中位 -12.5）、P0 含 2/48、快速问数精简、第 3 区物流措辞统一",
                     "48 条已打标可计数" in ov_text
                     and "-30.0" in ov_text
                     and "-18.8" not in ov_text
                     and "-12.5" in ov_text
                     and "电气与过热安全隐患" in p0_first_title
                     and "2 / 48" in p0_first_title
+                    and "接入仓储履约与承运商物流轨迹后自动监测" in ov_text
                     and len(ov_ph) <= 16,
                     f"placeholder='{ov_ph}' | p0={p0_first_title[:120]!r}",
                 )
                 snap(pg, "01_overview")
+
+                # =====================================================================
+                # 1b. REPORTS COLD START (0 snippets, default #3, Template #5 partial, no time conflict)
+                # =====================================================================
+                pg.goto(f"{base_url}/#/reports")
+                pg.wait_for_selector("[data-testid=report-template-workspace]", timeout=10000)
+                pg.wait_for_timeout(300)
+                rep_cold_text = pg.locator("body").inner_text()
+                _scan_forbidden("reports_cold", rep_cold_text, forbidden_hits)
+                tpl5_card_text = pg.locator("[data-template-code='5']").inner_text()
+                snippet_slot_text = pg.locator("[data-testid=reports-saved-snippets]").inner_text()
+                ws_text = pg.locator("[data-testid=report-template-workspace]").inner_text()
+                tier_text = pg.locator("[data-testid=report-tier-selector]").inner_text()
+                runner.check(
+                    "补丁 #6 报告冷启动工作台：默认选中首位推荐报告 #3、补回查数素材池(0条+跳转按钮)、消除时间窗与30/90/180天冲突、#5 归为部分维度待接入",
+                    "月度 NPS 与竞品对标报告" in ws_text
+                    and "已存查数素材（0 条）" in snippet_slot_text
+                    and "去查数收集素材" in snippet_slot_text
+                    and "近 30 天" not in tier_text
+                    and "近 90 天" not in tier_text
+                    and "近 180 天" not in tier_text
+                    and "按上方时间窗" in tier_text
+                    and "部分维度待接入" in tpl5_card_text,
+                    f"ws={ws_text[:100]!r} tier={tier_text!r} tpl5={tpl5_card_text[:100]!r}",
+                )
+                snap(pg, "01b_reports_cold_start")
 
                 # =====================================================================
                 # 2. PRODUCTS LIST & 1+10 MATRIX (#/products)
@@ -190,8 +223,26 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 batt_issue_row = pg.locator("[data-testid=detail-issues-table] tr[data-theme-id='THM-PQ-07']").inner_text()
                 # Own-product channel filter must show 公开评论 (38), NOT 158
                 channel_opts = " ".join(pg.locator("select[aria-label='按数据渠道筛选'] option").all_inner_texts())
+                # Patch Bug #2: Verify right table 4th column [行动] has zero horizontal clipping
+                tab1_clip = pg.evaluate("""() => {
+                    const wrap = document.querySelector('[data-testid="detail-issues-table-wrap"]');
+                    const tbl = document.querySelector('[data-testid="detail-issues-table"]');
+                    const btn = document.querySelector('[data-testid="detail-issue-handoff-THM-PQ-01"]');
+                    const card = wrap ? wrap.closest('.card') : null;
+                    if (!wrap || !tbl || !btn || !card) return { ok: false, reason: 'missing' };
+                    const wRect = wrap.getBoundingClientRect();
+                    const bRect = btn.getBoundingClientRect();
+                    const cRect = card.getBoundingClientRect();
+                    return {
+                        ok: tbl.scrollWidth <= wrap.clientWidth + 1 && bRect.right <= cRect.right - 1 && bRect.right <= wRect.right + 1,
+                        scrollWidth: tbl.scrollWidth,
+                        clientWidth: wrap.clientWidth,
+                        btnRight: Math.round(bRect.right),
+                        cardRight: Math.round(cRect.right),
+                    };
+                }""")
                 runner.check(
-                    "2.2 + 5.3 单品公共头与 Tab 1：面包屑不被顶栏压盖、视角切页保持、渠道仅统计本品(38)、P0 置顶第 1 行、电池标两极分化观察、含排名与退货分母(4/48)",
+                    "2.2 + 5.3 + 补丁 #2 单品公共头与 Tab 1：面包屑不被压盖、视角保持、渠道仅本品(38)、P0 置顶、第 4 列行动按钮完整无裁切",
                     breadcrumb_clear
                     and role_persisted_on_detail
                     and "公开评论 (38)" in channel_opts
@@ -201,10 +252,62 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     and "电气与过热安全隐患" in issue_row1
                     and "P0 立刻阻断" in issue_row1
                     and "核验并交给专家" in issue_row1
-                    and "两极分化观察" in batt_issue_row,
-                    f"bc={bc_box} nav={nav_box} opts={channel_opts}",
+                    and "两极分化观察" in batt_issue_row
+                    and bool(tab1_clip and tab1_clip.get("ok")),
+                    f"bc={bc_box} nav={nav_box} clip={tab1_clip}",
                 )
                 snap(pg, "03_product_detail_tab1")
+
+                # Patch Bug #1 + Item #4: Competitor Detail Page (#/products/prod_comp_06)
+                pg.goto(f"{base_url}/#/products/prod_comp_06")
+                pg.wait_for_selector("[data-testid=product-detail-page]", timeout=10000)
+                pg.wait_for_timeout(300)
+                comp_text = pg.locator("body").inner_text()
+                _scan_forbidden("competitor_detail", comp_text, forbidden_hits)
+                comp_naked_zero = pg.evaluate("""() => {
+                    const strips = Array.from(document.querySelectorAll('.tuple-strip'));
+                    for (const s of strips) {
+                        for (const n of Array.from(s.childNodes)) {
+                            if (n.nodeType === 3 && n.textContent && n.textContent.trim() === '0') {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                }""")
+                comp_tab1_clip = pg.evaluate("""() => {
+                    const wrap = document.querySelector('[data-testid="detail-issues-table-wrap"]');
+                    const tbl = document.querySelector('[data-testid="detail-issues-table"]');
+                    if (!wrap || !tbl) return true;
+                    return tbl.scrollWidth <= wrap.clientWidth + 1;
+                }""")
+                pg.get_by_role("tab", name="口碑与履约").click()
+                pg.wait_for_timeout(200)
+                comp_tab4_text = pg.locator("#product-tab-panel").inner_text()
+                snap(pg, "03b_competitor_detail_tab4")
+                pg.get_by_role("tab", name="健康与问题诊断").click()
+                pg.wait_for_timeout(150)
+                snap(pg, "03c_competitor_detail_tab1")
+                runner.check(
+                    "补丁 #1 + #4 竞品详情页隔离：无裸字符 0 泄漏、无本品工单过期条、切换为竞品拆解视角与话术、主题内浓度闭合(66.7% 2/3)、右表无裁切",
+                    (not comp_naked_zero)
+                    and bool(comp_tab1_clip)
+                    and "该竞品样本 12 条（公开评论）" in comp_text
+                    and "竞品健康分与拆解摘要" in comp_text
+                    and "竞品短板与反击切入点" in comp_text
+                    and "主题内负面浓度 66.7%（2/3）" in comp_text
+                    and "看竞品原话 →" in comp_text
+                    and "高优修补" not in comp_text
+                    and "立刻更新（不扣费）" not in comp_text
+                    and "核验并交给专家" not in comp_text
+                    and "竞品仅监测公开评论" in comp_tab4_text,
+                    f"naked_zero={comp_naked_zero} clip={comp_tab1_clip}",
+                )
+
+                # Return to own product detail for Tabs 2-4 & Journey A
+                pg.goto(f"{base_url}/#/products/prod_ws_01")
+                pg.wait_for_selector("[data-testid=product-detail-page]", timeout=10000)
+                pg.wait_for_timeout(250)
 
                 # Tab 2: 卖点与竞品对比
                 pg.get_by_role("tab", name="卖点与竞品对比").click()
@@ -273,9 +376,10 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     return rects.length === 1;
                 }""")
                 runner.check(
-                    "1.4 单品 Tab 4（口碑与履约）：NPS -30.0 (35.0% - 65.0%) 与竞品中位 -12.5 闭合、含周度 NPS 趋势、4 星 0 条柱宽 0%、履约说明不矛盾",
+                    "1.4 + 补丁 #8 单品 Tab 4（口碑与履约）：含星级评分估算口径、NPS -30.0 (35.0% - 65.0%) 闭合、4 星柱宽 0%、履约说明统一",
                     "-30.0" in tab4_text
                     and "-18.8" not in tab4_text
+                    and "含星级评分估算口径：" in tab4_text
                     and "35.0%" in tab4_text
                     and "65.0%" in tab4_text
                     and "-12.5" in tab4_text
@@ -302,6 +406,8 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 expert_opts = " ".join(dlg.locator("select[aria-label='选择目标 Sage App 专家'] option").all_inner_texts())
                 has_quote_preview = dlg.locator("[data-testid=handoff-selected-quotes-summary]").count() == 1
                 no_mark_verified_btn = dlg.get_by_role("button", name="标记已核实").count() == 0
+                stale_hint_before = dlg.locator("[data-testid=drawer-private-stale-hint]").inner_text() if dlg.locator("[data-testid=drawer-private-stale-hint]").count() > 0 else ""
+                snap(pg, "06b_drawer_p0_before_handoff")
 
                 dlg.get_by_role("button", name="确认交给专家").click()
                 pg.wait_for_timeout(500)
@@ -320,20 +426,31 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 act_text = pg.locator("body").inner_text()
                 _scan_forbidden("actions", act_text, forbidden_hits)
                 has_eval_tip = pg.locator("[data-testid=actions-eval-mode-tip]").count() == 1
+                left_card_lines = [
+                    ln.strip()
+                    for ln in pg.locator("[data-testid=action-list-card]").first.inner_text().splitlines()
+                    if ln.strip()
+                ]
+                no_dup_action_title = len(left_card_lines) == len(set(left_card_lines))
                 runner.check(
-                    "3.1 + 1.5 闭环 A（抽屉→交接→防重→效果回看）：动态安全占位词、随包原话预览、移除孤立标记已核实、防重拦截生效、效果回看统一 29.2% vs 50.0% 中位与 -30.0 NPS",
+                    "3.1 + 1.5 + 补丁 #7/#9 闭环 A（抽屉→交接→防重→效果回看）：实时滞后提示、防重拦截、左卡无重名、已派发·待专家接单、待落地复测",
                     "硅胶垫圈" not in note_ph
                     and "发烫" in note_ph
                     and "商品运营与详情页专家" not in expert_opts
                     and has_quote_preview
                     and no_mark_verified_btn
+                    and ("同步于" in stale_hint_before and "天前" in stale_hint_before)
                     and anti_dup_visible
                     and has_eval_tip
+                    and no_dup_action_title
+                    and "产品安全与客诉响应专家 · 基线" in act_text
+                    and "已派发 · 待专家接单" in act_text
+                    and "待落地复测" in act_text
                     and "29.2%" in act_text
                     and "50.0%" in act_text
                     and "-30.0" in act_text
                     and "47.5%" not in act_text,
-                    f"ph={note_ph!r} preview={has_quote_preview} anti_dup={anti_dup_visible}",
+                    f"stale_hint={stale_hint_before!r} left_lines={left_card_lines} anti_dup={anti_dup_visible}",
                 )
                 snap(pg, "08_actions")
 
@@ -346,7 +463,42 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 q_init_text = pg.locator("body").inner_text()
                 _scan_forbidden("query_init", q_init_text, forbidden_hits)
                 default_prod_val = pg.locator("[data-testid=query-product-select]").input_value()
-                theme_opts_count = pg.locator("[data-testid=query-theme-select] option").count()
+                own_theme_texts = pg.locator("[data-testid=query-theme-select] option").all_inner_texts()
+                theme_opts_count = len(own_theme_texts)
+                own_theme_sum = sum(
+                    int(m.group(1))
+                    for txt in own_theme_texts[1:]
+                    if (m := re.search(r"\((\d+)(?:\s*条)?\)", txt))
+                )
+                # Switch product to __all__ and verify theme counts dynamically re-aggregate to 168
+                pg.locator("[data-testid=query-product-select]").select_option("__all__")
+                pg.wait_for_timeout(350)
+                all_theme_texts = pg.locator("[data-testid=query-theme-select] option").all_inner_texts()
+                all_theme_sum = sum(
+                    int(m.group(1))
+                    for txt in all_theme_texts[1:]
+                    if (m := re.search(r"\((\d+)(?:\s*条)?\)", txt))
+                )
+                # Switch back to __own__
+                pg.locator("[data-testid=query-product-select]").select_option("__own__")
+                pg.wait_for_timeout(300)
+
+                # Patch Bug #3: Run "本品全部 1 星差评" and verify P0 pinned != most frequent theme!
+                pg.locator("input[aria-label='输入查数问题']").fill("本品全部 1 星差评")
+                pg.get_by_role("button", name="立即查数").click()
+                pg.wait_for_selector("[data-testid=query-4part-answer]", timeout=10000)
+                pg.wait_for_timeout(300)
+                q_1star_text = pg.locator("[data-testid=query-4part-answer]").inner_text()
+                snap(pg, "09a_query_1star")
+                runner.check(
+                    "补丁 #3 + #5 智能查数口径：主题下拉计数随商品动态切换(本品 48 条 vs 全部 168 条)、1 星差评摘要区分 P0 置顶(1条)与最集中议题密封渗漏(4条)",
+                    own_theme_sum == 48
+                    and all_theme_sum == 168
+                    and "含 1 条 P0 安全高危原话（已置顶）" in q_1star_text
+                    and "命中条数最集中议题为「密封渗漏与防水失效」（4 条）" in q_1star_text
+                    and "最集中议题为「电气与过热安全隐患」" not in q_1star_text,
+                    f"own_sum={own_theme_sum} all_sum={all_theme_sum} summary={q_1star_text[:180]!r}",
+                )
 
                 # Run small-sample query (发烫 -> 2 P0 hits < 10) to verify P0 banner + zero % in chart + NL chip sync!
                 pg.locator("input[aria-label='输入查数问题']").fill("本品发烫高危原话")
@@ -444,14 +596,26 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 has_stale_conn = "数据更新于" in conn_after_sync or stale_cards_after > 0
                 has_stale_ov1 = "尚未同步最新数据" in ov_after_sync
                 has_stale_ov2 = "立即更新（不扣费）" in ov_after_sync
+                # Patch #9: After sync clears stale state, opening a finding with private quotes hides the stale hint!
+                pg.locator("section[data-section='urgent'] article").nth(1).get_by_role(
+                    "button", name=re.compile("核验并交给专家|查看交接进度")
+                ).click()
+                pg.wait_for_selector("[role=dialog]", timeout=5000)
+                dlg_post_sync = pg.get_by_role("dialog")
+                dlg_post_sync.get_by_role("tab", name="交接任务包").click()
+                pg.wait_for_timeout(250)
+                stale_hint_after_sync = dlg_post_sync.locator("[data-testid=drawer-private-stale-hint]").count()
+                dlg_post_sync.get_by_role("button", name="关闭").click()
                 runner.check(
-                    "3.3 数据源与全站同步：5+5 私有声源闭合、滞后源置顶排序、物流前提无矛盾、一键同步后全站滞后告警清零",
+                    "3.3 + 补丁 #8/#9 数据源与全站同步：Shopify 仅标注订单与退货原因、5+5 私有声源闭合、一键同步后全站与抽屉滞后提示清零",
                     pillars_closed
+                    and "只读订单与退货原因" in conn_text
                     and set(first_platforms[:2]) == {"shopify", "zendesk"}
                     and not has_stale_conn
                     and not has_stale_ov1
-                    and not has_stale_ov2,
-                    f"first={first_platforms} pillars={pillars_closed} stale_conn={has_stale_conn} stale_cards={stale_cards_after} ov1={has_stale_ov1} ov2={has_stale_ov2}",
+                    and not has_stale_ov2
+                    and stale_hint_after_sync == 0,
+                    f"first={first_platforms} pillars={pillars_closed} stale_conn={has_stale_conn} stale_hint_after={stale_hint_after_sync}",
                 )
 
                 # =====================================================================

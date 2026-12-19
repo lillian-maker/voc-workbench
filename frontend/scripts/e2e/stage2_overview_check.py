@@ -156,7 +156,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "高频未解问题 4 项" not in sec3_collapsed
                 and "品类推荐位列第 2" not in sec3_collapsed
                 and "34.5%" not in sec3_collapsed
-                and "未接入（接入物流/退货明细后自动监测）" in sec3_collapsed
+                and "未接入（接入仓储履约与承运商物流轨迹后自动监测）" in sec3_collapsed
                 and "未接入（可查看演示示例）" in sec3_collapsed,
                 sec3_collapsed.replace("\n", " ")[:200],
             )

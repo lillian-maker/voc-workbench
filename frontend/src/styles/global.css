@@ -443,6 +443,25 @@ a {
   gap: var(--space-4);
 }
 
+.grid-detail-left-narrow {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.72fr) minmax(0, 1.48fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.grid-detail-right-narrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(300px, 0.72fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.data-table-compact th,
+.data-table-compact td {
+  padding: 8px 8px;
+}
+
 .grid-3 {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -813,7 +832,9 @@ body {
 }
 
 @media (max-width: 1024px) {
-  .overview-grid {
+  .overview-grid,
+  .grid-detail-left-narrow,
+  .grid-detail-right-narrow {
     grid-template-columns: 1fr;
   }
   .grid-4 {

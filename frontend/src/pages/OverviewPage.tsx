@@ -1919,7 +1919,7 @@ export const OverviewPage: React.FC<Props> = ({
                     >
                       <span>{tile.name}</span>
                       <span style={{ color: 'var(--ink-muted)' }}>
-                        · {tile.sample ? '未接入（可查看演示示例）' : '未接入（接入物流/退货明细后自动监测）'}
+                        · {tile.sample ? '未接入（可查看演示示例）' : '未接入（接入仓储履约与承运商物流轨迹后自动监测）'}
                       </span>
                     </button>
                   ))}

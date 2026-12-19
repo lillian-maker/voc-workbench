@@ -11,7 +11,7 @@ from ..core.db import Database
 
 
 STATUS_CN_MAP: Dict[str, str] = {
-    "pending_handoff": "待交给 App",
+    "pending_handoff": "已派发 · 待专家接单",
     "app_in_progress": "App 处理中",
     "launched_waiting": "上线等回看",
     "improved": "口碑已改善",
@@ -21,7 +21,10 @@ STATUS_CN_MAP: Dict[str, str] = {
     "relapsed": "复发重开",
 }
 
-CN_TO_STATUS_MAP: Dict[str, str] = {v: k for k, v in STATUS_CN_MAP.items()}
+CN_TO_STATUS_MAP: Dict[str, str] = {
+    **{v: k for k, v in STATUS_CN_MAP.items()},
+    "待交给 App": "pending_handoff",
+}
 
 ALLOWED_TRANSITIONS: Dict[str, FrozenSet[str]] = {
     "pending_handoff": frozenset({"app_in_progress", "closed"}),

@@ -602,7 +602,13 @@ export interface ThemeCatalogItem {
   voice_count?: number;
 }
 
-export const getThemes = () => getJson<{ themes: ThemeCatalogItem[] }>('/api/v1/workbench/themes');
+export const getThemes = (opts?: { product_scope?: string; product_id?: string }) => {
+  const sp = new URLSearchParams();
+  if (opts?.product_id) sp.set('product_id', opts.product_id);
+  else if (opts?.product_scope) sp.set('product_scope', opts.product_scope);
+  const qs = sp.toString();
+  return getJson<{ themes: ThemeCatalogItem[] }>(`/api/v1/workbench/themes${qs ? `?${qs}` : ''}`);
+};
 
 export const postCorrectLabel = (payload: {
   voice_id: string;

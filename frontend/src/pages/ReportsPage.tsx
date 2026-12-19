@@ -77,21 +77,21 @@ const BUDGET_TIERS: {
 }[] = [
   {
     id: '标准',
-    sampleScope: '近 30 天本品与竞品全部声音',
+    sampleScope: '核心主题与竞品中位对标（按上方时间窗）',
     eta: '约 3 分钟',
     desc: '适合周会与月度例行查看，附分子分母、95% 置信区间与原话抽样。',
     quoteCap: '最多引用 15 条原话',
   },
   {
     id: '深度',
-    sampleScope: '近 90 天，加深 1+10 竞品对照',
+    sampleScope: '细分至子问题与逐款竞品拆解（按上方时间窗）',
     eta: '约 8 分钟',
     desc: '主题细分到子问题，竞品逐个对照。',
     quoteCap: '最多引用 40 条原话',
   },
   {
     id: '全量',
-    sampleScope: '近 180 天跨平台，联合退货表与工单表',
+    sampleScope: '跨渠道全量归因与批次排查（按上方时间窗）',
     eta: '约 15 分钟',
     desc: '做根因归因与批次排查。',
     quoteCap: '最多引用 100 条原话',
@@ -211,8 +211,11 @@ export const ReportsPage: React.FC<Props> = ({
 }) => {
   const hashParams = useMemo(() => parseHashSearchParams(routeSearch), [routeSearch]);
   const initialTplParam = Number(readHashParam('template'));
-  const initialTemplate = REPORT_CATALOG.some((c) => c.code === initialTplParam) ? initialTplParam : 1;
+  const hasExplicitTplParam = REPORT_CATALOG.some((c) => c.code === initialTplParam);
+  const roleDefaultCode = (ROLE_RECOMMENDED_TEMPLATES[activeRole] ?? [3, 7])[0];
+  const initialTemplate = hasExplicitTplParam ? initialTplParam : roleDefaultCode;
   const openWorkspaceParam = Boolean(readHashParam('new') === '1' || readHashParam('template'));
+  const [userPickedTemplate, setUserPickedTemplate] = useState<boolean>(hasExplicitTplParam);
 
   const [group, setGroup] = useState<'全部' | ReportGroup>('全部');
   const [reports, setReports] = useState<ReportSummary[]>([]);
@@ -253,7 +256,11 @@ export const ReportsPage: React.FC<Props> = ({
   useEffect(() => {
     const paramRole = hashParams.get('role');
     if (!paramRole) setReportRole(activeRole);
-  }, [activeRole, hashParams]);
+    if (!userPickedTemplate) {
+      const topRec = (ROLE_RECOMMENDED_TEMPLATES[activeRole] ?? [3, 7])[0];
+      setSelectedCode(topRec);
+    }
+  }, [activeRole, hashParams, userPickedTemplate]);
 
   // Default-check any newly saved query snippets so users can selectively check/uncheck them
   useEffect(() => {
@@ -284,7 +291,9 @@ export const ReportsPage: React.FC<Props> = ({
 
   const readinessOf = (code: number) => {
     const info = templateMeta(code);
-    const status = info?.readiness_status ?? (code === 6 || code === 8 ? 'blocked' : code === 2 || code === 7 ? 'partial' : 'ready');
+    const status =
+      info?.readiness_status ??
+      (code === 6 || code === 8 ? 'blocked' : code === 2 || code === 5 || code === 7 ? 'partial' : 'ready');
     const label =
       info?.readiness_label_cn ??
       (status === 'blocked'
@@ -426,6 +435,7 @@ export const ReportsPage: React.FC<Props> = ({
   };
 
   const openWorkspaceFor = (code: number) => {
+    setUserPickedTemplate(true);
     setSelectedCode(code);
     setShowSampleStructure(false);
     if (!tierAvailable(code, budgetTier)) setBudgetTier('标准');
@@ -1108,18 +1118,40 @@ export const ReportsPage: React.FC<Props> = ({
                     )}
                   </div>
 
-                  {/* Selectable Saved Query Snippets Pool */}
-                  {savedSnippets.length > 0 && (
-                    <div
-                      className="card-subtle stack-xs"
-                      data-testid="reports-saved-snippets"
-                      style={{ padding: '10px 14px', borderLeft: '4px solid var(--brand-primary)' }}
-                    >
-                      <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                        <strong style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)' }}>
-                          已收集查数素材（{checkedSnippets.length} / {savedSnippets.length} 条已勾选导入本次报告）
-                        </strong>
+                  {/* Always-visible Saved Query Snippets Slot in Right Workspace */}
+                  <div
+                    className="card-subtle stack-xs"
+                    data-testid="reports-saved-snippets"
+                    style={{
+                      padding: '10px 14px',
+                      borderLeft: savedSnippets.length > 0 ? '4px solid var(--brand-primary)' : '4px solid var(--border-strong)',
+                    }}
+                  >
+                    <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <strong
+                        style={{
+                          fontSize: 'var(--text-xs)',
+                          color: savedSnippets.length > 0 ? 'var(--chart-blue-6)' : 'var(--ink-primary)',
+                        }}
+                      >
+                        {savedSnippets.length > 0
+                          ? `已存查数素材（已勾选 ${checkedSnippets.length} / ${savedSnippets.length} 条导入本次报告）`
+                          : '已存查数素材（0 条）'}
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ color: 'var(--brand-primary)', minHeight: 24, padding: '2px 6px' }}
+                        onClick={() => onNavigate('/workbench/new')}
+                      >
+                        {savedSnippets.length > 0 ? '去查数补充素材 →' : '去查数收集素材 →'}
+                      </button>
+                    </div>
+                    {savedSnippets.length === 0 ? (
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                        在「查数」保存关键结论与脱敏原话后，可在此一键勾选并写入报告口径与参考声明。
                       </div>
+                    ) : (
                       <div className="stack-xs" data-testid="report-snippet-selector">
                         {savedSnippets.map((sn) => {
                           const checked = selectedSnippetIds[sn.id] !== false;
@@ -1157,15 +1189,15 @@ export const ReportsPage: React.FC<Props> = ({
                           );
                         })}
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
 
                   {/* Budget Tier Selection */}
                   <div className="stack-xs">
                     <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
                       分析深度档位与计费说明
                     </div>
-                    <div className="grid-3">
+                    <div className="grid-3" data-testid="report-tier-selector">
                       {BUDGET_TIERS.map((tier) => {
                         const available = tierAvailable(selectedCode, tier.id);
                         const selected = budgetTier === tier.id;

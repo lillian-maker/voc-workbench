@@ -106,7 +106,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="效果回看").click()
         pg.wait_for_timeout(1500)
         m = pg.locator("main").inner_text()
-        runner.check("效果回看：刚交接的事项出现", "待交给 App" in m or "专家已接收" in m, m[:120])
+        runner.check("效果回看：刚交接的事项出现", "已派发 · 待专家接单" in m or "专家已接收" in m, m[:120])
 
         # 7 Sage App 专家（授权弹窗）
         pg.get_by_role("button", name=re.compile("Sage App 专家")).first.click()

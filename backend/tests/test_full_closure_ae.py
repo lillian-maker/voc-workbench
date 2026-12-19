@@ -171,6 +171,36 @@ class FullClosureBackendTest(unittest.TestCase):
                         self.assertNotIn(stem, lbl, f"Opportunity finding {item['finding_id']} leaked negative sub-issue: {lbl}")
         self.assertTrue(p0_found)
 
+    def test_themes_endpoint_scopes_voice_counts_by_product(self) -> None:
+        st_all, body_all = self._get("/api/v1/workbench/themes")
+        self.assertEqual(st_all, 200)
+        total_all = sum(t["voice_count"] for t in body_all["themes"])
+        self.assertEqual(total_all, 168)
+
+        st_own, body_own = self._get("/api/v1/workbench/themes", {"product_scope": "own"})
+        self.assertEqual(st_own, 200)
+        total_own = sum(t["voice_count"] for t in body_own["themes"])
+        self.assertEqual(total_own, 48)
+        self.assertEqual(body_own["product_scope"], "own")
+
+        st_comp, body_comp = self._get("/api/v1/workbench/themes", {"product_id": "prod_comp_06"})
+        self.assertEqual(st_comp, 200)
+        total_comp = sum(t["voice_count"] for t in body_comp["themes"])
+        self.assertEqual(total_comp, 12)
+
+    def test_template5_partial_readiness_and_shopify_note_alignment(self) -> None:
+        st_t, body_t = self._get("/api/v1/workbench/reports/templates")
+        self.assertEqual(st_t, 200)
+        tpl5 = next(t for t in body_t["templates"] if t["template_code"] == 5)
+        self.assertEqual(tpl5["readiness_status"], "partial")
+        self.assertIn("站内商品问答（Q&A）", tpl5["missing_sources"])
+
+        st_c, body_c = self._get("/api/v1/workbench/connections")
+        self.assertEqual(st_c, 200)
+        shopify = next(c for c in body_c["platforms"] if c["platform"] == "shopify")
+        self.assertIn("只读订单与退货原因", shopify["note_cn"])
+        self.assertNotIn("只读订单、退货与履约", shopify["note_cn"])
+
 
 if __name__ == "__main__":
     unittest.main()

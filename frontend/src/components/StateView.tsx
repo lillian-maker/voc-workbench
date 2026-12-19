@@ -165,9 +165,9 @@ export const StateView: React.FC<StateViewProps> = ({
 
   useEffect(() => {
     if (kind === 'loading' || !announceOnMount) return;
-    // Inline empty placeholders (e.g., "还没有上传过文件") are normal initial states and
+    // Inline empty/stale sub-card notices are already visible inside their cards and
     // should not echo duplicate raw text into the global live region.
-    if (variant === 'inline' && kind === 'empty') return;
+    if (variant === 'inline' && (kind === 'empty' || kind === 'stale')) return;
     const urgent = kind === 'error' || kind === 'unauthorized' || kind === 'forbidden' || kind === 'rate_limited';
     const progressText = progress ? `，已处理 ${progress.done} / ${progress.total}${progress.unit ?? ''}` : '';
     announce(`${resolvedTag}：${resolvedTitle}${progressText}`, urgent ? 'assertive' : 'polite');

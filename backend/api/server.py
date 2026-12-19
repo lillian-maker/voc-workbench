@@ -1359,16 +1359,51 @@ class VocApiRouter:
             )
 
         if m == "GET" and clean_path == "/api/v1/workbench/themes":
+            scope_param = str(params.get("product_scope") or "").strip().lower()
+            pid_param = str(params.get("product_id") or "").strip()
+            allowed_voice_ids: Optional[set] = None
+            if pid_param or scope_param in ("own", "competitors"):
+                prods_ws = self.db.tenant_select(
+                    "monitored_products", tenant_id=tenant_id, workspace_id=workspace_id
+                )
+                if pid_param:
+                    target_pids = {pid_param}
+                elif scope_param == "own":
+                    target_pids = {str(p["product_id"]) for p in prods_ws if int(p.get("is_own_product") or 0) == 1}
+                else:
+                    target_pids = {str(p["product_id"]) for p in prods_ws if int(p.get("is_own_product") or 0) == 0}
+                voices_ws = self.db.tenant_select(
+                    "voices", tenant_id=tenant_id, workspace_id=workspace_id
+                )
+                allowed_voice_ids = {
+                    str(v["voice_id"])
+                    for v in voices_ws
+                    if str(v.get("product_id") or "") in target_pids
+                    and not int(v.get("is_vine") or 0)
+                }
+
             lbls = countable_labels(
                 self.db.tenant_select(
                     "label_results", tenant_id=tenant_id, workspace_id=workspace_id, where="is_countable = 1"
                 )
             )
+            if allowed_voice_ids is None:
+                voices_ws = self.db.tenant_select(
+                    "voices", tenant_id=tenant_id, workspace_id=workspace_id
+                )
+                allowed_voice_ids = {
+                    str(v["voice_id"])
+                    for v in voices_ws
+                    if not int(v.get("is_vine") or 0)
+                }
             theme_counts: Dict[str, int] = {}
             for lb in lbls:
+                if allowed_voice_ids is not None and str(lb.get("voice_id") or "") not in allowed_voice_ids:
+                    continue
                 t_key = str(lb["theme_id"])
                 theme_counts[t_key] = theme_counts.get(t_key, 0) + 1
             return 200, {
+                "product_scope": scope_param or ("product" if pid_param else "all"),
                 "themes": [
                     {
                         "theme_id": tid,
@@ -1458,7 +1493,7 @@ class VocApiRouter:
             countries_ws = {str(v.get("country_code") or "").upper() for v in voices_ws if v.get("country_code")}
 
             def _readiness_for(tpl_code: int) -> Dict[str, Any]:
-                if tpl_code in (1, 3, 4, 5):
+                if tpl_code in (1, 3, 4):
                     if has_public_reviews:
                         return {
                             "readiness_status": "ready",
@@ -1471,6 +1506,20 @@ class VocApiRouter:
                         "readiness_label_cn": "需先接入数据源",
                         "readiness_note_cn": "请先添加监测商品并收集公开评论后再生成。",
                         "missing_sources": ["公开评论"],
+                    }
+                if tpl_code == 5:
+                    if has_public_reviews:
+                        return {
+                            "readiness_status": "partial",
+                            "readiness_label_cn": "部分维度待接入",
+                            "readiness_note_cn": "已具备分站点好评卖点与竞品短板数据，站内买家问答（Q&A）暂未接入；可先基于已有维度生成卖点与 Listing 优化报告。",
+                            "missing_sources": ["站内商品问答（Q&A）"],
+                        }
+                    return {
+                        "readiness_status": "blocked",
+                        "readiness_label_cn": "需先接入数据源",
+                        "readiness_note_cn": "请先添加监测商品并收集公开评论后再生成。",
+                        "missing_sources": ["公开评论", "站内商品问答（Q&A）"],
                     }
                 if tpl_code == 2:
                     if has_public_reviews:

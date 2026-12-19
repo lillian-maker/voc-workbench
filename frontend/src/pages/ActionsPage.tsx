@@ -66,6 +66,20 @@ function formatTime(value: string | null | undefined): string {
   return value ? value.replace('T', ' ').slice(0, 16) : '';
 }
 
+function formatActionStatusLabel(status: string, fallbackCn: string): string {
+  if (status === 'pending_handoff') return '已派发 · 待专家接单';
+  return fallbackCn;
+}
+
+function extractExpertLabel(a: LiveAction): string {
+  const note = a.baseline_snapshot?.confirmed_cause_note || '';
+  const m = note.match(/\[指定专家\]\s*([^\n\r]+)/);
+  if (m && m[1].trim()) return m[1].trim();
+  if (a.severity === 'P0') return '产品安全与客诉响应专家';
+  if (a.item_type === 'action') return '商品卖点与内容策划专家';
+  return '品控与产品改良专家';
+}
+
 export const ActionsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
@@ -371,11 +385,15 @@ export const ActionsPage: React.FC<Props> = ({
                     const selected = activeAction?.action_id === a.action_id;
                     const isRelapsed = Number(a.is_relapsed) === 1;
                     const delta = a.action_attribution?.net_delta_pp;
+                    const cardStatusLabel = isRelapsed ? '反弹重开' : formatActionStatusLabel(a.status, a.status_cn);
+                    const expertLabel = extractExpertLabel(a);
+                    const baseRate = a.action_attribution?.before_rate_pct ?? a.baseline_snapshot?.baseline_rate_pct;
                     return (
                       <button
                         key={a.action_id}
                         type="button"
                         aria-pressed={selected}
+                        data-testid="action-list-card"
                         data-action-id={a.action_id}
                         className="card card-clickable card-button"
                         style={{
@@ -395,7 +413,7 @@ export const ActionsPage: React.FC<Props> = ({
                               {a.severity}
                             </span>
                             <span className={`badge ${isRelapsed ? 'badge-danger' : a.status === 'improved' ? 'badge-success' : 'badge-info'}`}>
-                              {isRelapsed ? '反弹重开' : a.status_cn}
+                              {cardStatusLabel}
                             </span>
                           </div>
                           <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{formatTime(a.created_at)}</span>
@@ -403,8 +421,8 @@ export const ActionsPage: React.FC<Props> = ({
                         <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', lineHeight: 1.4 }}>{a.title}</div>
                         <div className="row-between" style={{ marginTop: 4, fontSize: 11, color: 'var(--ink-muted)' }}>
                           <span>
-                            {a.product_title ?? a.product_id}
-                            {a.theme_name ? ` · ${a.theme_name}` : ''}
+                            {expertLabel}
+                            {baseRate !== null && baseRate !== undefined ? ` · 基线 ${baseRate.toFixed(1)}%` : ''}
                           </span>
                           {delta !== null && delta !== undefined && (
                             <strong style={{ color: delta <= 0 ? 'var(--status-success)' : 'var(--status-danger)' }}>
@@ -425,7 +443,7 @@ export const ActionsPage: React.FC<Props> = ({
                       <div>
                         <div className="row" style={{ gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
                           <span className={`badge ${activeAction.severity === 'P0' ? 'badge-danger' : 'badge-info'}`}>
-                            {activeAction.severity} · {activeAction.status_cn}
+                            {activeAction.severity} · {formatActionStatusLabel(activeAction.status, activeAction.status_cn)}
                           </span>
                           <span className="badge badge-neutral">专项范围：{activeAttr.scope_label}</span>
                           {activeAction.baseline_snapshot?.quote_ids && (
@@ -466,7 +484,7 @@ export const ActionsPage: React.FC<Props> = ({
                             >
                               <span className="drawer-step-label">{st.label}</span>
                               <span className="drawer-step-state">
-                                {done ? '已完成' : current ? activeAction.status_cn : '待推进'}
+                                {done ? '已完成' : current ? formatActionStatusLabel(activeAction.status, activeAction.status_cn) : '待推进'}
                               </span>
                             </li>
                           );
@@ -571,10 +589,12 @@ export const ActionsPage: React.FC<Props> = ({
                       <div className="card-subtle">
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>改后最新表现</div>
                         <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
-                          {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '等待落地后新评价'}
+                          {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '待落地复测'}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
-                          改后样本 {activeAttr.after_samples} 条
+                          {activeAttr.after_rate_pct !== null
+                            ? `改后样本 ${activeAttr.after_samples} 条`
+                            : `等待落地后新评价（当前改后样本 ${activeAttr.after_samples} 条）`}
                         </div>
                       </div>
                       <div className="card-subtle">

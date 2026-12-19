@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { postActionNote } from '../api/client';
+import { DataFreshness, getOverview, postActionNote } from '../api/client';
 import { FeedbackType, postEvent, trackEvent } from '../api/events';
 import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
 import { filterSubIssuesForFinding } from '../data/subIssueFilter';
@@ -8,6 +8,7 @@ import { ExpertAuthLevels, UNIFIED_EXPERT_OPTIONS } from './ConnectExpertModal';
 import { Dialog } from './Dialog';
 import { InlineLabelCorrector } from './InlineLabelCorrector';
 import { LabelFeedback } from './LabelFeedback';
+import { formatAge } from './StateView';
 
 export interface HandoffSubmitOptions {
   forceDuplicate?: boolean;
@@ -22,6 +23,7 @@ interface Props {
   sourcePage: string;
   activeRole?: RolePerspective;
   authLevels?: ExpertAuthLevels;
+  refreshVersion?: number;
   onClose: () => void;
   onNavigate?: (path: string) => void;
   onHandoff: (
@@ -131,6 +133,7 @@ export const FindingDrawer: React.FC<Props> = ({
   sourcePage,
   activeRole = '老板',
   authLevels,
+  refreshVersion = 0,
   onClose,
   onNavigate,
   onHandoff,
@@ -154,6 +157,7 @@ export const FindingDrawer: React.FC<Props> = ({
   const [noteStatusMsg, setNoteStatusMsg] = useState<string | null>(null);
   const [showForceReopen, setShowForceReopen] = useState(false);
   const [duplicateReason, setDuplicateReason] = useState('');
+  const [liveFreshness, setLiveFreshness] = useState<DataFreshness | null>(null);
   const trackedId = useRef<string | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -188,6 +192,25 @@ export const FindingDrawer: React.FC<Props> = ({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finding?.id, finding?.causeConfirmed, activeRole]);
+
+  useEffect(() => {
+    if (!finding) {
+      setLiveFreshness(null);
+      return;
+    }
+    let cancelled = false;
+    void getOverview({ all: false }).then((res) => {
+      if (cancelled) return;
+      if (res.live && res.data?.data_freshness) {
+        setLiveFreshness(res.data.data_freshness);
+      } else {
+        setLiveFreshness(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [finding?.id, refreshVersion]);
 
   const availableDomains = useMemo(() => {
     if (!finding) return [];
@@ -363,6 +386,14 @@ export const FindingDrawer: React.FC<Props> = ({
 
   const selectedQuotesPreview = finding.quotes.filter((q) => selectedQuoteIds.includes(q.id));
   const hasSelectedPrivateQuotes = selectedQuotesPreview.some(isPrivateQuote);
+  const stalePrivateSources = liveFreshness?.is_stale ? liveFreshness.stale_sources ?? [] : [];
+  const stalePrivateAgeHours =
+    stalePrivateSources.length > 0
+      ? stalePrivateSources.some((s) => s.age_hours === null)
+        ? null
+        : Math.max(0, ...stalePrivateSources.map((s) => s.age_hours ?? 0))
+      : liveFreshness?.age_hours ?? null;
+  const stalePrivateAgeText = formatAge(stalePrivateAgeHours);
   const effectiveRoleActionText = adaptRoleNoteForExpert(
     finding.roleNote[activeRole],
     finding.handoffTarget,
@@ -1087,9 +1118,12 @@ export const FindingDrawer: React.FC<Props> = ({
                     )}
                   </div>
                 )}
-                {hasSelectedPrivateQuotes && (
-                  <div style={{ fontSize: 11, color: 'var(--status-warning)', fontWeight: 500 }}>
-                    提示：当前随包原话包含私有渠道记录（退货/工单/消息）；若顶部提示数据滞后，建议同步最新工单后再派单。
+                {hasSelectedPrivateQuotes && liveFreshness?.is_stale && (
+                  <div
+                    data-testid="drawer-private-stale-hint"
+                    style={{ fontSize: 11, color: 'var(--status-warning)', fontWeight: 500 }}
+                  >
+                    注：随包私有工单/退货数据同步于 {stalePrivateAgeText}，建议更新数据源后再派单。
                   </div>
                 )}
               </div>

@@ -397,6 +397,7 @@ export const App: React.FC = () => {
           sourcePage={pageKey(currentPath)}
           activeRole={activeRole}
           authLevels={authLevels}
+          refreshVersion={overviewVersion}
           onClose={() => setSelectedFinding(null)}
           onNavigate={(path) => {
             setSelectedFinding(null);
