@@ -164,7 +164,7 @@ class FullClosureBackendTest(unittest.TestCase):
                         self.assertNotIn(stem, lbl, f"Urgent finding {item['finding_id']} leaked positive sub-issue: {lbl}")
                 if item["theme_id"] == "THM-PQ-01":
                     p0_found = True
-                    self.assertEqual(labels, ["接口 / 充电发烫"])
+                    self.assertEqual(labels, ["电气发烫 / 过热冒烟"])
             elif item["layer"] == "opportunity":
                 for lbl in labels:
                     for stem in negative_stems:
@@ -193,7 +193,7 @@ class FullClosureBackendTest(unittest.TestCase):
         self.assertEqual(st_t, 200)
         tpl5 = next(t for t in body_t["templates"] if t["template_code"] == 5)
         self.assertEqual(tpl5["readiness_status"], "partial")
-        self.assertIn("站内商品问答（Q&A）", tpl5["missing_sources"])
+        self.assertIn("站内问答（Q&A）", tpl5["missing_sources"])
 
         st_c, body_c = self._get("/api/v1/workbench/connections")
         self.assertEqual(st_c, 200)

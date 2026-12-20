@@ -3,13 +3,26 @@
 from __future__ import annotations
 
 import json
+import re
+import statistics
 import time
 import uuid
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 from urllib.parse import parse_qs, urlparse
+
+from ..core.text_clean import has_chinese_chars, is_textless_order_log
+from ..core.voc_config import (
+    P0_HARDWARE_SAFETY_THEME_IDS,
+    PUBLIC_SOURCE_DOMAINS,
+    is_calibrated_preview_allowed,
+    localize_domain,
+    localize_lang,
+    theme_short_name,
+)
 
 from ..analytics.applications import evaluate_risk_alerts
 from ..analytics.effect_review import (
@@ -222,8 +235,29 @@ class VocApiRouter:
         params: Mapping[str, Any],
         raw_voices: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        mode = str(params.get("data_mode") or "full").strip().lower()
-        return build_lineage_context(self.lineage_manifest, data_mode=mode, raw_voices=raw_voices)
+        allow_cal = is_calibrated_preview_allowed(params)
+        mode = "calibrated_debug" if allow_cal else "real_only"
+        return build_lineage_context(
+            self.lineage_manifest,
+            data_mode=mode,
+            allow_calibrated_preview=allow_cal,
+            raw_voices=raw_voices,
+        )
+
+    def _load_orders(
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        lineage_ctx: Mapping[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """Read tenant-scoped valid orders fact rows, honoring real_only lineage mode."""
+        cal_codes = lineage_ctx.get("calibrated_codes") or frozenset()
+        if lineage_ctx.get("active_mode") == "real_only" and "D09" in cal_codes:
+            return []
+        try:
+            return self.db.tenant_select("orders", tenant_id=tenant_id, workspace_id=workspace_id)
+        except Exception:
+            return []
 
     def _resolve_workspace(
         self,
@@ -277,20 +311,26 @@ class VocApiRouter:
             "reports", tenant_id=tenant_id, workspace_id=workspace_id
         )
         slice_filters = _parse_slice_filters(params)
-        voices, filter_meta = filter_voices(mode_voices, **slice_filters)
-        neg_voices = [v for v in voices if v.get("rating") is not None and float(v["rating"]) <= 2.0]
         own_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 1}
+        voices, filter_meta = filter_voices(
+            mode_voices, **slice_filters, sources_scope_product_ids=own_ids or None
+        )
+        neg_voices = [v for v in voices if v.get("rating") is not None and float(v["rating"]) <= 2.0]
         own_voices = [v for v in voices if str(v.get("product_id")) in own_ids]
         comp_voices = [v for v in voices if str(v.get("product_id")) not in own_ids]
-        _public_domains = ("review", "social", "qa", "ai_visibility")
         own_review_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() == "review"]
-        own_private_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() not in _public_domains]
+        own_social_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() == "social"]
+        own_qa_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() == "qa"]
+        own_private_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() not in PUBLIC_SOURCE_DOMAINS]
         comp_review_voices = [v for v in comp_voices if str(v.get("source_domain") or "review").lower() == "review"]
         raw_labels = self.db.tenant_select("label_results", tenant_id=tenant_id, workspace_id=workspace_id)
         cnt_vids = {str(lb["voice_id"]) for lb in countable_labels(raw_labels)}
         own_countable_voices = [v for v in own_voices if str(v["voice_id"]) in cnt_vids]
+        own_countable_public = [
+            v for v in own_countable_voices if str(v.get("source_domain") or "review").lower() in PUBLIC_SOURCE_DOMAINS
+        ]
         own_countable_private = [
-            v for v in own_countable_voices if str(v.get("source_domain") or "review").lower() not in _public_domains
+            v for v in own_countable_voices if str(v.get("source_domain") or "review").lower() not in PUBLIC_SOURCE_DOMAINS
         ]
         return {
             "capability": "voc.get_overview",
@@ -302,12 +342,15 @@ class VocApiRouter:
             "total_voices": len(voices),
             "own_voices_count": len(own_voices),
             "own_review_voices_count": len(own_review_voices),
+            "own_social_voices_count": len(own_social_voices),
+            "own_qa_voices_count": len(own_qa_voices),
             "own_private_voices_count": len(own_private_voices),
             "own_countable_voices_count": len(own_countable_voices),
+            "own_countable_public_count": len(own_countable_public),
             "own_countable_private_count": len(own_countable_private),
             "competitor_voices_count": len(comp_voices),
             "competitor_review_voices_count": len(comp_review_voices),
-            "raw_total_voices": len(raw_voices),
+            "raw_total_voices": len(mode_voices),
             "negative_voices": len(neg_voices),
             "open_action_items": sum(1 for a in actions if a["status"] != "closed"),
             "published_reports": sum(1 for r in reports if r["publish_status"] == "published"),
@@ -512,9 +555,15 @@ class VocApiRouter:
             where_parts.append("product_id = ?")
             bind_params.append(str(params["product_id"]))
         elif product_scope == "own":
-            where_parts.append("is_own_product = 1")
+            where_parts.append(
+                "product_id IN (SELECT product_id FROM monitored_products WHERE tenant_id = ? AND workspace_id = ? AND is_own_product = 1)"
+            )
+            bind_params.extend([tenant_id, workspace_id])
         elif product_scope == "competitors":
-            where_parts.append("is_own_product = 0")
+            where_parts.append(
+                "product_id IN (SELECT product_id FROM monitored_products WHERE tenant_id = ? AND workspace_id = ? AND is_own_product = 0)"
+            )
+            bind_params.extend([tenant_id, workspace_id])
         if params.get("source_domain"):
             sd = str(params["source_domain"]).strip().lower()
             if sd == "private_all":
@@ -523,14 +572,16 @@ class VocApiRouter:
                 where_parts.append("source_domain = ?")
                 bind_params.append(sd)
 
-        limit = int(params.get("limit", 20))
+        page_size = max(1, min(200, int(params.get("page_size") or params.get("limit") or 50)))
+        page = max(1, int(params.get("page") or 1))
         theme_id = str(params.get("theme_id") or "").strip()
         sentiment = str(params.get("sentiment") or "").strip().lower()
         keyword = str(params.get("keyword") or "").strip().lower()
         source_lang = str(params.get("source_lang") or params.get("lang") or "").strip().lower()
         raw_rating = params.get("rating")
+        rating_unrated_only = str(raw_rating or "").strip().lower() == "unrated"
         rating_exact: Optional[int] = None
-        if raw_rating not in (None, "", "all"):
+        if raw_rating not in (None, "", "all") and not rating_unrated_only:
             try:
                 rating_exact = int(raw_rating)
             except (TypeError, ValueError):
@@ -543,17 +594,7 @@ class VocApiRouter:
         include_vine = _parse_bool(params.get("include_vine"))
         slice_filters = _parse_slice_filters(params)
         lineage_ctx = self._lineage_ctx(params)
-        has_slice = bool(
-            slice_filters["window_days"]
-            or slice_filters["country_code"]
-            or source_lang
-            or rating_exact is not None
-            or rating_min is not None
-            or rating_max is not None
-            or not include_vine
-            or lineage_ctx.get("active_mode") == "real_only"
-        )
-        needs_post_filter = bool(theme_id or sentiment or keyword or has_slice)
+        # PRD v1.2 Item 6 ("先全量聚合、再分页吐出"): NEVER apply LIMIT at SQL fetch time!
         voices = self.db.tenant_select(
             "voices",
             tenant_id=tenant_id,
@@ -561,7 +602,7 @@ class VocApiRouter:
             where=" AND ".join(where_parts) if where_parts else None,
             params=bind_params,
             order_by="occurred_at DESC",
-            limit=None if needs_post_filter else limit,
+            limit=None,
         )
         voices = apply_data_mode_to_voices(voices, lineage_ctx)
         voices, _ = filter_voices(
@@ -586,10 +627,15 @@ class VocApiRouter:
             **{tid: str(t["name_cn"]) for tid, t in _CORE_THEMES_BY_ID.items()},
             **{str(t["theme_id"]): str(t["name_cn"]) for t in themes_rows},
         }
+        all_labels_by_vid: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
         primary_label_by_vid: Dict[str, Mapping[str, Any]] = {}
         for lb in lbls:
             vid = str(lb["voice_id"])
-            if vid not in primary_label_by_vid or str(lb.get("label_method")) == "human":
+            all_labels_by_vid[vid].append(lb)
+            cur = primary_label_by_vid.get(vid)
+            is_lb_p0 = str(lb["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and str(lb.get("sentiment") or "").lower() != "positive"
+            is_cur_p0 = bool(cur and str(cur["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and str(cur.get("sentiment") or "").lower() != "positive")
+            if cur is None or (is_lb_p0 and not is_cur_p0) or (str(lb.get("label_method")) == "human" and not is_cur_p0):
                 primary_label_by_vid[vid] = lb
 
         if theme_id or sentiment:
@@ -602,7 +648,9 @@ class VocApiRouter:
             voices = [v for v in voices if str(v["voice_id"]) in matched_ids]
         if source_lang and source_lang != "all":
             voices = [v for v in voices if str(v.get("source_lang") or "").lower() == source_lang]
-        if rating_exact is not None:
+        if rating_unrated_only:
+            voices = [v for v in voices if v.get("rating") is None]
+        elif rating_exact is not None:
             voices = [
                 v for v in voices
                 if v.get("rating") is not None and int(round(float(v["rating"]))) == rating_exact
@@ -621,32 +669,115 @@ class VocApiRouter:
         total_matched = len(voices)
 
         def _is_voice_safety(v: Mapping[str, Any]) -> bool:
-            lb = primary_label_by_vid.get(str(v["voice_id"]))
-            if not lb:
-                return False
-            tid = str(lb.get("theme_id") or "")
-            sent = str(lb.get("sentiment") or "").lower()
-            return sent != "positive" and tid in _SAFETY_THEME_IDS
+            v_lbs = all_labels_by_vid.get(str(v["voice_id"])) or []
+            return any(
+                str(lb.get("theme_id") or "") in P0_HARDWARE_SAFETY_THEME_IDS
+                and str(lb.get("sentiment") or "").lower() != "positive"
+                for lb in v_lbs
+            )
 
-        # Redline 2: P0 safety voices always pin to the top of query results
+        # ---- FULL-MATCH AGGREGATIONS (computed on ALL matched voices before pagination!) ----
+        p0_count = sum(1 for v in voices if _is_voice_safety(v))
+        sentiment_counts = {"positive": 0, "negative": 0, "neutral": 0, "unlabeled": 0}
+        theme_primary_counts: Counter = Counter()
+        source_counts: Counter = Counter()
+        country_counts: Counter = Counter()
+        rated_vals: List[float] = []
+        for v in voices:
+            vid = str(v["voice_id"])
+            plb = primary_label_by_vid.get(vid)
+            if plb:
+                s_val = str(plb.get("sentiment") or "neutral").lower()
+                sentiment_counts[s_val if s_val in sentiment_counts else "neutral"] += 1
+                theme_primary_counts[str(plb["theme_id"])] += 1
+            else:
+                sentiment_counts["unlabeled"] += 1
+                theme_primary_counts["__unlabeled__"] += 1
+            source_counts[str(v.get("source_domain") or "review").lower()] += 1
+            if v.get("country_code"):
+                country_counts[str(v.get("country_code")).upper()] += 1
+            if v.get("rating") is not None:
+                rated_vals.append(float(v["rating"]))
+
+        sorted_themes_agg = sorted(theme_primary_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        theme_distribution: List[Dict[str, Any]] = []
+        for tid_k, cnt in sorted_themes_agg[:10]:
+            if tid_k == "__unlabeled__":
+                theme_distribution.append(
+                    {
+                        "theme_id": "__unlabeled__",
+                        "name_cn": "待归类原话",
+                        "theme_name": "待归类原话",
+                        "neutral_label": "待归类原话",
+                        "count": cnt,
+                        "is_safety": False,
+                    }
+                )
+            else:
+                raw_tn = theme_name_map.get(tid_k, tid_k)
+                theme_distribution.append(
+                    {
+                        "theme_id": tid_k,
+                        "name_cn": raw_tn,
+                        "theme_name": raw_tn,
+                        "neutral_label": neutral_theme_label(tid_k, raw_tn),
+                        "count": cnt,
+                        "is_safety": tid_k in P0_HARDWARE_SAFETY_THEME_IDS,
+                    }
+                )
+        theme_other_count = 0
+        theme_other_voices = 0
+        if len(sorted_themes_agg) > 10:
+            rest_themes = sorted_themes_agg[10:]
+            theme_other_count = len(rest_themes)
+            theme_other_voices = sum(cnt for _, cnt in rest_themes)
+            theme_distribution.append(
+                {
+                    "theme_id": "__others__",
+                    "name_cn": f"其余 {theme_other_count} 项主题合计",
+                    "theme_name": f"其余 {theme_other_count} 项主题合计",
+                    "neutral_label": f"其余 {theme_other_count} 项主题合计",
+                    "count": theme_other_voices,
+                    "is_safety": False,
+                    "is_other_bucket": True,
+                }
+            )
+
+        source_distribution = [
+            {"domain": dom, "label_cn": localize_domain(dom), "count": cnt}
+            for dom, cnt in sorted(source_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        country_distribution = [
+            {"country_code": cc, "count": cnt}
+            for cc, cnt in sorted(country_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+
+        # Pin P0 hardware safety voices first, then newest date DESC, then paginate cleanly
         voices = sorted(
             voices,
             key=lambda v: (0 if _is_voice_safety(v) else 1, -(int(str(v.get("occurred_at") or "0000-00-00")[:10].replace("-", "") or "0"))),
         )
-        voices = voices[:limit]
+        total_pages = max(1, (total_matched + page_size - 1) // page_size)
+        safe_page = min(page, total_pages)
+        start_idx = (safe_page - 1) * page_size
+        page_voices = voices[start_idx : start_idx + page_size]
 
         quotes_out = []
-        for v in voices:
+        for v in page_voices:
             lb = primary_label_by_vid.get(str(v["voice_id"]))
             tid = str(lb["theme_id"]) if lb else None
             raw_tname = theme_name_map.get(tid) if tid else None
             sent = str(lb.get("sentiment")) if lb else None
+            dom = str(v.get("source_domain") or "review").lower()
+            lang_c = str(v.get("source_lang") or "en").lower()
             quotes_out.append(
                 {
                     "voice_id": v["voice_id"],
                     "product_id": v["product_id"],
-                    "source_domain": v["source_domain"],
-                    "source_lang": v.get("source_lang"),
+                    "source_domain": dom,
+                    "source_domain_cn": localize_domain(dom),
+                    "source_lang": lang_c,
+                    "source_lang_cn": localize_lang(lang_c),
                     "country_code": v.get("country_code"),
                     "occurred_at": str(v.get("occurred_at") or "")[:10],
                     "rating": v["rating"],
@@ -670,6 +801,25 @@ class VocApiRouter:
             "total_returned": len(quotes_out),
             "total_matched": total_matched,
             "voices_count": len(quotes_out),
+            "page": safe_page,
+            "page_size": page_size,
+            "total_pages": total_pages,
+            "has_more": safe_page < total_pages,
+            "aggregations": {
+                "total_matched": total_matched,
+                "p0_count": p0_count,
+                "rated_count": len(rated_vals),
+                "unrated_count": total_matched - len(rated_vals),
+                "avg_rating": round(sum(rated_vals) / len(rated_vals), 2) if rated_vals else None,
+                "sentiment_counts": sentiment_counts,
+                "theme_distribution": theme_distribution,
+                "theme_other_count": theme_other_count,
+                "theme_other_voices": theme_other_voices,
+                "source_distribution": source_distribution,
+                "country_distribution": country_distribution,
+                "source_counts": dict(source_counts),
+                "country_counts": dict(country_counts),
+            },
             "quotes": quotes_out,
         }
 
@@ -740,7 +890,7 @@ class VocApiRouter:
             workspace_id=workspace_id,
         )
         snap_by_aid = {str(s["action_id"]): dict(s) for s in snaps}
-        products, raw_voices, labels, themes, _ = self._product_tables(tenant_id, workspace_id)
+        products, raw_voices, labels, themes, _ = self._product_tables(tenant_id, workspace_id, params=params)
         voices, _ = filter_voices(raw_voices, include_vine=_parse_bool(params.get("include_vine")))
         prod_title_by_id = {str(p["product_id"]): str(p["title"]) for p in products}
         theme_name_by_id = {
@@ -914,11 +1064,19 @@ class VocApiRouter:
     # ------------------------------------------------------------------
 
     def _product_tables(
-        self, tenant_id: str, workspace_id: str, *, data_mode: str = "full"
+        self,
+        tenant_id: str,
+        workspace_id: str,
+        *,
+        params: Optional[Mapping[str, Any]] = None,
+        data_mode: str = "real_only",
     ) -> Tuple[List[Dict[str, Any]], ...]:
         products = self.db.tenant_select("monitored_products", tenant_id=tenant_id, workspace_id=workspace_id)
         raw_voices = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
-        lineage_ctx = build_lineage_context(self.lineage_manifest, data_mode=data_mode, raw_voices=raw_voices)
+        eff_params = dict(params or {})
+        if data_mode and "data_mode" not in eff_params:
+            eff_params["data_mode"] = data_mode
+        lineage_ctx = self._lineage_ctx(eff_params, raw_voices)
         voices = apply_data_mode_to_voices(raw_voices, lineage_ctx)
         labels = self.db.tenant_select("label_results", tenant_id=tenant_id, workspace_id=workspace_id)
         themes = self.db.tenant_select("theme_trees", tenant_id=tenant_id, workspace_id=workspace_id)
@@ -932,29 +1090,37 @@ class VocApiRouter:
         template_code: int,
         base: Mapping[str, Any],
     ) -> Dict[str, Any]:
-        """Fill report inputs the caller did not supply from the workspace's own data."""
+        """Fill report inputs cleanly from workspace data obeying all 8 PRD 6.3 hard-block checks."""
         payload: Dict[str, Any] = dict(base)
         raw_voices = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
         lineage_ctx = self._lineage_ctx(base, raw_voices)
         mode_raw_voices = apply_data_mode_to_voices(raw_voices, lineage_ctx)
         slice_filters = _parse_slice_filters(base)
         voices, _ = filter_voices(mode_raw_voices, **slice_filters)
-        labels = self.db.tenant_select(
-            "label_results", tenant_id=tenant_id, workspace_id=workspace_id
-        )
-        products = self.db.tenant_select(
-            "monitored_products", tenant_id=tenant_id, workspace_id=workspace_id
-        )
+        labels = self.db.tenant_select("label_results", tenant_id=tenant_id, workspace_id=workspace_id)
+        products = self.db.tenant_select("monitored_products", tenant_id=tenant_id, workspace_id=workspace_id)
         themes = self.db.tenant_select("theme_trees", tenant_id=tenant_id, workspace_id=workspace_id)
-        theme_names = {str(t["theme_id"]): t["name_cn"] for t in themes}
-        own_ids = {p["product_id"] for p in products if int(p["is_own_product"]) == 1}
+        theme_names = {
+            **{tid: str(t["name_cn"]) for tid, t in _CORE_THEMES_BY_ID.items()},
+            **{str(t["theme_id"]): str(t["name_cn"]) for t in themes},
+        }
+        prod_by_id = {str(p["product_id"]): p for p in products}
+        own_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 1}
+        comp_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 0}
         own_pid = next(iter(sorted(own_ids)), "workspace_overall")
 
         payload.setdefault("object_id", own_pid)
         if slice_filters.get("window_days"):
             payload.setdefault("time_window", f"近 {slice_filters['window_days']} 天")
+        else:
+            payload.setdefault("time_window", "全部时间")
 
-        filtered_vids = {str(v["voice_id"]) for v in voices}
+        own_voices = [v for v in voices if str(v.get("product_id")) in own_ids]
+        comp_voices = [v for v in voices if str(v.get("product_id")) in comp_ids]
+        own_vids = {str(v["voice_id"]) for v in own_voices}
+        own_pub_reviews = [v for v in own_voices if str(v.get("source_domain") or "review").lower() == "review"]
+        comp_pub_reviews = [v for v in comp_voices if str(v.get("source_domain") or "review").lower() == "review"]
+
         extra_disclaimers = list(payload.get("extra_disclaimers") or [])
         scope_parts: List[str] = []
         if slice_filters.get("window_days"):
@@ -962,16 +1128,7 @@ class VocApiRouter:
         if slice_filters.get("country_code"):
             scope_parts.append(f"{slice_filters['country_code']} 站")
         if slice_filters.get("source_domain"):
-            sd = str(slice_filters["source_domain"])
-            sd_map = {
-                "review": "公开评论",
-                "private_all": "全部私有渠道",
-                "return": "退货原因",
-                "service_ticket": "客服工单",
-                "buyer_message": "买家消息",
-                "order": "订单备注",
-            }
-            scope_parts.append(sd_map.get(sd, sd))
+            scope_parts.append(localize_domain(str(slice_filters["source_domain"])))
         if scope_parts:
             extra_disclaimers.append(f"报告筛选范围：{' · '.join(scope_parts)}")
 
@@ -983,7 +1140,7 @@ class VocApiRouter:
             extra_disclaimers.append(f"数据新鲜度提示：{stale_names} 存在滞后未同步，相关工单/退货结论可能滞后。")
         if _parse_bool(base.get("include_unconnected_plan")):
             extra_disclaimers.append(
-                "待接入场景规划：物流与包装破损（待接订单/退货明细）、站内问答与售前顾虑（待接问答采集）、AI 搜索口碑可见度（待配平台账号）。未接入能力不混入已验证统计。"
+                "待接入场景规划：物流与包装破损（待接承运商履约明细）、站内问答与售前顾虑（待接问答采集）、AI 搜索口碑可见度（待配平台跑测）。未接入能力不混入已验证统计。"
             )
         raw_snippets = base.get("saved_snippets")
         if isinstance(raw_snippets, list) and raw_snippets:
@@ -1014,59 +1171,251 @@ class VocApiRouter:
             },
         )
 
-        rated = [v for v in voices if v.get("rating") is not None]
-        if "quotes" not in payload:
-            ordered = sorted(rated, key=lambda v: float(v["rating"]))
-            payload["quotes"] = [
-                {"voice_id": v["voice_id"], "content_redacted": v["content_redacted"]}
-                for v in ordered[:40]
-            ]
-
-        countable = [
-            lb for lb in labels
-            if int(lb.get("is_countable") or 0) == 1 and str(lb.get("voice_id")) in filtered_vids
+        # Own-only unique labeled voices for Section 2 (PRD 6.3 Check #1: NEVER mix competitor samples!)
+        own_countable_labels = [
+            lb for lb in countable_labels(labels) if str(lb.get("voice_id")) in own_vids
         ]
-        if "themes" not in payload and countable:
-            stats: Dict[str, Dict[str, Any]] = {}
-            for lb in countable:
-                tid = str(lb["theme_id"])
-                st = stats.setdefault(
-                    tid,
-                    {
-                        "theme_id": tid,
-                        "name_cn": theme_names.get(tid, tid),
-                        "volume": 0,
-                        "negative_count": 0,
-                        "denominator": len(countable),
-                    },
-                )
-                st["volume"] += 1
-                if lb.get("sentiment") == "negative":
-                    st["negative_count"] += 1
-            payload["themes"] = list(stats.values())
+        own_unique_labeled_vids = {str(lb["voice_id"]) for lb in own_countable_labels}
+        own_unique_den = max(1, len(own_unique_labeled_vids))
 
+        own_ch_counts: Counter = Counter(str(v.get("source_domain") or "review").lower() for v in own_voices)
+        own_ch_breakdown = [
+            {"domain": d, "label_cn": localize_domain(d), "count": c}
+            for d, c in sorted(own_ch_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+        payload.setdefault(
+            "section2_meta",
+            {
+                "own_total_samples": len(own_voices),
+                "own_unique_labeled_samples": len(own_unique_labeled_vids),
+                "own_public_review_samples": len(own_pub_reviews),
+                "channel_breakdown": own_ch_breakdown,
+                "caliber_note": "本段核心指标严格基于本品去重已打标样本计算，绝不混入竞品样本",
+            },
+        )
+        payload["expected_own_denominator"] = len(own_unique_labeled_vids) if own_unique_labeled_vids else len(own_voices)
+        payload["expected_own_public_samples"] = len([v for v in own_pub_reviews if v.get("rating") is not None])
+        payload["total_workspace_samples"] = len(voices)
+
+        # Enrich quotes with full required metadata + Chinese translation (PRD 6.3 Check #7)
+        if "quotes" not in payload:
+            quote_pool = own_voices if own_voices else voices
+            if template_code == 6:
+                soc_pool = [v for v in quote_pool if str(v.get("source_domain") or "").lower() == "social"]
+                if soc_pool:
+                    quote_pool = soc_pool + [v for v in quote_pool if str(v.get("source_domain") or "").lower() != "social"]
+            ordered_q = sorted(
+                quote_pool,
+                key=lambda v: (
+                    0 if has_chinese_chars(str(v.get("translated_zh") or v.get("content_redacted") or "")) else 1,
+                    float(v["rating"]) if v.get("rating") is not None else 2.5,
+                    str(v.get("occurred_at") or ""),
+                ),
+            )
+            enriched_q: List[Dict[str, Any]] = []
+            for v in ordered_q[:40]:
+                pid_v = str(v.get("product_id") or "")
+                prod_obj = prod_by_id.get(pid_v) or {}
+                is_own_v = int(prod_obj.get("is_own_product") or (1 if pid_v in own_ids else 0)) == 1
+                dom_v = str(v.get("source_domain") or "review").lower()
+                raw_txt = str(v.get("content_redacted") or "")
+                zh_txt = str(v.get("translated_zh") or "").strip()
+                if not zh_txt and has_chinese_chars(raw_txt):
+                    zh_txt = raw_txt
+                elif not zh_txt and raw_txt:
+                    zh_txt = "【译文生成中】"
+                enriched_q.append(
+                    {
+                        "voice_id": v["voice_id"],
+                        "product_id": pid_v,
+                        "product_title": str(prod_obj.get("title") or ("本品" if is_own_v else "竞品")),
+                        "product_label": "本品" if is_own_v else f"竞品 · {prod_obj.get('title') or pid_v}",
+                        "is_own": is_own_v,
+                        "source_domain": dom_v,
+                        "source_domain_cn": localize_domain(dom_v),
+                        "country_code": str(v.get("country_code") or "US").upper(),
+                        "occurred_at": str(v.get("occurred_at") or "")[:10] or "未记录日期",
+                        "rating": int(round(float(v["rating"]))) if v.get("rating") is not None else None,
+                        "unrated_label": None if v.get("rating") is not None else "无星级渠道",
+                        "content_redacted": raw_txt,
+                        "translated_zh": zh_txt,
+                        "zh": zh_txt,
+                    }
+                )
+            payload["quotes"] = enriched_q
+
+        # Own-only unique-voice theme statistics for Section 3
+        if "themes" not in payload and own_countable_labels:
+            t_all: Dict[str, Set[str]] = defaultdict(set)
+            t_neg: Dict[str, Set[str]] = defaultdict(set)
+            t_pos: Dict[str, Set[str]] = defaultdict(set)
+            for lb in own_countable_labels:
+                tid = str(lb["theme_id"])
+                vid = str(lb["voice_id"])
+                t_all[tid].add(vid)
+                s_lb = str(lb.get("sentiment") or "").lower()
+                if s_lb == "negative":
+                    t_neg[tid].add(vid)
+                elif s_lb == "positive":
+                    t_pos[tid].add(vid)
+            payload["themes"] = [
+                {
+                    "theme_id": tid,
+                    "name_cn": theme_names.get(tid, tid),
+                    "is_safety": tid in P0_HARDWARE_SAFETY_THEME_IDS and len(t_neg[tid]) > 0,
+                    "volume": len(vids),
+                    "negative_count": len(t_neg[tid]),
+                    "positive_count": len(t_pos[tid]),
+                    "denominator": own_unique_den,
+                }
+                for tid, vids in t_all.items()
+            ]
+            if any(t["is_safety"] or (t["negative_count"] / own_unique_den) >= 0.05 for t in payload["themes"]):
+                payload["has_p0_or_high_risk"] = True
+
+        # PRD 6.3 Check #4: Section 4 competitor benchmark strictly uses PUBLIC REVIEWS + COMPETITOR MEDIAN (never mean!)
         if "competitor_benchmark" not in payload:
-            own_r = [float(v["rating"]) for v in rated if v["product_id"] in own_ids]
-            cmp_r = [float(v["rating"]) for v in rated if v["product_id"] not in own_ids]
+            own_pub_r = [float(v["rating"]) for v in own_pub_reviews if v.get("rating") is not None]
+            comp_prod_avg_ratings: List[float] = []
+            comp_pub_rated_total = 0
+            for cpid in sorted(comp_ids):
+                cr = [float(v["rating"]) for v in comp_pub_reviews if str(v.get("product_id")) == cpid and v.get("rating") is not None]
+                if cr:
+                    comp_pub_rated_total += len(cr)
+                    comp_prod_avg_ratings.append(sum(cr) / len(cr))
+            comp_rating_med = round(float(statistics.median(comp_prod_avg_ratings)), 2) if comp_prod_avg_ratings else None
             payload["competitor_benchmark"] = {
-                "本品平均星级": round(sum(own_r) / len(own_r), 2) if own_r else None,
-                "竞品平均星级": round(sum(cmp_r) / len(cmp_r), 2) if cmp_r else None,
-                "本品样本数": len(own_r),
-                "竞品样本数": len(cmp_r),
-                "监测竞品数": sum(1 for p in products if int(p["is_own_product"]) == 0),
+                "caliber": "公开评论同口径 · 竞品中位数",
+                "benchmark_stat": "median",
+                "本品公开星级": round(sum(own_pub_r) / len(own_pub_r), 2) if own_pub_r else None,
+                "竞品星级中位": comp_rating_med,
+                "本品样本数": len(own_pub_r),
+                "竞品样本数": comp_pub_rated_total,
+                "有效对标竞品数": len(comp_prod_avg_ratings),
+                "监测竞品数": len(comp_ids),
             }
 
+        # Populate template-specific Section 3 deep analysis modules (PRD 5.6)
+        if "template_deep_module" not in payload:
+            if template_code == 6:
+                # Report #6: Brand Mindshare & Social Sentiment Monthly (volume, brand keywords, controversy, comp mindshare)
+                social_voices = [v for v in voices if str(v.get("source_domain") or "").lower() == "social"]
+                soc_vids = {str(v["voice_id"]) for v in social_voices}
+                soc_by_plat = Counter(str(v.get("platform") or "reddit").lower() for v in social_voices)
+                soc_theme_all: Dict[str, Set[str]] = defaultdict(set)
+                soc_theme_neg: Dict[str, Set[str]] = defaultdict(set)
+                soc_theme_pos: Dict[str, Set[str]] = defaultdict(set)
+                for lb in countable_labels(labels):
+                    vid = str(lb["voice_id"])
+                    if vid not in soc_vids:
+                        continue
+                    tid = str(lb["theme_id"])
+                    soc_theme_all[tid].add(vid)
+                    if str(lb.get("sentiment") or "").lower() == "negative":
+                        soc_theme_neg[tid].add(vid)
+                    elif str(lb.get("sentiment") or "").lower() == "positive":
+                        soc_theme_pos[tid].add(vid)
+                controversy_topics = [
+                    {
+                        "theme_id": tid,
+                        "theme_name": theme_names.get(tid, tid),
+                        "mentions": len(vids),
+                        "positive": len(soc_theme_pos[tid]),
+                        "negative": len(soc_theme_neg[tid]),
+                    }
+                    for tid, vids in sorted(soc_theme_all.items(), key=lambda kv: (-len(soc_theme_neg[kv[0]]), -len(kv[1])))[:5]
+                ]
+                brand_assoc = [
+                    {
+                        "theme_id": tid,
+                        "keyword_cn": positive_theme_label(tid, theme_names.get(tid, tid)),
+                        "positive_mentions": len(soc_theme_pos[tid]),
+                        "total_mentions": len(vids),
+                    }
+                    for tid, vids in sorted(soc_theme_all.items(), key=lambda kv: (-len(soc_theme_pos[kv[0]]), -len(kv[1])))[:6]
+                    if len(soc_theme_pos[tid]) > 0
+                ]
+                payload["template_deep_module"] = {
+                    "module_title": "站外社媒声量、品牌联想词与争议焦点拆解",
+                    "social_total_posts": len(social_voices),
+                    "platform_distribution": [
+                        {"platform": p, "count": c} for p, c in soc_by_plat.most_common()
+                    ],
+                    "brand_association_keywords": brand_assoc,
+                    "controversy_topics": controversy_topics,
+                    "competitor_mindshare_note": f"基于 {len(social_voices)} 条站外社区讨论与 {len(comp_ids)} 款对标竞品公开口碑联动对比",
+                }
+                if social_voices:
+                    soc_neg_cnt = len({vid for vids in soc_theme_neg.values() for vid in vids})
+                    payload.setdefault("numerator", soc_neg_cnt)
+                    payload.setdefault("denominator", max(1, len(social_voices)))
+                    payload.setdefault("primary_caliber", "own_social_unique_voices")
+                    payload.setdefault("primary_metric_label", "站外社媒负面讨论占比")
+                    top_soc_name = controversy_topics[0]["theme_name"] if controversy_topics else "综合口碑"
+                    payload.setdefault(
+                        "summary",
+                        f"本期共监测站外社区讨论 {len(social_voices)} 条，其中争议/负面讨论 {soc_neg_cnt} 条（{(soc_neg_cnt / max(1, len(social_voices))) * 100:.1f}%），"
+                        f"核心讨论焦点集中在「{top_soc_name}」，同步覆盖本品 {len(own_pub_reviews)} 条公开评论与 {len(comp_ids)} 款竞品中位对标。",
+                    )
+            elif template_code == 2:
+                # Report #2: Multi-site entry & expansion matrix
+                by_cc: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
+                for v in own_pub_reviews:
+                    by_cc[str(v.get("country_code") or "US").upper()].append(v)
+                site_rows = []
+                for cc, vs in sorted(by_cc.items(), key=lambda kv: -len(kv[1])):
+                    rs = [float(v["rating"]) for v in vs if v.get("rating") is not None]
+                    neg_r = sum(1 for r in rs if r <= 2.0)
+                    site_rows.append(
+                        {
+                            "country_code": cc,
+                            "samples": len(vs),
+                            "avg_rating": round(sum(rs) / len(rs), 2) if rs else None,
+                            "negative_count": neg_r,
+                            "negative_rate_pct": round((neg_r / len(rs)) * 100.0, 1) if len(rs) >= 10 else None,
+                            "small_sample": len(vs) < 10,
+                        }
+                    )
+                payload["template_deep_module"] = {
+                    "module_title": "分站点口碑星级与差评差异矩阵",
+                    "site_count": len(site_rows),
+                    "sites": site_rows,
+                }
+            elif template_code == 4:
+                # Report #4: 30-day competitor dynamics & sentiment shifts
+                comp_rows = []
+                for cpid in sorted(comp_ids):
+                    c_vs = [v for v in comp_pub_reviews if str(v.get("product_id")) == cpid]
+                    rs = [float(v["rating"]) for v in c_vs if v.get("rating") is not None]
+                    neg_r = sum(1 for r in rs if r <= 2.0)
+                    if rs:
+                        comp_rows.append(
+                            {
+                                "product_id": cpid,
+                                "title": str((prod_by_id.get(cpid) or {}).get("title") or cpid),
+                                "samples": len(rs),
+                                "avg_rating": round(sum(rs) / len(rs), 2),
+                                "negative_rate_pct": round((neg_r / len(rs)) * 100.0, 1),
+                            }
+                        )
+                comp_rows.sort(key=lambda x: -x["negative_rate_pct"])
+                payload["template_deep_module"] = {
+                    "module_title": "竞品公开口碑异动与反击窗口榜",
+                    "competitor_rankings": comp_rows[:10],
+                }
+
         if template_code == 3:
-            # NPS is a per-product metric; it must match the product page for the same object_id.
-            object_voices = [v for v in voices if str(v.get("product_id")) == str(payload["object_id"])]
+            # NPS is a per-product metric on rated own voices; matches Overview & Product Detail 100%
+            object_voices = [v for v in own_voices if str(v.get("product_id")) == str(payload["object_id"])]
             stars, sents = product_nps_inputs(object_voices, labels)
             payload.setdefault("star_counts", stars)
             payload.setdefault("sentiment_counts", sents)
         elif template_code in (2, 4, 6):
-            payload.setdefault(
-                "numerator", sum(1 for v in rated if float(v["rating"]) <= 2.0)
-            )
-            payload.setdefault("denominator", max(1, len(rated)))
+            own_rated = [v for v in own_voices if v.get("rating") is not None]
+            payload.setdefault("numerator", sum(1 for v in own_rated if float(v["rating"]) <= 2.0))
+            payload.setdefault("denominator", max(1, len(own_rated)))
+            payload.setdefault("primary_caliber", "own_rated_voices")
+
         payload = hydrate_report_payload_from_tables(
             self.db,
             tenant_id,
@@ -1080,6 +1429,8 @@ class VocApiRouter:
             lineage_ctx,
             listing_pack=self.listing_pack,
         )
+        # Always enforce strict 8-rule PRD 6.3 verification on workspace-generated reports
+        payload["strict_v12_checks"] = True
         return payload
 
     def _submit_report_appeal(
@@ -1380,17 +1731,18 @@ class VocApiRouter:
         # 3. Workbench REST endpoints
         if m == "GET" and clean_path == "/api/v1/workbench/overview":
             slice_filters = _parse_slice_filters(params)
-            data_mode = str(params.get("data_mode") or "full").strip().lower()
             raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
             lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            orders_ws = self._load_orders(tenant_id, workspace_id, lineage_ctx)
             overview = self._cap_get_overview(tenant_id, workspace_id, params)
             overview["price_catalog"] = get_price_catalog(self.db)
             overview["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
             overview["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
             overview.update(self._setup_status(tenant_id, workspace_id, overview))
-            tables = self._product_tables(tenant_id, workspace_id, data_mode=data_mode)
+            tables = self._product_tables(tenant_id, workspace_id, params=params)
             findings_view = build_overview_findings(
                 *tables,
+                orders=orders_ws,
                 **slice_filters,
                 confirmed_keys=self._confirmed_cause_keys(tenant_id, workspace_id),
                 include_all=_parse_bool(params.get("all")),
@@ -1402,6 +1754,7 @@ class VocApiRouter:
             overview["all_opportunity_count"] = findings_view["all_opportunity_count"]
             overview["competitor_gap_opportunities"] = findings_view["competitor_gap_opportunities"]
             overview["kpi_pulse"] = findings_view["kpi_pulse"]
+            overview["own_sample_breakdown"] = findings_view["own_sample_breakdown"]
             overview["available_filters"] = findings_view["available_filters"]
             overview["active_filters"] = findings_view["active_filters"]
             overview["vine_excluded_count"] = findings_view["vine_excluded_count"]
@@ -1435,9 +1788,12 @@ class VocApiRouter:
 
         if m == "GET" and clean_path == "/api/v1/workbench/findings":
             slice_filters = _parse_slice_filters(params)
-            data_mode = str(params.get("data_mode") or "full").strip().lower()
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            orders_ws = self._load_orders(tenant_id, workspace_id, lineage_ctx)
             return 200, build_overview_findings(
-                *self._product_tables(tenant_id, workspace_id, data_mode=data_mode),
+                *self._product_tables(tenant_id, workspace_id, params=params),
+                orders=orders_ws,
                 **slice_filters,
                 confirmed_keys=self._confirmed_cause_keys(tenant_id, workspace_id),
                 include_all=_parse_bool(params.get("all")),
@@ -1478,26 +1834,28 @@ class VocApiRouter:
                     for v in voices_ws
                     if not int(v.get("is_vine") or 0)
                 }
-            theme_counts: Dict[str, int] = {}
+            # PRD v1.2 Denominator 1: deduplicate by unique voice_id per theme
+            theme_vids: Dict[str, Set[str]] = defaultdict(set)
             for lb in lbls:
-                if allowed_voice_ids is not None and str(lb.get("voice_id") or "") not in allowed_voice_ids:
+                vid_s = str(lb.get("voice_id") or "")
+                if allowed_voice_ids is not None and vid_s not in allowed_voice_ids:
                     continue
-                t_key = str(lb["theme_id"])
-                theme_counts[t_key] = theme_counts.get(t_key, 0) + 1
+                theme_vids[str(lb["theme_id"])].add(vid_s)
             return 200, {
                 "product_scope": scope_param or ("product" if pid_param else "all"),
                 "themes": [
                     {
                         "theme_id": tid,
                         "name_cn": str(t["name_cn"]),
+                        "short_name": theme_short_name(tid, str(t["name_cn"])),
                         "neutral_label": neutral_theme_label(tid, str(t["name_cn"])),
                         "positive_label": positive_theme_label(tid, str(t["name_cn"])),
                         "dept_owner": str(t.get("dept_owner") or ""),
                         "risk_level": str(t.get("risk_level") or "P2"),
-                        "voice_count": theme_counts.get(tid, 0),
+                        "voice_count": len(theme_vids.get(tid, set())),
                     }
                     for tid, t in sorted(_CORE_THEMES_BY_ID.items())
-                ]
+                ],
             }
 
         if m == "POST" and clean_path == "/api/v1/workbench/labels/correct":
@@ -1580,7 +1938,23 @@ class VocApiRouter:
             uploads_ws = self.db.tenant_select("seller_uploads", tenant_id=tenant_id, workspace_id=workspace_id)
             if real_only:
                 uploads_ws = [u for u in uploads_ws if str(u.get("dataset_code") or "").upper() not in cal_codes]
+            prods_ws = self.db.tenant_select("monitored_products", tenant_id=tenant_id, workspace_id=workspace_id)
+            own_pids_ws = {str(p["product_id"]) for p in prods_ws if int(p.get("is_own_product") or 0) == 1}
+            comp_pids_with_reviews = {
+                str(v.get("product_id"))
+                for v in voices_ws
+                if str(v.get("product_id")) not in own_pids_ws and str(v.get("source_domain") or "") == "review"
+            }
+            has_own_public_reviews = any(
+                str(v.get("product_id")) in own_pids_ws and str(v.get("source_domain") or "") == "review"
+                for v in voices_ws
+            )
             has_public_reviews = any(str(v.get("source_domain") or "") == "review" for v in voices_ws)
+            has_private_after_sales = any(
+                str(v.get("product_id")) in own_pids_ws
+                and str(v.get("source_domain") or "review").lower() not in PUBLIC_SOURCE_DOMAINS
+                for v in voices_ws
+            )
             has_social = any(
                 str(v.get("platform") or "").lower() in ("reddit", "tiktok", "youtube", "instagram")
                 or str(v.get("source_domain") or "").lower() == "social"
@@ -1588,7 +1962,7 @@ class VocApiRouter:
             )
             has_ai_vis = len(ai_runs) > 0
             has_logistics_batch = any(
-                str(u.get("dataset_code") or "").upper() in ("D10", "D12", "D13", "D27") for u in uploads_ws
+                str(u.get("dataset_code") or "").upper() in ("D27",) for u in uploads_ws
             ) or any(str(v.get("source_domain") or "").lower() == "fulfillment" for v in voices_ws)
             has_pre_qa = any(
                 str(v.get("source_domain") or "").lower() == "qa"
@@ -1598,121 +1972,138 @@ class VocApiRouter:
                 )
                 for v in voices_ws
             )
-            countries_ws = {str(v.get("country_code") or "").upper() for v in voices_ws if v.get("country_code")}
+            countries_ws = {
+                str(v.get("country_code") or "").upper()
+                for v in voices_ws
+                if str(v.get("source_domain") or "") == "review" and v.get("country_code")
+            }
 
             def _readiness_for(tpl_code: int) -> Dict[str, Any]:
-                if tpl_code in (1, 3, 4):
-                    if has_public_reviews:
-                        is_cal_tpl = tpl_code == 3 and (not real_only) and ("D14" in cal_codes)
+                # Aligned strictly to PRD 5.6 8-template dependency matrix
+                if tpl_code in (1, 3):
+                    if has_own_public_reviews and len(comp_pids_with_reviews) >= 3:
                         return {
                             "readiness_status": "ready",
                             "readiness_label_cn": "数据就绪 · 可生成",
-                            "readiness_note_cn": "已接入本品与竞品公开评论及私有渠道样本，可直接生成。",
+                            "readiness_note_cn": f"已具备本品与 {len(comp_pids_with_reviews)} 款竞品公开评论，可直接生成。",
                             "missing_sources": [],
-                            "is_calibrated_derived": is_cal_tpl,
+                        }
+                    if has_public_reviews:
+                        return {
+                            "readiness_status": "partial",
+                            "readiness_label_cn": "部分维度待接入",
+                            "readiness_note_cn": f"当前有效对标竞品 {len(comp_pids_with_reviews)} 款（推荐 ≥ 3 款以启用竞品中位基准）。",
+                            "missing_sources": ["≥ 3 款竞品公开评论"],
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
-                        "readiness_note_cn": "请先添加监测商品并收集公开评论后再生成。",
-                        "missing_sources": ["公开评论"],
-                        "is_calibrated_derived": False,
+                        "readiness_note_cn": "请先添加本品与至少 3 款竞品公开评论后再生成。",
+                        "missing_sources": ["本品公开评论", "≥ 3 款竞品公开评论"],
+                    }
+                if tpl_code == 4:
+                    if has_own_public_reviews and len(comp_pids_with_reviews) >= 1:
+                        return {
+                            "readiness_status": "ready",
+                            "readiness_label_cn": "数据就绪 · 可生成",
+                            "readiness_note_cn": f"已接入本品与 {len(comp_pids_with_reviews)} 款竞品公开评论，可直接生成。",
+                            "missing_sources": [],
+                        }
+                    return {
+                        "readiness_status": "blocked",
+                        "readiness_label_cn": "需先接入数据源",
+                        "readiness_note_cn": "需接入本品与至少 1 款竞品公开评论后方可生成竞品动态周报。",
+                        "missing_sources": ["本品与竞品公开评论"],
                     }
                 if tpl_code == 5:
-                    if has_public_reviews and has_pre_qa and (self.listing_pack is not None and not (real_only and "LISTING_PACK" in cal_codes)):
+                    has_lp = self.listing_pack is not None and not (real_only and "LISTING_PACK" in cal_codes)
+                    if has_own_public_reviews and len(comp_pids_with_reviews) >= 3 and has_pre_qa and has_lp:
                         return {
                             "readiness_status": "ready",
                             "readiness_label_cn": "数据就绪 · 可生成",
-                            "readiness_note_cn": "已具备分站点好评卖点、售前工单问答与 Listing 卖点包，可直接生成完整优化报告。",
+                            "readiness_note_cn": "已具备分站点好评卖点、售前问答与卖点宣称数据，可直接生成完整优化包。",
                             "missing_sources": [],
-                            "is_calibrated_derived": "LISTING_PACK" in cal_codes,
                         }
-                    if has_public_reviews:
+                    if has_own_public_reviews and len(comp_pids_with_reviews) >= 3:
+                        miss = []
+                        if not has_lp:
+                            miss.append("卖点宣称与 A+ 文案")
+                        if not has_pre_qa:
+                            miss.append("站内问答（Q&A）")
                         return {
                             "readiness_status": "partial",
                             "readiness_label_cn": "部分维度待接入",
-                            "readiness_note_cn": "已具备分站点好评卖点与竞品短板数据，站内买家问答（Q&A）暂未接入；可先基于已有维度生成卖点与 Listing 优化报告。",
-                            "missing_sources": ["站内商品问答（Q&A）"],
-                            "is_calibrated_derived": False,
+                            "readiness_note_cn": "已具备本品与竞品公开评论，可先生成纯净卖点与对比优化建议；缺失增强章节将自动隐藏。",
+                            "missing_sources": miss,
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
-                        "readiness_note_cn": "请先添加监测商品并收集公开评论后再生成。",
-                        "missing_sources": ["公开评论", "站内商品问答（Q&A）"],
-                        "is_calibrated_derived": False,
+                        "readiness_note_cn": "需接入本品与 ≥ 3 款竞品公开评论后方可生成。",
+                        "missing_sources": ["本品公开评论", "≥ 3 款竞品公开评论"],
                     }
                 if tpl_code == 2:
-                    if has_public_reviews:
+                    if len(countries_ws) >= 2:
                         return {
-                            "readiness_status": "partial",
-                            "readiness_label_cn": "部分维度待接入",
-                            "readiness_note_cn": f"当前已覆盖 {', '.join(sorted(countries_ws)) or '基础'} 站评论，可先生成已有站点分析；季节趋势与新品类扩站声量待补充。",
-                            "missing_sources": ["扩站本地声量与季节趋势"],
-                            "is_calibrated_derived": False,
+                            "readiness_status": "ready" if has_logistics_batch else "partial",
+                            "readiness_label_cn": "数据就绪 · 可生成" if has_logistics_batch else "部分维度待接入",
+                            "readiness_note_cn": f"已覆盖 {len(countries_ws)} 个站点公开评论（{', '.join(sorted(countries_ws)[:6])}），可直接生成跨站差异分析。",
+                            "missing_sources": [] if has_logistics_batch else ["分站点退货与广告词（可选增强）"],
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
-                        "readiness_note_cn": "请先接入多站点公开评论数据。",
-                        "missing_sources": ["多站点公开评论"],
-                        "is_calibrated_derived": False,
+                        "readiness_note_cn": "需至少接入 2 个站点的公开评论后方可生成站点进入与扩张报告。",
+                        "missing_sources": ["≥ 2 个站点公开评论"],
                     }
                 if tpl_code == 6:
                     if has_social:
                         return {
                             "readiness_status": "ready",
                             "readiness_label_cn": "数据就绪 · 可生成",
-                            "readiness_note_cn": "站外社媒讨论已接入，可直接生成。",
+                            "readiness_note_cn": "已接入站外社区/社媒公开讨论与公开评论，可直接生成。",
                             "missing_sources": [],
-                            "is_calibrated_derived": False,
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
-                        "readiness_note_cn": "当前尚未接入 Reddit 与站外社媒舆情通道，暂不支持生成真实报告；可先查看示例结构或前往数据源开通。",
-                        "missing_sources": ["Reddit 与社媒公开讨论"],
-                        "is_calibrated_derived": False,
+                        "readiness_note_cn": "尚未接入 Reddit 等站外社区讨论数据源，暂不支持生成真实报告。",
+                        "missing_sources": ["社区/社媒公开讨论"],
                     }
                 if tpl_code == 7:
-                    if has_logistics_batch:
+                    if has_own_public_reviews and has_private_after_sales and has_logistics_batch:
                         return {
                             "readiness_status": "ready",
                             "readiness_label_cn": "数据就绪 · 可生成",
-                            "readiness_note_cn": "评论、退货工单与物流/批次明细均已齐备，可直接生成。",
+                            "readiness_note_cn": "本品公开评论、私有售后与物流/批次明细均已就绪，可直接生成。",
                             "missing_sources": [],
-                            "is_calibrated_derived": bool((not real_only) and ({"D10", "D27", "FULFILLMENT"} & cal_codes)),
                         }
-                    if has_public_reviews:
+                    if has_own_public_reviews and has_private_after_sales:
                         return {
                             "readiness_status": "partial",
                             "readiness_label_cn": "部分维度待接入",
-                            "readiness_note_cn": "可先基于现有评论、退货原因与客服工单生成质量复盘；仓储承运商物流追踪与生产批次表未接入，相关章节将标为未接入。",
-                            "missing_sources": ["承运商物流轨迹与生产批次 CSV"],
-                            "is_calibrated_derived": False,
+                            "readiness_note_cn": "已具备本品公开评论与私有售后反馈，可先生成质量事件复盘；批次 RR 与履约矩阵待上传 CSV 后点亮。",
+                            "missing_sources": ["生产批次表与物流履约表（可选增强）"],
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
-                        "readiness_note_cn": "请先接入店铺评论与退货数据。",
-                        "missing_sources": ["公开评论", "退货与物流明细"],
-                        "is_calibrated_derived": False,
+                        "readiness_note_cn": "需至少接入本品公开评论与 1 项私有售后渠道（工单/退货/买家消息）后方可生成。",
+                        "missing_sources": ["本品公开评论", "至少 1 项私有售后数据源"],
                     }
                 # tpl_code == 8: AI Search Visibility
                 if has_ai_vis:
                     return {
                         "readiness_status": "ready",
                         "readiness_label_cn": "数据就绪 · 可生成",
-                        "readiness_note_cn": "AI 平台监测结果已入库，可直接生成。",
+                        "readiness_note_cn": "AI 搜索多平台采样已入库，可直接生成。",
                         "missing_sources": [],
-                        "is_calibrated_derived": bool((not real_only) and ("D34" in cal_codes)),
                     }
                 return {
                     "readiness_status": "blocked",
                     "readiness_label_cn": "需先接入数据源",
-                    "readiness_note_cn": "当前尚未配置主流 AI 问答平台监测账号与实测任务，暂不支持生成真实报告；可先查看示例结构或前往数据源开通。",
-                    "missing_sources": ["AI 搜索口碑可见度监测"],
-                    "is_calibrated_derived": False,
+                    "readiness_note_cn": "尚未接入 AI 搜索多平台采样数据，暂不支持生成真实报告。",
+                    "missing_sources": ["AI 搜索多平台采样"],
                 }
 
             tiers = [("标准", "标准"), ("深度", "深度"), ("全量", "全量")]
@@ -1760,13 +2151,20 @@ class VocApiRouter:
         if m == "GET" and clean_path == "/api/v1/workbench/connections":
             raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
             lineage_ctx = self._lineage_ctx(params, raw_voices_all)
-            conn_out = list_connections(self.db, tenant_id, workspace_id)
+            real_only = lineage_ctx.get("active_mode") == "real_only"
+            cal_domains = lineage_ctx.get("calibrated_domains") or frozenset() if real_only else frozenset()
+            cal_codes = lineage_ctx.get("calibrated_codes") or frozenset() if real_only else frozenset()
+            conn_out = list_connections(
+                self.db,
+                tenant_id,
+                workspace_id,
+                exclude_domains=sorted(cal_domains),
+                exclude_codes=sorted(cal_codes),
+            )
             seller_rows = self.db.tenant_select("seller_table_rows", tenant_id=tenant_id, workspace_id=workspace_id)
             ai_runs = self.db.tenant_select("ai_visibility_runs", tenant_id=tenant_id, workspace_id=workspace_id)
             ai_answers = self.db.tenant_select("ai_visibility_answers", tenant_id=tenant_id, workspace_id=workspace_id)
-            if lineage_ctx.get("active_mode") == "real_only":
-                cal_domains = lineage_ctx.get("calibrated_domains") or frozenset()
-                cal_codes = lineage_ctx.get("calibrated_codes") or frozenset()
+            if real_only:
                 dc = dict(conn_out.get("domain_counts") or {})
                 for d in cal_domains:
                     dc[d] = 0
@@ -1806,7 +2204,19 @@ class VocApiRouter:
             )
 
         if m == "GET" and clean_path == "/api/v1/workbench/uploads":
-            return 200, list_uploads(self.db, tenant_id, workspace_id)
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            up_out = list_uploads(self.db, tenant_id, workspace_id)
+            if lineage_ctx.get("active_mode") == "real_only":
+                cal_codes = lineage_ctx.get("calibrated_codes") or frozenset()
+                if cal_codes and isinstance(up_out.get("uploads"), list):
+                    up_out = {
+                        **up_out,
+                        "uploads": [
+                            u for u in up_out["uploads"] if str(u.get("dataset_code") or "").upper() not in cal_codes
+                        ],
+                    }
+            return 200, up_out
 
         if m == "POST" and clean_path == "/api/v1/workbench/uploads":
             return import_upload(self.db, tenant_id, workspace_id, user_id, role, params)
@@ -1819,10 +2229,14 @@ class VocApiRouter:
 
         if m == "GET" and clean_path == "/api/v1/workbench/products":
             slice_filters = _parse_slice_filters(params)
-            data_mode = str(params.get("data_mode") or "full").strip().lower()
             raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
             lineage_ctx = self._lineage_ctx(params, raw_voices_all)
-            view = build_products_view(*self._product_tables(tenant_id, workspace_id, data_mode=data_mode), **slice_filters)
+            orders_ws = self._load_orders(tenant_id, workspace_id, lineage_ctx)
+            view = build_products_view(
+                *self._product_tables(tenant_id, workspace_id, params=params),
+                orders=orders_ws,
+                **slice_filters,
+            )
             view["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
             view["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
             return 200, view
@@ -1830,11 +2244,25 @@ class VocApiRouter:
         if m == "GET" and clean_path.startswith("/api/v1/workbench/products/"):
             product_id = clean_path.rsplit("/", 1)[1]
             slice_filters = _parse_slice_filters(params)
-            data_mode = str(params.get("data_mode") or "full").strip().lower()
             raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
             lineage_ctx = self._lineage_ctx(params, raw_voices_all)
-            tables = self._product_tables(tenant_id, workspace_id, data_mode=data_mode)
-            detail = build_product_detail(product_id, *tables, **slice_filters)
+            orders_ws = self._load_orders(tenant_id, workspace_id, lineage_ctx)
+            tables = self._product_tables(tenant_id, workspace_id, params=params)
+            detail = build_product_detail(
+                product_id,
+                *tables,
+                orders=orders_ws,
+                **slice_filters,
+                quote_page=int(params.get("quote_page") or 1),
+                quote_page_size=int(params.get("quote_page_size") or 50),
+                quote_theme=params.get("quote_theme"),
+                quote_sentiment=params.get("quote_sentiment"),
+                quote_rating=params.get("quote_rating"),
+                quote_lang=params.get("quote_lang"),
+                quote_source=params.get("quote_source"),
+                quote_keyword=params.get("quote_keyword"),
+                quote_sort=str(params.get("quote_sort") or "latest"),
+            )
             if detail is None:
                 return 404, {"error": "not_found", "message": f"Product '{product_id}' not found"}
             prod_row = next((p for p in tables[0] if str(p["product_id"]) == str(product_id)), None)
@@ -1890,7 +2318,11 @@ class VocApiRouter:
                     "budget_limit_usd": exc.budget_limit_usd,
                 }
             except PublishGateError as exc:
-                return 422, {"error": "publish_gate_failed", "message": str(exc)}
+                err_body: Dict[str, Any] = {"error": "publish_gate_failed", "message": str(exc)}
+                failed_checks = getattr(exc, "failed_checks", None)
+                if failed_checks:
+                    err_body["failed_checks"] = failed_checks
+                return 422, err_body
             except ValueError as exc:
                 return 400, {"error": "bad_request", "message": str(exc)}
 

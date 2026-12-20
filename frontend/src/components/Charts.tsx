@@ -117,16 +117,17 @@ export const HorizontalBarChart: React.FC<{
           // Zero values render 0 bar width (never draw a misleading phantom bar for 0-count items)
           const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 252);
           const fill = d.highlight ? 'var(--chart-blue-1)' : 'var(--chart-blue-3)';
+          const safeLabel = String(d.label ?? '');
           return (
             <g
-              key={d.key ?? d.label}
+              key={d.key ?? safeLabel ?? idx}
               transform={`translate(0, ${y})`}
               style={onRowClick ? { cursor: 'pointer' } : undefined}
               onClick={onRowClick ? () => onRowClick(d, idx) : undefined}
             >
-              <title>{onRowClick ? `${d.label}：${d.displayValue ?? `${d.value}%`}（点击筛选或下钻）` : `${d.label}：${d.displayValue ?? `${d.value}%`}`}</title>
+              <title>{onRowClick ? `${safeLabel}：${d.displayValue ?? `${d.value}%`}（点击筛选或下钻）` : `${safeLabel}：${d.displayValue ?? `${d.value}%`}`}</title>
               <text x={0} y={16} fontSize={12} fill={onRowClick ? 'var(--brand-primary)' : 'var(--ink-secondary)'} fontWeight={d.highlight ? 700 : 500}>
-                {d.label.length > 13 ? `${d.label.slice(0, 12)}…` : d.label}
+                {safeLabel.length > 13 ? `${safeLabel.slice(0, 12)}…` : safeLabel}
               </text>
               <rect x={148} y={4} width={252} height={16} rx={4} fill="var(--bg-surface-hover)" />
               {barW > 0 && (

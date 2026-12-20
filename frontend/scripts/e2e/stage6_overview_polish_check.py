@@ -113,8 +113,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 cs_urg_cards = pg.locator("section[data-section='urgent'] article")
                 cs_urg_titles = [el.inner_text().strip() for el in cs_urg_cards.locator("h3").all()]
                 runner.check(
-                    "任务 3.2：客服视角同日（2026-12-10）按负面条数降序（5/40 排在 4/40 前）并声明排序规则",
-                    cs_urg_titles == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                    "任务 3.2：客服视角同日（2026-12-10）按负面条数降序（7/48 排在 5/48 前）并声明排序规则",
+                    cs_urg_titles[:3] == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                    and len(cs_urg_titles) == 4
                     and "按最新日期倒序，同日按负面条数降序" in cs_sec1_head,
                     f"titles={cs_urg_titles} | head={cs_sec1_head.replace(chr(10), ' ')}",
                 )
@@ -238,7 +239,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                             for el in pg.locator("section[data-section]").all()
                         ]
                         opp_cards = pg.locator("section[data-section='opportunity'] article").count()
-                        brand_order_ok = sec_order == ["p0-pin", "opportunity", "urgent"] and opp_cards == 3
+                        brand_order_ok = sec_order == ["p0-pin", "opportunity", "urgent"] and opp_cards == 2
                     if r == "老板":
                         p0_text = pg.locator("section[data-section='urgent'] article").first.inner_text()
                         boss_zh_only_ok = (

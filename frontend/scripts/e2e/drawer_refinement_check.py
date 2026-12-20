@@ -95,14 +95,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 sub_text = dlg.locator("[data-testid=drawer-sub-issues]").inner_text()
                 header_sub_text = dlg.locator("[data-testid=drawer-header-subtitle]").inner_text()
                 runner.check(
-                    "任务 2.1（子问题防串台 + 副标题去重）：P0 仅显示「接口 / 充电发烫」，且副标题无重复「安全风险置顶」",
+                    "任务 2.1（子问题防串台 + 副标题去重）：P0 仅显示「电气发烫 / 过热冒烟」，且副标题无重复「安全风险置顶 / 硬件/人身安全置顶」",
                     "高频具体子问题拆解" in sub_text
-                    and "接口 / 充电发烫" in sub_text
+                    and "电气发烫 / 过热冒烟" in sub_text
                     and "便携小巧" not in sub_text
                     and "夜奶" not in sub_text
                     and "电池续航" not in sub_text
                     and "安全风险置顶" not in header_sub_text
-                    and "差于竞品中位 +4.2pp" in header_sub_text,
+                    and "硬件/人身安全置顶" not in header_sub_text
+                    and "公开评论差于竞品中位 +2.6pp" in header_sub_text,
                     f"sub={sub_text.replace(chr(10), ' ')} | subtitle={header_sub_text}",
                 )
 
@@ -356,7 +357,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                         if any(b in sub_full for b in blocked):
                             all_clean = False
                         if sec_name == "urgent" and "电气与过热" in title:
-                            if tags != ["接口 / 充电发烫 · 2 条"]:
+                            if tags != ["电气发烫 / 过热冒烟 · 2 条"]:
                                 all_clean = False
                         audit_log.append(f"[{sec_name}] {title}: {tags}")
                         pg_audit.keyboard.press("Escape")

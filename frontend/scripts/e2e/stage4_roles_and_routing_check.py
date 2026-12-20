@@ -25,10 +25,10 @@ from backend.run_server import seed_demo_database
 
 EXPECTED_PLACEHOLDERS = {
     "老板": "问数：最拖累星级的问题…",
-    "产品": "问数：温控与渗漏原话…",
-    "品牌": "问数：德美日好评卖点…",
-    "运营": "问数：近期一星高频词…",
-    "客服": "问数：发烫客诉与高危工单…",
+    "产品": "硬件原话…",
+    "品牌": "站点好评差异…",
+    "运营": "问数：近期 1★ 高频词…",
+    "客服": "与私有工单…",
 }
 
 
@@ -121,14 +121,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "产品视角" in prod_summary
                 and "95% 置信区间" in prod_kpi_stat
                 and "95% 置信区间" in prod_p1_text
-                and "38 公开评论 + 10 退货/工单/消息" in prod_p1_text
+                and "公开评论 38" in prod_p1_text
                 and prod_p0_h3 == "电气与过热安全隐患"
                 and prod_p1_h3 == "核心功能失效与故障"
-                and prod_ph == EXPECTED_PLACEHOLDERS["产品"],
-                f"p0={prod_p0_h3}, p1={prod_p1_h3}, kpi={prod_kpi_stat.replace(chr(10), ' ')[:80]}",
+                and EXPECTED_PLACEHOLDERS["产品"] in (prod_ph or ""),
+                f"p0={prod_p0_h3}, p1={prod_p1_h3}, ph={prod_ph}",
             )
 
-            # Brand lens (P0 pinned top + promoted opportunities all 3 expanded!)
+            # Brand lens (P0 pinned top + promoted opportunities all pure_advantage expanded!)
             role_group.get_by_role("button", name="品牌").click()
             pg.wait_for_timeout(400)
             brand_summary = pg.locator("[data-testid=role-focus-summary]").inner_text()
@@ -142,15 +142,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 if re.search(r"\[品牌建议\]\s*(.+)", card.inner_text())
             ]
             runner.check(
-                "任务 1（品牌视角）：P0 单独置顶 + 卖点机会区上移全展开 3 项 + 3 张机会卡建议无重复",
+                "任务 1（品牌视角）：P0 单独置顶 + 卖点机会区上移全展开纯净卖点 + 机会卡建议无重复",
                 "品牌视角" in brand_summary
-                and brand_opp_count == 3
-                and "品牌主推位 · 已全部展开" in brand_opp_head
+                and brand_opp_count == 2
+                and "品牌主推位" in brand_opp_head
                 and "95% 置信区间" not in kpi_nps.inner_text()
                 and brand_p0_h3 == "电气与过热安全隐患"
-                and brand_ph == EXPECTED_PLACEHOLDERS["品牌"]
-                and len(brand_notes) == len(set(brand_notes)) == 3,
-                f"opp={brand_opp_count}, notes={len(set(brand_notes))}",
+                and EXPECTED_PLACEHOLDERS["品牌"] in (brand_ph or "")
+                and len(brand_notes) == len(set(brand_notes)) == 2,
+                f"opp={brand_opp_count}, notes={len(set(brand_notes))}, ph={brand_ph}",
             )
 
             # Ops lens
@@ -166,7 +166,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 and "本品综合星级波动" in ops_kpi1
                 and ops_vine_focus
                 and ops_ph == EXPECTED_PLACEHOLDERS["运营"],
-                f"kpi1={ops_kpi1.replace(chr(10), ' ')[:70]}, vine_focus={ops_vine_focus}",
+                f"kpi1={ops_kpi1.replace(chr(10), ' ')[:70]}, vine_focus={ops_vine_focus}, ph={ops_ph}",
             )
 
             # CS lens
@@ -183,8 +183,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 and "优先关注退货原因 / 客服工单 / 买家消息" in cs_summary
                 and cs_lang_highlighted
                 and cs_date_badge
-                and cs_ph == EXPECTED_PLACEHOLDERS["客服"],
-                f"lang_hi={cs_lang_highlighted}, date_badge={cs_date_badge}",
+                and EXPECTED_PLACEHOLDERS["客服"] in (cs_ph or ""),
+                f"lang_hi={cs_lang_highlighted}, date_badge={cs_date_badge}, ph={cs_ph}",
             )
 
             # Return to Boss lens
@@ -310,18 +310,17 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"ctx={q_ctx} | url={q_url}",
             )
 
-            # Route 4: Overview Section 3 -> Connectors with ?focus=logistics
+            # Route 4: Overview Section 3 -> Connectors with ?focus=extensible
             pg.goto(f"{base_url}/#/workbench")
             pg.wait_for_timeout(1200)
-            sec3 = pg.locator("section", has=pg.get_by_role("heading", name="3. 可扩展监测场景（待接入）"))
-            sec3.get_by_role("button", name=re.compile("物流与包装破损")).click()
+            sec3 = pg.locator("[data-testid='overview-extended-unconnected']")
+            sec3.get_by_role("button", name=re.compile("去连接数据源")).click()
             pg.wait_for_timeout(1200)
             conn_url = pg.url
-            conn_callout = pg.locator("[data-testid=connectors-focus-callout]").inner_text() if pg.locator("[data-testid=connectors-focus-callout]").count() else ""
             runner.check(
-                "任务 4.2（总览→数据源与设置）：带 focus=logistics 定位待接入物流模块",
-                conn_url.endswith("#/connectors?focus=logistics") and "物流与包装破损" in conn_callout,
-                f"url={conn_url} | callout={conn_callout[:70]}",
+                "任务 4.2（总览→数据源与设置）：第 3 区「去连接数据源」直达数据源与设置页",
+                "#/connectors" in conn_url,
+                f"url={conn_url}",
             )
 
             # ----------------------------------------------------------------

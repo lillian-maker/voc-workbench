@@ -56,11 +56,15 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             and f"95% 置信区间 {lo_str} 至 {hi_str}" in kpi_stat_prod_text,
             f"boss={kpi_nps_text.replace(chr(10), ' ')[:90]} | prod={kpi_stat_prod_text.replace(chr(10), ' ')[:100]}",
         )
-        pg.get_by_role("button", name="查看演示示例与开通说明").click()
-        sec = pg.locator("section", has=pg.get_by_role("heading", name="3. 可扩展监测场景（待接入）"))
+        sec = pg.locator("[data-testid='overview-extended-unconnected']")
         tiles = sec.inner_text()
-        runner.check("overview logistics tile = 未接入", "物流与包装破损" in tiles and "未接入订单与物流数据" in tiles)
-        runner.check("sample tiles labelled", tiles.count("示例数据") == 2)
+        runner.check("overview logistics tile = 未接入", "物流与包装破损" in tiles and "未接入" in tiles)
+        sec.locator("button:has-text('查看示例效果')").first.click()
+        pg.wait_for_selector("[role=dialog]", timeout=5000)
+        dlg_txt = pg.locator("[role=dialog]").inner_text()
+        runner.check("sample preview modal labelled", "示例数据" in dlg_txt and "不计入" in dlg_txt)
+        pg.keyboard.press("Escape")
+        pg.wait_for_timeout(200)
 
         kpi_nps.click()
         pg.wait_for_timeout(1500)
@@ -91,7 +95,10 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.goto(f"{base_url}/#/reports?report={rep['report_id']}")
         pg.wait_for_timeout(2000)
         main_text = pg.locator("main").inner_text()
-        runner.check("report summary NPS = API", f"推荐意愿估算为 {nps_str}（95% 置信区间 {lo_str} 至 {hi_str}）" in main_text)
+        runner.check(
+            "report summary NPS = API",
+            f"推荐意愿估算为 {nps_str}" in main_text and f"95% 置信区间 {lo_str} 至 {hi_str}" in main_text,
+        )
         runner.check("report finding NPS = API", nps_str in main_text)
         browser.close()
 

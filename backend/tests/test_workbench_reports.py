@@ -56,7 +56,10 @@ class WorkbenchReportsTest(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(res["self_check"]["status"], "PASS")
         bench = res["body"]["sections"]["竞品与市场对照"]
-        voices = self.db.fetch_one("SELECT COUNT(*) AS c FROM voices WHERE rating IS NOT NULL")["c"]
+        # PRD v1.2 Item 3: Competitor benchmark compares strictly on public reviews (source_domain='review')
+        voices = self.db.fetch_one(
+            "SELECT COUNT(*) AS c FROM voices WHERE source_domain = 'review' AND rating IS NOT NULL"
+        )["c"]
         self.assertEqual(bench["本品样本数"] + bench["竞品样本数"], voices)
         themes = res["body"]["sections"]["重点主题与原话"]["themes_by_volume"]
         self.assertTrue(themes and all("name_cn" in t for t in themes))
@@ -72,7 +75,8 @@ class WorkbenchReportsTest(unittest.TestCase):
                 self.assertNotIn(word, text, (code, word))
 
     def test_missing_source_is_stated_not_hidden(self) -> None:
-        for code in (1, 7, 8):
+        # Templates 7 (fulfillment/batches) and 8 (AI visibility) have unconnected required sources on demo workspace
+        for code in (7, 8):
             _, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": code})
             self.assertIn("数据源尚未接入", res["body"]["sections"]["结论摘要"]["summary"])
 

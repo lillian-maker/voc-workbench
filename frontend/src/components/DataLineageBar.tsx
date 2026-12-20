@@ -1,73 +1,44 @@
 import React from 'react';
-import { DataLineageMeta, DataMode } from '../api/client';
+import { DataLineageMeta } from '../api/client';
 
 interface Props {
   lineage?: DataLineageMeta | null;
-  dataMode?: DataMode;
-  onChangeMode?: (next: DataMode) => void;
 }
 
 /**
- * Honest data-lineage transparency strip.
- * Renders nothing for purely empirical workspaces or WarmSprout demo (has_calibrated_derived === false).
- * When calibrated/derived preview tables exist alongside empirical real data, lets the user
- * see the exact boundary and switch between full functional preview and 100% empirical-only mode.
+ * PRD v1.2 【待定-01】:
+ * Customer-facing workspaces run 100% on real connected data and NEVER show
+ * a "calibrated vs real" toggle or internal development jargon.
+ *
+ * This strip returns null for all normal sessions. It only renders a plain-language
+ * notice in non-production when explicitly opened with ?debug_preview=calibrated.
  */
-export const DataLineageBar: React.FC<Props> = ({ lineage, dataMode, onChangeMode }) => {
-  if (!lineage || !lineage.has_calibrated_derived) return null;
-  const activeMode: DataMode = dataMode ?? lineage.active_mode ?? 'full';
-  const isRealOnly = activeMode === 'real_only';
+export const DataLineageBar: React.FC<Props> = ({ lineage }) => {
+  if (!lineage || !lineage.debug_preview_active) return null;
 
   return (
     <div
       className="card-subtle"
-      role="region"
-      aria-label="数据来源构成与口径切换"
+      role="status"
+      aria-label="内部预览数据提示"
       data-testid="data-lineage-bar"
-      data-mode={activeMode}
+      data-mode="calibrated_debug"
       style={{
-        padding: '10px 14px',
+        padding: '8px 14px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 12,
         flexWrap: 'wrap',
-        borderLeft: `4px solid ${isRealOnly ? 'var(--status-success)' : 'var(--status-warning)'}`,
+        borderLeft: '4px solid var(--status-info)',
       }}
     >
-      <div className="row" style={{ gap: 8, flex: '1 1 380px', minWidth: 0, flexWrap: 'wrap', alignItems: 'center' }}>
-        <span className={`badge ${isRealOnly ? 'badge-success' : 'badge-warning'}`}>
-          {isRealOnly ? '100% 纯真实数据' : '含推算校准表'}
-        </span>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <span className="badge badge-info">预览模式</span>
         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-          {lineage.notice_cn}
+          {lineage.notice_cn || '当前为非生产环境扩展预览模式；正式工作区默认仅展示已接入的真实数据。'}
         </span>
       </div>
-
-      {onChangeMode && (
-        <div className="segmented" role="group" aria-label="切换数据口径模式" style={{ flexShrink: 0 }}>
-          <button
-            type="button"
-            data-testid="data-mode-full"
-            aria-pressed={!isRealOnly}
-            className={`segmented-btn ${!isRealOnly ? 'active' : ''}`}
-            style={{ minHeight: 28 }}
-            onClick={() => onChangeMode('full')}
-          >
-            完整功能演示（含推算表）
-          </button>
-          <button
-            type="button"
-            data-testid="data-mode-real-only"
-            aria-pressed={isRealOnly}
-            className={`segmented-btn ${isRealOnly ? 'active' : ''}`}
-            style={{ minHeight: 28 }}
-            onClick={() => onChangeMode('real_only')}
-          >
-            纯真实数据模式（{lineage.empirical_voices_count.toLocaleString()} 条）
-          </button>
-        </div>
-      )}
     </div>
   );
 };

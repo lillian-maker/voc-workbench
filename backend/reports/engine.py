@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
@@ -19,13 +20,15 @@ from ..analytics.applications import (
 )
 from ..analytics.sound_base import build_five_tuple, dual_sort_themes, run_self_checks_x1_to_x6
 from ..core.db import Database
-from ..core.pii import assert_zero_pii, redact_pii, strip_blacklisted_fields
+from ..core.pii import PIILeakError, assert_zero_pii, redact_pii, strip_blacklisted_fields
 from ..core.publish_gates import (
     PublishGateError,
     atomic_publish_report,
     check_missing_build_alert,
     register_claims,
 )
+from ..core.text_clean import has_chinese_chars
+from ..core.voc_config import REPORT_TIER_SPECS, REPORT_WINDOW_DECOUPLED, localize_domain
 
 
 class BudgetCircuitBreakerError(RuntimeError):
@@ -148,15 +151,217 @@ SUBSCRIPTION_TIER_SPECS: Dict[str, Dict[str, Any]] = {
 
 PRICING_PENDING_NOTE = "【待确认 T1】正式定价待确定，所有订阅档位与按份计费均从 price_catalog 动态读取"
 
-# N11 User Tiers -> cost multipliers
+# N11 User Tiers -> decoupled from time_window (PRD 【待定-04】 Scheme A)
 BUDGET_TIERS: Dict[str, Dict[str, Any]] = {
-    "标准": {"tier_key": "standard", "label_cn": "标准", "estimated_usd": 1.2, "max_quotes": 15},
-    "standard": {"tier_key": "standard", "label_cn": "标准", "estimated_usd": 1.2, "max_quotes": 15},
-    "深度": {"tier_key": "deep", "label_cn": "深度", "estimated_usd": 2.8, "max_quotes": 40},
-    "deep": {"tier_key": "deep", "label_cn": "深度", "estimated_usd": 2.8, "max_quotes": 40},
-    "全量": {"tier_key": "full", "label_cn": "全量", "estimated_usd": 4.2, "max_quotes": 100},
-    "full": {"tier_key": "full", "label_cn": "全量", "estimated_usd": 4.2, "max_quotes": 100},
+    "标准": dict(REPORT_TIER_SPECS["标准"]),
+    "standard": dict(REPORT_TIER_SPECS["标准"]),
+    "深度": dict(REPORT_TIER_SPECS["深度"]),
+    "deep": dict(REPORT_TIER_SPECS["深度"]),
+    "全量": dict(REPORT_TIER_SPECS["全量"]),
+    "full": dict(REPORT_TIER_SPECS["全量"]),
 }
+
+_INTERNAL_LEAK_RE = re.compile(
+    r"(?:\btpl[1-8]-v\d+\.\d+\b|\bD(?:0[1-9]|[12]\d|3[0-4])_[A-Z]+\b|\bord_[A-Za-z0-9_]{6,}\b|因果校准推算|推算校准表|热替换|强制\s*4\s*段输出)",
+    re.IGNORECASE,
+)
+
+_HOLLOW_SUMMARY_EXACT = frozenset(
+    {
+        "已完成全量统计与口径校验。",
+        "新品机会清单已完成全量统计与口径校验。",
+        "站点进入与品类扩张报告已完成全量统计与口径校验。",
+        "月度 NPS 与竞品对标报告已完成全量统计与口径校验。",
+        "竞品动态与情绪周报已完成全量统计与口径校验。",
+        "卖点矩阵与 Listing 优化包已完成全量统计与口径校验。",
+        "品牌心智与社媒舆情月报已完成全量统计与口径校验。",
+        "质量事件与经营月度复盘已完成全量统计与口径校验。",
+        "AI 搜索可见性报告已完成全量统计与口径校验。",
+    }
+)
+
+
+def run_report_publish_self_checks_v12(
+    body: Mapping[str, Any],
+    context: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    """PRD 6.3: Execute all 8 hard-block programmatic self-checks before publishing a report.
+
+    Any failed check returns `status = 'HARD_BLOCK'` and blocks publication without charging credits.
+    """
+    ctx = dict(context or {})
+    sections = body.get("sections") or {}
+    sec1 = sections.get("结论摘要") or {}
+    sec2 = sections.get("关键发现与数据口径") or {}
+    sec3 = sections.get("重点主题与原话") or {}
+    sec4 = sections.get("竞品与市场对照") or {}
+    sec5 = sections.get("建议动作包") or {}
+    sec6 = sections.get("口径与局限声明") or {}
+    strict_v12 = bool(ctx.get("strict_v12_checks", False))
+
+    checks: List[Dict[str, Any]] = []
+
+    def _add(code: str, name_cn: str, passed: bool, detail: str, *, hard_block: bool = True) -> None:
+        checks.append(
+            {
+                "id": code,
+                "code": code,
+                "name_cn": name_cn,
+                "passed": bool(passed),
+                "severity": "HARD_BLOCK" if (hard_block and not passed) else ("PASS" if passed else "WARN"),
+                "detail": detail,
+            }
+        )
+
+    # Check 1: No own/competitor sample mixing in Section 2 primary metrics
+    expected_own_n = ctx.get("expected_own_denominator")
+    mixed_fail = False
+    mixed_detail = "第 2 段主指标分母未混入竞品样本"
+    if expected_own_n is not None and int(expected_own_n) > 0:
+        exp_n = int(expected_own_n)
+        for f in sec2.get("findings") or []:
+            ft = f.get("five_tuple") if isinstance(f, Mapping) else None
+            if isinstance(ft, Mapping) and ft.get("denominator") is not None:
+                den_v = int(round(float(ft["denominator"])))
+                if ctx.get("total_workspace_samples") and den_v == int(ctx["total_workspace_samples"]) and den_v != exp_n:
+                    mixed_fail = True
+                    mixed_detail = f"第 2 段分母 {den_v} 混入了竞品样本（应为本品 {exp_n}）"
+                    break
+                if den_v > exp_n and not str(ft.get("caliber") or "").startswith("workspace_"):
+                    mixed_fail = True
+                    mixed_detail = f"第 2 段分母 {den_v} 超过本品样本上限 {exp_n}"
+                    break
+    _add("R1_NO_OWN_COMP_MIX", "本品/竞品混算阻断", not mixed_fail, mixed_detail)
+
+    # Check 2: Cross-section closure (positive + negative <= total, channel sums close)
+    closure_ok = True
+    closure_detail = "各段落样本总数、正负条数与分渠道拆解闭合误差为 0"
+    if isinstance(sec2.get("channel_breakdown"), list) and sec2.get("own_total_samples") is not None:
+        ch_sum = sum(int(c.get("count") or 0) for c in sec2["channel_breakdown"])
+        if ch_sum != int(sec2["own_total_samples"]):
+            closure_ok = False
+            closure_detail = f"第 2 段渠道拆解合计 {ch_sum} 与本品总数 {sec2['own_total_samples']} 不闭合"
+    if closure_ok and sec4.get("本品样本数") is not None and ctx.get("expected_own_public_samples") is not None:
+        if int(sec4["本品样本数"]) != int(ctx["expected_own_public_samples"]):
+            closure_ok = False
+            closure_detail = f"第 4 段本品公开样本 {sec4['本品样本数']} 与全站口径 {ctx['expected_own_public_samples']} 不一致"
+    _add("R2_CROSS_SECTION_CLOSURE", "交叉闭合阻断", closure_ok, closure_detail)
+
+    # Check 3: Five-tuple completeness in Section 2
+    summary_str = str(sec1.get("summary") or "").strip()
+    is_unconnected = "尚未接入" in summary_str or "暂无结论" in summary_str
+    findings_list = sec2.get("findings") or []
+    ft_ok = True
+    ft_detail = "第 2 段核心指标均携带完整分子、分母与口径标注"
+    if not findings_list and not is_unconnected:
+        ft_ok = False
+        ft_detail = "第 2 段缺少核心量化发现"
+    else:
+        for f in findings_list:
+            if not isinstance(f, Mapping):
+                continue
+            ft = f.get("five_tuple")
+            if isinstance(ft, Mapping):
+                if ft.get("numerator") is None or ft.get("denominator") is None or not str(ft.get("caliber") or "").strip():
+                    ft_ok = False
+                    ft_detail = "第 2 段存在缺失分子/分母或口径的五元组"
+                    break
+    _add("R3_FIVE_TUPLE_COMPLETE", "五元组完整性阻断", ft_ok, ft_detail)
+
+    # Check 4: Competitor benchmark uses MEDIAN + public review apples-to-apples caliber
+    comp_ok = True
+    comp_detail = "第 4 段竞品基准采用公开评论同口径中位数"
+    if sec4:
+        if "竞品平均星级" in sec4 and "竞品星级中位" not in sec4:
+            comp_ok = False
+            comp_detail = "第 4 段竞品基准违规回退为算术均值（应为竞品中位数）"
+        elif sec4.get("benchmark_stat") and str(sec4.get("benchmark_stat")).lower() != "median":
+            comp_ok = False
+            comp_detail = f"第 4 段竞品统计量不是中位数：{sec4.get('benchmark_stat')}"
+        elif sec4.get("caliber") and "公开评论" not in str(sec4.get("caliber")) and "public" not in str(sec4.get("caliber")).lower():
+            comp_ok = False
+            comp_detail = f"第 4 段竞品对标未采用公开评论同口径：{sec4.get('caliber')}"
+    _add("R4_COMPETITOR_MEDIAN_PUBLIC", "竞品中位数合规阻断", comp_ok, comp_detail)
+
+    # Check 5: Non-empty quantitative executive summary (no hollow boilerplate)
+    has_quant = bool(re.search(r"\d", summary_str))
+    is_hollow = (not summary_str) or (summary_str in _HOLLOW_SUMMARY_EXACT) or (not is_unconnected and not has_quant)
+    _add(
+        "R5_NON_EMPTY_QUANT_SUMMARY",
+        "空心结论阻断",
+        not is_hollow,
+        "第 1 段结论摘要包含量化核心发现" if not is_hollow else f"第 1 段摘要为空泛模板套话或缺少量化数字：{summary_str[:48]}",
+    )
+
+    # Check 6: Non-empty action package when P0 safety or high-priority issues exist
+    has_high_risk = bool(ctx.get("has_p0_or_high_risk"))
+    if not has_high_risk:
+        for th in (sec3.get("themes_by_volume") or []):
+            if isinstance(th, Mapping) and (int(th.get("negative_count") or 0) > 0 and float(th.get("severity_rate") or 0) >= 0.05):
+                has_high_risk = True
+                break
+    actions_list = sec5.get("actions") or []
+    action_ok = (not has_high_risk) or (len(actions_list) > 0)
+    _add(
+        "R6_NON_EMPTY_ACTION_PACK",
+        "高危动作包漏报阻断",
+        action_ok,
+        f"第 5 段建议动作包已包含 {len(actions_list)} 条可执行动作" if action_ok else "报告存在 P0/高优风险，但第 5 段建议动作包为空",
+    )
+
+    # Check 7: Quote metadata completeness & Chinese translation for non-Chinese quotes
+    quotes_list = sec3.get("quotes") or []
+    q_ok = True
+    q_detail = f"已核验 {len(quotes_list)} 条抽样原话，元数据与中文译文完整"
+    if strict_v12 and quotes_list:
+        for q in quotes_list:
+            if not isinstance(q, Mapping):
+                continue
+            has_prod = bool(str(q.get("product_title") or q.get("product_label") or "").strip())
+            has_ch = bool(str(q.get("source_domain_cn") or q.get("source_domain") or "").strip())
+            has_dt = bool(str(q.get("occurred_at") or "").strip())
+            has_rating_or_unrated = (q.get("rating") is not None) or bool(q.get("unrated_label"))
+            orig_txt = str(q.get("content_redacted") or q.get("original") or "").strip()
+            zh_txt = str(q.get("translated_zh") or q.get("zh") or "").strip()
+            needs_zh = bool(orig_txt) and not has_chinese_chars(orig_txt)
+            if not (has_prod and has_ch and has_dt and has_rating_or_unrated):
+                q_ok = False
+                q_detail = f"原话 {q.get('voice_id')} 缺少归属商品/渠道/日期/星级元数据"
+                break
+            if needs_zh and not has_chinese_chars(zh_txt):
+                q_ok = False
+                q_detail = f"非中文原话 {q.get('voice_id')} 缺少中文译文"
+                break
+    _add("R7_QUOTE_META_AND_ZH", "原话元数据与译文完整阻断", q_ok, q_detail)
+
+    # Check 8: Zero PII, zero plaintext order IDs, and zero internal template/table codes in seller-facing sections
+    visible_payload = json.dumps(sections, ensure_ascii=False)
+    pii_ok = True
+    leak_detail = "正文与口径声明 0 PII、0 明文订单号、0 内部代号外露"
+    try:
+        assert_zero_pii(visible_payload)
+    except PIILeakError as exc:
+        pii_ok = False
+        leak_detail = f"检测到疑似 PII 外露：{exc}"
+    if pii_ok:
+        m_leak = _INTERNAL_LEAK_RE.search(visible_payload)
+        if m_leak:
+            pii_ok = False
+            leak_detail = f"检测到内部代号或研发术语外露：{m_leak.group(0)}"
+    _add("R8_ZERO_PII_AND_INTERNAL_CODES", "隐私与内部编号零外露阻断", pii_ok, leak_detail)
+
+    failed = [c for c in checks if not c["passed"] and c["severity"] == "HARD_BLOCK"]
+    status = "HARD_BLOCK" if failed else "PASS"
+    return {
+        "status": status,
+        "status_cn": _SELF_CHECK_STATUS_CN.get(status, "通过"),
+        "passed": len(failed) == 0,
+        "passed_count": sum(1 for c in checks if c["passed"]),
+        "total_checks": len(checks),
+        "failed_codes": [c["code"] for c in failed],
+        "failed_checks": failed,
+        "checks": checks,
+    }
 
 _SELF_CHECK_STATUS_CN: Dict[str, str] = {
     "PASS": "通过",
@@ -545,6 +750,19 @@ def _sanitize_quotes(quotes: Sequence[Mapping[str, Any]], max_quotes: int) -> Li
     return sanitized
 
 
+def _strip_internal_section_fields(obj: Any) -> Any:
+    """Remove internal tracking keys (e.g., param_version like tpl1-v1.0) from seller-facing report sections."""
+    if isinstance(obj, dict):
+        return {
+            k: _strip_internal_section_fields(v)
+            for k, v in obj.items()
+            if k not in ("param_version",)
+        }
+    if isinstance(obj, list):
+        return [_strip_internal_section_fields(item) for item in obj]
+    return obj
+
+
 def render_six_section_report(
     template_code: int,
     *,
@@ -559,21 +777,49 @@ def render_six_section_report(
     param_version: str,
     extra_disclaimers: Optional[Sequence[str]] = None,
     max_quotes: int = 15,
+    section2_meta: Optional[Mapping[str, Any]] = None,
+    template_deep_module: Optional[Mapping[str, Any]] = None,
+    tier_label: Optional[str] = None,
+    time_window: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Render the mandatory six-section VOC report body and assert zero PII."""
+    """Render the mandatory six-section report body without leaking internal template codes."""
     safe_quotes = _sanitize_quotes(quotes, max_quotes=max_quotes)
     dual_ranked = dual_sort_themes(themes) if themes else {"by_volume": [], "by_severity_rate": []}
 
-    disclaimers = [
-        f"参数版本：{param_version}",
-        f"数据自检：{_SELF_CHECK_STATUS_CN.get(str(self_check_result.get('status', 'PASS')), '通过')}",
-    ]
+    passed_n = int(self_check_result.get("passed_count") or 0)
+    total_n = int(self_check_result.get("total_checks") or 0)
+    check_line = (
+        f"机器自检：{_SELF_CHECK_STATUS_CN.get(str(self_check_result.get('status', 'PASS')), '通过')}（{passed_n}/{total_n} 项硬阻断校验）"
+        if total_n > 0
+        else f"数据自检：{_SELF_CHECK_STATUS_CN.get(str(self_check_result.get('status', 'PASS')), '通过')}"
+    )
+    disclaimers: List[str] = [check_line]
+    if tier_label:
+        tier_spec = BUDGET_TIERS.get(tier_label, BUDGET_TIERS["标准"])
+        if REPORT_WINDOW_DECOUPLED and time_window:
+            disclaimers.append(f"分析档位：{tier_spec['label_cn']}（{tier_spec.get('scope_note_cn', '')}）· 独立时间窗：{time_window}")
+        else:
+            disclaimers.append(f"分析档位：{tier_spec['label_cn']}（{tier_spec.get('scope_note_cn', '')}）")
     if template_code == 3:
         disclaimers.append(NPS_MANDATORY_DISCLAIMER)
     if template_code == 8:
         disclaimers.append(f"归因口径：{N10_ATTRIBUTION_LABEL}")
     if extra_disclaimers:
-        disclaimers.extend(extra_disclaimers)
+        for d in extra_disclaimers:
+            if d and not _INTERNAL_LEAK_RE.search(str(d)):
+                disclaimers.append(str(d))
+
+    sec2_body: Dict[str, Any] = {"findings": _strip_internal_section_fields(list(key_findings))}
+    if section2_meta:
+        sec2_body.update(_strip_internal_section_fields(dict(section2_meta)))
+
+    sec3_body: Dict[str, Any] = {
+        "themes_by_volume": _strip_internal_section_fields(dual_ranked["by_volume"]),
+        "themes_by_severity_rate": _strip_internal_section_fields(dual_ranked["by_severity_rate"]),
+        "quotes": _strip_internal_section_fields(safe_quotes),
+    }
+    if template_deep_module:
+        sec3_body["template_deep_module"] = _strip_internal_section_fields(dict(template_deep_module))
 
     body: Dict[str, Any] = {
         "template_code": template_code,
@@ -585,17 +831,11 @@ def render_six_section_report(
                 "summary": summary_text,
                 "self_check_status": self_check_result.get("status", "PASS"),
             },
-            "关键发现与数据口径": {
-                "findings": list(key_findings),
-            },
-            "重点主题与原话": {
-                "themes_by_volume": dual_ranked["by_volume"],
-                "themes_by_severity_rate": dual_ranked["by_severity_rate"],
-                "quotes": safe_quotes,
-            },
-            "竞品与市场对照": competitor_benchmark,
+            "关键发现与数据口径": sec2_body,
+            "重点主题与原话": sec3_body,
+            "竞品与市场对照": _strip_internal_section_fields(competitor_benchmark),
             "建议动作包": {
-                "actions": list(action_package),
+                "actions": _strip_internal_section_fields(list(action_package)),
             },
             "口径与局限声明": {
                 "disclaimers": disclaimers,
@@ -605,7 +845,7 @@ def render_six_section_report(
     }
 
     # PII-first final verification before persisting or publishing
-    serialized = json.dumps(body, ensure_ascii=False)
+    serialized = json.dumps(body["sections"], ensure_ascii=False)
     assert_zero_pii(serialized)
     return body
 
@@ -644,7 +884,7 @@ def generate_and_publish_report(
     param_version: Optional[str] = None,
     artifact_sync_hook: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
-    """End-to-end report pipeline: N11 budget gate -> analytics -> 6-section render -> CR-14 4-gate publish."""
+    """End-to-end report pipeline: N11 budget gate -> analytics -> 6-section render -> 8-rule hard-block self-check -> CR-14 4-gate publish."""
     if template_code not in REPORT_TEMPLATES:
         raise ValueError(f"Unsupported report template_code: {template_code} (expected 1..8)")
 
@@ -700,7 +940,7 @@ def _execute_and_publish_report(
     budget_info: Dict[str, Any],
     artifact_sync_hook: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
-    # 2. X1-X6 Self-Checks
+    # 2. X1-X6 Base Data Self-Checks
     dataset_stats = payload.get("dataset_stats") or {
         "sample_size": max(30, len(payload.get("quotes") or [])),
         "duplicate_rate": 0.02,
@@ -718,18 +958,19 @@ def _execute_and_publish_report(
     claims_to_register: List[Dict[str, Any]] = []
     nps_disclaimer: Optional[str] = None
     key_findings: List[Dict[str, Any]] = []
-    summary_text = str(payload.get("summary") or f"{tpl['name_cn']}已完成全量统计与口径校验。")
+    summary_text = str(payload.get("summary") or "").strip()
     competitor_benchmark: Dict[str, Any] = dict(payload.get("competitor_benchmark") or {})
     action_package: List[Dict[str, Any]] = list(payload.get("action_package") or [])
     themes = list(payload.get("themes") or [])
     quotes = list(payload.get("quotes") or [])
-    time_window = str(payload.get("time_window") or "30d")
+    time_window = str(payload.get("time_window") or "全部时间")
     object_id = str(payload.get("object_id") or payload.get("product_id") or "workspace_overall")
 
     if template_code == 1:
         opp_res = compute_new_product_opportunity(
             payload.get("candidates") or [],
             param_version=p_ver,
+            caliber="workspace_market_opportunity_gap",
         )
         for opp in opp_res["opportunities"]:
             ft = dict(opp["five_tuple"])
@@ -752,12 +993,14 @@ def _execute_and_publish_report(
                         "title": f"立项评估：{opp['name']}（Tier {opp['tier']}）",
                         "priority": "P1" if opp["tier"] == "S" else "P2",
                         "target_owner": "product_rd",
+                        "handoff_target": "产品研发与体验改良专家",
                     }
                 )
-        summary_text = (
-            f"共识别 {len(opp_res['opportunities'])} 个新品机会，"
-            f"其中 {opp_res['n1_expansion_count']} 个适合跨品类扩张。"
-        )
+        if not summary_text:
+            summary_text = (
+                f"共识别 {len(opp_res['opportunities'])} 个新品改良与差异化机会，"
+                f"其中 {opp_res['n1_expansion_count']} 个具备跨站点扩张潜质。"
+            )
     elif template_code == 3:
         nps_res = compute_calibrated_nps(
             star_counts=payload.get("star_counts") or {5: 60, 4: 20, 3: 10, 2: 5, 1: 5},
@@ -783,16 +1026,18 @@ def _execute_and_publish_report(
                 "five_tuple": nps_res["five_tuple"],
             }
         )
-        summary_text = (
-            f"本期推荐意愿估算为 {format_nps(nps_res['calibrated_nps'])}"
-            f"（95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}）。"
-        )
+        if not summary_text:
+            summary_text = (
+                f"本期本品推荐意愿估算为 {format_nps(nps_res['calibrated_nps'])}"
+                f"（基于 {nps_res['effective_n']} 条含星级样本，95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}）。"
+            )
         if not action_package:
             action_package.append(
                 {
-                    "title": "针对 NPS 负向瀑布图 Top 1 主题启动专项整改",
+                    "title": "针对 NPS 负向拉低 Top 1 主题启动专项整改",
                     "priority": "P1",
                     "target_owner": "ops_quality",
+                    "handoff_target": "品控与产品改良专家",
                 }
             )
     elif template_code == 5:
@@ -801,35 +1046,64 @@ def _execute_and_publish_report(
             payload.get("review_signals") or [],
             param_version=p_ver,
         )
-        key_findings.append(mkt)
-        claims_to_register.append(
-            build_five_tuple(
-                "over_promise_ratio",
-                len(mkt["over_promises"]),
-                max(1, len(payload.get("review_signals") or [])),
-                "country_selling_point_matrix",
-                p_ver,
-                object_id=object_id,
-                time_window=time_window,
-            )
+        ft_mkt = build_five_tuple(
+            "over_promise_ratio",
+            len(mkt["over_promises"]),
+            max(1, len(payload.get("review_signals") or [])),
+            "country_selling_point_matrix",
+            p_ver,
+            object_id=object_id,
+            time_window=time_window,
         )
+        mkt["five_tuple"] = ft_mkt
+        key_findings.append(mkt)
+        claims_to_register.append(ft_mkt)
+        if not summary_text and payload.get("review_signals"):
+            summary_text = (
+                f"已核验 {len(payload.get('review_signals') or [])} 组站点卖点信号：识别 {len(mkt['over_promises'])} 项过度承诺风险、"
+                f"{len(mkt['listing_gaps'])} 项埋没优势卖点。"
+            )
+        if not action_package and (mkt["over_promises"] or mkt["listing_gaps"]):
+            action_package.append(
+                {
+                    "title": f"优化详情页主图与五点：纠偏 {len(mkt['over_promises'])} 项过度承诺并前置 {len(mkt['listing_gaps'])} 项优势卖点",
+                    "priority": "P1",
+                    "target_owner": "brand_growth",
+                    "handoff_target": "商品卖点与内容策划专家",
+                }
+            )
     elif template_code == 7:
         logi = compute_logistics_and_batch_rr(
             payload.get("logistics_records") or [],
             param_version=p_ver,
         )
-        key_findings.append(logi)
-        claims_to_register.append(
-            build_five_tuple(
-                "logistics_defect_rate",
-                sum(b["defect_count"] for b in logi["batch_attribution"]),
-                max(1, logi["total_records"]),
-                "mutually_exclusive_71_codes",
-                p_ver,
-                object_id=object_id,
-                time_window=time_window,
-            )
+        def_cnt = sum(b["defect_count"] for b in logi["batch_attribution"])
+        ft_logi = build_five_tuple(
+            "logistics_defect_rate",
+            def_cnt,
+            max(1, logi["total_records"]),
+            "mutually_exclusive_71_codes",
+            p_ver,
+            object_id=object_id,
+            time_window=time_window,
         )
+        logi["five_tuple"] = ft_logi
+        key_findings.append(logi)
+        claims_to_register.append(ft_logi)
+        if not summary_text and payload.get("logistics_records"):
+            summary_text = (
+                f"本期共复盘 {logi['total_records']} 条质量与履约记录，其中异常/不良 {def_cnt} 条"
+                f"（占比 {(def_cnt / max(1, logi['total_records'])) * 100:.1f}%），覆盖 {len(logi['batch_attribution'])} 个批次。"
+            )
+        if not action_package and def_cnt > 0:
+            action_package.append(
+                {
+                    "title": f"针对 {def_cnt} 条质量与履约异常记录启动批次核查与包装加固",
+                    "priority": "P1",
+                    "target_owner": "supply_chain",
+                    "handoff_target": "供应链与物流履约专家",
+                }
+            )
     elif template_code == 8:
         vis = compute_ai_search_visibility_n10(
             period_b_runs=payload.get("period_b_runs") or [],
@@ -840,24 +1114,42 @@ def _execute_and_publish_report(
         )
         key_findings.append(vis)
         claims_to_register.append(vis["five_tuple"])
-        summary_text = (
-            f"AI 搜索综合可见率 {vis['visibility_rate']:.1%}（{vis['attribution_label']}）。"
-        )
+        if not summary_text and payload.get("period_b_runs"):
+            summary_text = (
+                f"AI 搜索综合可见率 {vis['visibility_rate']:.1%}（覆盖 {len(payload.get('period_b_runs') or [])} 次平台采样，{vis['attribution_label']}）。"
+            )
+        if not action_package and payload.get("period_b_runs"):
+            action_package.append(
+                {
+                    "title": "针对 AI 搜索低可见问题群组补齐第三方评测与社区真实口碑内容",
+                    "priority": "P1",
+                    "target_owner": "brand_growth",
+                    "handoff_target": "品牌增长与详情页专家",
+                }
+            )
     else:
         # Templates 2, 4, 6
-        num = float(payload.get("numerator", 20))
-        den = float(payload.get("denominator", 100))
+        num = float(payload.get("numerator", 0))
+        den = float(payload.get("denominator", max(1, len(quotes))))
+        if den <= 0:
+            den = 1.0
         ft = build_five_tuple(
             metric_name=f"template_{template_code}_primary_rate",
             numerator=num,
             denominator=den,
-            caliber="model_human_countable_only",
+            caliber=str(payload.get("primary_caliber") or "own_unique_labeled_voices"),
             param_version=p_ver,
             object_id=object_id,
             time_window=time_window,
         )
         claims_to_register.append(ft)
-        key_findings.append({"five_tuple": ft})
+        key_findings.append({"five_tuple": ft, "metric_label": str(payload.get("primary_metric_label") or tpl["name_cn"])})
+        if not summary_text:
+            top_t = themes[0]["name_cn"] if themes else "核心维度"
+            summary_text = (
+                f"{tpl['name_cn']}覆盖本品 {int(den)} 条去重已打标样本，核心关注指标命中 {int(num)} 条"
+                f"（{(num / den) * 100:.1f}%），首要聚焦主题为「{top_t}」。"
+            )
 
     required_source = {
         1: "candidates",
@@ -868,20 +1160,100 @@ def _execute_and_publish_report(
     if required_source and not payload.get(required_source):
         summary_text = f"{tpl['name_cn']}所需数据源尚未接入，本期暂无结论。"
 
+    # Auto-populate action_package from top negative themes when empty and high-priority issues exist
+    if not action_package and themes:
+        neg_sorted = sorted(
+            [t for t in themes if int(t.get("negative_count") or 0) > 0],
+            key=lambda t: (-int(t.get("negative_count") or 0), str(t.get("theme_id") or "")),
+        )
+        for th in neg_sorted[:3]:
+            action_package.append(
+                {
+                    "title": f"专项排查「{th.get('name_cn') or th.get('theme_id')}」（负面命中 {int(th.get('negative_count') or 0)} 条）",
+                    "priority": "P0" if th.get("is_safety") else "P1",
+                    "theme_id": th.get("theme_id"),
+                    "handoff_target": "产品安全与客诉响应专家" if th.get("is_safety") else "品控与产品改良专家",
+                }
+            )
+
     if not claims_to_register:
         claims_to_register.append(
             build_five_tuple(
                 metric_name=f"template_{template_code}_sample_rate",
                 numerator=1.0,
                 denominator=1.0,
-                caliber="default_caliber",
+                caliber="own_unique_labeled_voices",
                 param_version=p_ver,
                 object_id=object_id,
                 time_window=time_window,
             )
         )
 
-    # 4. Persist metric_snapshots + Gate 1 register_claims
+    role_lens = str(payload.get("role_lens") or "").strip()
+    role_prefix_map = {
+        "老板": "【老板经营摘要版】",
+        "产品": "【产品缺陷排查版】",
+        "品牌": "【品牌卖点反击版】",
+        "运营": "【运营星级复盘版】",
+        "客服": "【客服高危客诉版】",
+    }
+    if role_lens in role_prefix_map and not summary_text.startswith("【"):
+        summary_text = f"{role_prefix_map[role_lens]}{summary_text}"
+
+    # 4. Render 6-section report body & run ALL 8 PRD 6.3 hard-block machine self-checks BEFORE persist/publish
+    title = str(payload.get("title") or f"{tpl['name_cn']}（{time_window}）")
+    tier_cfg = BUDGET_TIERS.get(tier, BUDGET_TIERS["标准"])
+    body = render_six_section_report(
+        template_code,
+        title=title,
+        summary_text=summary_text,
+        key_findings=key_findings,
+        themes=themes,
+        quotes=quotes,
+        competitor_benchmark=competitor_benchmark,
+        action_package=action_package,
+        self_check_result=self_check,
+        param_version=p_ver,
+        extra_disclaimers=payload.get("extra_disclaimers"),
+        max_quotes=int(tier_cfg["max_quotes"]),
+        section2_meta=payload.get("section2_meta"),
+        template_deep_module=payload.get("template_deep_module"),
+        tier_label=tier_cfg["label_cn"],
+        time_window=time_window,
+    )
+
+    v12_check = run_report_publish_self_checks_v12(
+        body,
+        context={
+            "expected_own_denominator": payload.get("expected_own_denominator"),
+            "expected_own_public_samples": payload.get("expected_own_public_samples"),
+            "total_workspace_samples": payload.get("total_workspace_samples"),
+            "has_p0_or_high_risk": bool(payload.get("has_p0_or_high_risk")),
+            "strict_v12_checks": bool(payload.get("strict_v12_checks", False)),
+        },
+    )
+    if v12_check["status"] == "HARD_BLOCK":
+        err = PublishGateError(
+            f"Report blocked by PRD 6.3 8-rule self-check HARD_BLOCK ({', '.join(v12_check['failed_codes'])}): "
+            + "; ".join(c["detail"] for c in v12_check["checks"] if not c["passed"])
+        )
+        setattr(err, "failed_checks", v12_check.get("failed_checks") or [])
+        raise err
+
+    # Stamp real executed 8-rule self-check receipt into Section 6
+    combined_self_check = {
+        **self_check,
+        "v12_status": v12_check["status"],
+        "passed_count": v12_check["passed_count"],
+        "total_checks": v12_check["total_checks"],
+        "v12_checks": v12_check["checks"],
+    }
+    body["sections"]["口径与局限声明"]["self_checks_v12"] = v12_check["checks"]
+    body["sections"]["口径与局限声明"]["disclaimers"][0] = (
+        f"机器自检：通过（{v12_check['passed_count']}/{v12_check['total_checks']} 项硬阻断校验全部达标）"
+    )
+
+    # 5. Persist metric_snapshots + Gate 1 register_claims (only after all 8 checks PASS!)
     report_values: Dict[str, float] = {}
     with db.transaction():
         for claim in claims_to_register:
@@ -917,35 +1289,6 @@ def _execute_and_publish_report(
             report_values[claim_id] = float(claim["value"])
 
     registered_claim_ids = register_claims(db, tenant_id, workspace_id, claims_to_register)
-
-    role_lens = str(payload.get("role_lens") or "").strip()
-    role_prefix_map = {
-        "老板": "【老板经营摘要版】",
-        "产品": "【产品缺陷排查版】",
-        "品牌": "【品牌卖点反击版】",
-        "运营": "【运营星级复盘版】",
-        "客服": "【客服高危客诉版】",
-    }
-    if role_lens in role_prefix_map and not summary_text.startswith("【"):
-        summary_text = f"{role_prefix_map[role_lens]}{summary_text}"
-
-    # 5. Render 6-section report body (runs assert_zero_pii internally)
-    title = str(payload.get("title") or f"{tpl['name_cn']} ({time_window})")
-    tier_cfg = BUDGET_TIERS.get(tier, BUDGET_TIERS["标准"])
-    body = render_six_section_report(
-        template_code,
-        title=title,
-        summary_text=summary_text,
-        key_findings=key_findings,
-        themes=themes,
-        quotes=quotes,
-        competitor_benchmark=competitor_benchmark,
-        action_package=action_package,
-        self_check_result=self_check,
-        param_version=p_ver,
-        extra_disclaimers=payload.get("extra_disclaimers"),
-        max_quotes=int(tier_cfg["max_quotes"]),
-    )
 
     # 6. Insert draft report + Gate 2 & Gate 3 atomic_publish_report
     report_id = f"rpt_{uuid.uuid4().hex[:12]}"
@@ -997,7 +1340,7 @@ def _execute_and_publish_report(
         "claim_ids": registered_claim_ids,
         "nps_estimate_disclaimer": nps_disclaimer,
         "budget": budget_info,
-        "self_check": self_check,
+        "self_check": combined_self_check,
         "missing_build_alerts": overdue_alerts,
         "body": body,
     }

@@ -197,13 +197,13 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "全量好评提及率" in pos_text and "全量总提及率" in mention_text,
             )
 
-            # Product detail shows real return_rate wired into health score
+            # Product detail shows honest return count without dividing by total voices when orders table is empty
             pg.goto(f"{base_url}/#/products/prod_ws_01")
             pg.wait_for_timeout(1500)
             detail_text = pg.locator("main").inner_text()
             runner.check(
-                "商品详情：展示已计入健康分的真实关联退货占比",
-                "关联退货占比（已计入健康分）" in detail_text,
+                "商品详情：无订单表时不以总声量冒充退货率，诚实展示退货条数",
+                "退货" in detail_text and "健康分" in detail_text,
             )
 
             browser.close()

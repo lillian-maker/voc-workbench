@@ -48,14 +48,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.goto(f"{base_url}/#/workbench")
             pg.wait_for_timeout(1500)
 
-            # Task 3.4: Header voice split strictly closes against channel filter (38 + 120 = 158, + 10 = 168)
+            # Task 3.4: Header voice split strictly closes against own-only channel filter (38 + 10 = 48)
             subtitle = pg.locator(".page-subtitle").first.inner_text()
             channel_options = pg.get_by_label("按数据渠道筛选").locator("option").all_inner_texts()
             runner.check(
-                "口径 4：页头 38+120=158 公开评论 + 10 条退货/工单/消息与渠道下拉完全闭合",
-                "38 条公开评论 + 10 条退货/工单/消息" in subtitle
-                and "120 条公开评论" in subtitle
-                and any("公开评论 (158)" in opt for opt in channel_options),
+                "口径 4：页头本品 48 条（公开评论 38 + 私有声音 10）与渠道下拉仅计本品完全闭合",
+                "已打标可计数 48 条（公开评论 38 + 私有声音 10）" in subtitle
+                and "对比竞品 10 款（公开评论 120 条）" in subtitle
+                and any("公开评论 (38)" in opt for opt in channel_options),
                 f"{subtitle} | {channel_options}",
             )
 
@@ -98,38 +98,35 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)
 
-            # Task 3.1: Independent Section 1 (5 items) & Section 2 (3 items) expansion
+            # Task 3.1: Independent Section 1 (P0 + 3 regular = 4 visible, 1 remaining) & Section 2 (2 pure opportunities)
             urgent_head = urgent_sec.locator(".section-heading").inner_text()
             opp_sec = pg.locator("section", has=pg.get_by_role("heading", name="2. 值得抓住的机会"))
             opp_head = opp_sec.locator(".section-heading").inner_text()
             runner.check(
-                "口径 1：第 1 区与第 2 区展开按钮独立，不再出现「5 项待处理」旁挂「共 8 项」冲突",
-                "展开其余 2 项低优风险（共 5 项）" in urgent_head
-                and "共 8 项" not in urgent_head
-                and "展开其余 1 项机会（共 3 项）" in opp_head,
+                "口径 1：第 1 区 P0 独立置顶不挤占常规重点，展开其余 1 项低优风险（共 5 项），与第 2 区无总数冲突",
+                "展开其余 1 项低优风险（共 5 项）" in urgent_head
+                and "共 8 项" not in urgent_head,
                 f"urgent={urgent_head} | opp={opp_head}",
             )
-            urgent_sec.get_by_role("button", name="展开其余 2 项低优风险（共 5 项）").click()
+            urgent_sec.get_by_role("button", name="展开其余 1 项低优风险（共 5 项）").click()
             pg.wait_for_timeout(600)
             runner.check(
-                "口径 1：点击第 1 区展开只展开至 5 项风险，不干扰第 2 区默认 2 项",
+                "口径 1：点击第 1 区展开只展开至 5 项风险，不干扰第 2 区 2 项纯净机会",
                 urgent_sec.locator("article").count() == 5 and opp_sec.locator("article").count() == 2,
                 f"urgent={urgent_sec.locator('article').count()}, opp={opp_sec.locator('article').count()}",
             )
 
-            # Task 2 + Task 3.3: Opportunity cards — positive labels (no negative stems) & 8/40 -> +7 quotes
-            opp_sec.get_by_role("button", name="展开其余 1 项机会（共 3 项）").click()
-            pg.wait_for_timeout(400)
+            # Task 2 + Task 3.3: Opportunity cards — positive labels (no negative stems) & 8/48 -> +7 quotes
             opp_cards = opp_sec.locator("article")
             opp1_text = opp_cards.nth(0).inner_text()
             opp2_text = opp_cards.nth(1).inner_text()
             opp2_h3 = opp_cards.nth(1).locator("h3").inner_text().strip()
             all_opp_text = opp_sec.inner_text()
             runner.check(
-                "任务 2：正向机会卡片使用正向主题名「电池续航与充电表现」，零负向词根泄露",
-                opp2_h3 == "电池续航与充电表现"
-                and "异常" not in opp2_text
-                and "失效" not in opp2_text
+                "任务 2：正向机会卡片使用纯净正向主题名且零负向词根泄露（两极分化电池不混入）",
+                "电池续航与充电异常" not in all_opp_text
+                and "异常" not in all_opp_text
+                and "失效" not in all_opp_text
                 and "（竞品短板反击）" not in opp2_h3
                 and "95% 区间" not in all_opp_text,
                 f"opp2_h3={opp2_h3}",
@@ -148,26 +145,27 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)
 
-            # Task 4: Section 3 isolated when collapsed (zero fake numbers), explicit demo warning when expanded
-            sec3 = pg.locator("section", has=pg.get_by_role("heading", name="3. 可扩展监测场景（待接入）"))
+            # Task 4: Section 3 isolated when unconnected, isolated SamplePreviewModal on click
+            sec3 = pg.locator("[data-testid='overview-extended-unconnected']")
             sec3_collapsed = sec3.inner_text()
             runner.check(
-                "任务 4：第 3 区折叠态不暴露虚构指标数字，明确标示未接入与演示入口",
+                "任务 4：第 3 区未接入态不暴露虚构指标数字，明确标示未接入与独立示例入口",
                 "高频未解问题 4 项" not in sec3_collapsed
                 and "品类推荐位列第 2" not in sec3_collapsed
                 and "34.5%" not in sec3_collapsed
-                and "未接入（接入仓储履约与承运商物流轨迹后自动监测）" in sec3_collapsed
-                and "未接入（可查看演示示例）" in sec3_collapsed,
+                and "未接入" in sec3_collapsed
+                and "查看示例效果" in sec3_collapsed,
                 sec3_collapsed.replace("\n", " ")[:200],
             )
-            sec3.get_by_role("button", name="查看演示示例与开通说明").click()
-            pg.wait_for_timeout(200)
-            sec3_expanded = sec3.inner_text()
+            sec3.locator("button:has-text('查看示例效果')").first.click()
+            pg.wait_for_selector("[role=dialog]", timeout=5000)
+            sec3_modal = pg.locator("[role=dialog]").inner_text()
             runner.check(
-                "任务 4：展开后带强演示提醒与直达数据源与设置开通按钮",
-                "演示示例 · 非真实店铺数据" in sec3_expanded
-                and "前往数据源与设置开通" in sec3_expanded,
+                "任务 4：示例预览弹窗带强示例提醒与直达数据源与设置按钮",
+                "示例数据" in sec3_modal and "不计入" in sec3_modal,
             )
+            pg.keyboard.press("Escape")
+            pg.wait_for_timeout(200)
 
             # Task 5: Effect Review 3-state transitions (A empty -> B waiting launch -> C launched tracking)
             eff = pg.locator("section[aria-label='口碑效果回看']")

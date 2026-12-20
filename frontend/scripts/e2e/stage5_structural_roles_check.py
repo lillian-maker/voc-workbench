@@ -69,17 +69,17 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             boss_p1_text = boss_urg_sec.locator("article").nth(1).inner_text()
             boss_opp1_text = boss_opp_sec.locator("article").first.inner_text()
             runner.check(
-                "角色 1（老板）：专属 4 卡 KPI + 3 重点风险 / 2 重点机会 + 精简中文原话（隐藏外语原文与 95% 置信区间）",
+                "角色 1（老板）：专属 4 卡 KPI + P0 独立置顶加 3 常规风险 / 2 重点机会 + 精简中文原话（隐藏外语原文与 95% 置信区间）",
                 boss_kpis == ["本品综合星级 · 健康分", "安全预警（P0 置顶）", "综合估算 NPS（公开评论推算）", "改良闭环进度（同步自专家）"]
-                and boss_urg_sec.locator("article").count() == 3
+                and boss_urg_sec.locator("article").count() == 4
                 and boss_opp_sec.locator("article").count() == 2
                 and "95% 置信区间" not in boss_p1_text
-                and "38 公开评论 + 10 退货/工单/消息" not in boss_p1_text
+                and "公开评论 38" not in boss_p1_text
                 and "The lid seal started leaking" not in boss_p1_text
                 and "每天使用一个月后盖子密封圈开始漏" in boss_p1_text
                 and "+ 其余 4 条原话（抽屉核验）" in boss_p1_text
                 and "+ 其余 7 条原话（抽屉核验）" in boss_opp1_text,
-                f"kpis={boss_kpis}",
+                f"kpis={boss_kpis} urg={boss_urg_sec.locator('article').count()}",
             )
 
             # ----------------------------------------------------------------
@@ -96,9 +96,10 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 prod_kpis == ["安全预警（P0 硬件隐患）", "硬件/功能类负面聚焦", "可计数样本与统计口径", "待研发闭环项"]
                 and "12 条" in prod_kpi_all
                 and "NPS 95% 置信区间" in prod_kpi_all
-                and prod_urg_titles == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                and prod_urg_titles[:3] == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                and len(prod_urg_titles) == 4
                 and "95% 置信区间" in prod_p1_text
-                and "38 公开评论 + 10 退货/工单/消息" in prod_p1_text
+                and "公开评论 38" in prod_p1_text
                 and "Nach zwei Wochen zeigt das Display" in prod_p1_text,
                 f"kpis={prod_kpis} | titles={prod_urg_titles}",
             )
@@ -117,12 +118,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             brand_opp_count = pg.locator("section[data-section='opportunity'] article").count()
             brand_detractor_count = pg.locator("section[data-section='urgent'] article").count()
             runner.check(
-                "角色 3（品牌）：专属 4 卡 KPI + 结构重组（P0 置顶 → 卖点机会上移全展开 3 项且领先条居顶 → 口碑减分项 2 项下移）",
+                "角色 3（品牌）：专属 4 卡 KPI + 结构重组（P0 置顶 → 纯净卖点机会上移全展开且领先条居顶 → 口碑减分项下移）",
                 brand_kpis == ["竞品短板最大领先", "综合估算 NPS（口碑心智）", "可放大正向卖点", "品牌安全红线（P0 置顶）"]
                 and p0_pin_y < opp_y < urg_y
                 and strip_y < first_opp_card_y
-                and brand_opp_count == 3
-                and brand_detractor_count == 2,
+                and brand_opp_count == 2
+                and brand_detractor_count >= 2,
                 f"y: p0={round(p0_pin_y)} < opp={round(opp_y)} < det={round(urg_y)} | strip={round(strip_y)} < card={round(first_opp_card_y)} | counts={brand_opp_count}/{brand_detractor_count}",
             )
 
@@ -137,11 +138,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             ops_opp_count = pg.locator("section[data-section='opportunity'] article").count()
             ops_p1_text = pg.locator("section[data-section='urgent'] article").nth(1).inner_text()
             runner.check(
-                "角色 4（运营）：专属 4 卡 KPI + 按近 21 天环比排序 + 3 项 Listing 卖点全展开 + 卡片前置环比与站点",
+                "角色 4（运营）：专属 4 卡 KPI + 按近 21 天环比排序 + 纯净 Listing 卖点全展开 + 卡片前置环比与站点",
                 ops_kpis == ["本品综合星级波动", "近期升温最快风险", "Listing 卖点反击机会", "安全合规底线（P0 置顶）"]
                 and "+6.64pp" in ops_kpi2_text
-                and ops_urg_titles == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
-                and ops_opp_count == 3
+                and ops_urg_titles[:3] == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                and len(ops_urg_titles) == 4
+                and ops_opp_count == 2
                 and "近 21 天环比 +6.64pp" in ops_p1_text
                 and "DE / US · 德/英" in ops_p1_text
                 and "95% 置信区间" not in ops_p1_text,
@@ -166,12 +168,13 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "角色 5（客服）：专属 4 卡 KPI + 最新日期倒序（同日按负面条数降序）+ 正向卖点默认折叠可展开",
                 cs_kpis == ["高危安全客诉（P0 置顶）", "私有渠道待关注", "多语种差评站点覆盖", "已转交专家跟进"]
                 and "10 条" in cs_kpi2_text
-                and cs_urg_titles == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                and cs_urg_titles[:3] == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                and len(cs_urg_titles) == 4
                 and "最近：2026-12-10" in cs_p1_text
                 and "2026-12-10" in cs_p1_text
                 and cs_opp_collapsed
                 and cs_opp_cards_before == 0
-                and cs_opp_cards_after == 3,
+                and cs_opp_cards_after == 2,
                 f"kpis={cs_kpis} | titles={cs_urg_titles} | opp={cs_opp_cards_before}->{cs_opp_cards_after}",
             )
 

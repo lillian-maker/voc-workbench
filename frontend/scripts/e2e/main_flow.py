@@ -37,7 +37,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="总览").click()
         pg.wait_for_timeout(1500)
         m = pg.locator("main").inner_text()
-        runner.check("总览：三层聚焦与真实统计", "1. 现在要你处理" in m and "已收集" in m and "可扩展监测场景" in m, m[:80])
+        runner.check("总览：三层聚焦与真实统计", "1. 现在要你处理" in m and "已打标可计数" in m and "扩展监测场景" in m, m[:80])
         pg.locator("button.card-link-btn:has-text('核验并交给专家')").first.click()
         pg.wait_for_timeout(500)
         pg.locator("[data-testid='drawer-next-handoff-btn']").click()

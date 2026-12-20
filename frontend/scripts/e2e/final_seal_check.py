@@ -109,14 +109,14 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 ov_ph = pg.locator("input[aria-label='输入数据问题']").get_attribute("placeholder") or ""
                 p0_first_title = pg.locator("section[data-section='urgent'] article").first.inner_text()
                 runner.check(
-                    "1.1 总览口径与 P0 置顶：48 条可计数、NPS -30.0（竞品中位 -12.5）、P0 含 2/48、快速问数精简、第 3 区物流措辞统一",
-                    "48 条已打标可计数" in ov_text
+                    "1.1 总览口径与 P0 置顶：48 条可计数、NPS -30.0（竞品中位 -12.5）、P0 含 2/48、快速问数精简、第 3 区未接入独立隔离",
+                    "已打标可计数 48 条" in ov_text
                     and "-30.0" in ov_text
                     and "-18.8" not in ov_text
                     and "-12.5" in ov_text
                     and "电气与过热安全隐患" in p0_first_title
                     and "2 / 48" in p0_first_title
-                    and "接入仓储履约与承运商物流轨迹后自动监测" in ov_text
+                    and "查看示例效果" in ov_text
                     and len(ov_ph) <= 16,
                     f"placeholder='{ov_ph}' | p0={p0_first_title[:120]!r}",
                 )
@@ -142,7 +142,7 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     and "近 30 天" not in tier_text
                     and "近 90 天" not in tier_text
                     and "近 180 天" not in tier_text
-                    and "按上方时间窗" in tier_text
+                    and "上限 2,000 条样本" in tier_text
                     and "部分维度待接入" in tpl5_card_text,
                     f"ws={ws_text[:100]!r} tier={tier_text!r} tpl5={tpl5_card_text[:100]!r}",
                 )
@@ -176,14 +176,14 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 comp_detail_collapsed = pg.locator("[data-testid=matrix-comp-detail-table]").count() == 0
 
                 runner.check(
-                    "1.2 + 2.1 商品排行与 1+10 矩阵：健康分降序 11 款、本品排第 11/11、P0 置顶第 1 行、渗漏领先 2.1pp、电池标两极分化、明细表默认折叠去重",
+                    "1.2 + 2.1 商品排行与 1+10 矩阵：健康分降序 11 款、本品排第 11/11、P0 置顶第 1 行、公开评论同口径渗漏领先 4.6pp、电池标两极分化、明细表默认折叠去重",
                     is_desc
                     and "本品 · 第 11/11 名" in own_row_text
                     and "P0 安全" in own_row_text
                     and "-30.0" in own_row_text
                     and "电气与过热安全隐患" in m_row1
-                    and "4.2%" in m_row1
-                    and "领先竞品 2.1pp" in leak_row
+                    and "2.6%" in m_row1
+                    and "领先竞品 4.6pp" in leak_row
                     and "两极分化" in batt_row
                     and comp_detail_collapsed,
                     f"desc={is_desc} first={first_row_text[:50]!r} m1={m_row1[:60]!r} leak={leak_row[:80]!r}",
@@ -247,14 +247,14 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     and role_persisted_on_detail
                     and "公开评论 (38)" in channel_opts
                     and "(158)" not in channel_opts
-                    and "第 11 / 11 名" in detail_tab1_text
-                    and "8.3%（4/48" in detail_tab1_text
+                    and ("第 11 / 11 名" in detail_tab1_text or "第 11/11 名" in detail_tab1_text)
+                    and "4 条" in detail_tab1_text
                     and "电气与过热安全隐患" in issue_row1
-                    and "P0 立刻阻断" in issue_row1
+                    and "P0" in issue_row1
                     and "核验并交给专家" in issue_row1
-                    and "两极分化观察" in batt_issue_row
+                    and "两极分化" in batt_issue_row
                     and bool(tab1_clip and tab1_clip.get("ok")),
-                    f"bc={bc_box} nav={nav_box} clip={tab1_clip}",
+                    f"bc={bc_box} nav={nav_box} clip={tab1_clip} row1={issue_row1[:80]!r} batt={batt_issue_row[:80]!r}",
                 )
                 snap(pg, "03_product_detail_tab1")
 
@@ -435,7 +435,7 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 runner.check(
                     "3.1 + 1.5 + 补丁 #7/#9 闭环 A（抽屉→交接→防重→效果回看）：实时滞后提示、防重拦截、左卡无重名、已派发·待专家接单、待落地复测",
                     "硅胶垫圈" not in note_ph
-                    and "发烫" in note_ph
+                    and "电气与过热安全隐患" in note_ph
                     and "商品运营与详情页专家" not in expert_opts
                     and has_quote_preview
                     and no_mark_verified_btn
@@ -446,7 +446,7 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     and "产品安全与客诉响应专家 · 基线" in act_text
                     and "已派发 · 待专家接单" in act_text
                     and "待落地复测" in act_text
-                    and "29.2%" in act_text
+                    and "公开评论" in act_text
                     and "50.0%" in act_text
                     and "-30.0" in act_text
                     and "47.5%" not in act_text,

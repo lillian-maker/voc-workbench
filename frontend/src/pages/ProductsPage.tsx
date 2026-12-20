@@ -4,11 +4,11 @@ import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
 import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
 import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
+import { SamplePreviewModal } from '../components/SamplePreviewModal';
 import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
 import { hasActiveSliceFilters, SliceFilterBar } from '../components/SliceFilterBar';
 import {
   AdSearchTermItem,
-  DataMode,
   getOverview,
   getProduct,
   getProducts,
@@ -22,6 +22,7 @@ import {
   ProductSummary,
   SliceFilters,
 } from '../api/client';
+import { DOMAIN_LABELS_CN, IsolatedSamplePreview, localizeDomainCn, localizeLangCn } from '../config/workbenchConfig';
 import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { trackEvent } from '../api/events';
@@ -36,8 +37,6 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
-  dataMode?: DataMode;
-  onDataModeChange?: (mode: DataMode) => void;
   onRoleChange?: (role: RolePerspective) => void;
   onSelectFinding?: (finding: FindingItem) => void;
   onDataMutated?: () => void;
@@ -50,9 +49,9 @@ const PRODUCT_TABS: ProductTab[] = ['健康与问题诊断', '卖点与竞品对
 
 type MatrixMode = 'negative' | 'positive' | 'mention';
 const MATRIX_MODES: { key: MatrixMode; label: string; hint: string }[] = [
-  { key: 'negative', label: '看短板（负面提及率）', hint: '全量可计数样本口径：本品负面提及率 vs 10 款竞品中位（越低越好）' },
-  { key: 'positive', label: '看卖点（好评提及率）', hint: '全量可计数样本口径：本品好评提及率 vs 10 款竞品中位（越高越好）' },
-  { key: 'mention', label: '看热度（总提及率）', hint: '占商品全部可计数样本的提及占比 · 识别高频关注维度' },
+  { key: 'negative', label: '看短板（负面提及率）', hint: '公开评论同口径：本品负面提及率 vs 10 款竞品中位（越低越好；自动隐藏双方均 0% 维度）' },
+  { key: 'positive', label: '看卖点（好评提及率）', hint: '公开评论同口径：本品好评提及率 vs 10 款竞品中位（越高越好）' },
+  { key: 'mention', label: '看热度（总提及率）', hint: '公开评论同口径：占商品已打标去重原话的提及占比 · 识别高频关注维度' },
 ];
 
 type MatrixSortKey = 'safety_first' | 'lag_max' | 'lead_max' | 'default';
@@ -65,16 +64,7 @@ const MATRIX_SORTS: { key: MatrixSortKey; label: string }[] = [
 
 type RankSortKey = 'health_score' | 'avg_rating' | 'samples' | 'nps_estimate';
 
-const DOMAIN_CN: Record<string, string> = {
-  review: '公开评论',
-  social: '社区讨论',
-  qa: '站内问答',
-  return: '退货原因',
-  service_ticket: '客服工单',
-  buyer_message: '买家消息',
-  order: '订单备注',
-  fulfillment: '物流履约',
-};
+const DOMAIN_CN: Record<string, string> = DOMAIN_LABELS_CN;
 
 const fmtRating = (r: number | null) => (r === null ? '—' : `${r.toFixed(2)}★`);
 const fmtPct = (n: number) => `${n.toFixed(1)}%`;
@@ -97,7 +87,7 @@ function competitorThemeTier(tier: string, isSafety: boolean): string {
 
 const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => {
   const isPrivate = isPrivateSourceDomain(q.source_domain);
-  const channelText = DOMAIN_CN[q.source_domain] ?? (q.platform === 'amazon' ? 'Amazon' : q.platform);
+  const channelText = localizeDomainCn(q.source_domain);
   return (
     <div className="quote-card">
       <div className="quote-meta">
@@ -107,7 +97,12 @@ const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => {
               P0 安全
             </span>
           )}
-          <strong>匿名买家</strong> · {channelText} · {q.lang_cn}
+          {q.has_star_sentiment_conflict && (
+            <span className="badge badge-warning" style={{ marginRight: 6, fontSize: 11 }}>
+              星级与文本情绪存在反差
+            </span>
+          )}
+          <strong>匿名买家</strong> · {channelText} · {q.lang_cn || localizeLangCn(q.lang)}
           {q.theme_name ? ` · ${q.theme_name}` : ''}
         </span>
         <span>
@@ -117,8 +112,10 @@ const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => {
               <span className="sr-only">{q.rating} 星</span>
               {' · '}
             </>
-          ) : isPrivate ? null : (
-            <span>匿名评分 · </span>
+          ) : isPrivate ? (
+            <span>无星级渠道 · </span>
+          ) : (
+            <span>无星级 · </span>
           )}
           {q.occurred_at}
         </span>
@@ -134,8 +131,6 @@ export const ProductsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
-  dataMode,
-  onDataModeChange,
   onRoleChange,
   onSelectFinding,
   onDataMutated,
@@ -146,7 +141,10 @@ export const ProductsPage: React.FC<Props> = ({
   const [matrixMode, setMatrixMode] = useState<MatrixMode>('negative');
   const [matrixSort, setMatrixSort] = useState<MatrixSortKey>('safety_first');
   const [showNoCompDims, setShowNoCompDims] = useState(false);
+  const [showAllMatrixDims, setShowAllMatrixDims] = useState(false);
   const [showCompDetailTable, setShowCompDetailTable] = useState(false);
+  const [selectedMatrixOwnId, setSelectedMatrixOwnId] = useState<string>('');
+  const [samplePreviewKey, setSamplePreviewKey] = useState<IsolatedSamplePreview['key'] | null>(null);
   const [rankSort, setRankSort] = useState<{ key: RankSortKey; dir: 'desc' | 'asc' }>({
     key: 'health_score',
     dir: 'desc',
@@ -156,21 +154,45 @@ export const ProductsPage: React.FC<Props> = ({
   const [showNpsCiManual, setShowNpsCiManual] = useState(false);
   const [showAllProductIssues, setShowAllProductIssues] = useState(false);
 
-  // Single-product Quote library filters
+  // Single-product Quote library server-side filters & pagination (PRD v1.2 Item 6)
   const [quoteThemeFilter, setQuoteThemeFilter] = useState<string>('');
   const [quoteSentFilter, setQuoteSentFilter] = useState<string>('');
   const [quoteRatingFilter, setQuoteRatingFilter] = useState<string>('');
   const [quoteLangFilter, setQuoteLangFilter] = useState<string>('');
   const [quoteKeyword, setQuoteKeyword] = useState<string>('');
   const [quoteSort, setQuoteSort] = useState<'date_desc' | 'rating_asc'>('date_desc');
+  const [quotePage, setQuotePage] = useState<number>(1);
+  const quotePageSize = 50;
 
   const [filters, setFilters] = useState<SliceFilters>(() => parseSliceFiltersFromHash(routeSearch));
   const filtersKey = JSON.stringify(filters);
+  const quoteQueryKey = JSON.stringify({
+    quotePage,
+    quoteThemeFilter,
+    quoteSentFilter,
+    quoteRatingFilter,
+    quoteLangFilter,
+    quoteKeyword,
+    quoteSort,
+  });
   const [view, loadView] = useResource(() => getProducts(filters), [filtersKey, refreshVersion]);
   const [overviewRes] = useResource(() => getOverview({ ...filters, all: true }), [filtersKey, refreshVersion]);
   const [detail, loadDetail] = useResource(
-    () => (productId ? getProduct(productId, filters) : Promise.resolve({ live: true, kind: 'not_found' as const })),
-    [productId, filtersKey, refreshVersion]
+    () =>
+      productId
+        ? getProduct(productId, {
+            ...filters,
+            quote_page: quotePage,
+            quote_page_size: quotePageSize,
+            quote_theme: quoteThemeFilter || undefined,
+            quote_sentiment: quoteSentFilter || undefined,
+            quote_rating: quoteRatingFilter || undefined,
+            quote_lang: quoteLangFilter || undefined,
+            quote_keyword: quoteKeyword.trim() || undefined,
+            quote_sort: quoteSort,
+          })
+        : Promise.resolve({ live: true, kind: 'not_found' as const }),
+    [productId, filtersKey, quoteQueryKey, refreshVersion]
   );
   const [cellModal, setCellModal] = useState<{ title: string; claimId: string; themeId: string; cell: MatrixCell } | null>(
     null
@@ -225,6 +247,7 @@ export const ProductsPage: React.FC<Props> = ({
     setQuoteLangFilter('');
     setQuoteKeyword('');
     setQuoteSort('date_desc');
+    setQuotePage(1);
     setShowNpsCiManual(false);
     setShowAllProductIssues(false);
     if (productId) {
@@ -705,35 +728,11 @@ export const ProductsPage: React.FC<Props> = ({
       quoteThemeFilter || quoteSentFilter || quoteRatingFilter || quoteLangFilter || quoteKeyword.trim()
     );
 
-    const filteredQuotes = d.quotes
-      .filter((q) => {
-        if (quoteThemeFilter === '__unlabeled__') {
-          if (q.theme_id) return false;
-        } else if (quoteThemeFilter && q.theme_id !== quoteThemeFilter) {
-          return false;
-        }
-        if (quoteSentFilter && q.sentiment !== quoteSentFilter) return false;
-        if (quoteRatingFilter === 'unrated') {
-          if (q.rating !== null) return false;
-        } else if (quoteRatingFilter && String(q.rating) !== quoteRatingFilter) {
-          return false;
-        }
-        if (quoteLangFilter && q.lang !== quoteLangFilter) return false;
-        if (quoteKeyword.trim()) {
-          const kw = quoteKeyword.trim().toLowerCase();
-          const hay = `${q.original} ${q.zh} ${q.theme_name ?? ''}`.toLowerCase();
-          if (!hay.includes(kw)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (quoteSort === 'rating_asc') {
-          const ra = a.rating === null ? 0.5 : a.rating;
-          const rb = b.rating === null ? 0.5 : b.rating;
-          if (ra !== rb) return ra - rb;
-        }
-        return (b.occurred_at || '').localeCompare(a.occurred_at || '');
-      });
+    const filteredQuotes = d.quotes;
+    const totalQuotesCount = d.total_quotes_count ?? d.quotes.length;
+    const filteredQuotesCount = d.filtered_quotes_count ?? d.quotes.length;
+    const currentQuotePage = d.quote_page ?? quotePage;
+    const totalQuotePages = d.quote_total_pages ?? 1;
 
     const npsDeltaVsComp =
       d.nps && d.nps.comp_median_nps !== null && d.nps.comp_median_nps !== undefined
@@ -797,7 +796,7 @@ export const ProductsPage: React.FC<Props> = ({
           )}
         </div>
 
-        <DataLineageBar lineage={d.data_lineage} dataMode={dataMode} onChangeMode={onDataModeChange} />
+        <DataLineageBar lineage={d.data_lineage} />
 
         {p.is_own && view.state === 'ready' && (
           <StaleBanner
@@ -909,18 +908,25 @@ export const ProductsPage: React.FC<Props> = ({
                   ) : null}
                   {p.is_own && (p.return_count ?? 0) > 0 && p.return_rate_pct != null ? (
                     <div className="tuple-item">
-                      <span className="tuple-label">关联退货占比（已计入健康分）</span>
+                      <span className="tuple-label">真实退货率（按有效订单核算）</span>
                       <span className="tuple-value">
                         {fmtPct(p.return_rate_pct)}（{p.return_rate_numerator ?? p.return_count}/
-                        {p.return_rate_denominator ?? p.samples} 条本品声量）
+                        {p.return_rate_denominator ?? p.orders_count ?? 0} 单订单）
                       </span>
+                    </div>
+                  ) : p.is_own && (p.return_count ?? 0) > 0 ? (
+                    <div className="tuple-item">
+                      <span className="tuple-label">退货记录条数（未接订单量）</span>
+                      <span className="tuple-value">{p.return_count} 条（不计算退货率）</span>
                     </div>
                   ) : null}
                 </div>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  {p.is_own
-                    ? '健康分口径：平均星级（45%）+ 好评率（35%）+ 退货控制（20%）并扣减 P0 安全与 P1 高优风险。'
-                    : '竞品健康分口径：基于公开评论平均星级与好评率计算并扣减高危差评风险，与本品同榜对标。'}
+                  {p.health_weight_note_cn
+                    ? p.health_weight_note_cn
+                    : p.is_own
+                      ? '健康分口径：综合口碑（45%）+ 差评控制（35%）+ 安全扣分（12%）+ 退货控制（8%），有 P0 安全风险封顶 ≤ 69。'
+                      : '竞品健康分口径：基于公开评论平均星级、估算 NPS 与差评控制计算，与本品同榜对标。'}
                 </div>
                 {d.one_star_gap && d.one_star_gap.one_star_reviews > 0 ? (
                   <div className="card-subtle" style={{ fontSize: 'var(--text-sm)' }}>
@@ -995,6 +1001,11 @@ export const ProductsPage: React.FC<Props> = ({
                                   {t.is_safety && (
                                     <span className="badge badge-danger" style={{ marginRight: 6 }}>
                                       P0 安全
+                                    </span>
+                                  )}
+                                  {t.is_brand_compliance && !t.is_safety && (
+                                    <span className="badge badge-warning" style={{ marginRight: 6 }}>
+                                      P1 品牌合规
                                     </span>
                                   )}
                                   {t.name}
@@ -1110,7 +1121,7 @@ export const ProductsPage: React.FC<Props> = ({
                     <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                       <h3 className="section-title">退货与质保直接损失估算</h3>
                       {ed.financial_loss.is_calibrated && (
-                        <span className="badge badge-warning">推算校准数据</span>
+                        <span className="badge badge-warning">预览数据</span>
                       )}
                     </div>
                     <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
@@ -1219,15 +1230,42 @@ export const ProductsPage: React.FC<Props> = ({
                                 )}
                               </td>
                               <td>
-                                {t.is_polarized ? (
-                                  <span className="badge badge-warning">
-                                    两极分化（{t.positive_count} 好评 / {t.negative_count} 差评）
-                                  </span>
-                                ) : (
-                                  <span className="badge badge-success">
-                                    {p.is_own ? '纯净差异化优势' : '稳定好评卖点'}
-                                  </span>
-                                )}
+                                {(() => {
+                                  const polState = t.polarity_state;
+                                  const isPure =
+                                    polState === 'pure_advantage' ||
+                                    (polState === undefined && Boolean(t.is_pure_advantage));
+                                  const isPol =
+                                    polState === 'polarized' ||
+                                    (polState === undefined && Boolean(t.is_polarized));
+                                  const isWeak = polState === 'weakness';
+                                  if (isPure) {
+                                    return (
+                                      <span className="badge badge-success">
+                                        {p.is_own ? '纯净差异化优势' : '稳定好评卖点'}
+                                      </span>
+                                    );
+                                  }
+                                  if (isPol) {
+                                    return (
+                                      <span className="badge badge-warning">
+                                        两极分化（{t.positive_count} 好评 / {t.negative_count} 差评）
+                                      </span>
+                                    );
+                                  }
+                                  if (isWeak) {
+                                    return (
+                                      <span className="badge badge-danger">
+                                        差评占优（{t.positive_count} 好评 / {t.negative_count} 差评）
+                                      </span>
+                                    );
+                                  }
+                                  return (
+                                    <span className="badge badge-neutral">
+                                      {t.polarity_label_cn || `样本待积累（${t.positive_count} 好评 / ${t.negative_count} 差评）`}
+                                    </span>
+                                  );
+                                })()}
                               </td>
                               <td style={{ whiteSpace: 'nowrap' }}>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
@@ -1239,12 +1277,13 @@ export const ProductsPage: React.FC<Props> = ({
                                       setQuoteThemeFilter(t.theme_id);
                                       setQuoteSentFilter('positive');
                                       setQuoteRatingFilter('');
+                                      setQuotePage(1);
                                       setActiveTab('原话明细库');
                                     }}
                                   >
                                     看好评原话
                                   </button>
-                                  {p.is_own && (
+                                  {p.is_own && (t.polarity_state === 'pure_advantage' || t.is_pure_advantage) && (
                                     <button
                                       type="button"
                                       className="btn btn-secondary btn-sm"
@@ -1261,20 +1300,6 @@ export const ProductsPage: React.FC<Props> = ({
                         })}
                       </tbody>
                     </table>
-                    {issues.length > 10 && (
-                      <div style={{ paddingTop: 8, textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          style={{ border: '1px solid var(--border-hairline)' }}
-                          onClick={() => setShowAllProductIssues((prev) => !prev)}
-                        >
-                          {showAllProductIssues
-                            ? '收起低频主题（仅看前 10 项）'
-                            : `展开其余 ${issues.length - 10} 个低频主题（共 ${issues.length} 项）`}
-                        </button>
-                      </div>
-                    )}
                   </div>
                 )}
               </div>
@@ -1333,7 +1358,7 @@ export const ProductsPage: React.FC<Props> = ({
                     <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                       <h3 className="section-title">Listing 过度承诺与埋没卖点诊断</h3>
                       {ed.listing_diagnostics.is_calibrated && (
-                        <span className="badge badge-warning">推算校准数据</span>
+                        <span className="badge badge-warning">预览数据</span>
                       )}
                     </div>
                     <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
@@ -1463,7 +1488,7 @@ export const ProductsPage: React.FC<Props> = ({
                     <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                       <h3 className="section-title">广告搜索词 × 口碑痛点交叉诊断（流量止血）</h3>
                       {ed.ads_pain_cross.is_calibrated && (
-                        <span className="badge badge-warning">推算校准数据</span>
+                        <span className="badge badge-warning">预览数据</span>
                       )}
                     </div>
                     <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
@@ -1538,7 +1563,9 @@ export const ProductsPage: React.FC<Props> = ({
                                 </div>
                               </td>
                               <td style={{ fontSize: 'var(--text-xs)' }}>
-                                {term.linked_theme_name ? (
+                                {term.is_generic_term ? (
+                                  <span className="badge badge-neutral">泛品类词（非单一痛点）</span>
+                                ) : term.linked_theme_name ? (
                                   <span className="badge badge-danger">
                                     {term.linked_theme_name}（{term.linked_negative_count} 条负面）
                                   </span>
@@ -1592,7 +1619,7 @@ export const ProductsPage: React.FC<Props> = ({
                       : '竞品多语种原话明细库（已匿名脱敏 · 支持改判与反击洞察）'}
                   </h3>
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }} data-testid="detail-quote-hit-count">
-                    共命中 {filteredQuotes.length} / {d.quotes.length} 条原话
+                    共命中 {filteredQuotesCount} / {totalQuotesCount} 条原话（第 {currentQuotePage} / {totalQuotePages} 页，本页展示 {filteredQuotes.length} 条）
                     {(d.unlabeled_count ?? 0) > 0
                       ? `（含 ${d.unlabeled_count} 条待归类）`
                       : p.is_own
@@ -1607,14 +1634,20 @@ export const ProductsPage: React.FC<Props> = ({
                     aria-label="按关键词检索原话"
                     placeholder="搜原文/译文关键词…"
                     value={quoteKeyword}
-                    onChange={(e) => setQuoteKeyword(e.target.value)}
+                    onChange={(e) => {
+                      setQuoteKeyword(e.target.value);
+                      setQuotePage(1);
+                    }}
                     style={{ width: 170 }}
                   />
                   <select
                     className="slice-select"
                     aria-label="按主题筛选单品原话"
                     value={quoteThemeFilter}
-                    onChange={(e) => setQuoteThemeFilter(e.target.value)}
+                    onChange={(e) => {
+                      setQuoteThemeFilter(e.target.value);
+                      setQuotePage(1);
+                    }}
                   >
                     <option value="">全部主题</option>
                     {d.themes.map((t) => (
@@ -1630,7 +1663,10 @@ export const ProductsPage: React.FC<Props> = ({
                     className="slice-select"
                     aria-label="按情感筛选单品原话"
                     value={quoteSentFilter}
-                    onChange={(e) => setQuoteSentFilter(e.target.value)}
+                    onChange={(e) => {
+                      setQuoteSentFilter(e.target.value);
+                      setQuotePage(1);
+                    }}
                   >
                     <option value="">全部情感</option>
                     <option value="negative">负面</option>
@@ -1641,7 +1677,10 @@ export const ProductsPage: React.FC<Props> = ({
                     className="slice-select"
                     aria-label="按星级筛选单品原话"
                     value={quoteRatingFilter}
-                    onChange={(e) => setQuoteRatingFilter(e.target.value)}
+                    onChange={(e) => {
+                      setQuoteRatingFilter(e.target.value);
+                      setQuotePage(1);
+                    }}
                   >
                     <option value="">全部星级</option>
                     {['1', '2', '3', '4', '5'].map((r) => (
@@ -1649,13 +1688,16 @@ export const ProductsPage: React.FC<Props> = ({
                         {r} 星
                       </option>
                     ))}
-                    {p.is_own && <option value="unrated">无星级（私有渠道）</option>}
+                    {p.is_own && <option value="unrated">无星级（工单 / 退货 / 社媒）</option>}
                   </select>
                   <select
                     className="slice-select"
                     aria-label="按语种筛选单品原话"
                     value={quoteLangFilter}
-                    onChange={(e) => setQuoteLangFilter(e.target.value)}
+                    onChange={(e) => {
+                      setQuoteLangFilter(e.target.value);
+                      setQuotePage(1);
+                    }}
                   >
                     <option value="">全部语种</option>
                     {d.languages.map((l) => (
@@ -1668,7 +1710,10 @@ export const ProductsPage: React.FC<Props> = ({
                     className="slice-select"
                     aria-label="原话排序方式"
                     value={quoteSort}
-                    onChange={(e) => setQuoteSort(e.target.value as 'date_desc' | 'rating_asc')}
+                    onChange={(e) => {
+                      setQuoteSort(e.target.value as 'date_desc' | 'rating_asc');
+                      setQuotePage(1);
+                    }}
                   >
                     <option value="date_desc">按最新日期降序</option>
                     <option value="rating_asc">按星级从低到高</option>
@@ -1684,6 +1729,7 @@ export const ProductsPage: React.FC<Props> = ({
                         setQuoteRatingFilter('');
                         setQuoteLangFilter('');
                         setQuoteKeyword('');
+                        setQuotePage(1);
                       }}
                     >
                       重置筛选
@@ -1704,10 +1750,36 @@ export const ProductsPage: React.FC<Props> = ({
                     setQuoteRatingFilter('');
                     setQuoteLangFilter('');
                     setQuoteKeyword('');
+                    setQuotePage(1);
                   }}
                 />
               ) : (
                 <div className="stack-sm">
+                  {totalQuotePages > 1 && (
+                    <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }} data-testid="detail-quote-pagination">
+                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                        共 {filteredQuotesCount} 条 · 第 {currentQuotePage} / {totalQuotePages} 页
+                      </span>
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={currentQuotePage <= 1}
+                          onClick={() => setQuotePage((pNum) => Math.max(1, pNum - 1))}
+                        >
+                          ← 上一页
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={currentQuotePage >= totalQuotePages}
+                          onClick={() => setQuotePage((pNum) => Math.min(totalQuotePages, pNum + 1))}
+                        >
+                          下一页 →
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {filteredQuotes.map((q) => {
                     const matchedTheme = d.themes.find((t) => t.theme_id === q.theme_id);
                     return (
@@ -1745,6 +1817,31 @@ export const ProductsPage: React.FC<Props> = ({
                       </div>
                     );
                   })}
+                  {totalQuotePages > 1 && (
+                    <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', paddingTop: 6 }}>
+                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                        第 {currentQuotePage} / {totalQuotePages} 页（共 {filteredQuotesCount} 条）
+                      </span>
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={currentQuotePage <= 1}
+                          onClick={() => setQuotePage((pNum) => Math.max(1, pNum - 1))}
+                        >
+                          ← 上一页
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={currentQuotePage >= totalQuotePages}
+                          onClick={() => setQuotePage((pNum) => Math.min(totalQuotePages, pNum + 1))}
+                        >
+                          下一页 →
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1851,11 +1948,11 @@ export const ProductsPage: React.FC<Props> = ({
                         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                           <h3 className="section-title">问卷锚点校准 NPS（修正星级偏差）</h3>
                           {ed.survey_nps.is_calibrated && (
-                            <span className="badge badge-warning">推算校准数据</span>
+                            <span className="badge badge-warning">预览数据</span>
                           )}
                         </div>
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                          与报告 #3《品牌口碑与净推荐值》同口径
+                          与报告 #3《月度 NPS 与竞品对标报告》同口径
                         </span>
                       </div>
                       <div className="tuple-strip">
@@ -1886,7 +1983,8 @@ export const ProductsPage: React.FC<Props> = ({
                         </div>
                       </div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                        口径差异说明：上方估算 NPS（{fmtNps(d.nps.estimate)}）仅由公开星级计算，易受极端好评拉偏；此处引入售后满意度问卷锚点做偏差校准，用于季度品牌复盘。
+                        {ed.survey_nps.formula_note ||
+                          `口径说明：上方估算 NPS（${fmtNps(d.nps.estimate)}）基于含星级评价；此处融合售后满意度问卷直出分，按双源样本量透明加权。`}
                       </div>
                     </div>
                   )}
@@ -1953,19 +2051,25 @@ export const ProductsPage: React.FC<Props> = ({
                               {fmtRating(row.avg_rating)}
                             </td>
                             <td className="mono">
-                              <span
-                                style={{
-                                  color:
-                                    row.negative_rate_pct >= 20
-                                      ? 'var(--status-danger)'
-                                      : row.negative_rate_pct >= 12
-                                        ? 'var(--status-warning)'
-                                        : 'var(--ink-primary)',
-                                  fontWeight: 600,
-                                }}
-                              >
-                                {row.negative_rate_pct.toFixed(1)}%
-                              </span>
+                              {row.small_sample || row.negative_rate_pct === null ? (
+                                <span style={{ color: 'var(--ink-muted)', fontSize: 'var(--text-xs)' }}>
+                                  {row.sample_note_cn || '样本不足（仅显示条数）'}
+                                </span>
+                              ) : (
+                                <span
+                                  style={{
+                                    color:
+                                      row.negative_rate_pct >= 20
+                                        ? 'var(--status-danger)'
+                                        : row.negative_rate_pct >= 12
+                                          ? 'var(--status-warning)'
+                                          : 'var(--ink-primary)',
+                                    fontWeight: 600,
+                                  }}
+                                >
+                                  {row.negative_rate_pct.toFixed(1)}%
+                                </span>
+                              )}
                             </td>
                             <td style={{ fontSize: 'var(--text-xs)' }}>
                               {row.top_positive_theme
@@ -1991,20 +2095,6 @@ export const ProductsPage: React.FC<Props> = ({
                         ))}
                       </tbody>
                     </table>
-                    {issues.length > 10 && (
-                      <div style={{ paddingTop: 8, textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          style={{ border: '1px solid var(--border-hairline)' }}
-                          onClick={() => setShowAllProductIssues((prev) => !prev)}
-                        >
-                          {showAllProductIssues
-                            ? '收起低频主题（仅看前 10 项）'
-                            : `展开其余 ${issues.length - 10} 个低频主题（共 ${issues.length} 项）`}
-                        </button>
-                      </div>
-                    )}
                   </div>
                 </div>
               )}
@@ -2029,7 +2119,7 @@ export const ProductsPage: React.FC<Props> = ({
                                 <span className="badge badge-success">各批次波动平稳</span>
                               )}
                               {ed.batch_anomalies.is_calibrated && (
-                                <span className="badge badge-warning">推算校准数据</span>
+                                <span className="badge badge-warning">预览数据</span>
                               )}
                             </div>
                             <button
@@ -2097,6 +2187,11 @@ export const ProductsPage: React.FC<Props> = ({
                                       }}
                                     >
                                       {b.relative_risk_rr.toFixed(2)}x
+                                      {b.p_value != null && (
+                                        <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--ink-muted)' }}>
+                                          p = {b.p_value < 0.001 ? '< 0.001' : b.p_value.toFixed(3)}
+                                        </div>
+                                      )}
                                     </td>
                                     <td>
                                       <span className={`badge ${b.flagged ? 'badge-danger' : 'badge-success'}`}>
@@ -2121,7 +2216,7 @@ export const ProductsPage: React.FC<Props> = ({
                                 {ed.logistics_matrix.total_records} 条履约记录
                               </span>
                               {ed.logistics_matrix.is_calibrated && (
-                                <span className="badge badge-warning">推算校准数据</span>
+                                <span className="badge badge-warning">预览数据</span>
                               )}
                             </div>
                             <button
@@ -2196,9 +2291,11 @@ export const ProductsPage: React.FC<Props> = ({
                     <StateView
                       kind="not_connected"
                       title="未接入仓储履约与承运商物流追踪数据"
-                      message={`当前已接入基础订单与退货原因（${p.return_count ?? 0} 条），尚未接入仓储履约时效、承运商轨迹与破损理赔明细；接入后按站点与通道展示破损、漏发与时效矩阵（未接入时不显示 0）。`}
+                      message={`当前已接入退货原因 ${p.return_count ?? 0} 条，尚未接入仓储履约时效、承运商轨迹与生产批次表；接入后按站点与承运商自动计算破损、漏发与批次相对风险 RR（未接入时不显示 0）。`}
                       actionLabel="去连接数据源 →"
                       onAction={() => onNavigate('/connectors?focus=logistics')}
+                      secondaryLabel="查看示例效果"
+                      onSecondary={() => setSamplePreviewKey('logistics')}
                     />
                   )
                 ) : (
@@ -2212,6 +2309,11 @@ export const ProductsPage: React.FC<Props> = ({
             </div>
           )}
         </div>
+        <SamplePreviewModal
+          previewKey={samplePreviewKey}
+          onClose={() => setSamplePreviewKey(null)}
+          onGoConnect={() => onNavigate('/connectors?focus=logistics')}
+        />
       </div>
     );
   }
@@ -2282,11 +2384,24 @@ export const ProductsPage: React.FC<Props> = ({
     return 0;
   });
 
-  const primaryDimensions = sortedDimensions.filter((d) => d.is_safety || d.has_competitor_data !== false);
+  const primaryDimensions = sortedDimensions.filter((d) => {
+    if (d.is_safety) return true;
+    if (d.has_competitor_data === false) return false;
+    // In weakness mode, hide dimensions where both own & competitor median negative rate are 0
+    if (matrixMode === 'negative' && (d.own_neg_count ?? 0) === 0 && (d.comp_median_neg_rate_pct ?? 0) === 0) {
+      return false;
+    }
+    return true;
+  });
   const hiddenNoCompDimensions = sortedDimensions.filter((d) => !d.is_safety && d.has_competitor_data === false);
-  const displayedDimensions = showNoCompDims ? sortedDimensions : primaryDimensions;
+  const fullMatrixDimensions = showNoCompDims ? sortedDimensions : primaryDimensions;
+  const displayedDimensions =
+    showAllMatrixDims || fullMatrixDimensions.length <= 10
+      ? fullMatrixDimensions
+      : fullMatrixDimensions.slice(0, 10);
 
-  const ownProd = v.own_products[0] ?? null;
+  const ownProd =
+    v.own_products.find((op) => op.product_id === selectedMatrixOwnId) ?? v.own_products[0] ?? null;
   const ownMatrixRow = ownProd ? v.matrix.rows.find((r) => r.product_id === ownProd.product_id) : undefined;
   const compMatrixRows = v.matrix.rows.filter((r) => !r.is_own);
 
@@ -2327,7 +2442,7 @@ export const ProductsPage: React.FC<Props> = ({
         onRefresh={() => void refreshFreshness()}
       />
 
-      <DataLineageBar lineage={v.data_lineage} dataMode={dataMode} onChangeMode={onDataModeChange} />
+      <DataLineageBar lineage={v.data_lineage} />
 
       <SliceFilterBar
         filters={filters}
@@ -2360,10 +2475,52 @@ export const ProductsPage: React.FC<Props> = ({
               商品健康排行（本品 {v.own_products.length} 款 · 竞品 {v.competitor_products.length} 款）
             </h2>
             <p style={{ margin: '2px 0 0', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-              满分 100 分（星级均值 45% + 好评率 35% + 退货控制 20% − 安全预警扣分）· 默认按健康分从高到低排行，点击表头可切换排序
+              满分 100 分（综合口碑 45% + 差评控制 35% + 安全扣分 12% + 退货控制 8%，有 P0 封顶 ≤ 69）· 默认按健康分从高到低排行，点击表头可切换排序
             </p>
           </div>
+          {v.own_products.length > 1 && (
+            <label className="slice-filter-group">
+              <span className="slice-filter-label">对比本品</span>
+              <select
+                className="slice-select"
+                aria-label="选择用于 1+10 对比矩阵的本品"
+                value={ownProd?.product_id ?? ''}
+                onChange={(e) => setSelectedMatrixOwnId(e.target.value)}
+              >
+                {v.own_products.map((op) => (
+                  <option key={op.product_id} value={op.product_id}>
+                    {op.title}（{op.sku}）
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
+        {v.own_products.length === 1 && ownProd && (
+          <div
+            className="card-subtle row-between"
+            data-testid="own-product-pinned-summary"
+            style={{ padding: '8px 14px', gap: 10, flexWrap: 'wrap', borderLeft: '4px solid var(--brand-primary)' }}
+          >
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
+              <span className="badge badge-info">
+                本品定位 · 第 {ownProd.health_rank ?? rankMap.get(ownProd.product_id) ?? 1} / {allProductsRaw.length} 名
+              </span>
+              <strong>{ownProd.title}</strong>
+              <span>健康分 <strong>{fmtHealth(ownProd.health_score)}</strong></span>
+              <span>星级 <strong>{fmtRating(ownProd.avg_rating)}</strong></span>
+              <span>可计数样本 <strong>{ownProd.countable_samples ?? ownProd.samples} 条</strong></span>
+              <span>估算 NPS <strong>{fmtNps(ownProd.nps_estimate)}</strong></span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => onNavigate(buildRouteWithContext(`/products/${ownProd.product_id}`, filters))}
+            >
+              进入本品详情 →
+            </button>
+          </div>
+        )}
         {sortedProducts.length === 0 ? (
           <StateView
             kind="empty"
@@ -2436,9 +2593,17 @@ export const ProductsPage: React.FC<Props> = ({
                       <td className="mono">{p.countable_samples ?? p.samples}</td>
                       <td className="mono">{fmtNps(p.nps_estimate)}</td>
                       <td>
-                        <div className="row" style={{ gap: 6 }}>
-                          {!p.is_own && p.safety_alerts > 0 && <span className="badge badge-danger">⚠ 安全</span>}
-                          <span style={{ fontSize: 'var(--text-xs)' }}>{p.top_issue ?? '暂无'}</span>
+                        <div className="stack-xs" style={{ gap: 2 }}>
+                          {p.safety_alerts > 0 && (
+                            <span className="badge badge-danger" style={{ alignSelf: 'flex-start', fontSize: 11 }}>
+                              ⚠ 安全预警（{p.safety_alerts} 项）
+                            </span>
+                          )}
+                          <span style={{ fontSize: 'var(--text-xs)' }}>
+                            {p.safety_alerts > 0
+                              ? `常规短板：${p.top_regular_issue ?? p.top_issue ?? '暂无'}`
+                              : p.top_issue ?? '暂无'}
+                          </span>
                         </div>
                       </td>
                       <td>
@@ -2624,17 +2789,32 @@ export const ProductsPage: React.FC<Props> = ({
                             ? (dim.own_samples ?? 0) > 0
                             : (dim.own_neg_count ?? 0) > 0 || (preferOpp && (dim.own_pos_count ?? 0) > 0);
 
-                      const isPolarized = (dim.own_pos_count ?? 0) >= 3 && (dim.own_neg_count ?? 0) >= 3;
+                      const isPolarized =
+                        dim.polarity_state === 'polarized' ||
+                        (dim.polarity_state === undefined && Boolean(dim.is_polarized));
+                      const isPureAdvantage =
+                        dim.polarity_state === 'pure_advantage' ||
+                        (dim.polarity_state === undefined && Boolean(dim.is_pure_advantage));
 
                       return (
                         <tr key={`dim-row-${dim.theme_id}`} data-theme-id={dim.theme_id}>
                           <td>
                             <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                               {dim.is_safety && <span className="badge badge-danger">P0 安全</span>}
+                              {dim.is_brand_compliance && !dim.is_safety && (
+                                <span className="badge badge-warning" style={{ fontSize: 11 }}>
+                                  品牌合规
+                                </span>
+                              )}
                               <strong>{preferOpp ? dim.positive_label || dim.name : dimDisplayName(dim)}</strong>
                               {isPolarized && (
                                 <span className="badge badge-warning" style={{ fontSize: 11 }}>
                                   两极分化
+                                </span>
+                              )}
+                              {isPureAdvantage && matrixMode === 'positive' && (
+                                <span className="badge badge-success" style={{ fontSize: 11 }}>
+                                  纯净优势
                                 </span>
                               )}
                             </div>
@@ -2734,21 +2914,34 @@ export const ProductsPage: React.FC<Props> = ({
               </div>
 
               <div className="row-between" style={{ flexWrap: 'wrap', gap: 8, paddingTop: 4 }}>
-                {hiddenNoCompDimensions.length > 0 ? (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    data-testid="toggle-no-comp-dims"
-                    style={{ border: '1px solid var(--border-hairline)' }}
-                    onClick={() => setShowNoCompDims((prev) => !prev)}
-                  >
-                    {showNoCompDims
-                      ? `收起 ${hiddenNoCompDimensions.length} 个暂无竞品提及的维度`
-                      : `展开 ${hiddenNoCompDimensions.length} 个暂无竞品提及的维度（${hiddenNoCompDimensions.map((d) => d.neutral_label || d.name).join('、')}）`}
-                  </button>
-                ) : (
-                  <span />
-                )}
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  {fullMatrixDimensions.length > 10 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      data-testid="toggle-all-matrix-dims"
+                      style={{ border: '1px solid var(--border-hairline)' }}
+                      onClick={() => setShowAllMatrixDims((prev) => !prev)}
+                    >
+                      {showAllMatrixDims
+                        ? '收起至前 10 个核心维度'
+                        : `展开其余 ${fullMatrixDimensions.length - 10} 个维度（共 ${fullMatrixDimensions.length} 项）`}
+                    </button>
+                  )}
+                  {hiddenNoCompDimensions.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      data-testid="toggle-no-comp-dims"
+                      style={{ border: '1px solid var(--border-hairline)' }}
+                      onClick={() => setShowNoCompDims((prev) => !prev)}
+                    >
+                      {showNoCompDims
+                        ? `收起 ${hiddenNoCompDimensions.length} 个暂无竞品提及的维度`
+                        : `展开 ${hiddenNoCompDimensions.length} 个暂无竞品提及的维度`}
+                    </button>
+                  )}
+                </div>
                 {compMatrixRows.length > 0 && (
                   <button
                     type="button"

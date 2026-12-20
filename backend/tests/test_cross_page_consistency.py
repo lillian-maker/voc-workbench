@@ -55,9 +55,9 @@ class CrossPageConsistencyTest(unittest.TestCase):
         self.assertEqual(ov["competitor_products_count"], len(view["competitor_products"]))
         self.assertEqual(ov["negative_voices"], sum(p["negative_count"] for p in products))
 
-        # Overview total vs connection page: every voice belongs to exactly one source row
+        # Overview own total vs connection page: Connections counts ONLY own-product voices (never competitor reviews)
         self.assertEqual(
-            ov["total_voices"], sum(p["owned_records"] + p["public_reviews"] for p in conns["platforms"])
+            ov["own_voices_count"], sum(p["owned_records"] + p["public_reviews"] for p in conns["platforms"])
         )
 
         # Open actions: overview vs effect review vs product page
@@ -138,9 +138,12 @@ class CrossPageConsistencyTest(unittest.TestCase):
             queried_ids = {q["voice_id"] for q in qres["quotes"]}
             for quote in card["quotes"]:
                 self.assertIn(quote["voice_id"], queried_ids, card["finding_id"])
-            # G1: 12-week trend, counter-quotes, source breakdown, and 4-step workflow state
+            # G1 + PRD v1.2 Item 4: P0 safety cards exempt counter-positive quotes; regular cards always provide them
             self.assertEqual(len(card["weekly_trend"]), 12, card["finding_id"])
-            self.assertGreater(len(card["counter_quotes"]), 0, card["finding_id"])
+            if card.get("counter_quotes_exempt"):
+                self.assertEqual(len(card["counter_quotes"]), 0, card["finding_id"])
+            else:
+                self.assertGreater(len(card["counter_quotes"]), 0, card["finding_id"])
             self.assertGreater(len(card["source_breakdown"]), 0, card["finding_id"])
             self.assertIn(card["workflow_step"], (1, 2, 3, 4))
 

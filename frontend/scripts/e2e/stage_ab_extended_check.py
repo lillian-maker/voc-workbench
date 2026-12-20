@@ -234,28 +234,61 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.on("pageerror", lambda e: errs.append(str(e)))
             route_api_to(pg, api_origin)
 
-            # 1) Overview in full mode
+            # 1) Default formal workspace MUST run 100% pure real data (NO customer-facing mixed toggle bar!)
             pg.goto(f"{base_url}/#/workbench")
+            pg.wait_for_selector('[data-testid="overview-extended-live"]', timeout=10000)
+            runner.check(
+                "正式工作区默认隐藏推算切换黄条（100% 纯真实数据模式）",
+                pg.locator('[data-testid="data-lineage-bar"]').count() == 0,
+            )
+            runner.check(
+                "默认纯真实模式下隐藏 D24 推算经营损失",
+                pg.locator('[data-testid="overview-financial-loss"]').count() == 0,
+            )
+            runner.check(
+                "默认纯真实模式下物流与 AI 回退为未接入，真实售前问答保持已接入",
+                pg.locator('[data-testid="ext-card-logistics"]').get_attribute("data-connected") == "false"
+                and pg.locator('[data-testid="ext-card-ai_visibility"]').get_attribute("data-connected") == "false"
+                and pg.locator('[data-testid="ext-card-qa"]').get_attribute("data-connected") == "true",
+            )
+
+            # Isolated WarmSprout sample preview modal opens cleanly without polluting real metrics
+            pg.locator('[data-testid="ext-preview-logistics"]').click()
+            pg.wait_for_selector('[role="dialog"]', timeout=5000)
+            modal_txt = pg.locator('[role="dialog"]').inner_text()
+            runner.check(
+                "未接入场景「查看示例效果」在独立弹窗内预览且明确标注示例数据",
+                "示例数据" in modal_txt and "不计入" in modal_txt,
+            )
+            pg.keyboard.press("Escape")
+            pg.wait_for_timeout(200)
+
+            # Verify Reports #8 is blocked in default real_only mode
+            pg.goto(f"{base_url}/#/reports")
+            pg.wait_for_selector('[data-template-code="8"][data-readiness="blocked"]', timeout=8000)
+            runner.check(
+                "默认纯真实模式下报告 #8 保持未接入阻断态",
+                pg.locator('[data-template-code="8"]').get_attribute("data-readiness") == "blocked",
+            )
+
+            # 2) Non-production hidden URL parameter (?debug_preview=calibrated) enables internal preview
+            pg.goto(f"{base_url}/#/workbench?debug_preview=calibrated")
             pg.wait_for_selector('[data-testid="data-lineage-bar"]', timeout=10000)
             bar_text = pg.locator('[data-testid="data-lineage-bar"]').inner_text()
-            runner.check("血缘切换条在含推算表时显示", "含推算校准表" in bar_text and "纯真实数据模式" in bar_text)
+            runner.check(
+                "非生产隐藏预览参数启用演示预览条且零研发黑话",
+                "演示样例" in bar_text and "因果校准推算" not in bar_text and "11 项推算表" not in bar_text,
+            )
+            runner.check("内部预览模式老板视角展示 D24 经营损失估算条", pg.locator('[data-testid="overview-financial-loss"]').is_visible())
 
-            fin_visible = pg.locator('[data-testid="overview-financial-loss"]').is_visible()
-            runner.check("老板视角展示 D24 经营损失估算条", fin_visible)
-
-            ext_live = pg.locator('[data-testid="overview-extended-live"]')
-            runner.check("总览第 3 区动态解锁 3 项扩展场景", ext_live.is_visible())
             logi_card = pg.locator('[data-testid="ext-card-logistics"]')
             qa_card = pg.locator('[data-testid="ext-card-qa"]')
             ai_card = pg.locator('[data-testid="ext-card-ai_visibility"]')
             runner.check(
-                "3 项扩展场景血缘标签准确（物流/AI 标推算，售前问答标真实工单）",
+                "内部预览模式 3 项扩展场景全部解锁",
                 logi_card.get_attribute("data-connected") == "true"
-                and "推算校准数据" in logi_card.inner_text()
                 and qa_card.get_attribute("data-connected") == "true"
-                and "100% 真实工单" in qa_card.inner_text()
-                and ai_card.get_attribute("data-connected") == "true"
-                and "推算校准数据" in ai_card.inner_text(),
+                and ai_card.get_attribute("data-connected") == "true",
             )
 
             # Switch to Ops lens -> Ads pain callout visible
@@ -265,53 +298,25 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "运营视角展示广告×口碑交叉预警条",
                 pg.locator('[data-testid="overview-ads-pain-callout"]').is_visible(),
             )
-            # Switch back to Boss lens
             pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="老板").click()
             pg.wait_for_timeout(300)
 
-            # 2) Toggle to real_only mode
-            pg.locator('[data-testid="data-mode-real-only"]').click()
-            pg.wait_for_timeout(900)
+            # Reports #8 unlocks in hidden preview mode
+            pg.goto(f"{base_url}/#/reports?debug_preview=calibrated")
+            pg.wait_for_selector('[data-template-code="8"][data-readiness="ready"]', timeout=8000)
             runner.check(
-                "切至纯真实模式后血缘条更新为 100% 纯真实数据",
-                pg.locator('[data-testid="data-lineage-bar"]').get_attribute("data-mode") == "real_only",
-            )
-            runner.check(
-                "纯真实模式下隐藏 D24 推算经营损失",
-                pg.locator('[data-testid="overview-financial-loss"]').count() == 0,
-            )
-            runner.check(
-                "纯真实模式下物流与 AI 回退为未接入，真实售前问答保持已接入",
-                pg.locator('[data-testid="ext-card-logistics"]').get_attribute("data-connected") == "false"
-                and pg.locator('[data-testid="ext-card-ai_visibility"]').get_attribute("data-connected") == "false"
-                and pg.locator('[data-testid="ext-card-qa"]').get_attribute("data-connected") == "true",
+                "内部预览模式下报告 #8 解锁就绪",
+                pg.locator('[data-template-code="8"]').get_attribute("data-readiness") == "ready",
             )
 
-            # Verify Reports #8 is blocked in real_only mode
-            pg.goto(f"{base_url}/#/reports")
-            pg.wait_for_selector('[data-template-code="8"][data-readiness="blocked"]', timeout=8000)
-            runner.check(
-                "纯真实模式下报告 #8 回到未接入阻断态",
-                pg.locator('[data-template-code="8"]').get_attribute("data-readiness") == "blocked",
-            )
-
-            # Switch back to full mode on Reports page
-            pg.locator('[data-testid="data-mode-full"]').click()
-            pg.wait_for_timeout(900)
-            runner.check(
-                "切回完整模式后报告 #8 解锁就绪并标注含推算校准表",
-                pg.locator('[data-template-code="8"]').get_attribute("data-readiness") == "ready"
-                and "含推算校准表" in pg.locator('[data-template-code="8"]').inner_text(),
-            )
-
-            # 3) Connectors page dynamic unlock
-            pg.goto(f"{base_url}/#/connectors")
+            # 3) Connectors page dynamic unlock (preview mode)
+            pg.goto(f"{base_url}/#/connectors?debug_preview=calibrated")
             pg.wait_for_selector('[data-testid="connectors-extensible-section"]', timeout=8000)
             conn_ext_text = pg.locator('[data-testid="connectors-extensible-section"]').inner_text()
-            runner.check("数据源页动态展示已接入 3 / 3 项扩展监测能力", "已接入 3 / 3 项" in conn_ext_text)
+            runner.check("数据源页在预览模式下动态展示已接入 3 / 3 项扩展监测能力", "已接入 3 / 3 项" in conn_ext_text)
 
-            # 4) Single-Product detail Tabs 1, 2, 4
-            pg.goto(f"{base_url}/#/products/prod_ws_01")
+            # 4) Single-Product detail Tabs 1, 2, 4 (preview mode)
+            pg.goto(f"{base_url}/#/products/prod_ws_01?debug_preview=calibrated")
             pg.wait_for_selector('[data-testid="product-financial-loss-card"]', timeout=8000)
             runner.check("单品 Tab 1 展示 D24 退货与质保直接损失估算卡", True)
 
@@ -334,7 +339,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(300)
 
             # Tab 4: Survey NPS + Multi-country + Batch RR + Logistics Matrix (also verify ?tab= direct deep link)
-            pg.goto(f"{base_url}/#/products/prod_ws_01?tab=口碑与履约")
+            pg.goto(f"{base_url}/#/products/prod_ws_01?tab=口碑与履约&debug_preview=calibrated")
             pg.wait_for_selector('[data-testid="product-survey-nps"]', timeout=8000)
             runner.check("单品 Tab 4 展示 D14 问卷锚点校准 NPS", True)
             runner.check(

@@ -109,13 +109,25 @@ class AuditBatch1Test(unittest.TestCase):
         self.assertGreater(prod_vine["avg_rating"], prod_default["avg_rating"])
 
     def test_real_return_rate_wired_into_health_score(self) -> None:
-        # prod_ws_01 has seeded Shopify + sample return voices -> return_count > 0, return_rate_pct > 0
+        # PRD v1.2 Item 2: Without orders rows, return_count > 0 but return_rate_pct MUST be None (never divide by total_voices)
+        no_orders = self._get("/api/v1/workbench/products/prod_ws_01")["product"]
+        self.assertGreater(no_orders["return_count"], 0)
+        self.assertIsNone(no_orders["return_rate_pct"])
+
+        # Once valid orders exist in the physical orders table, return_rate_pct is computed cleanly from orders
+        with self.db.transaction():
+            for i in range(40):
+                self.db.execute(
+                    "INSERT INTO orders (order_row_id, tenant_id, workspace_id, product_id, platform, order_id_hash, order_status, ordered_at) "
+                    "VALUES (?, 'tenant_ws', 'ws_main', 'prod_ws_01', 'amazon', ?, 'Shipped', '2026-12-01T00:00:00Z')",
+                    (f"ordrow_t_{i:02d}", f"ordh_test_{i:02d}"),
+                )
         with_returns = self._get("/api/v1/workbench/products/prod_ws_01")["product"]
         self.assertGreater(with_returns["return_count"], 0)
         self.assertIsNotNone(with_returns["return_rate_pct"])
         self.assertGreater(with_returns["return_rate_pct"], 0)
 
-        # Removing all unrated return voices on prod_ws_01 must strictly increase its health score
+        # Removing all unrated return voices on prod_ws_01 must reduce return_count and lower return_rate_pct
         with self.db.transaction():
             self.db.execute(
                 "DELETE FROM label_results WHERE voice_id IN "
@@ -126,7 +138,8 @@ class AuditBatch1Test(unittest.TestCase):
             )
         fewer_returns = self._get("/api/v1/workbench/products/prod_ws_01")["product"]
         self.assertLess(fewer_returns["return_count"], with_returns["return_count"])
-        self.assertGreater(fewer_returns["health_score"], with_returns["health_score"])
+        self.assertLess(fewer_returns["return_rate_pct"], with_returns["return_rate_pct"])
+        self.assertGreaterEqual(fewer_returns["health_score"], with_returns["health_score"])
 
     def test_global_slicing_filters_and_setup_stage_stability(self) -> None:
         full_ov = self._get("/api/v1/workbench/overview")

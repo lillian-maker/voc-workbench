@@ -626,15 +626,46 @@ export const ActionsPage: React.FC<Props> = ({
                       </div>
                     </div>
 
+                    {activeAttr.caliber_note_cn && (
+                      <div
+                        className="card-subtle"
+                        data-testid="action-caliber-note"
+                        style={{ padding: '8px 12px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}
+                      >
+                        <strong>对比口径：</strong>
+                        {activeAttr.caliber_note_cn}
+                        {activeAttr.window_start && activeAttr.window_end
+                          ? `（同步对比窗：${activeAttr.window_start} ~ ${activeAttr.window_end}）`
+                          : ''}
+                      </div>
+                    )}
+
                     {activeAttr.has_live_series && activeAttr.series.length > 0 && (
                       <BeforeAfterEffectChart
-                        title={`${activeAttr.metric_label} · 专项周度走势`}
-                        ownLabel="本品该主题负面率"
-                        controlLabel="10 款竞品同主题对照"
+                        title={`${activeAttr.metric_label} · 专项周度走势（公开评论同口径）`}
+                        ownLabel="本品公开评论负面率"
+                        controlLabel="10 款竞品公开评论中位"
                         unit="%"
                         series={activeAttr.series}
                         showControl={evalMode === 'deduct_comp'}
                       />
+                    )}
+
+                    {activeAttr.private_channel_summary &&
+                      (activeAttr.private_channel_summary.total_records ?? activeAttr.private_channel_summary.samples ?? 0) > 0 && (
+                      <div
+                        className="card-subtle"
+                        data-testid="action-private-channel-ref"
+                        style={{
+                          padding: '10px 12px',
+                          fontSize: 'var(--text-xs)',
+                          color: 'var(--ink-secondary)',
+                          borderLeft: '3px solid var(--status-info)',
+                        }}
+                      >
+                        <strong>本品私有渠道参考（独立展示，不混入竞品公开对标）：</strong>
+                        {activeAttr.private_channel_summary.note_cn}
+                      </div>
                     )}
 
                     {/* Before vs After Quotes */}
@@ -692,10 +723,15 @@ export const ActionsPage: React.FC<Props> = ({
           <section className="card stack-sm" aria-label="本工作区整体口碑走势" data-testid="actions-reputation-curve">
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
               <div>
-                <strong style={{ fontSize: 'var(--text-sm)' }}>本品 vs 10 款竞品中位 · 周度正面口碑走势（真实数据）</strong>
+                <strong style={{ fontSize: 'var(--text-sm)' }}>
+                  本品 vs 10 款竞品中位 · 公开评论同口径周度正面口碑走势（真实数据）
+                </strong>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                  按全渠道已打标可计数样本每周计算（空周留空不补齐，括号内标注单周样本量 n）：
-                  本品正面口碑占比{' '}
+                  {attribution?.caliber_note_cn || '本品与竞品均按公开评论同口径每周计算（空周留空不补齐，括号内标注单周样本量 n）：'}
+                  {attribution?.window_start && attribution?.window_end
+                    ? ` 同步窗口 ${attribution.window_start} ~ ${attribution.window_end}；`
+                    : ' '}
+                  本品公开评论正面占比{' '}
                   <strong>
                     {attribution?.own_positive_pct !== null && attribution?.own_positive_pct !== undefined
                       ? `${attribution.own_positive_pct.toFixed(1)}%`
@@ -724,9 +760,9 @@ export const ActionsPage: React.FC<Props> = ({
 
             {attribution?.has_live_series && workspaceSeries.length > 0 ? (
               <BeforeAfterEffectChart
-                title="工作区周度正面口碑占比（本品 vs 10 款竞品中位）"
-                ownLabel="本品正面口碑占比"
-                controlLabel="10 款竞品中位"
+                title="工作区周度正面口碑占比（公开评论同口径 · 本品 vs 10 款竞品中位）"
+                ownLabel="本品公开评论正面占比"
+                controlLabel="10 款竞品公开评论中位"
                 unit="%"
                 series={workspaceSeries}
                 showControl={evalMode === 'deduct_comp'}
@@ -738,6 +774,23 @@ export const ActionsPage: React.FC<Props> = ({
                 title="暂无可绘制的周度口碑数据"
                 message="评论入库后会自动生成本品与 10 款竞品中位对照趋势曲线。"
               />
+            )}
+
+            {attribution?.private_channel_summary &&
+              (attribution.private_channel_summary.total_records ?? attribution.private_channel_summary.samples ?? 0) > 0 && (
+              <div
+                className="card-subtle"
+                data-testid="workspace-private-channel-ref"
+                style={{
+                  padding: '8px 12px',
+                  fontSize: 'var(--text-xs)',
+                  color: 'var(--ink-secondary)',
+                  borderLeft: '3px solid var(--status-info)',
+                }}
+              >
+                <strong>本品私有渠道独立参考（不混入上方公开对标）：</strong>
+                {attribution.private_channel_summary.note_cn}
+              </div>
             )}
           </section>
 

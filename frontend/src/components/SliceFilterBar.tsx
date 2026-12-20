@@ -1,5 +1,6 @@
 import React from 'react';
 import { AvailableFilters, isPrivateSourceDomain, SliceFilters, StaleDomainInfo } from '../api/client';
+import { localizeDomainCn, WORKBENCH_CONFIG } from '../config/workbenchConfig';
 import { formatAge } from './StateView';
 
 interface Props {
@@ -142,7 +143,11 @@ export const SliceFilterBar: React.FC<Props> = ({
               value={filters.country ?? ''}
               onChange={(e) => onChange({ ...filters, country: e.target.value || null })}
             >
-              <option value="">全部站点 ({countries.join(' / ')})</option>
+              <option value="">
+                {countries.length > WORKBENCH_CONFIG.maxVisibleSitePills
+                  ? `全部站点（共 ${countries.length} 站）`
+                  : `全部站点 (${countries.join(' / ')})`}
+              </option>
               {countries.map((c) => (
                 <option key={c} value={c}>
                   {c} 站
@@ -164,7 +169,7 @@ export const SliceFilterBar: React.FC<Props> = ({
               <option value="">全部渠道</option>
               {publicSources.map((ps) => (
                 <option key={ps.domain} value={ps.domain}>
-                  {ps.label_cn} ({ps.count})
+                  {ps.label_cn || localizeDomainCn(ps.domain)} ({ps.count})
                   {staleDomains?.[ps.domain]
                     ? ` · ${formatAge(staleDomains[ps.domain].age_hours)}`
                     : ''}
@@ -181,7 +186,7 @@ export const SliceFilterBar: React.FC<Props> = ({
                 const lagSuffix = staleInfo ? ` · ${formatAge(staleInfo.age_hours)}` : '';
                 return (
                   <option key={s.domain} value={s.domain}>
-                    {s.label_cn} ({s.count}){lagSuffix}
+                    {s.label_cn || localizeDomainCn(s.domain)} ({s.count}){lagSuffix}
                   </option>
                 );
               })}

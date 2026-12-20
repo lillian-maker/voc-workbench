@@ -233,7 +233,7 @@ class MailRelayTest(B4Base):
         self._post(self._mail(self._setup()["inbound_address"]))
         _, ov = self.req("GET", "/api/v1/workbench/overview")
         _, conns = self.req("GET", "/api/v1/workbench/connections")
-        self.assertEqual(ov["total_voices"], sum(p["owned_records"] + p["public_reviews"] for p in conns["platforms"]))
+        self.assertEqual(ov["own_voices_count"], sum(p["owned_records"] + p["public_reviews"] for p in conns["platforms"]))
 
     def test_address_signature_is_tenant_independent_of_guessing(self) -> None:
         token = "amz-na-abcd1234"

@@ -90,8 +90,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # ----------------------------------------------------------------
             subtitle = pg.locator(".page-subtitle").first.inner_text()
             runner.check(
-                "漏洞 1.3：页头明确写清「38 条公开评论 + 10 条退货/工单/消息，共 48 条已打标可计数」",
-                "38 条公开评论 + 10 条退货/工单/消息，共 48 条已打标可计数" in subtitle,
+                "漏洞 1.3：页头明确写清「已打标可计数 48 条（公开评论 38 + 私有声音 10）」",
+                "已打标可计数 48 条（公开评论 38 + 私有声音 10）" in subtitle,
                 subtitle,
             )
 
@@ -102,11 +102,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p1_c1_text = p1_card1.inner_text()
             p1_c2_text = p1_card2.inner_text()
             runner.check(
-                "漏洞 1.2：密封渗漏（10.42% vs 12.50%）显示「优于竞品中位 2.1pp」且无重复 21 天上升标签",
+                "漏洞 1.2：密封渗漏（公开评论 3/38=7.9% vs 竞品中位 12.50%）显示「公开评论优于竞品中位 4.6pp」且无重复 21 天上升标签",
                 "10.42%" in p1_c1_text
                 and "5 / 48 条可计数样本" in p1_c1_text
-                and "竞品同口径中位 12.50%" in p1_c1_text
-                and "优于竞品中位 2.1pp" in p1_c1_text
+                and "竞品公开评论中位 12.50%" in p1_c1_text
+                and "公开评论优于竞品中位 4.6pp" in p1_c1_text
                 and "差于竞品" not in p1_c1_text
                 and "50.0%" not in p1_c1_text
                 and "近 21 天上升" not in p1_c1_text
@@ -114,11 +114,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 p1_c1_text.replace("\n", " ")[:240],
             )
             runner.check(
-                "漏洞 1.2：核心功能失效（14.58% vs 12.50%）显示「差于竞品中位 +2.1pp」数学自洽",
+                "漏洞 1.2：核心功能失效（公开评论 4/38=10.5% vs 竞品中位 12.50%）显示「公开评论优于竞品中位 2.0pp」同口径自洽",
                 "14.58%" in p1_c2_text
                 and "7 / 48 条可计数样本" in p1_c2_text
-                and "竞品同口径中位 12.50%" in p1_c2_text
-                and "差于竞品中位 +2.1pp" in p1_c2_text,
+                and "竞品公开评论中位 12.50%" in p1_c2_text
+                and "公开评论优于竞品中位 2.0pp" in p1_c2_text,
                 p1_c2_text.replace("\n", " ")[:240],
             )
 

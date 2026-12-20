@@ -1,32 +1,17 @@
 import { handleUnauthorized, sessionToken } from './session';
+import { isHiddenCalibratedPreviewActive } from '../config/workbenchConfig';
 
-export type DataMode = 'full' | 'real_only';
-
-const DATA_MODE_STORAGE_KEY = 'wb_data_mode';
+export type DataMode = 'real_only' | 'calibrated_debug';
 
 export function getActiveDataMode(): DataMode {
-  try {
-    const saved = window.sessionStorage.getItem(DATA_MODE_STORAGE_KEY);
-    if (saved === 'real_only') return 'real_only';
-  } catch {
-    // Ignore storage restriction
-  }
-  return 'full';
-}
-
-export function setActiveDataMode(mode: DataMode): void {
-  try {
-    window.sessionStorage.setItem(DATA_MODE_STORAGE_KEY, mode);
-  } catch {
-    // Ignore storage restriction
-  }
+  return isHiddenCalibratedPreviewActive() ? 'calibrated_debug' : 'real_only';
 }
 
 function withDataModeQuery(path: string): string {
-  if (getActiveDataMode() !== 'real_only') return path;
+  if (!isHiddenCalibratedPreviewActive()) return path;
   if (!path.startsWith('/api/v1/workbench/')) return path;
-  if (path.includes('data_mode=')) return path;
-  return `${path}${path.includes('?') ? '&' : '?'}data_mode=real_only`;
+  if (path.includes('debug_preview=')) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}debug_preview=calibrated`;
 }
 
 export const PUBLIC_SOURCE_DOMAINS = new Set(['review', 'social', 'qa', 'ai_visibility']);
@@ -46,7 +31,9 @@ export interface DataLineageDataset {
 
 export interface DataLineageMeta {
   has_calibrated_derived: boolean;
-  active_mode: DataMode;
+  active_mode: DataMode | 'full';
+  debug_preview_active?: boolean;
+  production_mode?: boolean;
   calibrated_domains: string[];
   calibrated_codes: string[];
   calibrated_datasets: DataLineageDataset[];
@@ -108,7 +95,9 @@ export interface CountryComparisonRow {
   country_code: string;
   samples: number;
   avg_rating: number | null;
-  negative_rate_pct: number;
+  negative_rate_pct: number | null;
+  small_sample?: boolean;
+  sample_note_cn?: string | null;
   top_positive_theme: string | null;
   top_positive_count: number;
   top_negative_theme: string | null;
@@ -145,6 +134,7 @@ export interface BatchAnomalyRow {
   observed_total: number;
   defect_rate_pct: number;
   relative_risk_rr: number;
+  p_value?: number | null;
   flagged: boolean;
   status_cn: string;
 }
@@ -182,6 +172,7 @@ export interface SurveyNpsMeta {
   survey_nps_score: number;
   calibrated_nps_score: number;
   calibrated_ci: [number, number];
+  formula_note?: string;
   is_calibrated: boolean;
 }
 
@@ -219,6 +210,7 @@ export interface AdSearchTermItem {
   linked_theme_id: string | null;
   linked_theme_name: string | null;
   linked_negative_count: number;
+  is_generic_term?: boolean;
 }
 
 export interface AdsPainCrossMeta {
@@ -313,6 +305,7 @@ export interface QueryQuote {
   sentiment?: string | null;
   is_safety?: boolean;
   label_method?: string | null;
+  has_star_sentiment_conflict?: boolean;
 }
 
 export interface QueryFilters {
@@ -323,11 +316,41 @@ export interface QueryFilters {
   country?: string;
   source_domain?: string;
   source_lang?: string;
-  rating?: number | null;
+  rating?: number | 'unrated' | null;
   window_days?: number | null;
   include_vine?: boolean;
   keyword?: string;
   limit?: number;
+  page?: number;
+  page_size?: number;
+}
+
+export interface QueryThemeBucket {
+  theme_id: string;
+  theme_name?: string;
+  name_cn?: string;
+  neutral_label?: string;
+  count: number;
+  negative_count?: number;
+  positive_count?: number;
+  is_safety?: boolean;
+  is_other_bucket?: boolean;
+}
+
+export interface QueryAggregations {
+  total_matched: number;
+  p0_count: number;
+  rated_count: number;
+  unrated_count: number;
+  avg_rating?: number | null;
+  sentiment_counts: Record<string, number>;
+  theme_distribution: QueryThemeBucket[];
+  theme_other_count?: number;
+  theme_other_voices?: number;
+  source_counts?: Record<string, number>;
+  country_counts?: Record<string, number>;
+  source_distribution?: { domain: string; label_cn: string; count: number }[];
+  country_distribution?: { country_code: string; count: number }[];
 }
 
 /**
@@ -369,6 +392,12 @@ export interface SmartQueryResult {
   remaining?: number;
   dailyLimit?: number;
   totalReturned?: number;
+  totalMatched?: number;
+  page?: number;
+  pageSize?: number;
+  totalPages?: number;
+  hasMore?: boolean;
+  aggregations?: QueryAggregations;
   quotes?: QueryQuote[];
 }
 
@@ -505,9 +534,11 @@ export async function postSmartQuery(
       if (f.include_vine) bodyPayload.include_vine = true;
       if (f.keyword) bodyPayload.keyword = f.keyword;
       if (f.limit) bodyPayload.limit = f.limit;
+      if (f.page && f.page > 0) bodyPayload.page = f.page;
+      if (f.page_size && f.page_size > 0) bodyPayload.page_size = f.page_size;
     }
-    if (getActiveDataMode() === 'real_only') {
-      bodyPayload.data_mode = 'real_only';
+    if (isHiddenCalibratedPreviewActive()) {
+      bodyPayload.debug_preview = 'calibrated';
     }
     const res = await fetchWithTimeout(
       '/api/v1/workbench/query',
@@ -522,6 +553,12 @@ export async function postSmartQuery(
     const data = (await res.json()) as {
       quota?: { remaining?: number; daily_limit?: number };
       total_returned?: number;
+      total_matched?: number;
+      page?: number;
+      page_size?: number;
+      total_pages?: number;
+      has_more?: boolean;
+      aggregations?: QueryAggregations;
       quotes?: QueryQuote[];
     };
     return {
@@ -529,6 +566,12 @@ export async function postSmartQuery(
       remaining: data.quota?.remaining,
       dailyLimit: data.quota?.daily_limit,
       totalReturned: data.total_returned,
+      totalMatched: data.total_matched ?? data.aggregations?.total_matched ?? data.total_returned,
+      page: data.page ?? 1,
+      pageSize: data.page_size ?? 50,
+      totalPages: data.total_pages ?? 1,
+      hasMore: Boolean(data.has_more),
+      aggregations: data.aggregations,
       quotes: Array.isArray(data.quotes) ? data.quotes : [],
     };
   } catch (err) {
@@ -635,6 +678,27 @@ export interface ReportThemeRow {
   ci_high?: number;
 }
 
+export interface ReportSelfCheckItem {
+  id: string;
+  name_cn: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ReportQuoteRow {
+  voice_id: string;
+  content_redacted: string;
+  translated_zh?: string | null;
+  platform_label?: string | null;
+  country_code?: string | null;
+  lang_cn?: string | null;
+  occurred_at?: string | null;
+  rating?: number | null;
+  theme_name?: string | null;
+  sentiment?: string | null;
+  source_domain?: string | null;
+}
+
 export interface ReportBody {
   title: string;
   template_code: number;
@@ -644,11 +708,15 @@ export interface ReportBody {
     重点主题与原话: {
       themes_by_volume: ReportThemeRow[];
       themes_by_severity_rate: ReportThemeRow[];
-      quotes: { voice_id: string; content_redacted: string }[];
+      quotes: ReportQuoteRow[];
+      template_deep_module?: Record<string, unknown>;
     };
     竞品与市场对照: Record<string, string | number | null>;
     建议动作包: { actions: { title: string; priority?: string; target_owner?: string }[] };
-    口径与局限声明: { disclaimers: string[] };
+    口径与局限声明: {
+      disclaimers: string[];
+      self_checks_v12?: ReportSelfCheckItem[];
+    };
   };
 }
 
@@ -740,9 +808,12 @@ export const postGenerateReport = (
   opts?: ReportGenerateOptions
 ) =>
   postJson<{
-    report_id: string;
-    template_name_cn: string;
-    publish_status: string;
+    report_id?: string;
+    template_name_cn?: string;
+    publish_status?: string;
+    error?: string;
+    message?: string;
+    failed_checks?: ReportSelfCheckItem[];
     budget?: {
       is_first_free?: boolean;
       credits_charged?: number;
@@ -758,7 +829,7 @@ export const postGenerateReport = (
     ...(opts?.include_vine ? { include_vine: true } : {}),
     ...(opts?.include_unconnected_plan ? { include_unconnected_plan: true } : {}),
     ...(opts?.saved_snippets?.length ? { saved_snippets: opts.saved_snippets } : {}),
-    ...(getActiveDataMode() === 'real_only' ? { data_mode: 'real_only' } : {}),
+    ...(isHiddenCalibratedPreviewActive() ? { debug_preview: 'calibrated' } : {}),
   });
 
 export const postReportAppeal = (reportId: string, reason: string) =>
@@ -796,6 +867,18 @@ export interface ActionAttribution {
   before_quotes: OverviewQuote[];
   after_quotes: OverviewQuote[];
   baseline_snapshot?: BaselineSnapshot | null;
+  caliber_note_cn?: string | null;
+  window_start?: string | null;
+  window_end?: string | null;
+  private_channel_summary?: {
+    total_records?: number;
+    samples?: number;
+    negative_count?: number;
+    positive_count?: number;
+    before_count: number;
+    after_count: number;
+    note_cn: string;
+  } | null;
   series: AttributionPoint[];
 }
 
@@ -829,6 +912,18 @@ export interface EffectAttribution {
   control_positive_pct: number | null;
   own_nps_estimate?: number | null;
   comp_nps_median?: number | null;
+  caliber_note_cn?: string | null;
+  window_start?: string | null;
+  window_end?: string | null;
+  private_channel_summary?: {
+    total_records?: number;
+    samples?: number;
+    negative_count?: number;
+    positive_count?: number;
+    before_count: number;
+    after_count: number;
+    note_cn: string;
+  } | null;
   series: AttributionPoint[];
 }
 
@@ -926,6 +1021,8 @@ export interface OverviewQuote {
   product_id: string;
   product_title: string;
   sku: string;
+  country_code?: string | null;
+  has_star_sentiment_conflict?: boolean;
   relation_note?: string;
 }
 
@@ -955,8 +1052,14 @@ export interface KpiPulse {
   rating_delta_30d: number | null;
   own_health_score: number | null;
   p0_safety_count: number;
+  p0_safety_pills?: string[];
   urgent_count: number;
   own_nps_estimate: number | null;
+  own_nps_ci?: [number, number] | null;
+  own_rated_samples?: number;
+  own_countable_samples?: number;
+  own_public_review_count?: number;
+  own_private_count?: number;
   competitor_nps_median: number | null;
   nps_gap_vs_comp: number | null;
   active_actions_count: number;
@@ -964,6 +1067,21 @@ export interface KpiPulse {
   improved_actions_count: number;
   relapsed_actions_count: number;
   total_actions_count: number;
+}
+
+export interface OwnSampleBreakdown {
+  labeled_countable: number;
+  public_review: number;
+  public_social: number;
+  public_qa: number;
+  public_total: number;
+  private_labeled: number;
+  private_raw_total: number;
+  private_breakdown: Record<string, number>;
+  raw_total_own_voices: number;
+  orders_count: number;
+  competitor_review_count: number;
+  summary_cn: string;
 }
 
 export function buildSliceQuery(filters?: SliceFilters & { all?: boolean }): string {
@@ -1008,8 +1126,23 @@ export interface OverviewFinding {
   is_own: boolean;
   theme_id: string;
   theme_name: string;
+  short_name?: string;
   negative_label?: string;
   positive_label?: string;
+  is_brand_compliance?: boolean;
+  counter_quotes_exempt?: boolean;
+  polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
+  polarity_label_cn?: string;
+  within_neg_rate_pct?: number;
+  listing_compliant?: boolean;
+  opportunity_score?: number;
+  rated_count?: number;
+  unrated_count?: number;
+  one_star_count?: number;
+  one_star_share_pct?: number | null;
+  cs_star_summary_cn?: string;
+  own_public_rate_pct?: number | null;
+  comp_benchmark_caliber_cn?: string;
   category: string;
   title: string;
   summary: string;
@@ -1059,6 +1192,7 @@ export interface OverviewStats {
   own_private_voices_count?: number;
   own_countable_voices_count?: number;
   own_countable_private_count?: number;
+  own_sample_breakdown?: OwnSampleBreakdown;
   competitor_voices_count?: number;
   competitor_review_voices_count?: number;
   raw_total_voices?: number;
@@ -1217,6 +1351,9 @@ export interface ProductSummary {
   samples: number;
   total_voices?: number;
   countable_samples?: number;
+  rated_samples?: number;
+  public_review_count?: number;
+  orders_count?: number;
   return_count?: number;
   return_rate_numerator?: number;
   return_rate_denominator?: number;
@@ -1227,6 +1364,7 @@ export interface ProductSummary {
   negative_rate_pct: number;
   negative_rate_ci_pct: [number, number];
   health_score: number | null;
+  health_weight_note_cn?: string | null;
   health_rank?: number | null;
   total_ranked?: number | null;
   rating_rank?: number | null;
@@ -1236,6 +1374,7 @@ export interface ProductSummary {
   nps_ci: [number, number] | null;
   nps_formula_cn?: string | null;
   top_issue: string | null;
+  top_regular_issue?: string | null;
   top_strength: string | null;
   safety_alerts: number;
   safety_voice_count?: number;
@@ -1260,6 +1399,7 @@ export interface ProductQuote {
   sentiment?: string | null;
   is_safety?: boolean;
   label_method?: string | null;
+  has_star_sentiment_conflict?: boolean;
 }
 
 export interface MatrixCell {
@@ -1306,6 +1446,11 @@ export interface MatrixDimension {
   positive_label?: string;
   neutral_label?: string;
   is_safety?: boolean;
+  is_brand_compliance?: boolean;
+  polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
+  polarity_label_cn?: string;
+  is_pure_advantage?: boolean;
+  is_polarized?: boolean;
   has_competitor_data?: boolean;
   comp_nonzero_count?: number;
   total_mentions?: number;
@@ -1358,7 +1503,12 @@ export interface ProductThemeRow {
   name: string;
   positive_label?: string;
   neutral_label?: string;
+  short_name?: string;
   is_safety?: boolean;
+  is_brand_compliance?: boolean;
+  polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
+  polarity_label_cn?: string;
+  is_pure_advantage?: boolean;
   is_polarized?: boolean;
   samples: number;
   total_countable?: number;
@@ -1408,6 +1558,15 @@ export interface ProductDetail {
   unlabeled_count?: number;
   languages: { lang: string; lang_cn: string; samples: number }[];
   quotes: ProductQuote[];
+  total_quotes_count?: number;
+  filtered_quotes_count?: number;
+  quote_page?: number;
+  quote_page_size?: number;
+  quote_total_pages?: number;
+  channel_breakdown?: Record<string, number>;
+  public_review_count?: number;
+  private_voice_count?: number;
+  orders_count?: number;
   available_filters?: AvailableFilters;
   active_filters?: ActiveFilters;
   vine_excluded_count?: number;
@@ -1415,11 +1574,39 @@ export interface ProductDetail {
   extended_diagnostics?: ProductExtendedDiagnostics;
 }
 
+export interface ProductDetailQuery extends SliceFilters {
+  quote_page?: number;
+  quote_page_size?: number;
+  quote_theme?: string;
+  quote_sentiment?: string;
+  quote_rating?: string;
+  quote_lang?: string;
+  quote_source?: string;
+  quote_keyword?: string;
+  quote_sort?: string;
+}
+
 export const getProducts = (filters?: SliceFilters) =>
   getJson<ProductsView>(`/api/v1/workbench/products${buildSliceQuery(filters)}`);
 
-export const getProduct = (productId: string, filters?: SliceFilters) =>
-  getJson<ProductDetail>(`/api/v1/workbench/products/${encodeURIComponent(productId)}${buildSliceQuery(filters)}`);
+export const getProduct = (productId: string, filters?: ProductDetailQuery) => {
+  const qs = new URLSearchParams();
+  if (filters?.window_days && filters.window_days > 0) qs.set('window_days', String(filters.window_days));
+  if (filters?.country) qs.set('country', filters.country);
+  if (filters?.source_domain) qs.set('source_domain', filters.source_domain);
+  if (filters?.include_vine) qs.set('include_vine', 'true');
+  if (filters?.quote_page && filters.quote_page > 0) qs.set('quote_page', String(filters.quote_page));
+  if (filters?.quote_page_size && filters.quote_page_size > 0) qs.set('quote_page_size', String(filters.quote_page_size));
+  if (filters?.quote_theme) qs.set('quote_theme', filters.quote_theme);
+  if (filters?.quote_sentiment) qs.set('quote_sentiment', filters.quote_sentiment);
+  if (filters?.quote_rating) qs.set('quote_rating', filters.quote_rating);
+  if (filters?.quote_lang) qs.set('quote_lang', filters.quote_lang);
+  if (filters?.quote_source) qs.set('quote_source', filters.quote_source);
+  if (filters?.quote_keyword) qs.set('quote_keyword', filters.quote_keyword);
+  if (filters?.quote_sort) qs.set('quote_sort', filters.quote_sort);
+  const s = qs.toString();
+  return getJson<ProductDetail>(`/api/v1/workbench/products/${encodeURIComponent(productId)}${s ? `?${s}` : ''}`);
+};
 
 export interface PlatformConnection {
   platform: string;

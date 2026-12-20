@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  DataMode,
   FailureKind,
   getOverview,
   getReport,
@@ -16,6 +15,7 @@ import {
   SavedReportSnippet,
   TemplateTierInfo,
 } from '../api/client';
+import { REPORT_TIER_DETAILS } from '../config/workbenchConfig';
 import { parseHashSearchParams } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data/reportCatalog';
@@ -32,8 +32,6 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
-  dataMode?: DataMode;
-  onDataModeChange?: (mode: DataMode) => void;
   onRoleChange?: (role: RolePerspective) => void;
   savedSnippets?: SavedReportSnippet[];
   onRemoveSnippet?: (id: string) => void;
@@ -68,7 +66,7 @@ const TEMPLATE_OUTLINES: Record<number, string[]> = {
   4: ['本周星级与情绪变化摘要', '近 21 天升温最快风险与 P0 预警', '高频差评与好评原话抽样', '1+10 竞品周度情绪基线', '止损与卖点运营动作包', '口径与数据新鲜度声明'],
   5: ['卖点差异化与转化诊断摘要', '本品领先卖点 vs 竞品中位短板量化', '可直接复用的高星原话素材', '竞品详情页卖点空位对比', '主图/五点/FAQ 优化动作包', '口径与待接入问答说明'],
   6: ['站外品牌心智联想摘要（需社媒源）', 'Reddit / YouTube / TikTok 声量与情感分布', '站外热议原话与舆情话题', '竞品站外心智占位对比', '品牌公关与内容种草建议', '站外数据源口径声明'],
-  7: ['质量事件与安全隐患经营复盘摘要', 'P0 过热安全 + 渗漏/功能缺陷量化', '公开评论 + 退货 + 客服工单原话核验', '竞品质量基线对照', '研发/品控/客服闭环交接清单', '已接入与待接入物流批次说明'],
+  7: ['质量事件与安全隐患经营复盘摘要', 'P0 硬件安全红线 + 高频功能/质量缺陷量化', '公开评论 + 退货 + 客服工单原话核验', '竞品质量基线对照', '研发/品控/客服闭环交接清单', '已接入与待接入物流批次说明'],
   8: ['品牌在 4 大 AI 助手品类推荐位次摘要（需 AI 源）', '30 问推荐率与正面/负面提及拆解', 'AI 引用来源与高频联想短语', '竞品 AI 可见度排名对比', 'GEO 内容补齐行动建议', 'AI 平台跑测口径说明'],
 };
 
@@ -81,24 +79,24 @@ const BUDGET_TIERS: {
 }[] = [
   {
     id: '标准',
-    sampleScope: '核心主题与竞品中位对标（按上方时间窗）',
+    sampleScope: `${REPORT_TIER_DETAILS.标准.competitorScope} · ${REPORT_TIER_DETAILS.标准.sampleCap}`,
     eta: '约 3 分钟',
-    desc: '适合周会与月度例行查看，附分子分母、95% 置信区间与原话抽样。',
-    quoteCap: '最多引用 15 条原话',
+    desc: REPORT_TIER_DETAILS.标准.summary,
+    quoteCap: REPORT_TIER_DETAILS.标准.quoteCap,
   },
   {
     id: '深度',
-    sampleScope: '细分至子问题与逐款竞品拆解（按上方时间窗）',
+    sampleScope: `${REPORT_TIER_DETAILS.深度.competitorScope} · ${REPORT_TIER_DETAILS.深度.sampleCap}`,
     eta: '约 8 分钟',
-    desc: '主题细分到子问题，竞品逐个对照。',
-    quoteCap: '最多引用 40 条原话',
+    desc: REPORT_TIER_DETAILS.深度.summary,
+    quoteCap: REPORT_TIER_DETAILS.深度.quoteCap,
   },
   {
     id: '全量',
-    sampleScope: '跨渠道全量归因与批次排查（按上方时间窗）',
+    sampleScope: `${REPORT_TIER_DETAILS.全量.competitorScope} · ${REPORT_TIER_DETAILS.全量.sampleCap}`,
     eta: '约 15 分钟',
-    desc: '做根因归因与批次排查。',
-    quoteCap: '最多引用 100 条原话',
+    desc: REPORT_TIER_DETAILS.全量.summary,
+    quoteCap: REPORT_TIER_DETAILS.全量.quoteCap,
   },
 ];
 
@@ -205,8 +203,6 @@ export const ReportsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
-  dataMode,
-  onDataModeChange,
   onRoleChange,
   savedSnippets = [],
   onRemoveSnippet,
@@ -433,9 +429,9 @@ export const ReportsPage: React.FC<Props> = ({
       saved_snippets: checkedSnippets.map((s) => ({ title: s.title, summary: s.summary })),
     });
     setGenerating(false);
-    if (res.status === 200 && res.data) {
+    if (res.status === 200 && res.data?.report_id) {
       const freeNote = res.data.budget?.is_first_free ? '（首份试用免扣点数）' : '';
-      onToast(`《${res.data.template_name_cn}》（${ROLE_REPORT_LABELS[reportRole]}）已生成并发布${freeNote}。`);
+      onToast(`《${res.data.template_name_cn ?? selectedTemplate.title}》（${ROLE_REPORT_LABELS[reportRole]}）已生成并发布${freeNote}。`);
       reloadTemplates();
       onDataMutated?.();
       window.history.replaceState(null, '', `#/reports?id=${res.data.report_id}`);
@@ -447,7 +443,12 @@ export const ReportsPage: React.FC<Props> = ({
       return;
     }
     if (res.status === 422) {
-      onToast('数据自检未通过，报告未发布。请补充数据后重试。');
+      const failedNames = res.data?.failed_checks?.map((c) => c.name_cn).join('、');
+      onToast(
+        failedNames
+          ? `发布前自检拦截（不扣费）：${failedNames}。请补齐对应数据后重试。`
+          : res.data?.message || '数据自检未通过，报告未发布（不扣费）。请补充数据后重试。'
+      );
       return;
     }
     if (res.kind === 'unauthorized' || res.kind === 'forbidden') {
@@ -701,13 +702,96 @@ export const ReportsPage: React.FC<Props> = ({
               </ul>
             </div>
           </div>
+          {s.重点主题与原话.template_deep_module && (
+            <div className="card stack-xs" data-testid="report-deep-module" style={{ marginTop: 10, padding: 12 }}>
+              <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 'var(--text-sm)' }}>
+                  专项深度模块：{String(s.重点主题与原话.template_deep_module.module_title ?? '模板专项拆解')}
+                </strong>
+                {typeof s.重点主题与原话.template_deep_module.social_total_posts === 'number' && (
+                  <span className="badge badge-info">
+                    站外社区声量 {String(s.重点主题与原话.template_deep_module.social_total_posts)} 条
+                  </span>
+                )}
+              </div>
+              {Array.isArray(s.重点主题与原话.template_deep_module.brand_association_keywords) &&
+                s.重点主题与原话.template_deep_module.brand_association_keywords.length > 0 && (
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
+                    <span style={{ color: 'var(--ink-muted)' }}>品牌高频联想词：</span>
+                    {(s.重点主题与原话.template_deep_module.brand_association_keywords as { term: string; count: number }[]).map(
+                      (kw) => (
+                        <span key={kw.term} className="badge badge-neutral">
+                          {kw.term}（{kw.count}）
+                        </span>
+                      )
+                    )}
+                  </div>
+                )}
+              {Array.isArray(s.重点主题与原话.template_deep_module.controversy_topics) &&
+                s.重点主题与原话.template_deep_module.controversy_topics.length > 0 && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    <strong>核心争议与风险聚焦：</strong>
+                    {(s.重点主题与原话.template_deep_module.controversy_topics as { topic: string; negative_count: number; positive_count: number }[])
+                      .map((ct) => `${ct.topic}（负 ${ct.negative_count} / 正 ${ct.positive_count}）`)
+                      .join(' · ')}
+                  </div>
+                )}
+              {Array.isArray(s.重点主题与原话.template_deep_module.competitor_mindshare) &&
+                s.重点主题与原话.template_deep_module.competitor_mindshare.length > 0 && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    <strong>站外竞品心智对比：</strong>
+                    {(s.重点主题与原话.template_deep_module.competitor_mindshare as { brand: string; mentions: number }[])
+                      .map((cm) => `${cm.brand}（${cm.mentions} 次）`)
+                      .join(' · ')}
+                  </div>
+                )}
+              {Array.isArray(s.重点主题与原话.template_deep_module.site_rows) &&
+                s.重点主题与原话.template_deep_module.site_rows.length > 0 && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    <strong>多站点对比摘要：</strong>
+                    {(s.重点主题与原话.template_deep_module.site_rows as { country_code: string; samples: number; avg_rating?: number | null }[])
+                      .slice(0, 6)
+                      .map((sr) => `${sr.country_code} 站（${sr.samples} 条${sr.avg_rating ? ` · ${sr.avg_rating}★` : ''}）`)
+                      .join(' · ')}
+                  </div>
+                )}
+              {Array.isArray(s.重点主题与原话.template_deep_module.weekly_movers) &&
+                s.重点主题与原话.template_deep_module.weekly_movers.length > 0 && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    <strong>近期重点波动议题：</strong>
+                    {(s.重点主题与原话.template_deep_module.weekly_movers as { theme_name: string; delta_text: string }[])
+                      .map((wm) => `${wm.theme_name}（${wm.delta_text}）`)
+                      .join(' · ')}
+                  </div>
+                )}
+            </div>
+          )}
+
           <div className="report-subtitle" style={{ marginTop: 10 }}>
             原话抽样（已脱敏，{s.重点主题与原话.quotes.length} 条）
           </div>
           <div className="stack-sm">
-            {s.重点主题与原话.quotes.slice(0, 6).map((q) => (
+            {s.重点主题与原话.quotes.slice(0, 8).map((q) => (
               <div key={q.voice_id} className="quote-card">
+                <div className="quote-meta">
+                  <span>
+                    <strong>{q.platform_label || '公开评论'}</strong>
+                    {q.country_code ? ` · ${q.country_code} 站` : ''}
+                    {q.lang_cn ? ` · ${q.lang_cn}` : ''}
+                    {q.theme_name ? ` · ${q.theme_name}` : ''}
+                  </span>
+                  <span>
+                    {q.rating !== null && q.rating !== undefined ? `${q.rating}★ · ` : ''}
+                    {(q.occurred_at || '').slice(0, 10)}
+                  </span>
+                </div>
                 <p className="quote-original">{q.content_redacted}</p>
+                {q.translated_zh && q.translated_zh !== q.content_redacted && (
+                  <p className="quote-zh">
+                    <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[中文对照]</span>
+                    {q.translated_zh}
+                  </p>
+                )}
               </div>
             ))}
           </div>
@@ -769,6 +853,22 @@ export const ReportsPage: React.FC<Props> = ({
               <li key={d}>{d}</li>
             ))}
           </ul>
+          {s.口径与局限声明.self_checks_v12 && s.口径与局限声明.self_checks_v12.length > 0 && (
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-hairline)' }} data-testid="report-self-checks-receipt">
+              <div className="row" style={{ gap: 6, marginBottom: 6 }}>
+                <span className="badge badge-success">
+                  发布前 {s.口径与局限声明.self_checks_v12.filter((c) => c.passed).length} / {s.口径与局限声明.self_checks_v12.length} 项机器自检已通过
+                </span>
+              </div>
+              <ul className="report-list" style={{ fontSize: 'var(--text-xs)' }}>
+                {s.口径与局限声明.self_checks_v12.map((chk) => (
+                  <li key={chk.id}>
+                    <strong>{chk.passed ? '✓' : '✗'} {chk.name_cn}</strong>：{chk.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </section>
       </div>
     );
@@ -809,8 +909,6 @@ export const ReportsPage: React.FC<Props> = ({
 
       <DataLineageBar
         lineage={templatesRes.state === 'ready' ? templatesRes.data.data_lineage : overviewData?.data_lineage}
-        dataMode={dataMode}
-        onChangeMode={onDataModeChange}
       />
 
       <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -868,7 +966,7 @@ export const ReportsPage: React.FC<Props> = ({
                       <span className="badge badge-neutral">{c.group}</span>
                       {isRec && <span className="badge badge-info">推荐 · {activeRole}</span>}
                       {rd.isCalibrated && rd.status !== 'blocked' && (
-                        <span className="badge badge-warning">含推算校准表</span>
+                        <span className="badge badge-warning">预览数据</span>
                       )}
                     </div>
                     <span className={`badge ${readinessBadgeClass(rd.status)}`}>{rd.label}</span>
@@ -965,7 +1063,7 @@ export const ReportsPage: React.FC<Props> = ({
                       {selectedReadiness.label}
                     </span>
                     {selectedReadiness.isCalibrated && selectedReadiness.status !== 'blocked' && (
-                      <span className="badge badge-warning">含推算校准表</span>
+                      <span className="badge badge-warning">预览数据</span>
                     )}
                     {recommendedCodes.includes(selectedCode) && (
                       <span className="badge badge-info">{activeRole}视角推荐报告</span>
@@ -1410,7 +1508,7 @@ export const ReportsPage: React.FC<Props> = ({
               rows={4}
               value={appealText}
               onChange={(e) => setAppealText(e.target.value)}
-              placeholder="例如：德国站旧批次已下架，请剔除后重新核算渗漏占比"
+              placeholder="例如：某站点旧批次已下架或存在异常数据，请核查口径后重新核算"
               style={{
                 width: '100%',
                 padding: 10,

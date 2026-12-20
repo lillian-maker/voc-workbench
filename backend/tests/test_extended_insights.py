@@ -127,10 +127,16 @@ class ExtendedInsightsAndLineageTest(unittest.TestCase):
                     row_id, tenant_id, workspace_id, connection_id, profile_id, report_id,
                     ad_product, report_date, campaign_id, ad_group_id, keyword_id,
                     search_term_redacted, search_term_hash, impressions, clicks, cost, purchases, sales, currency
-                ) VALUES (
+                ) VALUES
+                (
                     'ad_1', 'tenant_ws', 'ws_main', 'conn_ads_1', 'prof_1', 'rep_1',
                     'SPONSORED_PRODUCTS', '2026-12-09', 'camp_1', 'ag_1', 'kw_1',
                     'leak proof bottle warmer', 'h_ad_1', 2000, 120, 180.0, 2, 120.0, 'USD'
+                ),
+                (
+                    'ad_2', 'tenant_ws', 'ws_main', 'conn_ads_1', 'prof_1', 'rep_1',
+                    'SPONSORED_PRODUCTS', '2026-12-09', 'camp_1', 'ag_1', 'kw_2',
+                    'portable travel warmer', 'h_ad_2', 1800, 100, 30.0, 20, 300.0, 'USD'
                 )"""
             )
 
@@ -154,10 +160,25 @@ class ExtendedInsightsAndLineageTest(unittest.TestCase):
         self.hdrs = {"Authorization": "Bearer tok"}
 
     def test_lineage_full_vs_real_only_modes(self) -> None:
-        st_f, ov_f = self.router.handle_request("GET", "/api/v1/workbench/overview", headers=self.hdrs, query_params={"data_mode": "full"})
+        # PRD v1.2 【待定-01】: Formal default (and even data_mode=full without hidden preview flag) MUST stay 100% real_only
+        st_def, ov_def = self.router.handle_request("GET", "/api/v1/workbench/overview", headers=self.hdrs)
+        self.assertEqual(st_def, 200)
+        self.assertEqual(ov_def["data_lineage"]["active_mode"], "real_only")
+        self.assertFalse(ov_def["data_lineage"]["debug_preview_active"])
+        self.assertFalse(ov_def["extended_scenarios"]["logistics"]["connected"])
+        self.assertFalse(ov_def["extended_scenarios"]["ai_visibility"]["connected"])
+        self.assertTrue(ov_def["extended_scenarios"]["qa"]["connected"])
+        self.assertIsNone(ov_def["financial_loss"])
+        self.assertFalse(ov_def["ads_pain_cross"]["available"])
+
+        # Non-prod hidden preview (?debug_preview=calibrated) unlocks calibrated tables for internal acceptance
+        st_f, ov_f = self.router.handle_request(
+            "GET", "/api/v1/workbench/overview", headers=self.hdrs, query_params={"debug_preview": "calibrated"}
+        )
         self.assertEqual(st_f, 200)
         self.assertTrue(ov_f["data_lineage"]["has_calibrated_derived"])
-        self.assertEqual(ov_f["data_lineage"]["active_mode"], "full")
+        self.assertEqual(ov_f["data_lineage"]["active_mode"], "calibrated_debug")
+        self.assertTrue(ov_f["data_lineage"]["debug_preview_active"])
         self.assertTrue(ov_f["extended_scenarios"]["logistics"]["connected"])
         self.assertTrue(ov_f["extended_scenarios"]["logistics"]["is_calibrated"])
         self.assertTrue(ov_f["extended_scenarios"]["qa"]["connected"])
@@ -166,26 +187,17 @@ class ExtendedInsightsAndLineageTest(unittest.TestCase):
         self.assertEqual(ov_f["extended_scenarios"]["ai_visibility"]["visibility_rate_pct"], 100.0)
         self.assertIsNotNone(ov_f["financial_loss"])
         self.assertTrue(ov_f["ads_pain_cross"]["available"])
-
-        st_r, ov_r = self.router.handle_request("GET", "/api/v1/workbench/overview", headers=self.hdrs, query_params={"data_mode": "real_only"})
-        self.assertEqual(st_r, 200)
-        self.assertEqual(ov_r["data_lineage"]["active_mode"], "real_only")
-        # Calibrated fulfillment & AI visibility hide cleanly in real_only mode
-        self.assertFalse(ov_r["extended_scenarios"]["logistics"]["connected"])
-        self.assertFalse(ov_r["extended_scenarios"]["ai_visibility"]["connected"])
-        # Real pre_purchase_qa Zendesk ticket stays connected!
-        self.assertTrue(ov_r["extended_scenarios"]["qa"]["connected"])
-        self.assertIsNone(ov_r["financial_loss"])
-        self.assertFalse(ov_r["ads_pain_cross"]["available"])
-        self.assertLess(ov_r["total_voices"], ov_f["total_voices"])
+        self.assertLess(ov_def["total_voices"], ov_f["total_voices"])
 
     def test_product_extended_diagnostics_and_report_hydration(self) -> None:
-        st, det = self.router.handle_request("GET", "/api/v1/workbench/products/prod_ws_01", headers=self.hdrs, query_params={"data_mode": "full"})
+        st, det = self.router.handle_request(
+            "GET", "/api/v1/workbench/products/prod_ws_01", headers=self.hdrs, query_params={"debug_preview": "calibrated"}
+        )
         self.assertEqual(st, 200)
         ed = det["extended_diagnostics"]
         self.assertTrue(ed["batch_anomalies"]["available"])
         self.assertTrue(ed["logistics_matrix"]["available"])
-        self.assertEqual(ed["logistics_matrix"]["rows"][0]["carrier"], "UPS_FBA")
+        self.assertEqual(ed["logistics_matrix"]["rows"][0]["carrier"], "亚马逊 FBA 配送")
         self.assertIsNotNone(ed["survey_nps"])
         self.assertEqual(ed["survey_nps"]["samples"], 2)
         self.assertIsNotNone(ed["financial_loss"])
@@ -193,11 +205,17 @@ class ExtendedInsightsAndLineageTest(unittest.TestCase):
         self.assertTrue(ed["ads_pain_cross"]["available"])
         self.assertEqual(ed["ads_pain_cross"]["leak_terms"][0]["linked_theme_id"], "THM-PQ-10")
 
-        # Report #8 hydrates period_b_runs cleanly in full mode and carries lineage disclaimer
-        st_r8, r8 = self.router.handle_request("POST", "/api/v1/workbench/reports/generate", headers=self.hdrs, body={"template_code": 8})
+        # Report #8 hydrates period_b_runs cleanly in hidden preview mode
+        st_r8, r8 = self.router.handle_request(
+            "POST",
+            "/api/v1/workbench/reports/generate",
+            headers=self.hdrs,
+            body={"template_code": 8, "debug_preview": "calibrated"},
+        )
         self.assertEqual(st_r8, 200)
         disclaimers = "\n".join(r8["body"]["sections"]["口径与局限声明"]["disclaimers"])
-        self.assertIn("数据血缘声明", disclaimers)
+        self.assertIn("8/8 项", disclaimers)
+        self.assertIn("内部演示预览模式", disclaimers)
 
 
 if __name__ == "__main__":

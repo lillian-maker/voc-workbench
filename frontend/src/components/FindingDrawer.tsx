@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DataFreshness, getOverview, isPrivateSourceDomain, postActionNote } from '../api/client';
+import { DOMAIN_LABELS_CN, localizeDomainCn } from '../config/workbenchConfig';
 import { FeedbackType, postEvent, trackEvent } from '../api/events';
 import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
 import { filterSubIssuesForFinding } from '../data/subIssueFilter';
@@ -36,28 +37,31 @@ interface Props {
   onLabelCorrected?: () => void;
 }
 
-const DOMAIN_CN: Record<string, string> = {
-  review: '公开评论',
-  social: '社区讨论',
-  qa: '站内问答',
-  return: '退货原因',
-  service_ticket: '客服工单',
-  buyer_message: '买家消息',
-  order: '订单备注',
-  fulfillment: '物流履约',
-};
+const DOMAIN_CN: Record<string, string> = DOMAIN_LABELS_CN;
 
 const EXPERT_OPTIONS: readonly string[] = UNIFIED_EXPERT_OPTIONS;
+
+function truncateClean(text: string, maxLen = 78): string {
+  const s = (text || '').trim();
+  if (s.length <= maxLen) return s;
+  const cut = s.slice(0, maxLen);
+  // Avoid chopping an ASCII word mid-way when there is a space near the boundary
+  const lastSpace = cut.lastIndexOf(' ');
+  if (lastSpace > maxLen * 0.65 && /[A-Za-z0-9]$/.test(cut)) {
+    return `${cut.slice(0, lastSpace)}…`;
+  }
+  return `${cut}…`;
+}
 
 function dynamicCausePlaceholder(finding: FindingItem, isActiveHandedOff: boolean): string {
   if (isActiveHandedOff) {
     return '例如：补充最新批次原话或站点客诉进展，写入当前交接单';
   }
   if (finding.isSafety) {
-    return '例如：已核实发烫客诉批次与线材规格，建议优先排查充电接口温控与线束保护';
+    return `例如：已核实「${finding.title}」相关原话与批次信息，建议优先排查对应硬件/材料安全隐患并拟定止损方案`;
   }
   if (finding.layer === 'opportunity') {
-    return '例如：已核验多国买家高频好评原话，建议优先提炼到主图第 2 张与 A+ 对比表';
+    return '例如：已核验多国买家高频好评原话，建议优先提炼到主图与详情页对比卖点';
   }
   return `例如：已核实「${finding.title}」相关批次与多语种反馈，请结合随包原话推进改善`;
 }
@@ -83,7 +87,7 @@ function isPrivateQuote(q: OriginalQuote): boolean {
 }
 
 function quoteChannelLabel(q: OriginalQuote): string {
-  if (q.sourceDomain && DOMAIN_CN[q.sourceDomain]) return DOMAIN_CN[q.sourceDomain];
+  if (q.sourceDomain) return localizeDomainCn(q.sourceDomain);
   return q.platform || '公开评论';
 }
 
@@ -269,7 +273,7 @@ export const FindingDrawer: React.FC<Props> = ({
       .split('·')
       .map((s) => s.trim())
       .filter(Boolean)
-      .filter((s) => !(finding.isSafety && s === '安全风险置顶'));
+      .filter((s) => !(finding.isSafety && (s === '安全风险置顶' || s === '硬件/人身安全置顶')));
     return parts.join(' · ');
   })();
   const effectiveExpert = selectedExpert || finding.handoffTarget;
@@ -908,7 +912,11 @@ export const FindingDrawer: React.FC<Props> = ({
               <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 8 }}>
                 反面原话（相反看法 · 辅助平衡判断）
               </div>
-              {counterQuotes.length === 0 ? (
+              {finding.counterQuotesExempt || (finding.isSafety && !finding.isBrandCompliance) ? (
+                <div className="card-subtle" data-testid="p0-counter-exempt-note" style={{ padding: 10, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                  P0 硬件/人身安全红线项免展示反面好评，避免稀释高危风险处置优先级。
+                </div>
+              ) : counterQuotes.length === 0 ? (
                 <div className="card-subtle" style={{ padding: 10, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                   该商品当前暂无相反情绪原话。
                 </div>
@@ -1111,7 +1119,7 @@ export const FindingDrawer: React.FC<Props> = ({
                         <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>
                           {quoteChannelLabel(q)} · {q.langLabel} · {q.rating !== null ? `${q.rating}★` : '无星级'} · {q.date}
                         </span>
-                        <span>{(q.zh || q.original).slice(0, 72)}</span>
+                        <span>{truncateClean(q.zh || q.original, 78)}</span>
                       </div>
                     ))}
                     {selectedQuotesPreview.length > 4 && (

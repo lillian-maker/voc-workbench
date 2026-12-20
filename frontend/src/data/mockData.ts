@@ -28,6 +28,8 @@ export interface OriginalQuote {
   original: string;
   zh: string;
   sku: string;
+  countryCode?: string | null;
+  hasStarSentimentConflict?: boolean;
   relationNote?: string;
 }
 
@@ -54,6 +56,21 @@ export interface FindingItem {
   priority: 'P0' | 'P1' | 'P2';
   priorityReason?: string;
   isSafety?: boolean;
+  isBrandCompliance?: boolean;
+  shortName?: string;
+  counterQuotesExempt?: boolean;
+  polarityState?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
+  polarityLabelCn?: string;
+  withinNegRatePct?: number;
+  listingCompliant?: boolean;
+  opportunityScore?: number;
+  ratedCount?: number;
+  unratedCount?: number;
+  oneStarCount?: number;
+  oneStarSharePct?: number | null;
+  csStarSummaryCn?: string;
+  ownPublicRatePct?: number | null;
+  compBenchmarkCaliberCn?: string;
   insufficientSample?: boolean;
   isSample?: boolean;
   category: string;

@@ -63,14 +63,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"stale_nodes={stale_nodes}",
             )
 
-            sec3_text = pg.locator("section", has=pg.get_by_role("heading", name="3. 可扩展监测场景（待接入）")).inner_text()
+            sec3_text = pg.locator("[data-testid='overview-extended-unconnected']").inner_text()
             runner.check(
                 "去重：移除重复竞品短板区块，仅保留 1 条 1+10 对比矩阵入口，且第 3 区不含重复 NPS",
                 "竞品短板反击机会" not in main_text
                 and main_text.count("查看 1+10 竞品对比矩阵") == 1
                 and "推荐意愿" not in sec3_text
                 and "NPS" not in sec3_text
-                and "查看演示示例与开通说明" in sec3_text,
+                and "查看示例效果" in sec3_text,
             )
 
             # 2) Header + merged control bar + above-the-fold priority
@@ -100,10 +100,10 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # 3) Strict top-to-bottom decision priority order
             kpi_y = pg.locator(".kpi-pulse-grid").bounding_box()["y"]
             opp_y = pg.get_by_role("heading", name="2. 值得抓住的机会").bounding_box()["y"]
-            sec3_y = pg.get_by_role("heading", name="3. 可扩展监测场景（待接入）").bounding_box()["y"]
+            sec3_y = pg.locator("[data-testid='overview-extended-unconnected']").bounding_box()["y"]
             eff_y = pg.locator("section[aria-label='口碑效果回看']").bounding_box()["y"]
             runner.check(
-                "区域顺序：KPI → 1. 现在要你处理 → 2. 值得抓住的机会 → 3. 可扩展监测场景 → 口碑效果回看",
+                "区域顺序：KPI → 1. 现在要你处理 → 2. 值得抓住的机会 → 3. 扩展监测场景 → 口碑效果回看",
                 kpi_y < urgent_box["y"] < opp_y < sec3_y < eff_y,
                 f"kpi={round(kpi_y)} < urgent={round(urgent_box['y'])} < opp={round(opp_y)} < sec3={round(sec3_y)} < eff={round(eff_y)}",
             )
@@ -122,7 +122,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "快捷查数下拉：展示短意图词与完整查数页引导",
                 "近期差评主题" in pop_text
                 and "竞品好评对比" in pop_text
-                and "近 30 天渗漏原话" in pop_text
+                and "近 30 天" in pop_text
                 and "前往「查数」页" in pop_text,
             )
 

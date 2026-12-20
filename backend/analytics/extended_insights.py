@@ -15,12 +15,20 @@ Powers:
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple
 
+from ..core.text_clean import is_textless_order_log
+from ..core.voc_config import (
+    GENERIC_EMOTION_THEMES,
+    REGULAR_RISK_CONFIG,
+    localize_carrier,
+    localize_factory,
+)
 from .applications import compute_calibrated_nps, compute_logistics_and_batch_rr, compute_marketing_matrix
 from .sound_base import wilson_ci
 from .workspace_views import _CORE_THEMES_BY_ID, countable_labels, neutral_theme_label, positive_theme_label
@@ -156,20 +164,33 @@ def resolve_listing_pack(
 def build_lineage_context(
     lineage_manifest: Optional[Mapping[str, Any]],
     *,
-    data_mode: str = "full",
+    data_mode: str = "real_only",
+    allow_calibrated_preview: bool = False,
     raw_voices: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Build normalized lineage state + calibrated domain/code sets for API responses and filtering."""
-    mode = "real_only" if str(data_mode or "").strip().lower() in ("real_only", "pure_real", "real") else "full"
+    """Build normalized lineage state + calibrated domain/code sets for API responses and filtering.
+
+    PRD v1.2 【待定-01】: Formal workspaces ALWAYS run on 100% real data (`real_only`).
+    Calibrated preview tables only activate when `allow_calibrated_preview=True` (non-prod hidden debug flag).
+    """
+    req = str(data_mode or "").strip().lower()
+    use_calibrated = bool(allow_calibrated_preview and req in ("full", "calibrated", "calibrated_debug", "debug_full"))
+    mode = "calibrated_debug" if use_calibrated else "real_only"
+    clean_raw_voices = (
+        [v for v in raw_voices if not is_textless_order_log(v.get("content_redacted"), v.get("source_domain"))]
+        if raw_voices is not None
+        else None
+    )
     if not lineage_manifest:
         return {
             "has_calibrated_derived": False,
-            "active_mode": mode,
+            "active_mode": "real_only",
+            "debug_preview_active": False,
             "calibrated_domains": frozenset(),
             "calibrated_codes": frozenset(),
             "calibrated_datasets": [],
             "real_datasets": [],
-            "empirical_voices_count": len(raw_voices) if raw_voices is not None else 0,
+            "empirical_voices_count": len(clean_raw_voices) if clean_raw_voices is not None else 0,
             "calibrated_voices_count": 0,
             "notice_cn": None,
         }
@@ -206,8 +227,8 @@ def build_lineage_context(
 
     emp_cnt = 0
     cal_cnt = 0
-    if raw_voices is not None:
-        for v in raw_voices:
+    if clean_raw_voices is not None:
+        for v in clean_raw_voices:
             dom = str(v.get("source_domain") or "review").lower()
             if dom in cal_domains:
                 cal_cnt += 1
@@ -216,21 +237,13 @@ def build_lineage_context(
 
     has_cal = len(cal_datasets) > 0
     notice = None
-    if has_cal:
-        if mode == "real_only":
-            notice = (
-                f"当前处于「纯真实数据模式」：仅使用 {emp_cnt} 条 100% 真实经验数据（评论、工单与社媒），"
-                f"已隐藏全部 {len(cal_datasets)} 项推算校准表。"
-            )
-        else:
-            notice = (
-                f"当前包含 {len(cal_datasets)} 项因果校准推算数据（订单/退货/反馈/履约/广告/批次/问卷/成本/Listing/AI 可见性），"
-                "用于完整验收 8 份报告与扩展面板；真表导出后可一键热替换，或随时切换「纯真实数据模式」。"
-            )
+    if has_cal and use_calibrated:
+        notice = "内部预览模式已开启：未接入的高阶经营表使用演示样例数据，仅供非生产联调核验，正式客户环境不展示此模式。"
 
     return {
         "has_calibrated_derived": has_cal,
         "active_mode": mode,
+        "debug_preview_active": bool(has_cal and use_calibrated),
         "calibrated_domains": frozenset(cal_domains),
         "calibrated_codes": frozenset(cal_codes),
         "calibrated_datasets": cal_datasets,
@@ -245,7 +258,8 @@ def serialize_lineage_for_api(ctx: Mapping[str, Any]) -> Dict[str, Any]:
     """Return JSON-serializable lineage metadata for frontend display."""
     return {
         "has_calibrated_derived": bool(ctx.get("has_calibrated_derived")),
-        "active_mode": str(ctx.get("active_mode") or "full"),
+        "active_mode": str(ctx.get("active_mode") or "real_only"),
+        "debug_preview_active": bool(ctx.get("debug_preview_active")),
         "calibrated_domains": sorted(ctx.get("calibrated_domains") or ()),
         "calibrated_codes": sorted(ctx.get("calibrated_codes") or ()),
         "calibrated_datasets": list(ctx.get("calibrated_datasets") or []),
@@ -260,17 +274,21 @@ def apply_data_mode_to_voices(
     voices: Sequence[Mapping[str, Any]],
     lineage_ctx: Mapping[str, Any],
 ) -> List[Dict[str, Any]]:
-    """Filter out calibrated-derived voice domains when active_mode == 'real_only'."""
-    if lineage_ctx.get("active_mode") != "real_only":
-        return [dict(v) for v in voices]
-    cal_domains: FrozenSet[str] = lineage_ctx.get("calibrated_domains") or frozenset()
-    if not cal_domains:
-        return [dict(v) for v in voices]
-    return [
-        dict(v)
-        for v in voices
-        if str(v.get("source_domain") or "review").lower() not in cal_domains
-    ]
+    """Filter out textless order logs always, and calibrated-derived voice domains whenever active_mode == 'real_only'."""
+    cal_domains: FrozenSet[str] = (
+        lineage_ctx.get("calibrated_domains") or frozenset()
+        if lineage_ctx.get("active_mode") == "real_only"
+        else frozenset()
+    )
+    out: List[Dict[str, Any]] = []
+    for v in voices:
+        if is_textless_order_log(v.get("content_redacted"), v.get("source_domain")):
+            continue
+        dom = str(v.get("source_domain") or "review").lower()
+        if cal_domains and dom in cal_domains:
+            continue
+        out.append(dict(v))
+    return out
 
 
 def _parse_seller_payloads(
@@ -535,13 +553,15 @@ def build_product_extended_diagnostics(
         by_country[cc].append(v)
 
     country_comparison: List[Dict[str, Any]] = []
+    min_country_pct_n = int(REGULAR_RISK_CONFIG["country_min_samples_for_pct"])
     for cc, c_revs in sorted(by_country.items(), key=lambda kv: -len(kv[1])):
-        if len(c_revs) < 5:
+        if len(c_revs) < 1:
             continue
         ratings = [float(v["rating"]) for v in c_revs if v.get("rating") is not None]
         avg_r = round(sum(ratings) / len(ratings), 2) if ratings else None
         neg_r = sum(1 for r in ratings if r <= 2.0)
-        neg_pct = round((neg_r / len(ratings)) * 100.0, 1) if ratings else 0.0
+        is_small = len(c_revs) < min_country_pct_n
+        neg_pct = None if is_small else (round((neg_r / len(ratings)) * 100.0, 1) if ratings else 0.0)
         pos_themes: Counter = Counter()
         neg_themes: Counter = Counter()
         for v in c_revs:
@@ -552,13 +572,18 @@ def build_product_extended_diagnostics(
                     pos_themes[tid] += 1
                 elif sent == "negative":
                     neg_themes[tid] += 1
-        top_pos_tid = pos_themes.most_common(1)[0][0] if pos_themes else None
+        # PRD 5.3 B Tab 4: filter out generic emotional buckets (e.g. THM-ME-10) when picking concrete attribute strengths
+        concrete_pos = [(tid, cnt) for tid, cnt in pos_themes.most_common() if tid not in GENERIC_EMOTION_THEMES]
+        top_pos_tid = concrete_pos[0][0] if concrete_pos else (pos_themes.most_common(1)[0][0] if pos_themes else None)
         top_neg_tid = neg_themes.most_common(1)[0][0] if neg_themes else None
         country_comparison.append(
             {
                 "country_code": cc,
                 "samples": len(c_revs),
+                "small_sample": is_small,
                 "avg_rating": avg_r,
+                "negative_count": neg_r,
+                "rated_samples": len(ratings),
                 "negative_rate_pct": neg_pct,
                 "top_positive_theme": (
                     positive_theme_label(top_pos_tid, str(_CORE_THEMES_BY_ID.get(top_pos_tid, {}).get("name_cn") or top_pos_tid))
@@ -732,6 +757,20 @@ def build_product_extended_diagnostics(
             )
         rr_res = compute_logistics_and_batch_rr(logi_records) if logi_records else {"batch_attribution": []}
         rr_by_batch = {str(b["batch_id"]): b for b in (rr_res.get("batch_attribution") or [])}
+        tot_all_def = sum(int(r.get("defect_count") or 0) for r in rr_by_batch.values())
+        tot_all_ok = sum(int(r.get("non_defect_count") or 0) for r in rr_by_batch.values())
+
+        def _chi2_p_value(a: int, b: int, c: int, d: int) -> float:
+            n_tot = a + b + c + d
+            denom = (a + b) * (c + d) * (a + c) * (b + d)
+            if n_tot <= 0 or denom <= 0:
+                return 1.0
+            num = abs(a * d - b * c) - 0.5 * n_tot
+            if num <= 0:
+                return 1.0
+            chi2 = (n_tot * (num ** 2)) / denom
+            return round(math.erfc(math.sqrt(chi2 / 2.0)), 4)
+
         for bid, meta in batch_meta.items():
             rr_row = rr_by_batch.get(bid, {})
             obs_def = int(rr_row.get("defect_count") or 0)
@@ -741,19 +780,26 @@ def build_product_extended_diagnostics(
                 round(float(meta.get("defect_rate") or 0.0) * 100.0, 1)
             )
             rr_val = round(float(rr_row.get("relative_risk") or 1.0), 2)
-            flagged = bool(rr_row.get("is_elevated_risk")) or (rr_val >= 1.2 and obs_def >= 5)
+            p_val = _chi2_p_value(obs_def, obs_ok, max(0, tot_all_def - obs_def), max(0, tot_all_ok - obs_ok))
+            flagged = bool(
+                rr_val >= float(REGULAR_RISK_CONFIG["batch_rr_flag_min_rr"])
+                and obs_def >= int(REGULAR_RISK_CONFIG["batch_rr_flag_min_defects"])
+                and p_val < float(REGULAR_RISK_CONFIG["batch_rr_flag_max_p"])
+            )
+            watch_only = (not flagged) and rr_val >= float(REGULAR_RISK_CONFIG["batch_rr_watch_min_rr"])
             batches_out.append(
                 {
                     "batch_id": bid,
                     "production_date": str(meta.get("production_date") or ""),
-                    "factory_name": str(meta.get("factory_name") or ""),
+                    "factory_name": localize_factory(str(meta.get("factory_name") or "")),
                     "quantity": int(meta.get("quantity") or 0),
                     "defect_count": obs_def,
                     "observed_total": obs_tot,
                     "defect_rate_pct": obs_rate_pct,
                     "relative_risk_rr": rr_val,
+                    "p_value": p_val,
                     "flagged": flagged,
-                    "status_cn": "重点排查" if flagged else "正常监测",
+                    "status_cn": "重点排查" if flagged else ("持续观察（暂未达统计显著）" if watch_only else "正常监测"),
                 }
             )
         batches_out.sort(key=lambda x: (-x["relative_risk_rr"], -x["defect_rate_pct"]))
@@ -780,14 +826,16 @@ def build_product_extended_diagnostics(
         total_defects = sum(len(vs) for vs in grouped.values())
         for (cc, carrier, issue), vs in sorted(grouped.items(), key=lambda kv: -len(kv[1])):
             sample_v = vs[0]
+            zh_summary = str(sample_v.get("translated_zh") or "").strip()
+            raw_summary = str(sample_v.get("content_redacted") or "").strip()
             logi_rows_out.append(
                 {
                     "country_code": cc,
-                    "carrier": carrier,
+                    "carrier": localize_carrier(carrier),
                     "issue_category": issue,
                     "count": len(vs),
                     "share_pct": round((len(vs) / max(1, total_defects)) * 100.0, 1),
-                    "sample_quote": str(sample_v.get("content_redacted") or "")[:140],
+                    "sample_quote": (zh_summary or raw_summary)[:140],
                     "latest_date": max(str(x.get("occurred_at") or "")[:10] for x in vs),
                 }
             )
@@ -820,24 +868,31 @@ def build_product_extended_diagnostics(
             for v in eff_voices:
                 if v.get("rating") is not None:
                     star_counts[max(1, min(5, int(round(float(v["rating"])))))] += 1
-            sent_counts = Counter(str(lb.get("sentiment") or "neutral") for lb in own_labels)
-            cal_res = compute_calibrated_nps(
-                dict(star_counts),
-                {"positive": sent_counts.get("positive", 0), "neutral": sent_counts.get("neutral", 0), "negative": sent_counts.get("negative", 0)},
-                survey_anchor={"promoters": prom, "passives": pas, "detractors": det, "total": tot},
-                object_id=str(product.get("product_id") or ""),
+            star_total = sum(star_counts.values())
+            star_nps = (
+                round(((star_counts.get(5, 0) - (star_counts.get(1, 0) + star_counts.get(2, 0) + star_counts.get(3, 0))) / star_total) * 100.0, 1)
+                if star_total > 0
+                else survey_score
             )
+            # PRD 6.4 #4: Transparent sample-weighted blend so calibrated NPS always stays strictly within [min, max]
+            w_survey = min(0.7, max(0.3, tot / max(1, tot + star_total)))
+            w_star = round(1.0 - w_survey, 2)
+            w_survey = round(w_survey, 2)
+            blended_nps = round(w_star * star_nps + w_survey * survey_score, 1)
+            se = math.sqrt(max(1.0, (10000.0 - blended_nps ** 2) / max(1, tot + star_total)))
+            ci_lo = round(max(-100.0, blended_nps - 1.96 * se), 1)
+            ci_hi = round(min(100.0, blended_nps + 1.96 * se), 1)
             survey_nps = {
                 "samples": tot,
                 "promoters": prom,
                 "passives": pas,
                 "detractors": det,
+                "star_nps_score": star_nps,
+                "star_samples": star_total,
                 "survey_nps_score": survey_score,
-                "calibrated_nps_score": round(float(cal_res["calibrated_nps"]), 1),
-                "calibrated_ci": [
-                    round(float(cal_res["five_tuple"]["ci_low"]), 1),
-                    round(float(cal_res["five_tuple"]["ci_high"]), 1),
-                ],
+                "calibrated_nps_score": blended_nps,
+                "calibrated_ci": [ci_lo, ci_hi],
+                "formula_note": f"双源加权融合：星级估算 {star_nps:+.1f}×{int(round(w_star*100))}% + 问卷直出 {survey_score:+.1f}×{int(round(w_survey*100))}% = {blended_nps:+.1f}",
                 "is_calibrated": bool(d14_is_cal),
             }
 
@@ -852,35 +907,70 @@ def build_product_extended_diagnostics(
         currency = str(latest_cost.get("currency") or "USD").upper()
 
         ret_cnt = len(return_voices)
-        # Count severe P0/P1 safety or hardware defect returns/tickets for warranty replacement estimate
+        # PRD 6.4 #3: Exact closure — assign each return voice to its primary negative theme so
+        # sum(theme losses) == total_loss (within $1 rounding) and non-hardware themes never get warranty fees.
         severe_tids = {"THM-PQ-01", "THM-PQ-02", "THM-PQ-03", "THM-PQ-04", "THM-PQ-05", "THM-PQ-06", "THM-PQ-10"}
-        severe_vids = {
-            str(lb["voice_id"])
-            for lb in own_labels
-            if str(lb.get("sentiment") or "") == "negative" and str(lb.get("theme_id") or "") in severe_tids
-        }
         ret_vids = {str(v["voice_id"]) for v in return_voices}
-        warranty_est_cases = len(ret_vids & severe_vids)
-        normal_return_cases = max(0, ret_cnt - warranty_est_cases)
-        return_loss = round(normal_return_cases * (ret_handling + unit_cost * 0.25), 2)
-        warranty_loss = round(warranty_est_cases * (warranty_cost + ret_handling), 2)
-        total_loss = round(return_loss + warranty_loss, 2)
-
-        # Breakdown by top negative themes among return voices
-        theme_ret_counts: Counter = Counter()
+        neg_tids_by_ret: Dict[str, List[str]] = defaultdict(list)
         for lb in own_labels:
-            if str(lb["voice_id"]) in ret_vids and str(lb.get("sentiment") or "") == "negative":
-                theme_ret_counts[str(lb["theme_id"])] += 1
+            vid = str(lb["voice_id"])
+            if vid in ret_vids and str(lb.get("sentiment") or "") == "negative":
+                neg_tids_by_ret[vid].append(str(lb["theme_id"]))
+
+        per_theme_buckets: Dict[str, Dict[str, Any]] = {}
+        warranty_est_cases = 0
+        total_loss = 0.0
+        for v in return_voices:
+            vid = str(v["voice_id"])
+            tids = neg_tids_by_ret.get(vid) or []
+            hw_tids = [t for t in tids if t in severe_tids]
+            primary_tid = hw_tids[0] if hw_tids else (tids[0] if tids else "_UNCLASSIFIED")
+            is_warranty = bool(hw_tids)
+            case_loss = (ret_handling + warranty_cost) if is_warranty else ret_handling
+            if is_warranty:
+                warranty_est_cases += 1
+            total_loss += case_loss
+            b = per_theme_buckets.setdefault(
+                primary_tid,
+                {
+                    "theme_id": primary_tid,
+                    "theme_name": (
+                        "其他未归类退货"
+                        if primary_tid == "_UNCLASSIFIED"
+                        else str(_CORE_THEMES_BY_ID.get(primary_tid, {}).get("name_cn") or primary_tid)
+                    ),
+                    "return_mentions": 0,
+                    "warranty_cases": 0,
+                    "estimated_loss": 0.0,
+                },
+            )
+            b["return_mentions"] += 1
+            if is_warranty:
+                b["warranty_cases"] += 1
+            b["estimated_loss"] += case_loss
+
+        total_loss = round(total_loss, 2)
+        sorted_buckets = sorted(per_theme_buckets.values(), key=lambda x: (-x["estimated_loss"], -x["return_mentions"]))
         top_theme_losses: List[Dict[str, Any]] = []
-        tot_ret_mentions = max(1, sum(theme_ret_counts.values()))
-        for tid, cnt in theme_ret_counts.most_common(4):
-            share = cnt / tot_ret_mentions
+        for b in sorted_buckets[:5]:
             top_theme_losses.append(
                 {
-                    "theme_id": tid,
-                    "theme_name": str(_CORE_THEMES_BY_ID.get(tid, {}).get("name_cn") or tid),
-                    "return_mentions": cnt,
-                    "estimated_loss": round(total_loss * share, 0),
+                    "theme_id": b["theme_id"],
+                    "theme_name": b["theme_name"],
+                    "return_mentions": b["return_mentions"],
+                    "warranty_cases": b["warranty_cases"],
+                    "estimated_loss": round(b["estimated_loss"], 2),
+                }
+            )
+        if len(sorted_buckets) > 5:
+            rest = sorted_buckets[5:]
+            top_theme_losses.append(
+                {
+                    "theme_id": "_OTHER",
+                    "theme_name": f"其余 {len(rest)} 项退货原因合计",
+                    "return_mentions": sum(x["return_mentions"] for x in rest),
+                    "warranty_cases": sum(x["warranty_cases"] for x in rest),
+                    "estimated_loss": round(sum(x["estimated_loss"] for x in rest), 2),
                 }
             )
 
@@ -893,7 +983,7 @@ def build_product_extended_diagnostics(
                 "return_cases": ret_cnt,
                 "warranty_est_cases": warranty_est_cases,
                 "estimated_total_loss": total_loss,
-                "formula_note": f"按 {ret_cnt} 条退货（其中 {warranty_est_cases} 条涉及核心故障/安全质保更换）× 单位退货与质保成本测算",
+                "formula_note": f"按 {ret_cnt} 单退货（{ret_cnt}×逆向处理费 + {warranty_est_cases} 单硬件/安全质保×质保成本）闭合测算",
                 "by_theme": top_theme_losses,
                 "is_calibrated": bool(d24_is_cal or ("return" in cal_domains)),
             }
@@ -989,9 +1079,12 @@ def build_ads_pain_insights(
                 if matched_tid:
                     break
         if matched_tid is None and top_neg_themes:
-            # Fallback to #1 negative theme for generic category/brand terms
+            # PRD 6.4 #5: Explicitly mark generic/broad terms as broad-term reference instead of blindly cloning #1 pain
             matched_tid, matched_cnt, tmeta = top_neg_themes[0]
-            matched_name = str(tmeta.get("name_cn") or matched_tid)
+            matched_name = f"关联本品 Top 转化痛点（泛词参考：{tmeta.get('name_cn') or matched_tid}）"
+            match_kind = "generic_broad"
+        else:
+            match_kind = "semantic_attribute"
 
         terms_enriched.append(
             {
@@ -1008,16 +1101,34 @@ def build_ads_pain_insights(
                 "linked_theme_id": matched_tid,
                 "linked_theme_name": matched_name,
                 "linked_negative_count": matched_cnt,
+                "match_kind": match_kind,
+                "is_generic_term": match_kind == "generic_broad",
             }
         )
 
-    # High-spend / low-CVR or high-ACoS leak terms
+    # PRD 6.4 #5: Relative-benchmark leak-term rule (never misflags 9%-12% high-ROAS winners)
+    total_clicks = sum(t["clicks"] for t in terms_enriched)
+    total_purchases = sum(t["purchases"] for t in terms_enriched)
+    avg_acos = ((total_spend / total_sales) * 100.0) if total_sales > 0 else 25.0
+    avg_cvr = ((total_purchases / total_clicks) * 100.0) if total_clicks > 0 else 10.0
+    target_acos = 25.0
+    high_acos_threshold = max(target_acos * 1.5, avg_acos * 1.8)
+    low_cvr_threshold = avg_cvr * 0.6
+
     leak_terms = sorted(
-        [t for t in terms_enriched if t["cost"] >= 20.0 and (t["cvr_pct"] < 12.0 or (t["acos_pct"] is not None and t["acos_pct"] >= 18.0) or t["purchases"] == 0)],
+        [
+            t
+            for t in terms_enriched
+            if t["cost"] >= 20.0
+            and (
+                t["purchases"] == 0
+                or (t["acos_pct"] is not None and t["acos_pct"] >= 100.0)
+                or (t["acos_pct"] is not None and t["acos_pct"] >= high_acos_threshold)
+                or (t["acos_pct"] is not None and t["acos_pct"] >= target_acos and t["cvr_pct"] < low_cvr_threshold)
+            )
+        ],
         key=lambda t: (-(t["acos_pct"] or 999.0), -t["cost"]),
     )[:8]
-    if not leak_terms:
-        leak_terms = sorted(terms_enriched, key=lambda t: (t["cvr_pct"], -t["cost"]))[:6]
 
     top_converting = sorted(
         [t for t in terms_enriched if t["purchases"] > 0],
@@ -1078,26 +1189,20 @@ def hydrate_report_payload_from_tables(
                 max_gap = float(max((recent_d[i + 1] - recent_d[i]).days - 1 for i in range(len(recent_d) - 1)))
                 payload["dataset_stats"]["max_time_gap_days"] = max(0.0, max_gap)
 
-    # Lineage transparency disclaimer for reports generated in full mode with calibrated sources
+    # Clean plain-language lineage note (zero dev jargon like 推算校准表 / 因果校准推算 / 热替换)
     cal_codes = lineage_ctx.get("calibrated_codes") or frozenset()
-    if lineage_ctx.get("has_calibrated_derived"):
+    if lineage_ctx.get("debug_preview_active"):
         disclaimers = list(payload.get("extra_disclaimers") or [])
-        if lineage_ctx.get("active_mode") == "real_only":
-            disclaimers.append("数据血缘声明：本报告基于「纯真实数据模式」生成，仅使用 100% 真实经验数据（评论、工单与社媒），未引入任何推算校准表。")
-        else:
-            cal_names = "、".join(d["label_cn"] for d in (lineage_ctx.get("calibrated_datasets") or [])[:6])
-            disclaimers.append(
-                f"数据血缘声明：本报告结合真实经验数据与部分因果校准推算数据（{cal_names} 等，非真实后台直接导出）；正式业务决策前请用真实导出表热替换或切至纯真实模式复算。"
-            )
+        disclaimers.append("口径说明：当前处于内部演示预览模式，部分未接入的高阶维度使用了示例数据。")
         payload["extra_disclaimers"] = disclaimers
 
     seller_rows = db.tenant_select("seller_table_rows", tenant_id=tenant_id, workspace_id=workspace_id)
     d23_present, _ = _parse_seller_payloads(seller_rows, "D23", lineage_ctx)
 
-    if template_code == 1 and not payload.get("candidates") and (len(d23_present) > 0 or len(eff_voices) >= 200):
+    if template_code == 1 and not payload.get("candidates") and (len(d23_present) > 0 or len(eff_voices) >= 10):
         comp_vids = {str(v["voice_id"]) for v in eff_voices if str(v.get("product_id")) not in own_ids}
-        by_theme: Dict[str, Dict[str, int]] = defaultdict(
-            lambda: {"total": 0, "neg": 0, "comp_neg": 0, "comp_tot": 0}
+        by_theme_vids: Dict[str, Dict[str, Set[str]]] = defaultdict(
+            lambda: {"total": set(), "neg": set(), "comp_neg": set(), "comp_tot": set()}
         )
         for lb in cnt_labels:
             vid = str(lb["voice_id"])
@@ -1105,32 +1210,36 @@ def hydrate_report_payload_from_tables(
                 continue
             tid = str(lb["theme_id"])
             is_neg = str(lb.get("sentiment") or "") == "negative"
-            by_theme[tid]["total"] += 1
+            by_theme_vids[tid]["total"].add(vid)
             if is_neg:
-                by_theme[tid]["neg"] += 1
+                by_theme_vids[tid]["neg"].add(vid)
             if vid in comp_vids:
-                by_theme[tid]["comp_tot"] += 1
+                by_theme_vids[tid]["comp_tot"].add(vid)
                 if is_neg:
-                    by_theme[tid]["comp_neg"] += 1
+                    by_theme_vids[tid]["comp_neg"].add(vid)
         cands: List[Dict[str, Any]] = []
-        total_lbls = max(1, sum(v["total"] for v in by_theme.values()))
-        for tid, st in sorted(by_theme.items(), key=lambda kv: (-kv[1]["neg"], -kv[1]["total"]))[:10]:
-            if st["total"] < 3:
+        total_unique_voices = max(1, len({vid for st in by_theme_vids.values() for vid in st["total"]}))
+        for tid, st in sorted(by_theme_vids.items(), key=lambda kv: (-len(kv[1]["neg"]), -len(kv[1]["total"])))[:10]:
+            tot_n = len(st["total"])
+            neg_n = len(st["neg"])
+            comp_tot_n = len(st["comp_tot"])
+            comp_neg_n = len(st["comp_neg"])
+            if tot_n < 3:
                 continue
             tmeta = _CORE_THEMES_BY_ID.get(tid, {})
-            comp_dissat = (st["comp_neg"] / st["comp_tot"]) if st["comp_tot"] > 0 else (st["neg"] / st["total"])
-            demand_gap = min(0.95, max(0.25, (st["total"] / total_lbls) * 3.8 + 0.18))
+            comp_dissat = (comp_neg_n / comp_tot_n) if comp_tot_n > 0 else (neg_n / tot_n)
+            demand_gap = min(0.95, max(0.25, (tot_n / total_unique_voices) * 3.8 + 0.18))
             cands.append(
                 {
                     "opportunity_id": tid,
                     "name": f"{tmeta.get('name_cn', tid)}改良机会",
                     "demand_gap": round(demand_gap, 4),
-                    "dissatisfied_count": st["neg"],
-                    "total_count": st["total"],
+                    "dissatisfied_count": neg_n,
+                    "total_count": tot_n,
                     "competitor_weakness": round(comp_dissat, 4),
                     "market_growth": 0.68,
                     "feasibility": 0.78,
-                    "cross_site_gap": st["total"] >= 15,
+                    "cross_site_gap": tot_n >= 15,
                 }
             )
         if cands:

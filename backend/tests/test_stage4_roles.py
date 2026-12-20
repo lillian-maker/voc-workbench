@@ -45,7 +45,8 @@ class Stage4RolesTest(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         findings = ov["findings"]
-        self.assertEqual(len(findings), 8)
+        # PRD v1.2 Item 5: 5 risks + 2 pure advantages (THM-PQ-07 40% neg excluded from pure selling points)
+        self.assertEqual(len(findings), 7)
 
         for role in ROLES:
             notes = [f["role_note"][role] for f in findings]

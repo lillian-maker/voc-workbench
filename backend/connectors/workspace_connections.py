@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from ..core.auth_rbac import write_audit_log
 from ..core.db import Database
 from ..core.pii import redact_pii
+from ..core.text_clean import detect_language_code, hash_order_id, is_textless_order_log, normalize_voice_text
 from .adapters import AmazonCsvTransitionAdapter, SellerUploadAdapter, VoiceRecord
 from .oauth_runtime import DisconnectManager
 
@@ -343,36 +344,77 @@ def _note_for(p: Mapping[str, Any], public_reviews: int) -> str:
     return prefix + str(p["note_cn"])
 
 
-def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
+def list_connections(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    *,
+    exclude_domains: Sequence[str] = (),
+    exclude_codes: Sequence[str] = (),
+) -> Dict[str, Any]:
+    excluded_doms = {str(d).lower() for d in exclude_domains if d}
+    excluded_codes = {str(c).upper() for c in exclude_codes if c}
     conns = db.tenant_select(
         "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
     )
     latest: Dict[str, Mapping[str, Any]] = {}
     for c in conns:
-        latest.setdefault(str(c["platform"]), c)
-    voices = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+        plat = str(c["platform"])
+        if plat == "amazon_ads" and "D13" in excluded_codes:
+            continue
+        latest.setdefault(plat, c)
+    voices_raw = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+    voices = [
+        v
+        for v in voices_raw
+        if not is_textless_order_log(v.get("content_redacted"), v.get("source_domain"))
+        and str(v.get("source_domain") or "review").lower() not in excluded_doms
+    ]
+    orders_rows = (
+        []
+        if "D09" in excluded_codes
+        else db.tenant_select("orders", tenant_id=tenant_id, workspace_id=workspace_id)
+    )
     relay_routes = {
         r["connection_id"]: r["inbound_address"]
         for r in db.tenant_select("mail_relay_routes", tenant_id=tenant_id, workspace_id=workspace_id)
     }
     ad_rows: Dict[str, int] = {}
-    for r in db.fetch_all(
-        "SELECT connection_id, COUNT(*) AS n FROM ad_search_term_rows WHERE tenant_id = ? AND workspace_id = ? GROUP BY connection_id",
-        (tenant_id, workspace_id),
-    ):
-        ad_rows[r["connection_id"]] = int(r["n"])
+    if "D13" not in excluded_codes:
+        for r in db.fetch_all(
+            "SELECT connection_id, COUNT(*) AS n FROM ad_search_term_rows WHERE tenant_id = ? AND workspace_id = ? GROUP BY connection_id",
+            (tenant_id, workspace_id),
+        ):
+            ad_rows[r["connection_id"]] = int(r["n"])
 
     platforms = []
     for p in PLATFORM_CATALOG:
         c = latest.get(p["platform"])
-        owned = sum(1 for v in voices if v["platform"] == p["platform"] and v["source_domain"] in p["domains"])
-        public = sum(
+        owned = sum(
             1
             for v in voices
             if v["platform"] == p["platform"]
-            and v["source_domain"] in ("review", "social")
-            and v["source_domain"] not in p["domains"]
+            and v["source_domain"] in p["domains"]
+            and int(v.get("is_own_product") or 0) == 1
         )
+        # PRD 5.7: Seller Central card counts ONLY own public reviews (never competitor reviews).
+        # Social public platform (reddit) counts workspace social discussions.
+        if p["platform"] == "amazon":
+            public = sum(
+                1
+                for v in voices
+                if v["platform"] == "amazon"
+                and v["source_domain"] == "review"
+                and int(v.get("is_own_product") or 0) == 1
+            )
+        else:
+            public = sum(
+                1
+                for v in voices
+                if v["platform"] == p["platform"]
+                and v["source_domain"] in ("review", "social")
+                and v["source_domain"] not in p["domains"]
+            )
         connection = None
         if c is not None:
             connection = {
@@ -390,12 +432,14 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
             state_cn = "已连接"
         elif connection and p["mode"] == "relay" and connection["status"] == "pending_review":
             state_cn = "等待首封邮件"
+        elif p["mode"] == "public" and public > 0:
+            state_cn = "已接入"
         elif p["mode"] == "approval":
             state_cn = "审批过渡期"
         elif p["mode"] == "planned":
             state_cn = "即将开放"
         elif p["mode"] == "public":
-            state_cn = "接入中"
+            state_cn = "未接入"
         elif connection:
             state_cn = connection["status_cn"]
         else:
@@ -411,6 +455,7 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
                 "state_cn": state_cn,
                 "owned_records": owned,
                 "public_reviews": public,
+                "orders_count": sum(1 for o in orders_rows if str(o.get("platform") or "amazon") == p["platform"]),
                 "structured_rows": sum(n for cid, n in ad_rows.items() if c is not None and cid == c["connection_id"]),
                 "structured_label_cn": "广告搜索词" if p["platform"] == "amazon_ads" else None,
                 "connection": connection,
@@ -420,7 +465,8 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
     for v in voices:
         dom = str(v.get("source_domain") or "review").lower()
         domain_counts[dom] = domain_counts.get(dom, 0) + 1
-    return {"platforms": platforms, "domain_counts": domain_counts}
+    domain_counts["orders_fact"] = len(orders_rows)
+    return {"platforms": platforms, "domain_counts": domain_counts, "orders_count": len(orders_rows)}
 
 
 class _DbPurger:
@@ -638,12 +684,48 @@ def import_upload(
         for n, rec in enumerate(parsed.valid_records, start=1):
             sku = (rec.sku if isinstance(rec, VoiceRecord) else rec.get("sku")) or ""
             product = by_sku.get(sku.strip().upper()) or (own[0] if not sku and len(own) == 1 else None)
-            is_voice = isinstance(rec, VoiceRecord) and rec.record_type in _RECORD_DOMAIN
-            if is_voice and product is None:
+            is_order_fact = isinstance(rec, VoiceRecord) and (
+                code == "D09" or is_textless_order_log(rec.text, _RECORD_DOMAIN.get(rec.record_type))
+            )
+            is_voice = isinstance(rec, VoiceRecord) and (not is_order_fact) and rec.record_type in _RECORD_DOMAIN
+            if (is_voice or is_order_fact) and product is None:
                 errors.append(_row_error(n + 1, "sku", "SKU_NOT_MONITORED"))
                 continue
-            if is_voice:
-                text_redacted, findings = redact_pii(rec.text)
+            if is_order_fact:
+                # PRD v1.2 Iron Rule 2: textless order status logs go to `orders` table with one-way hashed order ID.
+                ord_hash = hash_order_id(tenant_id, str(rec.external_id or f"{upload_id}_{n}"))
+                status_val = str(
+                    rec.metadata.get("order_status")
+                    or rec.metadata.get("order-status")
+                    or (
+                        re.search(r"status\s*=\s*([A-Za-z_-]+)", str(rec.text or ""), re.IGNORECASE).group(1)
+                        if re.search(r"status\s*=\s*([A-Za-z_-]+)", str(rec.text or ""), re.IGNORECASE)
+                        else "Shipped"
+                    )
+                )
+                conn.execute(
+                    """INSERT OR IGNORE INTO orders(
+                        order_row_id, tenant_id, workspace_id, product_id, upload_id,
+                        order_id_hash, platform, site, country_code, order_status, ordered_at
+                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        f"{upload_id}_{n:05d}",
+                        tenant_id,
+                        workspace_id,
+                        product["product_id"],
+                        upload_id,
+                        ord_hash,
+                        "amazon",
+                        product["site"],
+                        product["country_code"],
+                        status_val,
+                        rec.created_at,
+                    ),
+                )
+            elif is_voice:
+                cleaned_text = normalize_voice_text(rec.text)
+                text_redacted, findings = redact_pii(cleaned_text)
+                src_lang, src_locale = detect_language_code(text_redacted, product["country_code"])
                 voice_id = f"{upload_id}_{n:05d}"
                 conn.execute(
                     """INSERT INTO voices(
@@ -655,9 +737,9 @@ def import_upload(
                     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         voice_id, tenant_id, workspace_id, product["product_id"], _RECORD_DOMAIN[rec.record_type],
-                        "amazon", product["site"], product["country_code"], "en", "en-US",
+                        "amazon", product["site"], product["country_code"], src_lang, src_locale,
                         rec.created_at, rec.rating, int(product["is_own_product"]), 0,
-                        text_redacted, None, text_redacted,
+                        text_redacted, text_redacted if src_lang == "zh" else None, text_redacted if src_lang == "en" else None,
                         now, findings, hashlib.sha256(f"{code}:{rec.external_id}:{text_redacted}".encode()).hexdigest()[:32],
                     ),
                 )
@@ -717,6 +799,11 @@ def withdraw_upload(
     ]
     with db.transaction() as conn:
         removed = _purge_voices(conn, tenant_id, workspace_id, voice_ids)
+        cur_ord = conn.execute(
+            "DELETE FROM orders WHERE tenant_id = ? AND workspace_id = ? AND upload_id = ?",
+            (tenant_id, workspace_id, upload_id),
+        )
+        removed += cur_ord.rowcount
         cur = conn.execute(
             "DELETE FROM seller_table_rows WHERE tenant_id = ? AND workspace_id = ? AND upload_id = ?",
             (tenant_id, workspace_id, upload_id),

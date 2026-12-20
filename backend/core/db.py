@@ -52,6 +52,7 @@ TENANT_SCOPED_TABLES: FrozenSet[str] = frozenset(
         "workspace_onboarding",
         "collection_jobs",
         "action_handoff_snapshots",
+        "orders",
     }
 )
 

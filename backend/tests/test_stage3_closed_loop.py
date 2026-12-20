@@ -65,28 +65,34 @@ class Stage3ClosedLoopTests(unittest.TestCase):
         self.assertEqual(st, 200)
         urgent = {f["theme_id"]: f for f in ov["findings"] if f["layer"] == "urgent"}
 
-        # THM-PQ-10: own 10.42% (5/48) vs comp median 12.50% -> better by 2.1pp (NEVER worse +50pp!)
+        # PRD v1.2 Item 3: Competitor comparison uses public-review apples-to-apples (own public review rate vs comp median)
+        # THM-PQ-10: own all-channel 10.42% (5/48), own public-review 7.89% (3/38) vs comp public median 12.50% -> better by 4.6pp
         leak = urgent["THM-PQ-10"]
         self.assertAlmostEqual(leak["rate_pct"], 10.42)
+        self.assertAlmostEqual(leak["own_public_rate_pct"], 7.89)
         self.assertAlmostEqual(leak["competitor_median_rate_pct"], 12.5)
-        self.assertAlmostEqual(leak["delta_vs_comp_pp"], -2.1)
-        self.assertIn("优于竞品中位 2.1pp", leak["priority_reason"])
+        self.assertAlmostEqual(leak["delta_vs_comp_pp"], -4.6)
+        self.assertIn("优于竞品中位 4.6pp", leak["priority_reason"])
         self.assertNotIn("差于竞品", leak["priority_reason"])
         self.assertNotIn("近 21 天上升", leak["priority_reason"])
 
-        # THM-PQ-05: own 14.58% (7/48) vs comp median 12.50% -> worse by +2.1pp
+        # THM-PQ-05: own all-channel 14.58% (7/48), own public-review vs comp public median 12.50%
         core = urgent["THM-PQ-05"]
         self.assertAlmostEqual(core["rate_pct"], 14.58)
         self.assertAlmostEqual(core["competitor_median_rate_pct"], 12.5)
-        self.assertAlmostEqual(core["delta_vs_comp_pp"], 2.1)
-        self.assertIn("差于竞品中位 +2.1pp", core["priority_reason"])
+        self.assertAlmostEqual(
+            core["delta_vs_comp_pp"],
+            round(core["own_public_rate_pct"] - core["competitor_median_rate_pct"], 1),
+        )
 
-        # THM-UD-06: own 10.42% (5/48) vs comp median 0.00% -> worse by +10.4pp
+        # THM-UD-06: own all-channel 10.42% (5/48), own public-review vs comp public median 0.00%
         fit = urgent["THM-UD-06"]
         self.assertAlmostEqual(fit["rate_pct"], 10.42)
         self.assertAlmostEqual(fit["competitor_median_rate_pct"], 0.0)
-        self.assertAlmostEqual(fit["delta_vs_comp_pp"], 10.4)
-        self.assertIn("差于竞品中位 +10.4pp", fit["priority_reason"])
+        self.assertAlmostEqual(
+            fit["delta_vs_comp_pp"],
+            round(fit["own_public_rate_pct"] - fit["competitor_median_rate_pct"], 1),
+        )
 
     def test_countable_voice_breakdown_explains_38_vs_40(self) -> None:
         st, ov = self._get("/api/v1/workbench/overview")

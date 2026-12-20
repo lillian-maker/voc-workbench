@@ -65,9 +65,23 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(300)
             counter_sec = dlg.locator("section[aria-label='反面原话']").inner_text()
             runner.check(
-                "抽屉：展示反面原话与机器翻译对照",
-                "反面原话" in counter_sec and "[机器翻译]" in counter_sec,
+                "抽屉：P0 安全红线项豁免反面好评",
+                "免展示反面好评" in counter_sec,
                 counter_sec.replace("\n", " ")[:160],
+            )
+            pg.keyboard.press("Escape")
+            pg.wait_for_timeout(200)
+            # Non-P0 regular risk drawer MUST still show counter quotes + translation
+            pg.locator("section", has=pg.locator("#urgent-heading")).locator("article").nth(1).locator("button.card-link-btn").click()
+            pg.wait_for_selector("[role=dialog]")
+            dlg2 = pg.get_by_role("dialog")
+            dlg2.get_by_role("tab", name="原话核验", exact=False).click()
+            pg.wait_for_timeout(300)
+            counter_sec2 = dlg2.locator("section[aria-label='反面原话']").inner_text()
+            runner.check(
+                "抽屉：常规风险展示反面原话与机器翻译对照",
+                "反面原话" in counter_sec2 and "[机器翻译]" in counter_sec2,
+                counter_sec2.replace("\n", " ")[:160],
             )
             pg.keyboard.press("Escape")
 

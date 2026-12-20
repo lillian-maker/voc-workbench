@@ -80,13 +80,10 @@ class Stage2OverviewTests(unittest.TestCase):
     def test_layer2_opportunities_have_zero_negative_stem_leakage(self) -> None:
         ov = self._get("/api/v1/workbench/overview", {"all": "1"})
         opps = [f for f in ov["findings"] if f["layer"] == "opportunity"]
-        self.assertEqual(len(opps), 3)
-        battery = next(f for f in opps if f["theme_id"] == "THM-PQ-07")
-        self.assertEqual(battery["title"], "电池续航与充电表现")
-        self.assertEqual(battery["theme_name"], "电池续航与充电表现")
-        self.assertEqual(battery["negative_label"], "电池续航与充电异常")
-        self.assertNotIn("异常", battery["title"])
-        self.assertNotIn("异常", battery["summary"])
+        # PRD v1.2 Item 5: Unified polarity state machine (<= 25% within-theme negative rate) keeps ONLY pure advantages
+        # (excludes THM-PQ-07 which has 40% negative rate -> 2 pure advantages on WarmSprout demo)
+        self.assertEqual(len(opps), 2)
+        self.assertNotIn("THM-PQ-07", [f["theme_id"] for f in opps])
         for opp in opps:
             self.assertNotIn("（竞品短板反击）", opp["title"])
             self.assertNotIn("暖芽便携恒温温奶器 Pro", opp["title"])
@@ -128,10 +125,8 @@ class Stage2OverviewTests(unittest.TestCase):
         self.assertEqual(ov["own_voices_count"], 48)
         self.assertEqual(ov["competitor_review_voices_count"], 120)
         self.assertEqual(ov["competitor_voices_count"], 120)
-        self.assertEqual(
-            ov["own_review_voices_count"] + ov["competitor_review_voices_count"],
-            sources["review"],
-        )
+        # PRD v1.2 Item 3: Overview channel dropdown counts OWN voices only (never mixing competitor reviews)
+        self.assertEqual(ov["own_review_voices_count"], sources["review"])
         private_sum = sum(cnt for dom, cnt in sources.items() if dom != "review")
         self.assertEqual(ov["own_private_voices_count"], private_sum)
         self.assertEqual(ov["own_voices_count"] + ov["competitor_voices_count"], ov["total_voices"])

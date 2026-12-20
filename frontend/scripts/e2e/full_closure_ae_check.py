@@ -315,9 +315,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.goto(f"{base_url}/#/connectors?focus=logistics")
                 pg.wait_for_selector("[data-testid=connectors-extensible-section]", timeout=8000)
                 ext_sec = pg.locator("[data-testid=connectors-extensible-section]")
-                ext_sec.get_by_role("button", name="查看演示示例预览").click()
-                pg.wait_for_selector("[data-testid=connectors-extensible-demo]", timeout=5000)
-                ext_demo_text = pg.locator("[data-testid=connectors-extensible-demo]").inner_text()
+                ext_sec.locator("button:has-text('查看示例效果')").first.click()
+                pg.wait_for_selector("[role=dialog]", timeout=5000)
+                ext_demo_text = pg.locator("[role=dialog]").inner_text()
+                pg.keyboard.press("Escape")
+                pg.wait_for_timeout(200)
 
                 # Trigger single-source freshness sync in ConnectorsPage
                 pg.locator("[data-testid=connectors-sync-all-stale-btn]").click()
@@ -334,8 +336,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     for o in pg.get_by_label("按数据渠道筛选").locator("option").all()
                 ]
                 runner.check(
-                    "旅程 4.1（数据源单源同步与扩展能力隔离）：数据源页独立隔离未接入能力与示例预览；同步后总览过期条与渠道滞后标记全清零",
-                    "演示示例 · 非真实店铺数据" in ext_demo_text
+                    "旅程 4.1（数据源单源同步与扩展能力隔离）：数据源页独立隔离未接入能力与示例预览弹窗；同步后总览过期条与渠道滞后标记全清零",
+                    "示例数据" in ext_demo_text
+                    and "不计入" in ext_demo_text
                     and stale_btn_gone
                     and ov_stale_gone
                     and all("天前" not in o for o in ch_opts_synced),

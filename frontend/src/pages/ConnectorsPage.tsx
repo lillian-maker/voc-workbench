@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   DataLineageMeta,
-  DataMode,
   ExtendedScenariosMeta,
   FailureKind,
   getConnections,
@@ -18,17 +17,16 @@ import {
   UploadRecord,
   UploadResult,
 } from '../api/client';
+import { IsolatedSamplePreview } from '../config/workbenchConfig';
 import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
+import { SamplePreviewModal } from '../components/SamplePreviewModal';
 import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
 import { parseHashSearchParams } from '../api/routeParams';
-import { SAMPLE_SCENARIO_TILES } from '../data/mockData';
 
 interface Props {
   routeSearch?: string;
   refreshVersion?: number;
-  dataMode?: DataMode;
-  onDataModeChange?: (mode: DataMode) => void;
   onDataMutated?: () => void;
   onToast: (msg: string) => void;
 }
@@ -86,8 +84,6 @@ const badgeFor = (state: string) =>
 export const ConnectorsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
-  dataMode,
-  onDataModeChange,
   onDataMutated,
   onToast,
 }) => {
@@ -104,7 +100,7 @@ export const ConnectorsPage: React.FC<Props> = ({
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
   const [uploadsFailure, setUploadsFailure] = useState<FailureKind | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [showExtensiblePreview, setShowExtensiblePreview] = useState(false);
+  const [samplePreviewKey, setSamplePreviewKey] = useState<IsolatedSamplePreview['key'] | null>(null);
   const [syncingAllStale, setSyncingAllStale] = useState(false);
   const [disconnectTarget, setDisconnectTarget] = useState<PlatformConnection | null>(null);
   const [deleteData, setDeleteData] = useState(false);
@@ -428,7 +424,7 @@ export const ConnectorsPage: React.FC<Props> = ({
         )}
       </div>
 
-      <DataLineageBar lineage={dataLineage} dataMode={dataMode} onChangeMode={onDataModeChange} />
+      <DataLineageBar lineage={dataLineage} />
 
       {focusMeta && (
         <div
@@ -694,11 +690,11 @@ export const ConnectorsPage: React.FC<Props> = ({
         const connectedExtCount = [logi?.connected, qa?.connected, ai?.connected].filter(Boolean).length;
         const extItems = [
           {
-            key: 'logistics',
+            key: 'logistics' as const,
             name: '物流与包装破损',
             connected: Boolean(logi?.connected),
             isCalibrated: Boolean(logi?.is_calibrated),
-            empiricalLabel: '100% 真实履约',
+            empiricalLabel: '真实履约',
             headline: logi?.connected ? logi.headline : null,
             liveDetail: logi?.connected ? logi.detail : null,
             prereq: '前置条件：补齐承运商物流轨迹、仓储履约时效与破损理赔字段（已连接的 Shopify 独立站暂仅含基础订单与退货原因）',
@@ -708,32 +704,32 @@ export const ConnectorsPage: React.FC<Props> = ({
             cta: logi?.connected ? '上传或替换生产批次 / 履约表' : '去上传物流/理赔 CSV',
           },
           {
-            key: 'qa',
+            key: 'qa' as const,
             name: '站内问答与售前顾虑',
             connected: Boolean(qa?.connected),
             isCalibrated: Boolean(qa?.is_calibrated),
-            empiricalLabel: '100% 真实工单',
+            empiricalLabel: '真实工单',
             headline: qa?.connected ? qa.headline : null,
             liveDetail: qa?.connected ? qa.detail : null,
             prereq: '前置条件：公开商品问答采集通道开通或客服工单含售前咨询标签',
             required: '所需数据源：Amazon / 站点商品页买家问答（Q&A）或售前工单',
             sampleHint: '接入后自动汇总高频未解售前顾虑，辅助详情页 FAQ 与客服话术前置。',
-            onOpen: () => setShowExtensiblePreview(true),
-            cta: '查看演示形态',
+            onOpen: () => setSamplePreviewKey('qa'),
+            cta: '查看示例效果',
           },
           {
-            key: 'ai_visibility',
+            key: 'ai_visibility' as const,
             name: 'AI 搜索口碑可见度',
             connected: Boolean(ai?.connected),
             isCalibrated: Boolean(ai?.is_calibrated),
-            empiricalLabel: '100% 真实跑测',
+            empiricalLabel: '真实跑测',
             headline: ai?.connected ? ai.headline : null,
             liveDetail: ai?.connected ? ai.detail : null,
             prereq: '前置条件：配置主流 AI 问答平台监测账号并启动周期实测',
             required: '所需数据源：主流 AI 问答平台品类推荐监测结果',
             sampleHint: '接入后自动跟踪品牌在 AI 搜索问答中的品类推荐位次与提及情感。',
-            onOpen: () => setShowExtensiblePreview(true),
-            cta: '查看演示形态',
+            onOpen: () => setSamplePreviewKey('ai_visibility'),
+            cta: '查看示例效果',
           },
         ];
 
@@ -758,20 +754,10 @@ export const ConnectorsPage: React.FC<Props> = ({
                 </div>
                 <p className="page-subtitle">
                   {connectedExtCount > 0
-                    ? '以下 3 项扩展能力依据工作区真实入库与推算校准状态动态点亮；未接入项不参与统计且不显示 0。'
+                    ? '以下 3 项扩展能力依据工作区真实入库状态动态点亮；未接入项不参与统计且不显示 0，可独立预览示例效果。'
                     : '以下 3 项场景尚未接入真实数据源，当前不参与总览、商品与报告统计；补齐前置数据源后自动解锁。'}
                 </p>
               </div>
-              {connectedExtCount < 3 && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  aria-expanded={showExtensiblePreview}
-                  onClick={() => setShowExtensiblePreview((v) => !v)}
-                >
-                  {showExtensiblePreview ? '收起演示示例预览' : '查看演示示例预览'}
-                </button>
-              )}
             </div>
 
             <div className="grid-3">
@@ -790,7 +776,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                         <>
                           <span className="badge badge-success">已接入</span>
                           <span className={`badge ${item.isCalibrated ? 'badge-warning' : 'badge-info'}`}>
-                            {item.isCalibrated ? '推算校准数据' : item.empiricalLabel}
+                            {item.isCalibrated ? '预览数据' : item.empiricalLabel}
                           </span>
                         </>
                       ) : (
@@ -821,41 +807,25 @@ export const ConnectorsPage: React.FC<Props> = ({
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>
                         {item.sampleHint}
                       </div>
-                      <div style={{ paddingTop: 4 }}>
+                      <div className="row" style={{ paddingTop: 4, gap: 6, flexWrap: 'wrap' }}>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={item.onOpen}>
                           {item.cta} →
                         </button>
+                        {item.key === 'logistics' && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => setSamplePreviewKey('logistics')}
+                          >
+                            查看示例效果
+                          </button>
+                        )}
                       </div>
                     </>
                   )}
                 </div>
               ))}
             </div>
-
-            {showExtensiblePreview && (
-              <div className="card-subtle stack-sm" role="note" data-testid="connectors-extensible-demo" style={{ padding: 12 }}>
-                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <span className="badge badge-warning">演示示例 · 非真实店铺数据</span>
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                    以下仅用于演示接入后的指标卡片形态，不会计入任何真实报表或交接任务。
-                  </span>
-                </div>
-                <div className="grid-2">
-                  {SAMPLE_SCENARIO_TILES.map((tile) => (
-                    <div key={tile.id} className="card stack-xs" style={{ padding: 12 }}>
-                      <div className="row-between">
-                        <strong style={{ fontSize: 'var(--text-sm)' }}>{tile.name}</strong>
-                        <span className="sample-note">示例数据</span>
-                      </div>
-                      <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--chart-blue-1)' }}>
-                        演示形态：{tile.headline}
-                      </div>
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{tile.metricText}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </section>
         );
       })()}
@@ -864,7 +834,7 @@ export const ConnectorsPage: React.FC<Props> = ({
         <div>
           <h2 className="section-title">上传数据文件</h2>
           <p className="page-subtitle">
-            Amazon 接口审批完成前，可上传后台导出的订单、退货与反馈报告；也可上传生产批次、问卷推荐分、能力标签与成本表。单个文件不超过 2 MB。
+            Amazon 接口审批完成前，可上传后台导出的订单、退货与反馈报告；也可上传生产批次、问卷推荐分、能力标签与成本表。单个文件不超过 2 MB。所有订单号入库前自动执行单向哈希脱敏，订单流水独立入库用于退货率核算，不会混入客户原话统计。
           </p>
         </div>
         <div className="grid-2">
@@ -1189,6 +1159,11 @@ export const ConnectorsPage: React.FC<Props> = ({
             </div>
         </Dialog>
       )}
+      <SamplePreviewModal
+        previewKey={samplePreviewKey}
+        onClose={() => setSamplePreviewKey(null)}
+        onGoConnect={() => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+      />
     </div>
   );
 };

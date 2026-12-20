@@ -59,6 +59,114 @@ _EMAIL_RE: Pattern[str] = re.compile(
 )
 
 _AMAZON_ORDER_RE: Pattern[str] = re.compile(r"\b\d{3}-\d{7}-\d{7}\b")
+_PLAIN_ORDER_ID_RE: Pattern[str] = re.compile(r"\bord_[A-Za-z0-9_]{6,}\b")
+
+_ADDRESS_NON_STREET_WORDS = frozenset(
+    {
+        "min", "mins", "minute", "minutes", "sec", "secs", "second", "seconds",
+        "hr", "hrs", "hour", "hours", "day", "days", "week", "weeks",
+        "month", "months", "year", "years", "time", "times", "cycle", "cycles",
+        "bottle", "bottles", "part", "parts", "piece", "pieces", "pack", "packs",
+        "foot", "feet", "ft", "inch", "inches", "cm", "mm", "oz", "ml", "lb", "lbs",
+        "star", "stars", "mode", "modes", "setting", "settings", "step", "steps",
+        "steril", "sternen", "stunden", "tage", "monate", "flaschen", "von", "bis", "zu",
+        "heures", "jours", "mois", "ans", "biberons", "avec", "pour", "de", "la", "le", "les",
+        "and", "or", "to", "of", "in", "on", "at", "for", "with", "the", "a", "an",
+        "my", "our", "your", "his", "her", "its", "is", "are", "was", "were", "be",
+        "have", "has", "had", "do", "does", "did", "can", "will", "would", "could",
+        "maybe", "about", "almost", "around", "only", "just", "over", "under", "more", "less",
+        "all", "both", "each", "every", "other", "another", "first", "last", "next", "new", "old",
+    }
+)
+
+_EN_ADDRESS_FULL_RE: Pattern[str] = re.compile(
+    r"\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?P<street>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,2})\s+"
+    r"(?P<suffix>Street|Avenue|Road|Boulevard|Drive|Lane|Court|Terrace|Parkway|Highway|Way|Place)"
+    r"(?=$|[\s,;.)!?])"
+    r"(?:(?:,\s*|\s+)(?:Apt\.?|Unit|Suite|Ste\.?|#)\s*[A-Za-z0-9-]+)?"
+    r"(?:,\s*[A-Za-z .'-]+,\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?)?",
+    re.IGNORECASE,
+)
+
+# Abbreviated suffixes require TitleCase street name + strict trailing boundary so
+# `5 foot drain hose`, `4 bottles plus`, `20 min steaming`, `72 Stunden steril` NEVER match.
+_EN_ADDRESS_ABBR_RE: Pattern[str] = re.compile(
+    r"\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?P<street>[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,2})\s+"
+    r"(?P<suffix>St\.?|Ave\.?|Rd\.?|Blvd\.?|Dr\.?|Ln\.?|Ct\.?|Ter\.?|Pl\.?|Pkwy\.?)"
+    r"(?=$|[\s,;.)!?])"
+    r"(?:(?:,\s*|\s+)(?:Apt\.?|Unit|Suite|Ste\.?|#)\s*[A-Za-z0-9-]+)?"
+    r"(?:,\s*[A-Za-z .'-]+,\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?)?"
+)
+
+_FR_ADDRESS_RE: Pattern[str] = re.compile(
+    r"\b\d{1,5}(?:\s*(?:bis|ter))?\s+"
+    r"(?:Rue|Avenue|Boulevard|Chemin|Allée|Impasse)\s+"
+    r"[A-Za-zÀ-ÖØ-öø-ÿ0-9.'-]+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ0-9.'-]+){0,4}"
+    r"(?=$|[\s,;.)!?])"
+    r"(?:,?\s*\d{5}\s+[A-Za-zÀ-ÖØ-öø-ÿ-]+)?",
+    re.IGNORECASE,
+)
+
+_ZH_ADDRESS_RE: Pattern[str] = re.compile(
+    r"(?:[\u4e00-\u9fff]{2,6}(?:省|市|自治区))?"
+    r"[\u4e00-\u9fff]{2,8}(?:市|区|县)"
+    r"[\u4e00-\u9fff0-9A-Za-z]{1,20}(?:路|街|大道|巷|弄|胡同|园区|科技园|小区|村)"
+    r"(?:[\u4e00-\u9fff0-9A-Za-z-]{0,16}(?:号|栋|幢|单元|楼|层|室))+"
+)
+
+_ADDRESS_PATTERNS: Tuple[Pattern[str], ...] = (
+    _EN_ADDRESS_FULL_RE,
+    _EN_ADDRESS_ABBR_RE,
+    _FR_ADDRESS_RE,
+    _ZH_ADDRESS_RE,
+)
+
+
+def _is_valid_en_address_match(match: re.Match) -> bool:
+    """Reject product/time/unit false positives while preserving genuine English street addresses."""
+    street = (match.group("street") or "").strip()
+    suffix = (match.group("suffix") or "").strip()
+    tokens = [t.strip(".").lower() for t in street.split() if t.strip(".")]
+    if not tokens:
+        return False
+    if tokens[0] in _ADDRESS_NON_STREET_WORDS or tokens[-1] in _ADDRESS_NON_STREET_WORDS:
+        return False
+    # Common words `way` / `place` require capitalized street + suffix (e.g. `120 Sunset Way`)
+    if suffix.lower() in ("way", "place") and not (street[0].isupper() and suffix[0].isupper()):
+        return False
+    # Guard against `Dr. Browns` brand mentions
+    if suffix.lower().rstrip(".") == "dr":
+        tail = match.string[match.end() : match.end() + 12].lstrip().lower()
+        if tail.startswith("brown"):
+            return False
+    return True
+
+
+def _redact_addresses(text: str) -> Tuple[str, int]:
+    total = 0
+
+    def _en_repl(m: re.Match) -> str:
+        nonlocal total
+        if not _is_valid_en_address_match(m):
+            return m.group(0)
+        total += 1
+        return "[地址]"
+
+    out = _EN_ADDRESS_FULL_RE.sub(_en_repl, text)
+    out = _EN_ADDRESS_ABBR_RE.sub(_en_repl, out)
+    out, c_fr = _FR_ADDRESS_RE.subn("[地址]", out)
+    total += c_fr
+    out, c_zh = _ZH_ADDRESS_RE.subn("[地址]", out)
+    total += c_zh
+    return out, total
+
+
+def _has_address_pii(text: str) -> bool:
+    for pat in (_EN_ADDRESS_FULL_RE, _EN_ADDRESS_ABBR_RE):
+        for m in pat.finditer(text):
+            if _is_valid_en_address_match(m):
+                return True
+    return bool(_FR_ADDRESS_RE.search(text) or _ZH_ADDRESS_RE.search(text))
 
 _PHONE_PATTERNS: Tuple[Pattern[str], ...] = (
     # International E.164 / spaced (+1-415-555-0199, +86 138-1234-5678, +33 6 12 34 56 78)
@@ -73,33 +181,6 @@ _PHONE_PATTERNS: Tuple[Pattern[str], ...] = (
     re.compile(r"(?<!\d)(?:\(\d{3}\)\s*|\d{3}[-.\s])\d{3}[-.\s]\d{4}(?!\d)"),
     # French 10-digit phone: 06 12 34 56 78 / 01.42.68.55.00
     re.compile(r"(?<!\d)0[1-9](?:[\s.-]\d{2}){4}(?!\d)"),
-)
-
-_ADDRESS_PATTERNS: Tuple[Pattern[str], ...] = (
-    # English street address (+ optional Apt/Suite + City, ST ZIP)
-    re.compile(
-        r"\b\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,4}\s+"
-        r"(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Drive|Dr\.?|"
-        r"Lane|Ln\.?|Court|Ct\.?|Way|Terrace|Ter\.?|Place|Pl\.?|Parkway|Pkwy\.?)"
-        r"(?:(?:,\s*|\s+)(?:Apt\.?|Unit|Suite|Ste\.?|#)\s*[A-Za-z0-9-]+)?"
-        r"(?:,\s*[A-Za-z .'-]+,\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?)?",
-        re.IGNORECASE,
-    ),
-    # French street address (e.g., 12 Rue de la Paix, 75002 Paris)
-    re.compile(
-        r"\b\d{1,5}(?:\s*(?:bis|ter))?\s+"
-        r"(?:Rue|Avenue|Ave\.?|Boulevard|Bd\.?|Place|Chemin|Allée|Impasse)\s+"
-        r"[A-Za-zÀ-ÖØ-öø-ÿ0-9.'-]+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ0-9.'-]+){0,5}"
-        r"(?:,?\s*\d{5}\s+[A-Za-zÀ-ÖØ-öø-ÿ-]+)?",
-        re.IGNORECASE,
-    ),
-    # Chinese street address (e.g., 北京市朝阳区建国路88号3单元502室, 上海市浦东新区张江路100号)
-    re.compile(
-        r"(?:[\u4e00-\u9fff]{2,6}(?:省|市|自治区))?"
-        r"[\u4e00-\u9fff]{2,8}(?:市|区|县)"
-        r"[\u4e00-\u9fff0-9A-Za-z]{1,20}(?:路|街|大道|巷|弄|胡同|园区|科技园|小区|村)"
-        r"(?:[\u4e00-\u9fff0-9A-Za-z-]{0,16}(?:号|栋|幢|单元|楼|层|室))+"
-    ),
 )
 
 _EN_FR_GREETING_RE: Pattern[str] = re.compile(
@@ -154,8 +235,10 @@ def redact_pii(text: str) -> Tuple[str, int]:
     redacted, count = _EMAIL_RE.subn("[邮箱]", redacted)
     findings += count
 
-    # 3. Amazon Order IDs -> [订单号]
+    # 3. Amazon & Plaintext Order IDs -> [订单号]
     redacted, count = _AMAZON_ORDER_RE.subn("[订单号]", redacted)
+    findings += count
+    redacted, count = _PLAIN_ORDER_ID_RE.subn("[订单号]", redacted)
     findings += count
 
     # 4. Phone numbers -> [电话]
@@ -163,10 +246,9 @@ def redact_pii(text: str) -> Tuple[str, int]:
         redacted, count = pattern.subn("[电话]", redacted)
         findings += count
 
-    # 5. Street addresses -> [地址]
-    for pattern in _ADDRESS_PATTERNS:
-        redacted, count = pattern.subn("[地址]", redacted)
-        findings += count
+    # 5. Street addresses -> [地址] (word-boundary & non-product-word guarded)
+    redacted, count = _redact_addresses(redacted)
+    findings += count
 
     # 6. Greeting / sign-off names -> [姓名]
     def _replace_greeting(match: re.Match) -> str:
@@ -211,16 +293,14 @@ def assert_zero_pii(text: str) -> bool:
         leaks.append("url")
     if _EMAIL_RE.search(text):
         leaks.append("email")
-    if _AMAZON_ORDER_RE.search(text):
+    if _AMAZON_ORDER_RE.search(text) or _PLAIN_ORDER_ID_RE.search(text):
         leaks.append("amazon_order_id")
     for pattern in _PHONE_PATTERNS:
         if pattern.search(text):
             leaks.append("phone")
             break
-    for pattern in _ADDRESS_PATTERNS:
-        if pattern.search(text):
-            leaks.append("address")
-            break
+    if _has_address_pii(text):
+        leaks.append("address")
 
     for match in _EN_FR_GREETING_RE.finditer(text):
         if match.group(2).strip().lower() not in _NON_PERSON_ROLES:
