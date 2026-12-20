@@ -36,15 +36,18 @@ _PLATFORM_CN = {
     "zendesk": "Zendesk",
     "edesk": "eDesk",
     "tiktok": "TikTok Shop",
+    "reddit": "Reddit",
 }
 _DOMAIN_CN = {
     "review": "公开评论",
+    "social": "社区讨论",
     "return": "退货原因",
     "buyer_message": "买家消息",
     "service_ticket": "客服工单",
     "order": "订单备注",
     "qa": "站内问答",
 }
+_PUBLIC_SOURCE_DOMAINS = frozenset({"review", "social", "qa", "ai_visibility"})
 _SAFETY_THEME_IDS = {"THM-PQ-01", "THM-PQ-02", "THM-PQ-03"}
 # Dual-state positive labels for all 60 core themes so Layer-2 opportunity cards never leak negative stems.
 THEME_POSITIVE_LABELS: Dict[str, str] = {
@@ -235,7 +238,7 @@ def filter_voices(
         if country_norm and str(v.get("country_code") or "").upper() != country_norm:
             continue
         if source_norm == "private_all":
-            if str(v.get("source_domain") or "review").lower() == "review":
+            if str(v.get("source_domain") or "review").lower() in _PUBLIC_SOURCE_DOMAINS:
                 continue
         elif source_norm and str(v.get("source_domain") or "").lower() != source_norm:
             continue

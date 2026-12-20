@@ -366,7 +366,13 @@ def list_connections(db: Database, tenant_id: str, workspace_id: str) -> Dict[st
     for p in PLATFORM_CATALOG:
         c = latest.get(p["platform"])
         owned = sum(1 for v in voices if v["platform"] == p["platform"] and v["source_domain"] in p["domains"])
-        public = sum(1 for v in voices if v["platform"] == p["platform"] and v["source_domain"] == "review" and "review" not in p["domains"])
+        public = sum(
+            1
+            for v in voices
+            if v["platform"] == p["platform"]
+            and v["source_domain"] in ("review", "social")
+            and v["source_domain"] not in p["domains"]
+        )
         connection = None
         if c is not None:
             connection = {

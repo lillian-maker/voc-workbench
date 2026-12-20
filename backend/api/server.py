@@ -254,14 +254,15 @@ class VocApiRouter:
         own_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 1}
         own_voices = [v for v in voices if str(v.get("product_id")) in own_ids]
         comp_voices = [v for v in voices if str(v.get("product_id")) not in own_ids]
+        _public_domains = ("review", "social", "qa", "ai_visibility")
         own_review_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() == "review"]
-        own_private_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() != "review"]
+        own_private_voices = [v for v in own_voices if str(v.get("source_domain") or "review").lower() not in _public_domains]
         comp_review_voices = [v for v in comp_voices if str(v.get("source_domain") or "review").lower() == "review"]
         raw_labels = self.db.tenant_select("label_results", tenant_id=tenant_id, workspace_id=workspace_id)
         cnt_vids = {str(lb["voice_id"]) for lb in countable_labels(raw_labels)}
         own_countable_voices = [v for v in own_voices if str(v["voice_id"]) in cnt_vids]
         own_countable_private = [
-            v for v in own_countable_voices if str(v.get("source_domain") or "review").lower() != "review"
+            v for v in own_countable_voices if str(v.get("source_domain") or "review").lower() not in _public_domains
         ]
         return {
             "capability": "voc.get_overview",
@@ -489,7 +490,7 @@ class VocApiRouter:
         if params.get("source_domain"):
             sd = str(params["source_domain"]).strip().lower()
             if sd == "private_all":
-                where_parts.append("source_domain != 'review'")
+                where_parts.append("source_domain NOT IN ('review', 'social', 'qa', 'ai_visibility')")
             elif sd != "all":
                 where_parts.append("source_domain = ?")
                 bind_params.append(sd)
@@ -1487,7 +1488,11 @@ class VocApiRouter:
             ai_runs = self.db.tenant_select("ai_visibility_runs", tenant_id=tenant_id, workspace_id=workspace_id)
             uploads_ws = self.db.tenant_select("seller_uploads", tenant_id=tenant_id, workspace_id=workspace_id)
             has_public_reviews = any(str(v.get("source_domain") or "") == "review" for v in voices_ws)
-            has_social = any(str(v.get("platform") or "").lower() in ("reddit", "tiktok", "youtube", "instagram") for v in voices_ws)
+            has_social = any(
+                str(v.get("platform") or "").lower() in ("reddit", "tiktok", "youtube", "instagram")
+                or str(v.get("source_domain") or "").lower() == "social"
+                for v in voices_ws
+            )
             has_ai_vis = len(ai_runs) > 0
             has_logistics_batch = any(str(u.get("dataset_code") or "").upper() in ("D10", "D12", "D13") for u in uploads_ws)
             countries_ws = {str(v.get("country_code") or "").upper() for v in voices_ws if v.get("country_code")}
