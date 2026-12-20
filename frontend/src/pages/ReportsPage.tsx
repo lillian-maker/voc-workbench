@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  DataMode,
   FailureKind,
   getOverview,
   getReport,
@@ -21,6 +22,7 @@ import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data
 import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
 import { FindingItem, RolePerspective, ROLES } from '../data/mockData';
+import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
 import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
@@ -30,6 +32,8 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  dataMode?: DataMode;
+  onDataModeChange?: (mode: DataMode) => void;
   onRoleChange?: (role: RolePerspective) => void;
   savedSnippets?: SavedReportSnippet[];
   onRemoveSnippet?: (id: string) => void;
@@ -201,6 +205,8 @@ export const ReportsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
+  dataMode,
+  onDataModeChange,
   onRoleChange,
   savedSnippets = [],
   onRemoveSnippet,
@@ -291,6 +297,15 @@ export const ReportsPage: React.FC<Props> = ({
 
   const readinessOf = (code: number) => {
     const info = templateMeta(code);
+    if (!info && templatesRes.state === 'loading') {
+      return {
+        status: 'loading',
+        label: '检测中…',
+        note: '正在检查当前工作区的数据源就绪状态…',
+        missing: [] as string[],
+        isCalibrated: false,
+      };
+    }
     const status =
       info?.readiness_status ??
       (code === 6 || code === 8 ? 'blocked' : code === 2 || code === 5 || code === 7 ? 'partial' : 'ready');
@@ -309,7 +324,8 @@ export const ReportsPage: React.FC<Props> = ({
           ? '已具备基础口碑数据，可先基于已有维度生成。'
           : '已具备公开评论、竞品与私有渠道数据，可直接生成。');
     const missing = info?.missing_sources ?? [];
-    return { status, label, note, missing };
+    const isCalibrated = Boolean(info?.is_calibrated_derived);
+    return { status, label, note, missing, isCalibrated };
   };
 
   const selectedTemplate = catalogItem(selectedCode);
@@ -350,6 +366,14 @@ export const ReportsPage: React.FC<Props> = ({
     if (selectId) {
       setActiveId(selectId);
       setCanvasMode('reader');
+    } else if (hasExplicitTplParam && readHashParam('new') !== '1') {
+      const matched = res.data.reports.find((r) => r.template_code === initialTplParam);
+      if (matched) {
+        setActiveId(matched.report_id);
+        setCanvasMode('reader');
+      } else {
+        setCanvasMode('workspace');
+      }
     } else if (res.data.reports.length > 0 && !openWorkspaceParam) {
       setActiveId((cur) => cur ?? res.data?.reports[0]?.report_id ?? null);
       setCanvasMode('reader');
@@ -357,11 +381,11 @@ export const ReportsPage: React.FC<Props> = ({
       setActiveId(null);
       setCanvasMode('workspace');
     }
-  }, [openWorkspaceParam]);
+  }, [openWorkspaceParam, hasExplicitTplParam, initialTplParam]);
 
   useEffect(() => {
     void loadList();
-  }, [loadList]);
+  }, [loadList, refreshVersion]);
 
   useEffect(() => {
     if (!activeId) {
@@ -783,6 +807,12 @@ export const ReportsPage: React.FC<Props> = ({
         )}
       </div>
 
+      <DataLineageBar
+        lineage={templatesRes.state === 'ready' ? templatesRes.data.data_lineage : overviewData?.data_lineage}
+        dataMode={dataMode}
+        onChangeMode={onDataModeChange}
+      />
+
       <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} role="group" aria-label="报告分组">
           {(['全部', ...REPORT_GROUPS] as const).map((g) => (
@@ -837,6 +867,9 @@ export const ReportsPage: React.FC<Props> = ({
                     <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
                       <span className="badge badge-neutral">{c.group}</span>
                       {isRec && <span className="badge badge-info">推荐 · {activeRole}</span>}
+                      {rd.isCalibrated && rd.status !== 'blocked' && (
+                        <span className="badge badge-warning">含推算校准表</span>
+                      )}
                     </div>
                     <span className={`badge ${readinessBadgeClass(rd.status)}`}>{rd.label}</span>
                   </div>
@@ -931,6 +964,9 @@ export const ReportsPage: React.FC<Props> = ({
                     <span className={`badge ${readinessBadgeClass(selectedReadiness.status)}`} data-testid="workspace-readiness-badge">
                       {selectedReadiness.label}
                     </span>
+                    {selectedReadiness.isCalibrated && selectedReadiness.status !== 'blocked' && (
+                      <span className="badge badge-warning">含推算校准表</span>
+                    )}
                     {recommendedCodes.includes(selectedCode) && (
                       <span className="badge badge-info">{activeRole}视角推荐报告</span>
                     )}

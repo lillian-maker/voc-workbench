@@ -13,8 +13,10 @@ import {
 import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
 import {
+  DataMode,
   getOverview,
   getProducts,
+  isPrivateSourceDomain,
   postActionHandoff,
   postRefreshFreshness,
   SliceFilters,
@@ -23,6 +25,7 @@ import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash
 import { useResource } from '../api/useResource';
 import { LENS_KEY, trackEvent } from '../api/events';
 import { clearAnnouncements } from '../a11y/announce';
+import { DataLineageBar } from '../components/DataLineageBar';
 import { LiveActionList } from '../components/LiveActionList';
 import { hasActiveSliceFilters, SliceFilterBar } from '../components/SliceFilterBar';
 import { FailureState, failureToastMessage, formatAge, StaleBanner, StateView } from '../components/StateView';
@@ -30,6 +33,8 @@ import { FailureState, failureToastMessage, formatAge, StaleBanner, StateView } 
 interface Props {
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  dataMode?: DataMode;
+  onDataModeChange?: (mode: DataMode) => void;
   onRoleChange?: (role: RolePerspective) => void;
   routeSearch?: string;
   onFreshnessSynced?: () => void;
@@ -74,10 +79,13 @@ function countOneStarQuotes(item: FindingItem): number {
 
 const DOMAIN_LABEL_CN: Record<string, string> = {
   review: '公开评论',
+  social: '社区讨论',
+  qa: '站内问答',
   return: '退货原因',
   service_ticket: '客服工单',
   buyer_message: '买家消息',
   order: '订单备注',
+  fulfillment: '物流履约',
 };
 
 const LANG_SHORT_MAP: Record<string, string> = {
@@ -144,7 +152,7 @@ function formatSiteLangBadge(item: FindingItem): string | null {
 }
 
 function isPrivateChannelQuote(q: OriginalQuote): boolean {
-  return Boolean(q.sourceDomain && q.sourceDomain !== 'review');
+  return isPrivateSourceDomain(q.sourceDomain);
 }
 
 function formatChannelComposition(item: FindingItem): string {
@@ -202,6 +210,8 @@ const OPP_SECTION_TITLES: Record<RolePerspective, string> = {
 export const OverviewPage: React.FC<Props> = ({
   refreshVersion = 0,
   activeRole,
+  dataMode,
+  onDataModeChange,
   onRoleChange,
   routeSearch = '',
   onFreshnessSynced,
@@ -701,13 +711,14 @@ export const OverviewPage: React.FC<Props> = ({
 
     // CS role: private channels breakdown + stale count + multilingual 1-star highlight
     const sources = stats?.available_filters?.sources ?? [];
-    const privateSources = sources.filter((s) => s.domain !== 'review');
+    const privateSources = sources.filter((s) => isPrivateSourceDomain(s.domain));
     const privateTotal = privateSources.reduce((acc, s) => acc + s.count, 0);
     const shortDomainName: Record<string, string> = {
       return: '退货',
       service_ticket: '工单',
       buyer_message: '消息',
       order: '订单',
+      fulfillment: '履约',
     };
     const privateBreakdown =
       privateSources.length > 0
@@ -1745,6 +1756,12 @@ export const OverviewPage: React.FC<Props> = ({
           <FailureState kind={statsRes.kind} what="总览统计" onRetry={reloadStats} variant="bar" />
         )}
 
+        <DataLineageBar
+          lineage={stats?.data_lineage}
+          dataMode={dataMode}
+          onChangeMode={onDataModeChange}
+        />
+
         {freshnessSyncedMsg ? (
           <div
             className="state-view state-view--bar stale-banner-compact"
@@ -1789,6 +1806,103 @@ export const OverviewPage: React.FC<Props> = ({
 
         {/* Role-Specific 4-Tile KPI Pulse */}
         {renderRoleKpiGrid()}
+
+        {/* Boss Lens: D24 Estimated Financial Loss Callout (when return & cost tables exist) */}
+        {!firstUse && isBossRole && stats?.financial_loss && (
+          <div
+            className="card-subtle row-between"
+            role="region"
+            aria-label="退货与质保直接损失估算"
+            data-testid="overview-financial-loss"
+            style={{
+              padding: '10px 14px',
+              gap: 10,
+              flexWrap: 'wrap',
+              borderLeft: '4px solid var(--status-warning)',
+            }}
+          >
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center', minWidth: 0 }}>
+              <span className="badge badge-warning">经营损失估算</span>
+              {stats.financial_loss.is_calibrated && (
+                <span className="badge badge-neutral">推算校准数据</span>
+              )}
+              <strong className="mono" style={{ fontSize: 'var(--text-md)', color: 'var(--status-danger)' }}>
+                {stats.financial_loss.currency}{' '}
+                {stats.financial_loss.estimated_total_loss.toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </strong>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                {stats.financial_loss.formula_note}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ flexShrink: 0 }}
+              onClick={() =>
+                onNavigate(
+                  buildRouteWithContext(
+                    primaryProductId ? `/products/${primaryProductId}` : '/products',
+                    filters
+                  )
+                )
+              }
+            >
+              查看单品成本明细 →
+            </button>
+          </div>
+        )}
+
+        {/* Ops Lens: D13 Ad Search Terms x Review Pain-Point Leak Callout */}
+        {!firstUse && isOpsRole && stats?.ads_pain_cross?.available && stats.ads_pain_cross.leak_terms.length > 0 && (
+          <div
+            className="card-subtle row-between"
+            role="region"
+            aria-label="广告搜索词漏斗预警"
+            data-testid="overview-ads-pain-callout"
+            style={{
+              padding: '10px 14px',
+              gap: 10,
+              flexWrap: 'wrap',
+              borderLeft: '4px solid var(--chart-blue-1)',
+            }}
+          >
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center', minWidth: 0 }}>
+              <span className="badge badge-info">广告×口碑交叉诊断</span>
+              {stats.ads_pain_cross.is_calibrated && (
+                <span className="badge badge-warning">推算校准数据</span>
+              )}
+              <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>
+                发现 {stats.ads_pain_cross.leak_terms.length} 个高花费低转化预警词关联高频差评
+              </strong>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                总花费 {stats.ads_pain_cross.leak_terms[0]?.currency ?? 'USD'}{' '}
+                {stats.ads_pain_cross.total_spend.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                {stats.ads_pain_cross.overall_acos_pct != null
+                  ? ` · 综合 ACoS ${stats.ads_pain_cross.overall_acos_pct.toFixed(1)}%`
+                  : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              style={{ flexShrink: 0 }}
+              onClick={() =>
+                onNavigate(
+                  buildRouteWithContext(
+                    primaryProductId ? `/products/${primaryProductId}` : '/products',
+                    filters,
+                    { tab: '卖点与竞品对比' }
+                  )
+                )
+              }
+            >
+              查看广告词与差评对照 →
+            </button>
+          </div>
+        )}
       </div>
 
       {!firstUse && stats && stats.total_voices === 0 && hasActiveSliceFilters(filters) && (
@@ -1885,107 +1999,229 @@ export const OverviewPage: React.FC<Props> = ({
             </>
           )}
 
-          {/* Zone 4: 第三扩展区（严格隔离待接入/演示示例 + 3 态自适应口碑效果回看） */}
+          {/* Zone 4: 第三扩展区（有实时数据时自动点亮并附血缘标注；未接入时严格保持待接入态） */}
           <div className="stack-md">
-            <section className="card-subtle">
-              <div className="row-between" style={{ marginBottom: otherExpanded ? 12 : 0 }}>
-                <div className="row" style={{ gap: 8 }}>
-                  <h2 className="section-title">3. 可扩展监测场景（待接入）</h2>
-                  <span className="badge badge-neutral">未接入 · 尚无真实数据</span>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  aria-expanded={otherExpanded}
-                  onClick={() => setOtherExpanded((v) => !v)}
-                >
-                  {otherExpanded ? '收起演示示例' : '查看演示示例与开通说明'}
-                </button>
-              </div>
-
-              {!otherExpanded ? (
-                <div className="row" style={{ marginTop: 10, gap: 10 }}>
-                  {scenarioTiles.map((tile) => (
-                    <button
-                      key={tile.id}
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ fontWeight: 500 }}
-                      onClick={() =>
-                        tile.sample
-                          ? setOtherExpanded(true)
-                          : onNavigate(`/connectors?focus=${SCENARIO_FOCUS_PARAM[tile.id] ?? 'extensible'}`)
-                      }
-                    >
-                      <span>{tile.name}</span>
-                      <span style={{ color: 'var(--ink-muted)' }}>
-                        · {tile.sample ? '未接入（可查看演示示例）' : '未接入（接入仓储履约与承运商物流轨迹后自动监测）'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <div className="stack-sm">
-                  <div className="card row-between" role="note" style={{ padding: '10px 12px', gap: 8 }}>
-                    <div className="row" style={{ gap: 8 }}>
-                      <span className="badge badge-warning">演示示例 · 非真实店铺数据</span>
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                        以下问答与 AI 可见度数字仅用于演示接入后的呈现形态，接入对应数据源前不参与本工作区统计。
-                      </span>
+            {!firstUse && stats?.extended_scenarios?.any_connected ? (
+              (() => {
+                const ext = stats.extended_scenarios;
+                const liveCount = [ext.logistics.connected, ext.qa.connected, ext.ai_visibility.connected].filter(
+                  Boolean
+                ).length;
+                const logisticsTarget = primaryProductId
+                  ? buildRouteWithContext(`/products/${primaryProductId}`, filters, { tab: '口碑与履约' })
+                  : '/products';
+                const qaTarget = buildRouteWithContext('/workbench/new', filters, {
+                  source_domain: 'service_ticket',
+                });
+                const aiTarget = '/reports?template=8';
+                const liveCards = [
+                  {
+                    key: 'logistics',
+                    name: '物流与包装破损',
+                    connected: ext.logistics.connected,
+                    isCalibrated: ext.logistics.is_calibrated,
+                    empiricalBadge: '100% 真实履约',
+                    headline: ext.logistics.headline,
+                    detail: ext.logistics.detail,
+                    ctaLabel: ext.logistics.connected ? '查看批次与物流矩阵 →' : '去数据源开通 →',
+                    onClick: () =>
+                      onNavigate(ext.logistics.connected ? logisticsTarget : '/connectors?focus=logistics'),
+                  },
+                  {
+                    key: 'qa',
+                    name: '站内问答与售前顾虑',
+                    connected: ext.qa.connected,
+                    isCalibrated: ext.qa.is_calibrated,
+                    empiricalBadge: '100% 真实工单',
+                    headline: ext.qa.headline,
+                    detail: ext.qa.detail,
+                    ctaLabel: ext.qa.connected ? '查售前问答原话 →' : '去数据源开通 →',
+                    onClick: () => onNavigate(ext.qa.connected ? qaTarget : '/connectors?focus=qa'),
+                  },
+                  {
+                    key: 'ai_visibility',
+                    name: 'AI 搜索口碑可见度',
+                    connected: ext.ai_visibility.connected,
+                    isCalibrated: ext.ai_visibility.is_calibrated,
+                    empiricalBadge: '100% 真实跑测',
+                    headline: ext.ai_visibility.headline,
+                    detail: ext.ai_visibility.detail,
+                    ctaLabel: ext.ai_visibility.connected ? '查看 AI 可见度报告 →' : '去数据源开通 →',
+                    onClick: () =>
+                      onNavigate(ext.ai_visibility.connected ? aiTarget : '/connectors?focus=ai_visibility'),
+                  },
+                ];
+                return (
+                  <section
+                    className="card stack-sm"
+                    data-testid="overview-extended-live"
+                    aria-label="扩展监测场景"
+                  >
+                    <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <h2 className="section-title">3. 扩展监测场景</h2>
+                        <span className="badge badge-success">已接入 {liveCount} / 3 项</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => onNavigate('/connectors?focus=extensible')}
+                      >
+                        管理数据源与扩展能力 →
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onNavigate('/connectors?focus=extensible')}
-                    >
-                      前往数据源与设置开通 →
-                    </button>
-                  </div>
-                  <div className="grid-3">
-                    {scenarioTiles.map((tile) => (
-                      <div key={tile.id} className="card stack-sm" style={{ padding: 14 }}>
-                        <div className="row-between" style={{ gap: 6 }}>
-                          <strong style={{ fontSize: 'var(--text-sm)' }}>{tile.name}</strong>
-                          <span className="row" style={{ gap: 6 }}>
-                            {tile.sample && <span className="sample-note">示例数据</span>}
-                            <span className="badge badge-neutral">未接入</span>
-                          </span>
-                        </div>
-                        <div style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--chart-blue-1)' }}>
-                          {tile.sample ? `演示形态：${tile.headline}` : tile.headline}
-                        </div>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                          {tile.metricText}
-                        </div>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>
-                          {tile.detail}
-                        </div>
-                        <div className="row-between" style={{ paddingTop: 4 }}>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() =>
-                              onNavigate(`/connectors?focus=${SCENARIO_FOCUS_PARAM[tile.id] ?? 'extensible'}`)
-                            }
+                    <div className="grid-3">
+                      {liveCards.map((card) => (
+                        <div
+                          key={card.key}
+                          className="card-subtle stack-xs"
+                          data-testid={`ext-card-${card.key}`}
+                          data-connected={card.connected ? 'true' : 'false'}
+                          style={{ padding: 14 }}
+                        >
+                          <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <strong style={{ fontSize: 'var(--text-sm)' }}>{card.name}</strong>
+                            <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                              {card.connected ? (
+                                <>
+                                  <span className="badge badge-success">已接入</span>
+                                  <span className={`badge ${card.isCalibrated ? 'badge-warning' : 'badge-info'}`}>
+                                    {card.isCalibrated ? '推算校准数据' : card.empiricalBadge}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="badge badge-neutral">未接入</span>
+                              )}
+                            </div>
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 'var(--text-md)',
+                              fontWeight: 700,
+                              color: card.connected ? 'var(--chart-blue-1)' : 'var(--ink-muted)',
+                            }}
                           >
-                            去数据源与设置开通
-                          </button>
-                          {tile.sample && (
+                            {card.headline}
+                          </div>
+                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>
+                            {card.detail}
+                          </div>
+                          <div style={{ paddingTop: 4 }}>
                             <button
                               type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => onNavigate(tile.targetRoute)}
+                              className={`btn btn-sm ${card.connected ? 'btn-secondary' : 'btn-ghost'}`}
+                              onClick={card.onClick}
                             >
-                              看示例页 →
+                              {card.ctaLabel}
                             </button>
-                          )}
+                          </div>
                         </div>
-                      </div>
+                      ))}
+                    </div>
+                  </section>
+                );
+              })()
+            ) : (
+              <section className="card-subtle">
+                <div className="row-between" style={{ marginBottom: otherExpanded ? 12 : 0 }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <h2 className="section-title">3. 可扩展监测场景（待接入）</h2>
+                    <span className="badge badge-neutral">未接入 · 尚无真实数据</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    aria-expanded={otherExpanded}
+                    onClick={() => setOtherExpanded((v) => !v)}
+                  >
+                    {otherExpanded ? '收起演示示例' : '查看演示示例与开通说明'}
+                  </button>
+                </div>
+
+                {!otherExpanded ? (
+                  <div className="row" style={{ marginTop: 10, gap: 10 }}>
+                    {scenarioTiles.map((tile) => (
+                      <button
+                        key={tile.id}
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ fontWeight: 500 }}
+                        onClick={() =>
+                          tile.sample
+                            ? setOtherExpanded(true)
+                            : onNavigate(`/connectors?focus=${SCENARIO_FOCUS_PARAM[tile.id] ?? 'extensible'}`)
+                        }
+                      >
+                        <span>{tile.name}</span>
+                        <span style={{ color: 'var(--ink-muted)' }}>
+                          · {tile.sample ? '未接入（可查看演示示例）' : '未接入（接入仓储履约与承运商物流轨迹后自动监测）'}
+                        </span>
+                      </button>
                     ))}
                   </div>
-                </div>
-              )}
-            </section>
+                ) : (
+                  <div className="stack-sm">
+                    <div className="card row-between" role="note" style={{ padding: '10px 12px', gap: 8 }}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <span className="badge badge-warning">演示示例 · 非真实店铺数据</span>
+                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                          以下问答与 AI 可见度数字仅用于演示接入后的呈现形态，接入对应数据源前不参与本工作区统计。
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => onNavigate('/connectors?focus=extensible')}
+                      >
+                        前往数据源与设置开通 →
+                      </button>
+                    </div>
+                    <div className="grid-3">
+                      {scenarioTiles.map((tile) => (
+                        <div key={tile.id} className="card stack-sm" style={{ padding: 14 }}>
+                          <div className="row-between" style={{ gap: 6 }}>
+                            <strong style={{ fontSize: 'var(--text-sm)' }}>{tile.name}</strong>
+                            <span className="row" style={{ gap: 6 }}>
+                              {tile.sample && <span className="sample-note">示例数据</span>}
+                              <span className="badge badge-neutral">未接入</span>
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--chart-blue-1)' }}>
+                            {tile.sample ? `演示形态：${tile.headline}` : tile.headline}
+                          </div>
+                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                            {tile.metricText}
+                          </div>
+                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>
+                            {tile.detail}
+                          </div>
+                          <div className="row-between" style={{ paddingTop: 4 }}>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                onNavigate(`/connectors?focus=${SCENARIO_FOCUS_PARAM[tile.id] ?? 'extensible'}`)
+                              }
+                            >
+                              去数据源与设置开通
+                            </button>
+                            {tile.sample && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => onNavigate(tile.targetRoute)}
+                              >
+                                看示例页 →
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* 口碑效果回看：严格 3 态条件渲染 */}
             {effectState === 'empty' ? (

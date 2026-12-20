@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DataMode,
   FailureKind,
   getOverview,
   getProducts,
@@ -14,6 +15,7 @@ import {
 import { buildRouteWithContext, parseHashSearchParams } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { HorizontalBarChart } from '../components/Charts';
+import { DataLineageBar } from '../components/DataLineageBar';
 import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
 import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
 import { FailureState, failureToastMessage, formatAge, rateLimitMessage, StateView } from '../components/StateView';
@@ -25,6 +27,8 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  dataMode?: DataMode;
+  onDataModeChange?: (mode: DataMode) => void;
   onRoleChange?: (role: RolePerspective) => void;
   savedSnippetsCount?: number;
   onSelectFinding?: (finding: FindingItem) => void;
@@ -37,11 +41,14 @@ interface Props {
 
 const DOMAIN_CN: Record<string, string> = {
   review: '公开评论',
+  social: '社区讨论',
+  qa: '站内问答',
   private_all: '全部私有渠道',
   return: '退货原因',
   buyer_message: '买家消息',
   service_ticket: '客服工单',
   order: '订单备注',
+  fulfillment: '物流履约',
 };
 
 const SCOPE_OWN = '__own__';
@@ -186,6 +193,8 @@ export const QueryPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
+  dataMode,
+  onDataModeChange,
   onRoleChange,
   savedSnippetsCount = 0,
   onSelectFinding,
@@ -915,6 +924,8 @@ export const QueryPage: React.FC<Props> = ({
         </div>
       </div>
 
+      <DataLineageBar lineage={overviewData?.data_lineage} dataMode={dataMode} onChangeMode={onDataModeChange} />
+
       {/* Effective Data Scope + Freshness Bar */}
       {!isFirstUse && (
         <div
@@ -1162,11 +1173,13 @@ export const QueryPage: React.FC<Props> = ({
               >
                 <option value="">全部渠道</option>
                 <option value="review">公开评论</option>
+                <option value="social">社区讨论</option>
                 <option value="private_all">全部私有渠道</option>
                 <option value="return">退货原因</option>
                 <option value="service_ticket">客服工单</option>
                 <option value="buyer_message">买家消息</option>
                 <option value="order">订单备注</option>
+                <option value="fulfillment">物流履约</option>
               </select>
             </label>
 

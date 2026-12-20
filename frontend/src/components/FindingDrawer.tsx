@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DataFreshness, getOverview, postActionNote } from '../api/client';
+import { DataFreshness, getOverview, isPrivateSourceDomain, postActionNote } from '../api/client';
 import { FeedbackType, postEvent, trackEvent } from '../api/events';
 import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
 import { filterSubIssuesForFinding } from '../data/subIssueFilter';
@@ -38,10 +38,13 @@ interface Props {
 
 const DOMAIN_CN: Record<string, string> = {
   review: '公开评论',
+  social: '社区讨论',
+  qa: '站内问答',
   return: '退货原因',
   service_ticket: '客服工单',
   buyer_message: '买家消息',
   order: '订单备注',
+  fulfillment: '物流履约',
 };
 
 const EXPERT_OPTIONS: readonly string[] = UNIFIED_EXPERT_OPTIONS;
@@ -76,7 +79,7 @@ function fmtSubmittedAt(iso?: string | null): string {
 }
 
 function isPrivateQuote(q: OriginalQuote): boolean {
-  return Boolean(q.sourceDomain && q.sourceDomain !== 'review');
+  return isPrivateSourceDomain(q.sourceDomain);
 }
 
 function quoteChannelLabel(q: OriginalQuote): string {

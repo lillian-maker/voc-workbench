@@ -6,7 +6,13 @@ import { TopNav } from './components/TopNav';
 import { NavigateContext } from './a11y/navigate';
 import { clearAnnouncements } from './a11y/announce';
 import { pageKey } from './api/events';
-import { postActionHandoff, SavedReportSnippet } from './api/client';
+import {
+  DataMode,
+  getActiveDataMode,
+  postActionHandoff,
+  SavedReportSnippet,
+  setActiveDataMode,
+} from './api/client';
 import { failureToastMessage, OfflineBanner } from './components/StateView';
 import { FindingItem, RolePerspective, ROLES } from './data/mockData';
 import { ActionsPage } from './pages/ActionsPage';
@@ -69,6 +75,7 @@ export const App: React.FC = () => {
   const [hashSearch, setHashSearch] = useState<string>(parseHashSearch);
   const [pendingQuery, setPendingQuery] = useState<string>('');
   const [activeRole, setActiveRoleState] = useState<RolePerspective>(loadInitialRole);
+  const [dataMode, setDataModeState] = useState<DataMode>(getActiveDataMode);
   const [savedSnippets, setSavedSnippets] = useState<SavedReportSnippet[]>(loadInitialSnippets);
   const [selectedFinding, setSelectedFinding] = useState<FindingItem | null>(null);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
@@ -93,6 +100,18 @@ export const App: React.FC = () => {
   };
 
   const bumpDataVersion = () => setOverviewVersion((v) => v + 1);
+
+  const handleDataModeChange = (next: DataMode) => {
+    if (next === dataMode) return;
+    setActiveDataMode(next);
+    setDataModeState(next);
+    bumpDataVersion();
+    showToast(
+      next === 'real_only'
+        ? '已切换至「纯真实数据模式」：仅保留 100% 真实经验数据，已隐藏所有推算校准表。'
+        : '已切换至「完整功能演示」：纳入推算校准表以完整预览全部扩展能力与 8 份报告。'
+    );
+  };
 
   const addReportSnippet = (snippet: Omit<SavedReportSnippet, 'id' | 'createdAt'>) => {
     setSavedSnippets((prev) => {
@@ -255,6 +274,8 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          dataMode={dataMode}
+          onDataModeChange={handleDataModeChange}
           onRoleChange={setActiveRole}
           onSelectFinding={setSelectedFinding}
           onDataMutated={bumpDataVersion}
@@ -271,6 +292,8 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          dataMode={dataMode}
+          onDataModeChange={handleDataModeChange}
           onRoleChange={setActiveRole}
           onSelectFinding={setSelectedFinding}
           onDataMutated={bumpDataVersion}
@@ -287,6 +310,8 @@ export const App: React.FC = () => {
             routeSearch={`?new=1&${hashQuery}`}
             refreshVersion={overviewVersion}
             activeRole={activeRole}
+            dataMode={dataMode}
+            onDataModeChange={handleDataModeChange}
             onRoleChange={setActiveRole}
             savedSnippets={savedSnippets}
             onRemoveSnippet={removeReportSnippet}
@@ -303,6 +328,8 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          dataMode={dataMode}
+          onDataModeChange={handleDataModeChange}
           onRoleChange={setActiveRole}
           savedSnippetsCount={savedSnippets.length}
           onSelectFinding={setSelectedFinding}
@@ -334,6 +361,8 @@ export const App: React.FC = () => {
           routeSearch={hashSearch}
           refreshVersion={overviewVersion}
           activeRole={activeRole}
+          dataMode={dataMode}
+          onDataModeChange={handleDataModeChange}
           onRoleChange={setActiveRole}
           savedSnippets={savedSnippets}
           onRemoveSnippet={removeReportSnippet}
@@ -348,6 +377,9 @@ export const App: React.FC = () => {
       return (
         <ConnectorsPage
           routeSearch={hashSearch}
+          refreshVersion={overviewVersion}
+          dataMode={dataMode}
+          onDataModeChange={handleDataModeChange}
           onDataMutated={bumpDataVersion}
           onToast={showToast}
         />
@@ -357,6 +389,8 @@ export const App: React.FC = () => {
       <OverviewPage
         refreshVersion={overviewVersion}
         activeRole={activeRole}
+        dataMode={dataMode}
+        onDataModeChange={handleDataModeChange}
         onRoleChange={setActiveRole}
         routeSearch={hashSearch}
         onFreshnessSynced={bumpDataVersion}

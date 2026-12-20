@@ -401,7 +401,20 @@ class _Index:
         neg_rate, neg_lo, neg_hi = wilson_ci(negative, n)
         themes = self.theme_stats(pid)
 
-        # Count active safety themes / voices even before any handoff action is created
+        # Count active safety themes / voices even before any handoff action is created.
+        # In multi-label datasets, a review already tagged under a dedicated P0 safety theme
+        # (e.g. THM-PQ-01/02/03) must NOT promote co-labeled non-safety themes (like value/refund)
+        # into fake P0 alerts.
+        dedicated_safety_vids = {
+            str(lb["voice_id"])
+            for lb in prod_labels
+            if str(lb.get("sentiment") or "").lower() != "positive"
+            and (
+                str(lb["theme_id"]) in _SAFETY_THEME_IDS
+                or self.theme_risk.get(str(lb["theme_id"]), "P2").upper() == "P0"
+            )
+        }
+        has_dedicated_safety = len(dedicated_safety_vids) > 0
         safety_theme_ids = {
             str(lb["theme_id"])
             for lb in prod_labels
@@ -409,17 +422,24 @@ class _Index:
             and (
                 str(lb["theme_id"]) in _SAFETY_THEME_IDS
                 or self.theme_risk.get(str(lb["theme_id"]), "P2").upper() == "P0"
-                or _P0_SAFETY_RE.search(
-                    f"{(self.voice_by_id.get(lb['voice_id']) or {}).get('content_redacted') or ''} "
-                    f"{(self.voice_by_id.get(lb['voice_id']) or {}).get('translated_zh') or ''}"
-                )
             )
         }
-        safety_voice_count = sum(
-            1
-            for lb in prod_labels
-            if str(lb["theme_id"]) in safety_theme_ids and str(lb.get("sentiment") or "").lower() != "positive"
-        )
+        # D20 keyword fallback ONLY for non-positive voices not already captured by a dedicated safety theme
+        keyword_safety_vids: Set[str] = set()
+        for lb in prod_labels:
+            if str(lb.get("sentiment") or "").lower() == "positive":
+                continue
+            vid_s = str(lb["voice_id"])
+            tid_s = str(lb["theme_id"])
+            if vid_s in dedicated_safety_vids:
+                continue
+            v_obj = self.voice_by_id.get(vid_s) or {}
+            txt = f"{v_obj.get('content_redacted') or ''} {v_obj.get('translated_zh') or ''}"
+            if _P0_SAFETY_RE.search(txt):
+                keyword_safety_vids.add(vid_s)
+                if not has_dedicated_safety and tid_s.startswith("THM-PQ-"):
+                    safety_theme_ids.add(tid_s)
+        safety_voice_count = len(dedicated_safety_vids | keyword_safety_vids)
         effective_p0_alerts = max(self.open_p0[pid], len(safety_theme_ids))
 
         return_count = sum(1 for v in voices if str(v.get("source_domain") or "") == "return")
@@ -1085,17 +1105,30 @@ def build_product_detail(
 
 
 def _is_safety_group(
-    theme_info: Mapping[str, Any], voices_with_sentiment: Sequence[Tuple[Mapping[str, Any], str]]
+    theme_info: Mapping[str, Any],
+    voices_with_sentiment: Sequence[Tuple[Mapping[str, Any], str]],
+    *,
+    dedicated_safety_vids: Optional[Set[str]] = None,
+    has_dedicated_safety_theme: bool = False,
 ) -> bool:
-    """Safety themes come from theme metadata (P0 / safety catalog) or D20 safety keyword fallback."""
+    """Safety themes come from theme metadata (P0 / safety catalog) or D20 safety keyword fallback.
+
+    When a product already has dedicated safety themes (THM-PQ-01/02/03), co-labeled voices
+    must NOT contaminate unrelated themes (e.g. value/refund/stockout) into fake P0 alerts.
+    """
     tid = str(theme_info.get("theme_id") or "")
     risk = str(theme_info.get("risk_level") or "P2").upper()
     name_cn = str(theme_info.get("name_cn") or "")
     has_non_positive = any(sent != "positive" for _, sent in voices_with_sentiment)
     if has_non_positive and (tid in _SAFETY_THEME_IDS or risk == "P0" or "安全" in name_cn):
         return True
+    if has_dedicated_safety_theme:
+        return False
+    covered = dedicated_safety_vids or set()
     for voice, sent in voices_with_sentiment:
         if sent == "positive":
+            continue
+        if str(voice.get("voice_id") or "") in covered:
             continue
         text = f"{voice.get('content_redacted') or ''} {voice.get('translated_zh') or ''}"
         if _P0_SAFETY_RE.search(text):
@@ -1257,7 +1290,11 @@ def _role_notes(
             "客服": "建议立即统一安抚与优先换新指引，缩短高敏客诉响应时长。",
         }
 
-    sub_hint = str(sub_issues[0]["label"]) if sub_issues else theme_name
+    specific_sub = next(
+        (str(s["label"]) for s in sub_issues if s.get("label") and not str(s["label"]).startswith("其他")),
+        None,
+    )
+    sub_hint = specific_sub or theme_name
     if layer == "opportunity":
         if is_comp_counter:
             return {
@@ -2112,6 +2149,17 @@ def build_overview_findings(
         for lb, v in prod_labels:
             by_theme[str(lb["theme_id"])].append((lb, v))
 
+        prod_dedicated_safety_vids = {
+            str(lb["voice_id"])
+            for lb, _ in prod_labels
+            if str(lb.get("sentiment") or "").lower() != "positive"
+            and (
+                str(lb["theme_id"]) in _SAFETY_THEME_IDS
+                or str(theme_meta.get(str(lb["theme_id"]), {}).get("risk_level") or "P2").upper() == "P0"
+            )
+        }
+        prod_has_dedicated_safety = len(prod_dedicated_safety_vids) > 0
+
         for tid, items in by_theme.items():
             tmeta = theme_meta.get(tid, {"theme_id": tid, "name_cn": idx.theme_names.get(tid, "未命名主题"), "risk_level": "P2", "dept_owner": "Quality & Compliance"})
             tname = str(tmeta.get("name_cn") or idx.theme_names.get(tid, "未命名主题"))
@@ -2121,7 +2169,12 @@ def build_overview_findings(
             neg_items = [(lb, v) for lb, v in items if str(lb.get("sentiment")) == "negative"]
             pos_items = [(lb, v) for lb, v in items if str(lb.get("sentiment")) == "positive"]
             voices_with_sent = [(v, str(lb.get("sentiment") or "neutral")) for lb, v in items]
-            is_safety = _is_safety_group(tmeta, voices_with_sent)
+            is_safety = _is_safety_group(
+                tmeta,
+                voices_with_sent,
+                dedicated_safety_vids=prod_dedicated_safety_vids,
+                has_dedicated_safety_theme=prod_has_dedicated_safety,
+            )
             theme_neg_rate_within = _pct(len(neg_items) / len(items)) if items else 0.0
             if int(product["is_own_product"]) == 1:
                 own_theme_neg_rates[tid] = theme_neg_rate_within

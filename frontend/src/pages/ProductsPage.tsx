@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BeforeAfterEffectChart, HorizontalBarChart } from '../components/Charts';
+import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
 import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
 import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
 import { FailureState, failureToastMessage, StaleBanner, StateView } from '../components/StateView';
 import { hasActiveSliceFilters, SliceFilterBar } from '../components/SliceFilterBar';
 import {
+  AdSearchTermItem,
+  DataMode,
   getOverview,
   getProduct,
   getProducts,
+  isPrivateSourceDomain,
+  ListingDiagnosticCell,
   MatrixCell,
   MatrixDimension,
   postRefreshFreshness,
@@ -31,6 +36,8 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  dataMode?: DataMode;
+  onDataModeChange?: (mode: DataMode) => void;
   onRoleChange?: (role: RolePerspective) => void;
   onSelectFinding?: (finding: FindingItem) => void;
   onDataMutated?: () => void;
@@ -60,10 +67,13 @@ type RankSortKey = 'health_score' | 'avg_rating' | 'samples' | 'nps_estimate';
 
 const DOMAIN_CN: Record<string, string> = {
   review: '公开评论',
+  social: '社区讨论',
+  qa: '站内问答',
   return: '退货原因',
   service_ticket: '客服工单',
   buyer_message: '买家消息',
   order: '订单备注',
+  fulfillment: '物流履约',
 };
 
 const fmtRating = (r: number | null) => (r === null ? '—' : `${r.toFixed(2)}★`);
@@ -86,7 +96,7 @@ function competitorThemeTier(tier: string, isSafety: boolean): string {
 }
 
 const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => {
-  const isPrivate = Boolean(q.source_domain && q.source_domain !== 'review');
+  const isPrivate = isPrivateSourceDomain(q.source_domain);
   const channelText = DOMAIN_CN[q.source_domain] ?? (q.platform === 'amazon' ? 'Amazon' : q.platform);
   return (
     <div className="quote-card">
@@ -124,6 +134,8 @@ export const ProductsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
+  dataMode,
+  onDataModeChange,
   onRoleChange,
   onSelectFinding,
   onDataMutated,
@@ -142,6 +154,7 @@ export const ProductsPage: React.FC<Props> = ({
   const [matrixHighlighted, setMatrixHighlighted] = useState(false);
   const [syncingFreshness, setSyncingFreshness] = useState(false);
   const [showNpsCiManual, setShowNpsCiManual] = useState(false);
+  const [showAllProductIssues, setShowAllProductIssues] = useState(false);
 
   // Single-product Quote library filters
   const [quoteThemeFilter, setQuoteThemeFilter] = useState<string>('');
@@ -199,7 +212,13 @@ export const ProductsPage: React.FC<Props> = ({
   }, [productId, routeSearch, view.state]);
 
   useEffect(() => {
-    setActiveTab('健康与问题诊断');
+    const sp = parseHashSearchParams(routeSearch);
+    const tabParam = sp.get('tab');
+    const resolvedTab =
+      tabParam && (PRODUCT_TABS as readonly string[]).includes(tabParam)
+        ? (tabParam as ProductTab)
+        : '健康与问题诊断';
+    setActiveTab(resolvedTab);
     setQuoteThemeFilter('');
     setQuoteSentFilter('');
     setQuoteRatingFilter('');
@@ -207,10 +226,11 @@ export const ProductsPage: React.FC<Props> = ({
     setQuoteKeyword('');
     setQuoteSort('date_desc');
     setShowNpsCiManual(false);
+    setShowAllProductIssues(false);
     if (productId) {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [productId]);
+  }, [productId, routeSearch]);
 
   const resetFilters = () =>
     setFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
@@ -468,6 +488,154 @@ export const ProductsPage: React.FC<Props> = ({
     if (issue) openDrawerForProductTheme(d, issue, 'risk');
   };
 
+  /** Open unified FindingDrawer from Listing diagnostic / Batch / Logistics rows. */
+  const openDrawerForExtendedTopic = (
+    d: ProductDetail,
+    opts: {
+      idSuffix: string;
+      themeId?: string;
+      title: string;
+      layer: 'urgent' | 'opportunity';
+      priority: 'P0' | 'P1' | 'P2';
+      category: string;
+      summary: string;
+      rateLabel: string;
+      rateText: string;
+      ratePct: number;
+      numerator: number;
+      denominator: number;
+      deltaText: string;
+      baselineText: string;
+      handoffTarget: string;
+      quoteFilterDomain?: string;
+    }
+  ) => {
+    if (!onSelectFinding) return;
+    if (opts.themeId) {
+      const matchedLive = liveFindings.find(
+        (f) =>
+          f.productId === d.product.product_id &&
+          f.themeId === opts.themeId &&
+          f.layer === opts.layer
+      );
+      if (matchedLive && !opts.quoteFilterDomain) {
+        onSelectFinding(matchedLive);
+        return;
+      }
+    }
+    const quotes = d.quotes
+      .filter((q) => {
+        if (opts.quoteFilterDomain) return q.source_domain === opts.quoteFilterDomain;
+        if (opts.themeId && q.theme_id === opts.themeId) {
+          return opts.layer === 'opportunity' ? q.sentiment === 'positive' : q.sentiment === 'negative';
+        }
+        return opts.layer === 'opportunity' ? q.sentiment === 'positive' : q.sentiment === 'negative';
+      })
+      .slice(0, 12)
+      .map((q) => ({
+        id: q.voice_id,
+        lang: q.lang.toUpperCase(),
+        langLabel: q.lang_cn,
+        platform: DOMAIN_CN[q.source_domain] ?? (q.platform === 'amazon' ? 'Amazon' : q.platform),
+        sourceDomain: q.source_domain,
+        rating: q.rating,
+        date: q.occurred_at,
+        buyerTag: '匿名买家',
+        original: q.original,
+        zh: q.zh,
+        sku: d.product.title,
+      }));
+    const synthesized: FindingItem = {
+      id: `ext:${d.product.product_id}:${opts.idSuffix}`,
+      productId: d.product.product_id,
+      productTitle: d.product.title,
+      themeId: opts.themeId,
+      layer: opts.layer,
+      opportunityType: opts.layer === 'opportunity' ? '主图卖点放大' : undefined,
+      priority: opts.priority,
+      isSafety: opts.priority === 'P0',
+      insufficientSample: false,
+      isSample: false,
+      category: opts.category,
+      title: opts.title,
+      summary: opts.summary,
+      sku: `${d.product.title} · ${d.product.sku}`,
+      metric: {
+        rateLabel: opts.rateLabel,
+        rate: opts.rateText,
+        ratePct: opts.ratePct,
+        numerator: opts.numerator,
+        denominator: Math.max(1, opts.denominator),
+        range95: '详见单品扩展诊断明细',
+        delta: opts.deltaText,
+        baseline: opts.baselineText,
+      },
+      roleOrder: { 老板: 1, 产品: 1, 品牌: 1, 运营: 1, 客服: 1 },
+      roleNote: {
+        老板: `围绕「${opts.title}」，建议交由 ${opts.handoffTarget} 跟进验证并闭环。`,
+        产品: `核验「${opts.title}」对应批次与真实评论，确认根因或规格改进点。`,
+        品牌: `结合「${opts.title}」买家反馈校准站内宣称与差异化卖点表达。`,
+        运营: `针对「${opts.title}」同步调整详情页、主图卖点或广告投放词策略。`,
+        客服: `围绕「${opts.title}」补充售前预期管理与售后快速排查口径。`,
+      },
+      quotes,
+      totalQuotesCount: quotes.length,
+      handoffTarget: opts.handoffTarget,
+    };
+    onSelectFinding(synthesized);
+  };
+
+  const openDrawerForListingCell = (
+    d: ProductDetail,
+    cell: ListingDiagnosticCell,
+    kind: 'over_promise' | 'listing_gap'
+  ) => {
+    const isGap = kind === 'listing_gap';
+    openDrawerForExtendedTopic(d, {
+      idSuffix: `listing:${kind}:${cell.country_code}:${cell.selling_point_key}`,
+      themeId: cell.theme_id,
+      title: isGap
+        ? `${cell.country_code} 站埋没卖点：${cell.selling_point_label}`
+        : `${cell.country_code} 站过度承诺：${cell.selling_point_label}`,
+      layer: isGap ? 'opportunity' : 'urgent',
+      priority: isGap ? 'P2' : 'P1',
+      category: isGap ? 'Listing 埋没卖点' : 'Listing 过度承诺',
+      summary: isGap
+        ? `${cell.country_code} 站真实评论高频夸赞「${cell.selling_point_label}」（正面占比 ${cell.positive_rate_pct.toFixed(1)}%，提及 ${cell.mentions}/${cell.total_reviews}），但当前详情页尚未重点突出，建议提炼为主图与五点卖点。`
+        : `${cell.country_code} 站详情页重点宣传「${cell.selling_point_label}」，但真实评论负面提及占比达 ${cell.negative_rate_pct.toFixed(1)}%（提及 ${cell.mentions}/${cell.total_reviews}），存在预期落差，建议校准宣称并同步品控排查。`,
+      rateLabel: isGap ? '评论好评占比' : '评论负面占比',
+      rateText: `${(isGap ? cell.positive_rate_pct : cell.negative_rate_pct).toFixed(1)}%`,
+      ratePct: isGap ? cell.positive_rate_pct : cell.negative_rate_pct,
+      numerator: cell.mentions,
+      denominator: cell.total_reviews,
+      deltaText: `${cell.country_code} 站提及率 ${cell.mention_rate_pct.toFixed(1)}%`,
+      baselineText: `${cell.country_code} 站详情页卖点与评论交叉诊断`,
+      handoffTarget: cell.handoff_target || '商品卖点与内容策划专家',
+    });
+  };
+
+  const openDrawerForAdLeakTerm = (d: ProductDetail, term: AdSearchTermItem) => {
+    openDrawerForExtendedTopic(d, {
+      idSuffix: `ads:${term.search_term.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 32)}`,
+      themeId: term.linked_theme_id ?? undefined,
+      title: `广告词流量止血：「${term.search_term}」× ${term.linked_theme_name ?? '高频差评'}`,
+      layer: 'urgent',
+      priority: 'P1',
+      category: '广告搜索词 × 口碑痛点',
+      summary: `搜索词「${term.search_term}」消耗 ${term.currency} ${term.cost.toFixed(2)}（点击 ${term.clicks} 次，转化率 ${term.cvr_pct.toFixed(1)}%${
+        term.acos_pct != null ? `，ACoS ${term.acos_pct.toFixed(1)}%` : '，0 成交'
+      }），与本品高频差评「${term.linked_theme_name ?? '核心痛点'}」（${term.linked_negative_count} 条负面）高度相关；建议核验原话后调整否词/出价或前置回应痛点。`,
+      rateLabel: '广告转化率 CVR',
+      rateText: `${term.cvr_pct.toFixed(1)}%`,
+      ratePct: term.cvr_pct,
+      numerator: term.purchases,
+      denominator: Math.max(1, term.clicks),
+      deltaText: term.acos_pct != null ? `ACoS ${term.acos_pct.toFixed(1)}%` : '高花费低转化',
+      baselineText: `关联差评「${term.linked_theme_name ?? '高频痛点'}」${term.linked_negative_count} 条`,
+      handoffTarget: '定价与转化优化专家',
+    });
+  };
+
   // ==================== SINGLE-PRODUCT DETAIL VIEW (Module 3) ====================
   if (productId) {
     if (detail.state === 'loading') {
@@ -495,6 +663,7 @@ export const ProductsPage: React.FC<Props> = ({
     }
     const d = detail.data;
     const p = d.product;
+    const ed = d.extended_diagnostics;
     const competitors = view.state === 'ready' ? view.data.competitor_products : [];
     const tabId = (tab: ProductTab) => `product-tab-${PRODUCT_TABS.indexOf(tab)}`;
     const panelId = 'product-tab-panel';
@@ -628,6 +797,8 @@ export const ProductsPage: React.FC<Props> = ({
           )}
         </div>
 
+        <DataLineageBar lineage={d.data_lineage} dataMode={dataMode} onChangeMode={onDataModeChange} />
+
         {p.is_own && view.state === 'ready' && (
           <StaleBanner
             compact
@@ -696,7 +867,8 @@ export const ProductsPage: React.FC<Props> = ({
 
           {/* TAB 1: 健康与问题诊断 */}
           {p.samples > 0 && activeTab === '健康与问题诊断' && (
-            <div className="grid-detail-left-narrow">
+            <div className="stack-md">
+              <div className="grid-detail-left-narrow">
               <div className="card stack-md">
                 <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <h3 className="section-title">{p.is_own ? '健康分与改良建议' : '竞品健康分与拆解摘要'}</h3>
@@ -802,7 +974,7 @@ export const ProductsPage: React.FC<Props> = ({
                         </tr>
                       </thead>
                       <tbody>
-                        {issues.map((t) => {
+                        {(showAllProductIssues || issues.length <= 10 ? issues : issues.slice(0, 10)).map((t) => {
                           const overallNeg =
                             t.overall_neg_rate_pct ?? (t.negative_count / Math.max(1, countableTotal)) * 100;
                           const delta = t.delta_vs_comp_neg_pp;
@@ -913,15 +1085,88 @@ export const ProductsPage: React.FC<Props> = ({
                         })}
                       </tbody>
                     </table>
+                    {issues.length > 10 && (
+                      <div style={{ paddingTop: 8, textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ border: '1px solid var(--border-hairline)' }}
+                          onClick={() => setShowAllProductIssues((prev) => !prev)}
+                        >
+                          {showAllProductIssues
+                            ? '收起低频主题（仅看前 10 项）'
+                            : `展开其余 ${issues.length - 10} 个低频主题（共 ${issues.length} 项）`}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
+            </div>
+
+              {p.is_own && ed?.financial_loss && (
+                <div className="card stack-sm" data-testid="product-financial-loss-card">
+                  <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <h3 className="section-title">退货与质保直接损失估算</h3>
+                      {ed.financial_loss.is_calibrated && (
+                        <span className="badge badge-warning">推算校准数据</span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                      {ed.financial_loss.formula_note}
+                    </span>
+                  </div>
+                  <div className="tuple-strip">
+                    <div className="tuple-item">
+                      <span className="tuple-label">估算直接损失总计</span>
+                      <span className="tuple-value" style={{ color: 'var(--status-danger)' }}>
+                        {ed.financial_loss.currency}{' '}
+                        {ed.financial_loss.estimated_total_loss.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">关联退货单数</span>
+                      <span className="tuple-value">{ed.financial_loss.return_cases} 条</span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">涉及故障/安全质保估算</span>
+                      <span className="tuple-value">{ed.financial_loss.warranty_est_cases} 条</span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">单品 / 退货处理 / 质保成本</span>
+                      <span className="tuple-value">
+                        {ed.financial_loss.currency} {ed.financial_loss.unit_cost.toFixed(0)} /{' '}
+                        {ed.financial_loss.return_handling_cost.toFixed(1)} /{' '}
+                        {ed.financial_loss.warranty_cost.toFixed(0)}
+                      </span>
+                    </div>
+                  </div>
+                  {ed.financial_loss.by_theme.length > 0 && (
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 600 }}>
+                        按退货痛点分摊估算：
+                      </span>
+                      {ed.financial_loss.by_theme.map((bt) => (
+                        <span key={bt.theme_id} className="badge badge-neutral">
+                          {bt.theme_name}（{bt.return_mentions} 条 · 约 {ed.financial_loss?.currency}{' '}
+                          {bt.estimated_loss.toLocaleString('en-US')}）
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
           {/* TAB 2: 卖点与竞品对比 */}
           {p.samples > 0 && activeTab === '卖点与竞品对比' && (
-            <div className="grid-detail-right-narrow">
+            <div className="stack-md">
+              <div className="grid-detail-right-narrow">
               <div className="card stack-sm" style={{ minWidth: 0 }}>
                 <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <h3 className="section-title">{p.is_own ? '核心卖点维度与竞品对比' : '竞品主要好评卖点'}</h3>
@@ -1016,6 +1261,20 @@ export const ProductsPage: React.FC<Props> = ({
                         })}
                       </tbody>
                     </table>
+                    {issues.length > 10 && (
+                      <div style={{ paddingTop: 8, textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ border: '1px solid var(--border-hairline)' }}
+                          onClick={() => setShowAllProductIssues((prev) => !prev)}
+                        >
+                          {showAllProductIssues
+                            ? '收起低频主题（仅看前 10 项）'
+                            : `展开其余 ${issues.length - 10} 个低频主题（共 ${issues.length} 项）`}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1065,6 +1324,260 @@ export const ProductsPage: React.FC<Props> = ({
                   />
                 )}
               </div>
+            </div>
+
+              {/* Listing Over-Promise & Buried Selling Point Diagnostics */}
+              {p.is_own && ed?.listing_diagnostics?.available && (
+                <div className="card stack-md" data-testid="product-listing-diagnostics">
+                  <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <h3 className="section-title">Listing 过度承诺与埋没卖点诊断</h3>
+                      {ed.listing_diagnostics.is_calibrated && (
+                        <span className="badge badge-warning">推算校准数据</span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                      对照多站点详情页卖点宣称与真实买家评论提及率，识别预期落差与可放大卖点
+                    </span>
+                  </div>
+                  <div className="grid-2">
+                    <div className="card-subtle stack-sm" style={{ padding: 14 }}>
+                      <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 'var(--text-sm)' }}>过度承诺预警</strong>
+                        <span className="badge badge-danger">
+                          高宣传 · 差评集中（{ed.listing_diagnostics.over_promises.length} 项）
+                        </span>
+                      </div>
+                      {ed.listing_diagnostics.over_promises.length === 0 ? (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          当前各站点详情页重点宣称暂无显著差评反噬。
+                        </div>
+                      ) : (
+                        <div className="table-wrap">
+                          <table className="data-table data-table-compact">
+                            <thead>
+                              <tr>
+                                <th>站点 / 卖点宣称</th>
+                                <th>差评占比 / 提及</th>
+                                <th>行动</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {ed.listing_diagnostics.over_promises.map((cell) => (
+                                <tr key={`op-${cell.country_code}-${cell.selling_point_key}`}>
+                                  <td>
+                                    <span className="badge badge-neutral" style={{ marginRight: 6 }}>
+                                      {cell.country_code}
+                                    </span>
+                                    <strong style={{ fontSize: 'var(--text-xs)' }}>{cell.selling_point_label}</strong>
+                                  </td>
+                                  <td className="mono" style={{ whiteSpace: 'nowrap', fontSize: 'var(--text-xs)' }}>
+                                    <strong style={{ color: 'var(--status-danger)' }}>
+                                      {cell.negative_rate_pct.toFixed(1)}%
+                                    </strong>
+                                    <div style={{ color: 'var(--ink-muted)' }}>
+                                      提及 {cell.mentions}/{cell.total_reviews}
+                                    </div>
+                                  </td>
+                                  <td style={{ whiteSpace: 'nowrap' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ fontSize: 12, padding: '3px 8px' }}
+                                      onClick={() => openDrawerForListingCell(d, cell, 'over_promise')}
+                                    >
+                                      核验并交给专家 →
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="card-subtle stack-sm" style={{ padding: 14 }}>
+                      <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: 'var(--text-sm)' }}>埋没卖点机会</strong>
+                        <span className="badge badge-success">
+                          未重点写进详情页 · 买家高频夸赞（{ed.listing_diagnostics.listing_gaps.length} 项）
+                        </span>
+                      </div>
+                      {ed.listing_diagnostics.listing_gaps.length === 0 ? (
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          当前暂无明显的未覆盖好评卖点缺口。
+                        </div>
+                      ) : (
+                        <div className="table-wrap">
+                          <table className="data-table data-table-compact">
+                            <thead>
+                              <tr>
+                                <th>站点 / 买家好评卖点</th>
+                                <th>好评占比 / 提及</th>
+                                <th>行动</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {ed.listing_diagnostics.listing_gaps.map((cell) => (
+                                <tr key={`lg-${cell.country_code}-${cell.selling_point_key}`}>
+                                  <td>
+                                    <span className="badge badge-neutral" style={{ marginRight: 6 }}>
+                                      {cell.country_code}
+                                    </span>
+                                    <strong style={{ fontSize: 'var(--text-xs)' }}>{cell.selling_point_label}</strong>
+                                  </td>
+                                  <td className="mono" style={{ whiteSpace: 'nowrap', fontSize: 'var(--text-xs)' }}>
+                                    <strong style={{ color: 'var(--status-success)' }}>
+                                      {cell.positive_rate_pct.toFixed(1)}%
+                                    </strong>
+                                    <div style={{ color: 'var(--ink-muted)' }}>
+                                      提及 {cell.mentions}/{cell.total_reviews}
+                                    </div>
+                                  </td>
+                                  <td style={{ whiteSpace: 'nowrap' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      style={{ fontSize: 12, padding: '3px 8px' }}
+                                      onClick={() => openDrawerForListingCell(d, cell, 'listing_gap')}
+                                    >
+                                      核验并交给专家 →
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* D13 Ad Search Terms x Review Pain-Point Cross Diagnostics */}
+              {p.is_own && ed?.ads_pain_cross?.available && (
+                <div className="card stack-md" data-testid="product-ads-pain-cross">
+                  <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <h3 className="section-title">广告搜索词 × 口碑痛点交叉诊断（流量止血）</h3>
+                      {ed.ads_pain_cross.is_calibrated && (
+                        <span className="badge badge-warning">推算校准数据</span>
+                      )}
+                    </div>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                      将高花费低转化搜索词与本品高频差评主题交叉归因，定位“花钱引流却被差评挡单”的漏损点
+                    </span>
+                  </div>
+
+                  <div className="tuple-strip">
+                    <div className="tuple-item">
+                      <span className="tuple-label">监测搜索词花费总计</span>
+                      <span className="tuple-value">
+                        {ed.ads_pain_cross.leak_terms[0]?.currency ?? 'USD'}{' '}
+                        {ed.ads_pain_cross.total_spend.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">广告归因销售额</span>
+                      <span className="tuple-value">
+                        {ed.ads_pain_cross.leak_terms[0]?.currency ?? 'USD'}{' '}
+                        {ed.ads_pain_cross.total_sales.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">综合 ACoS</span>
+                      <span className="tuple-value">
+                        {ed.ads_pain_cross.overall_acos_pct != null
+                          ? `${ed.ads_pain_cross.overall_acos_pct.toFixed(1)}%`
+                          : '—'}
+                      </span>
+                    </div>
+                    <div className="tuple-item">
+                      <span className="tuple-label">高花费低转化预警词</span>
+                      <span className="tuple-value" style={{ color: 'var(--status-danger)' }}>
+                        {ed.ads_pain_cross.leak_terms.length} 个（覆盖 {ed.ads_pain_cross.total_rows} 条词记录）
+                      </span>
+                    </div>
+                  </div>
+
+                  {ed.ads_pain_cross.leak_terms.length > 0 && (
+                    <div className="table-wrap">
+                      <table className="data-table data-table-compact">
+                        <thead>
+                          <tr>
+                            <th>高花费低转化搜索词</th>
+                            <th>点击 / 曝光</th>
+                            <th>广告花费</th>
+                            <th>CVR / ACoS</th>
+                            <th>关联高频差评主题</th>
+                            <th>行动</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ed.ads_pain_cross.leak_terms.map((term) => (
+                            <tr key={`ad-leak-${term.search_term}`}>
+                              <td style={{ fontWeight: 600, fontSize: 'var(--text-xs)' }}>{term.search_term}</td>
+                              <td className="mono" style={{ fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>
+                                {term.clicks.toLocaleString()} / {term.impressions.toLocaleString()}
+                              </td>
+                              <td className="mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                {term.currency} {term.cost.toFixed(2)}
+                              </td>
+                              <td className="mono" style={{ fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>
+                                <div>CVR {term.cvr_pct.toFixed(1)}%</div>
+                                <div style={{ color: 'var(--status-danger)' }}>
+                                  {term.acos_pct != null ? `ACoS ${term.acos_pct.toFixed(1)}%` : '0 成交'}
+                                </div>
+                              </td>
+                              <td style={{ fontSize: 'var(--text-xs)' }}>
+                                {term.linked_theme_name ? (
+                                  <span className="badge badge-danger">
+                                    {term.linked_theme_name}（{term.linked_negative_count} 条负面）
+                                  </span>
+                                ) : (
+                                  '—'
+                                )}
+                              </td>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  style={{ fontSize: 12, padding: '3px 8px' }}
+                                  onClick={() => openDrawerForAdLeakTerm(d, term)}
+                                >
+                                  核验痛点交给专家 →
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {ed.ads_pain_cross.top_converting_terms.length > 0 && (
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 600 }}>
+                        高转化核心词（建议同步放量并强化对应详情页卖点）：
+                      </span>
+                      {ed.ads_pain_cross.top_converting_terms.slice(0, 5).map((ct) => (
+                        <span key={`ad-top-${ct.search_term}`} className="badge badge-success">
+                          {ct.search_term}（CVR {ct.cvr_pct.toFixed(1)}% · {ct.currency}{' '}
+                          {ct.sales.toLocaleString('en-US', { maximumFractionDigits: 0 })}）
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1331,6 +1844,52 @@ export const ProductsPage: React.FC<Props> = ({
                       />
                     </div>
                   )}
+
+                  {p.is_own && ed?.survey_nps && (
+                    <div className="card stack-sm" data-testid="product-survey-nps">
+                      <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                          <h3 className="section-title">问卷锚点校准 NPS（修正星级偏差）</h3>
+                          {ed.survey_nps.is_calibrated && (
+                            <span className="badge badge-warning">推算校准数据</span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          与报告 #3《品牌口碑与净推荐值》同口径
+                        </span>
+                      </div>
+                      <div className="tuple-strip">
+                        <div className="tuple-item">
+                          <span className="tuple-label">锚点校准综合 NPS</span>
+                          <span className="tuple-value" style={{ color: 'var(--chart-blue-1)' }}>
+                            {fmtNps(ed.survey_nps.calibrated_nps_score)}
+                          </span>
+                        </div>
+                        <div className="tuple-item">
+                          <span className="tuple-label">校准 95% 置信区间</span>
+                          <span className="tuple-value">
+                            {fmtNps(ed.survey_nps.calibrated_ci[0])} 至 {fmtNps(ed.survey_nps.calibrated_ci[1])}
+                          </span>
+                        </div>
+                        <div className="tuple-item">
+                          <span className="tuple-label">售后问卷直出 NPS</span>
+                          <span className="tuple-value">
+                            {fmtNps(ed.survey_nps.survey_nps_score)}（{ed.survey_nps.samples} 份问卷）
+                          </span>
+                        </div>
+                        <div className="tuple-item">
+                          <span className="tuple-label">问卷人群拆解</span>
+                          <span className="tuple-value">
+                            推荐 {ed.survey_nps.promoters} · 中立 {ed.survey_nps.passives} · 贬损{' '}
+                            {ed.survey_nps.detractors}
+                          </span>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                        口径差异说明：上方估算 NPS（{fmtNps(d.nps.estimate)}）仅由公开星级计算，易受极端好评拉偏；此处引入售后满意度问卷锚点做偏差校准，用于季度品牌复盘。
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
               {p.samples > 0 && (
@@ -1355,16 +1914,293 @@ export const ProductsPage: React.FC<Props> = ({
                   />
                 </div>
               )}
-              <div className="card stack-sm">
+
+              {/* Multi-Country Localization Comparison (100% Empirical Real Reviews) */}
+              {(ed?.country_comparison?.length ?? 0) >= 2 && (
+                <div className="card stack-sm" data-testid="product-country-comparison">
+                  <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                    <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <h3 className="section-title">
+                        多站点本土化口碑对比（{ed?.country_comparison.length} 个主要站点）
+                      </h3>
+                      <span className="badge badge-info">100% 真实多语评论</span>
+                    </div>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                      样本 ≥ 5 条的站点按评论量排序；点击「只看该站」联动全局切片
+                    </span>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="data-table data-table-compact">
+                      <thead>
+                        <tr>
+                          <th>站点</th>
+                          <th>评论样本</th>
+                          <th>平均星级</th>
+                          <th>低星差评占比（1–2★）</th>
+                          <th>首要正向卖点</th>
+                          <th>首要痛点主题</th>
+                          <th>操作</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {ed?.country_comparison.map((row) => (
+                          <tr key={`cc-${row.country_code}`}>
+                            <td>
+                              <span className="badge badge-neutral">{row.country_code} 站</span>
+                            </td>
+                            <td className="mono">{row.samples} 条</td>
+                            <td className="mono" style={{ fontWeight: 700 }}>
+                              {fmtRating(row.avg_rating)}
+                            </td>
+                            <td className="mono">
+                              <span
+                                style={{
+                                  color:
+                                    row.negative_rate_pct >= 20
+                                      ? 'var(--status-danger)'
+                                      : row.negative_rate_pct >= 12
+                                        ? 'var(--status-warning)'
+                                        : 'var(--ink-primary)',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {row.negative_rate_pct.toFixed(1)}%
+                              </span>
+                            </td>
+                            <td style={{ fontSize: 'var(--text-xs)' }}>
+                              {row.top_positive_theme
+                                ? `${row.top_positive_theme}（${row.top_positive_count} 条）`
+                                : '—'}
+                            </td>
+                            <td style={{ fontSize: 'var(--text-xs)' }}>
+                              {row.top_negative_theme
+                                ? `${row.top_negative_theme}（${row.top_negative_count} 条）`
+                                : '—'}
+                            </td>
+                            <td style={{ whiteSpace: 'nowrap' }}>
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ border: '1px solid var(--border-hairline)', fontSize: 12, padding: '3px 8px' }}
+                                onClick={() => setFilters((prev) => ({ ...prev, country: row.country_code }))}
+                              >
+                                只看 {row.country_code} 站
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {issues.length > 10 && (
+                      <div style={{ paddingTop: 8, textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ border: '1px solid var(--border-hairline)' }}
+                          onClick={() => setShowAllProductIssues((prev) => !prev)}
+                        >
+                          {showAllProductIssues
+                            ? '收起低频主题（仅看前 10 项）'
+                            : `展开其余 ${issues.length - 10} 个低频主题（共 ${issues.length} 项）`}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="card stack-md">
                 <h3 className="section-title">站点与物流履约通道</h3>
                 {p.is_own ? (
-                  <StateView
-                    kind="not_connected"
-                    title="未接入仓储履约与承运商物流追踪数据"
-                    message={`当前已接入基础订单与退货原因（${p.return_count ?? 0} 条），尚未接入仓储履约时效、承运商轨迹与破损理赔明细；接入后按站点与通道展示破损、漏发与时效矩阵（未接入时不显示 0）。`}
-                    actionLabel="去连接数据源 →"
-                    onAction={() => onNavigate('/connectors?focus=logistics')}
-                  />
+                  ed?.batch_anomalies?.available || ed?.logistics_matrix?.available ? (
+                    <div className="stack-md">
+                      {ed?.batch_anomalies?.available && (
+                        <div className="stack-sm" data-testid="product-batch-anomalies">
+                          <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                              <strong style={{ fontSize: 'var(--text-sm)' }}>
+                                生产批次质量异常追踪（相对风险 RR）
+                              </strong>
+                              {ed.batch_anomalies.flagged_count > 0 ? (
+                                <span className="badge badge-danger">
+                                  {ed.batch_anomalies.flagged_count} 个批次重点排查
+                                </span>
+                              ) : (
+                                <span className="badge badge-success">各批次波动平稳</span>
+                              )}
+                              {ed.batch_anomalies.is_calibrated && (
+                                <span className="badge badge-warning">推算校准数据</span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => {
+                                const topBatch = ed.batch_anomalies.batches[0];
+                                openDrawerForExtendedTopic(d, {
+                                  idSuffix: `batch:${topBatch?.batch_id ?? 'all'}`,
+                                  title: topBatch
+                                    ? `生产批次异常排查：${topBatch.batch_id}（RR ${topBatch.relative_risk_rr.toFixed(2)}）`
+                                    : '生产批次质量异常排查',
+                                  layer: 'urgent',
+                                  priority: 'P1',
+                                  category: '批次质量归因',
+                                  summary: topBatch
+                                    ? `生产批次 ${topBatch.batch_id}（${topBatch.factory_name || '主产线'}，${topBatch.production_date}）观测不良率 ${topBatch.defect_rate_pct.toFixed(1)}%（${topBatch.defect_count}/${topBatch.observed_total}），相对风险 RR = ${topBatch.relative_risk_rr.toFixed(2)}，建议交给品控与供应链排查该批次来料与装配。`
+                                    : '存在生产批次不良率偏高，建议核验并交品控排查。',
+                                  rateLabel: '批次观测不良率',
+                                  rateText: `${(topBatch?.defect_rate_pct ?? 0).toFixed(1)}%`,
+                                  ratePct: topBatch?.defect_rate_pct ?? 0,
+                                  numerator: topBatch?.defect_count ?? 0,
+                                  denominator: topBatch?.observed_total ?? 1,
+                                  deltaText: `相对风险 RR = ${(topBatch?.relative_risk_rr ?? 1).toFixed(2)}`,
+                                  baselineText: `共监测 ${ed.batch_anomalies.batches.length} 个生产批次`,
+                                  handoffTarget: '品控与产品改良专家',
+                                  quoteFilterDomain: 'return',
+                                });
+                              }}
+                            >
+                              核验批次并交给品控专家 →
+                            </button>
+                          </div>
+                          <div className="table-wrap">
+                            <table className="data-table data-table-compact">
+                              <thead>
+                                <tr>
+                                  <th>生产批次号</th>
+                                  <th>生产日期 / 工厂</th>
+                                  <th>出货量</th>
+                                  <th>观测不良 / 样本</th>
+                                  <th>相对风险 RR</th>
+                                  <th>状态</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {ed.batch_anomalies.batches.map((b) => (
+                                  <tr key={b.batch_id}>
+                                    <td className="mono" style={{ fontWeight: 700 }}>
+                                      {b.batch_id}
+                                    </td>
+                                    <td style={{ fontSize: 'var(--text-xs)' }}>
+                                      {b.production_date || '—'}
+                                      {b.factory_name ? ` · ${b.factory_name}` : ''}
+                                    </td>
+                                    <td className="mono">{b.quantity.toLocaleString()}</td>
+                                    <td className="mono">
+                                      {b.defect_rate_pct.toFixed(1)}%（{b.defect_count}/{b.observed_total}）
+                                    </td>
+                                    <td
+                                      className="mono"
+                                      style={{
+                                        fontWeight: 700,
+                                        color: b.flagged ? 'var(--status-danger)' : 'var(--ink-primary)',
+                                      }}
+                                    >
+                                      {b.relative_risk_rr.toFixed(2)}x
+                                    </td>
+                                    <td>
+                                      <span className={`badge ${b.flagged ? 'badge-danger' : 'badge-success'}`}>
+                                        {b.status_cn}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+
+                      {ed?.logistics_matrix?.available && (
+                        <div className="stack-sm" data-testid="product-logistics-matrix">
+                          <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                              <strong style={{ fontSize: 'var(--text-sm)' }}>站点与承运商物流异常矩阵</strong>
+                              <span className="badge badge-info">
+                                异常 {ed.logistics_matrix.defect_records ?? ed.logistics_matrix.rows.length} /{' '}
+                                {ed.logistics_matrix.total_records} 条履约记录
+                              </span>
+                              {ed.logistics_matrix.is_calibrated && (
+                                <span className="badge badge-warning">推算校准数据</span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => {
+                                const topRow = ed.logistics_matrix.rows[0];
+                                openDrawerForExtendedTopic(d, {
+                                  idSuffix: `logistics:${topRow?.country_code ?? 'all'}:${topRow?.carrier ?? 'all'}`,
+                                  title: topRow
+                                    ? `物流履约异常：${topRow.country_code} · ${topRow.carrier}（${topRow.issue_category}）`
+                                    : '物流与包装破损专项优化',
+                                  layer: 'urgent',
+                                  priority: 'P1',
+                                  category: '物流与包装破损',
+                                  summary: topRow
+                                    ? `${topRow.country_code} 站承运商 ${topRow.carrier} 在「${topRow.issue_category}」上出现 ${topRow.count} 条履约异常（占全部履约异常 ${topRow.share_pct.toFixed(1)}%），建议加固外箱缓冲或切换尾程路线。`
+                                    : '存在物流与包装破损异常，建议专项优化包装与承运商策略。',
+                                  rateLabel: '异常占比',
+                                  rateText: `${(topRow?.share_pct ?? 0).toFixed(1)}%`,
+                                  ratePct: topRow?.share_pct ?? 0,
+                                  numerator: topRow?.count ?? 0,
+                                  denominator: ed.logistics_matrix.defect_records ?? ed.logistics_matrix.total_records,
+                                  deltaText: `共 ${ed.logistics_matrix.defect_records ?? 0} 条异常`,
+                                  baselineText: `覆盖 ${ed.logistics_matrix.total_records} 条履约记录`,
+                                  handoffTarget: '供应链与物流履约专家',
+                                  quoteFilterDomain: 'fulfillment',
+                                });
+                              }}
+                            >
+                              核验物流并交给专家 →
+                            </button>
+                          </div>
+                          <div className="table-wrap">
+                            <table className="data-table data-table-compact">
+                              <thead>
+                                <tr>
+                                  <th>站点</th>
+                                  <th>承运商</th>
+                                  <th>异常类型</th>
+                                  <th>条数（占异常）</th>
+                                  <th>最新日期</th>
+                                  <th>代表记录摘要</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {ed.logistics_matrix.rows.map((r, idx) => (
+                                  <tr key={`logi-${r.country_code}-${r.carrier}-${idx}`}>
+                                    <td>
+                                      <span className="badge badge-neutral">{r.country_code}</span>
+                                    </td>
+                                    <td style={{ fontWeight: 600, fontSize: 'var(--text-xs)' }}>{r.carrier}</td>
+                                    <td style={{ fontSize: 'var(--text-xs)' }}>{r.issue_category}</td>
+                                    <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                                      {r.count} 条（{r.share_pct.toFixed(1)}%）
+                                    </td>
+                                    <td className="mono" style={{ fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>
+                                      {r.latest_date}
+                                    </td>
+                                    <td style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                                      {r.sample_quote}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <StateView
+                      kind="not_connected"
+                      title="未接入仓储履约与承运商物流追踪数据"
+                      message={`当前已接入基础订单与退货原因（${p.return_count ?? 0} 条），尚未接入仓储履约时效、承运商轨迹与破损理赔明细；接入后按站点与通道展示破损、漏发与时效矩阵（未接入时不显示 0）。`}
+                      actionLabel="去连接数据源 →"
+                      onAction={() => onNavigate('/connectors?focus=logistics')}
+                    />
+                  )
                 ) : (
                   <StateView
                     kind="not_connected"
@@ -1490,6 +2326,8 @@ export const ProductsPage: React.FC<Props> = ({
         refreshing={syncingFreshness}
         onRefresh={() => void refreshFreshness()}
       />
+
+      <DataLineageBar lineage={v.data_lineage} dataMode={dataMode} onChangeMode={onDataModeChange} />
 
       <SliceFilterBar
         filters={filters}

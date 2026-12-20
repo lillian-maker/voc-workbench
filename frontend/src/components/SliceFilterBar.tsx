@@ -1,5 +1,5 @@
 import React from 'react';
-import { AvailableFilters, SliceFilters, StaleDomainInfo } from '../api/client';
+import { AvailableFilters, isPrivateSourceDomain, SliceFilters, StaleDomainInfo } from '../api/client';
 import { formatAge } from './StateView';
 
 interface Props {
@@ -49,8 +49,8 @@ export const SliceFilterBar: React.FC<Props> = ({
   const vineCount = available?.vine_count ?? 0;
   const active = hasActiveSliceFilters(filters);
 
-  const reviewSource = sources.find((s) => s.domain === 'review') ?? null;
-  const privateSources = sources.filter((s) => s.domain !== 'review');
+  const publicSources = sources.filter((s) => !isPrivateSourceDomain(s.domain));
+  const privateSources = sources.filter((s) => isPrivateSourceDomain(s.domain));
   const privateTotal = privateSources.reduce((acc, s) => acc + s.count, 0);
   const privateStaleHours = privateSources
     .map((s) => staleDomains?.[s.domain]?.age_hours)
@@ -162,14 +162,14 @@ export const SliceFilterBar: React.FC<Props> = ({
               onChange={(e) => onChange({ ...filters, source_domain: e.target.value || null })}
             >
               <option value="">全部渠道</option>
-              {reviewSource && (
-                <option key={reviewSource.domain} value={reviewSource.domain}>
-                  {reviewSource.label_cn} ({reviewSource.count})
-                  {staleDomains?.[reviewSource.domain]
-                    ? ` · ${formatAge(staleDomains[reviewSource.domain].age_hours)}`
+              {publicSources.map((ps) => (
+                <option key={ps.domain} value={ps.domain}>
+                  {ps.label_cn} ({ps.count})
+                  {staleDomains?.[ps.domain]
+                    ? ` · ${formatAge(staleDomains[ps.domain].age_hours)}`
                     : ''}
                 </option>
-              )}
+              ))}
               {privateTotal > 0 && (
                 <option value="private_all">
                   全部私有渠道 ({privateTotal})

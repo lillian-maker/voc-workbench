@@ -1,5 +1,248 @@
 import { handleUnauthorized, sessionToken } from './session';
 
+export type DataMode = 'full' | 'real_only';
+
+const DATA_MODE_STORAGE_KEY = 'wb_data_mode';
+
+export function getActiveDataMode(): DataMode {
+  try {
+    const saved = window.sessionStorage.getItem(DATA_MODE_STORAGE_KEY);
+    if (saved === 'real_only') return 'real_only';
+  } catch {
+    // Ignore storage restriction
+  }
+  return 'full';
+}
+
+export function setActiveDataMode(mode: DataMode): void {
+  try {
+    window.sessionStorage.setItem(DATA_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+function withDataModeQuery(path: string): string {
+  if (getActiveDataMode() !== 'real_only') return path;
+  if (!path.startsWith('/api/v1/workbench/')) return path;
+  if (path.includes('data_mode=')) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}data_mode=real_only`;
+}
+
+export const PUBLIC_SOURCE_DOMAINS = new Set(['review', 'social', 'qa', 'ai_visibility']);
+
+export function isPrivateSourceDomain(domain?: string | null): boolean {
+  if (!domain) return false;
+  return !PUBLIC_SOURCE_DOMAINS.has(domain.toLowerCase());
+}
+
+export interface DataLineageDataset {
+  dataset_code: string;
+  label_cn: string;
+  rows: number;
+  source_category: 'calibrated_derived' | 'empirical_real';
+  domains: string[];
+}
+
+export interface DataLineageMeta {
+  has_calibrated_derived: boolean;
+  active_mode: DataMode;
+  calibrated_domains: string[];
+  calibrated_codes: string[];
+  calibrated_datasets: DataLineageDataset[];
+  real_datasets: DataLineageDataset[];
+  empirical_voices_count: number;
+  calibrated_voices_count: number;
+  notice_cn: string | null;
+}
+
+export interface ExtendedLogisticsScenario {
+  connected: boolean;
+  is_calibrated: boolean;
+  fulfillment_count: number;
+  defect_count: number;
+  batch_count: number;
+  top_issue: string | null;
+  headline: string;
+  detail: string;
+}
+
+export interface ExtendedQaScenario {
+  connected: boolean;
+  is_calibrated: boolean;
+  total_questions: number;
+  public_qa_count: number;
+  pre_purchase_ticket_count: number;
+  headline: string;
+  detail: string;
+}
+
+export interface ExtendedAiPlatformRate {
+  platform: string;
+  label: string;
+  mentioned: number;
+  total: number;
+  rate_pct: number;
+}
+
+export interface ExtendedAiVisibilityScenario {
+  connected: boolean;
+  is_calibrated: boolean;
+  total_runs: number;
+  mentioned_units: number;
+  total_units: number;
+  visibility_rate_pct: number | null;
+  platforms: ExtendedAiPlatformRate[];
+  headline: string;
+  detail: string;
+}
+
+export interface ExtendedScenariosMeta {
+  logistics: ExtendedLogisticsScenario;
+  qa: ExtendedQaScenario;
+  ai_visibility: ExtendedAiVisibilityScenario;
+  any_connected: boolean;
+}
+
+export interface CountryComparisonRow {
+  country_code: string;
+  samples: number;
+  avg_rating: number | null;
+  negative_rate_pct: number;
+  top_positive_theme: string | null;
+  top_positive_count: number;
+  top_negative_theme: string | null;
+  top_negative_count: number;
+}
+
+export interface ListingDiagnosticCell {
+  country_code: string;
+  selling_point_key: string;
+  selling_point_label: string;
+  theme_id: string;
+  mentions: number;
+  total_reviews: number;
+  mention_rate_pct: number;
+  positive_rate_pct: number;
+  negative_rate_pct: number;
+  listing_prominence: number;
+  handoff_target: string;
+}
+
+export interface ListingDiagnosticsMeta {
+  available: boolean;
+  over_promises: ListingDiagnosticCell[];
+  listing_gaps: ListingDiagnosticCell[];
+  is_calibrated: boolean;
+}
+
+export interface BatchAnomalyRow {
+  batch_id: string;
+  production_date: string;
+  factory_name: string;
+  quantity: number;
+  defect_count: number;
+  observed_total: number;
+  defect_rate_pct: number;
+  relative_risk_rr: number;
+  flagged: boolean;
+  status_cn: string;
+}
+
+export interface BatchAnomaliesMeta {
+  available: boolean;
+  batches: BatchAnomalyRow[];
+  flagged_count: number;
+  is_calibrated: boolean;
+}
+
+export interface LogisticsMatrixRow {
+  country_code: string;
+  carrier: string;
+  issue_category: string;
+  count: number;
+  share_pct: number;
+  sample_quote: string;
+  latest_date: string;
+}
+
+export interface LogisticsMatrixMeta {
+  available: boolean;
+  rows: LogisticsMatrixRow[];
+  total_records: number;
+  defect_records?: number;
+  is_calibrated: boolean;
+}
+
+export interface SurveyNpsMeta {
+  samples: number;
+  promoters: number;
+  passives: number;
+  detractors: number;
+  survey_nps_score: number;
+  calibrated_nps_score: number;
+  calibrated_ci: [number, number];
+  is_calibrated: boolean;
+}
+
+export interface FinancialLossThemeItem {
+  theme_id: string;
+  theme_name: string;
+  return_mentions: number;
+  estimated_loss: number;
+}
+
+export interface FinancialLossMeta {
+  currency: string;
+  unit_cost: number;
+  return_handling_cost: number;
+  warranty_cost: number;
+  return_cases: number;
+  warranty_est_cases: number;
+  estimated_total_loss: number;
+  formula_note: string;
+  by_theme: FinancialLossThemeItem[];
+  is_calibrated: boolean;
+}
+
+export interface AdSearchTermItem {
+  search_term: string;
+  impressions: number;
+  clicks: number;
+  cost: number;
+  purchases: number;
+  sales: number;
+  currency: string;
+  ctr_pct: number;
+  cvr_pct: number;
+  acos_pct: number | null;
+  linked_theme_id: string | null;
+  linked_theme_name: string | null;
+  linked_negative_count: number;
+}
+
+export interface AdsPainCrossMeta {
+  available: boolean;
+  total_rows: number;
+  unique_terms?: number;
+  total_spend: number;
+  total_sales: number;
+  overall_acos_pct: number | null;
+  leak_terms: AdSearchTermItem[];
+  top_converting_terms: AdSearchTermItem[];
+  is_calibrated: boolean;
+}
+
+export interface ProductExtendedDiagnostics {
+  country_comparison: CountryComparisonRow[];
+  listing_diagnostics: ListingDiagnosticsMeta;
+  batch_anomalies: BatchAnomaliesMeta;
+  logistics_matrix: LogisticsMatrixMeta;
+  survey_nps: SurveyNpsMeta | null;
+  financial_loss: FinancialLossMeta | null;
+  ads_pain_cross: AdsPainCrossMeta;
+}
+
 export type HandoffItemType = 'risk' | 'improve' | 'logistics' | 'action';
 
 export interface HandoffPayload {
@@ -263,6 +506,9 @@ export async function postSmartQuery(
       if (f.keyword) bodyPayload.keyword = f.keyword;
       if (f.limit) bodyPayload.limit = f.limit;
     }
+    if (getActiveDataMode() === 'real_only') {
+      bodyPayload.data_mode = 'real_only';
+    }
     const res = await fetchWithTimeout(
       '/api/v1/workbench/query',
       { method: 'POST', headers: authHeaders(), body: JSON.stringify(bodyPayload) },
@@ -313,6 +559,7 @@ export interface TemplateTierInfo {
   readiness_label_cn?: string;
   readiness_note_cn?: string;
   missing_sources?: string[];
+  is_calibrated_derived?: boolean;
 }
 
 export interface ReportTemplatesResponse {
@@ -321,6 +568,7 @@ export interface ReportTemplatesResponse {
   subscription_tier?: string;
   subscription_name_cn?: string;
   pricing_pending_t1?: boolean;
+  data_lineage?: DataLineageMeta;
   templates: TemplateTierInfo[];
 }
 
@@ -413,7 +661,7 @@ export interface ReportDetail {
 
 async function getJson<T>(path: string): Promise<ApiResult<T>> {
   try {
-    const res = await fetchWithTimeout(path, { headers: authHeaders() }, READ_TIMEOUT_MS);
+    const res = await fetchWithTimeout(withDataModeQuery(path), { headers: authHeaders() }, READ_TIMEOUT_MS);
     if (!res.ok) {
       return { live: res.status !== 500 && res.status < 502, status: res.status, kind: failureKindFromStatus(res.status) };
     }
@@ -510,6 +758,7 @@ export const postGenerateReport = (
     ...(opts?.include_vine ? { include_vine: true } : {}),
     ...(opts?.include_unconnected_plan ? { include_unconnected_plan: true } : {}),
     ...(opts?.saved_snippets?.length ? { saved_snippets: opts.saved_snippets } : {}),
+    ...(getActiveDataMode() === 'real_only' ? { data_mode: 'real_only' } : {}),
   });
 
 export const postReportAppeal = (reportId: string, reason: string) =>
@@ -831,6 +1080,11 @@ export interface OverviewStats {
   available_filters?: AvailableFilters;
   active_filters?: ActiveFilters;
   vine_excluded_count?: number;
+  data_lineage?: DataLineageMeta;
+  extended_scenarios?: ExtendedScenariosMeta;
+  financial_loss?: FinancialLossMeta | null;
+  ads_pain_cross?: AdsPainCrossMeta | null;
+  survey_nps?: SurveyNpsMeta | null;
 }
 
 export interface OnboardingGoal {
@@ -1075,6 +1329,7 @@ export interface MatrixDimension {
 
 export interface ProductsView {
   data_freshness?: DataFreshness;
+  data_lineage?: DataLineageMeta;
   own_products: ProductSummary[];
   competitor_products: ProductSummary[];
   available_filters?: AvailableFilters;
@@ -1156,6 +1411,8 @@ export interface ProductDetail {
   available_filters?: AvailableFilters;
   active_filters?: ActiveFilters;
   vine_excluded_count?: number;
+  data_lineage?: DataLineageMeta;
+  extended_diagnostics?: ProductExtendedDiagnostics;
 }
 
 export const getProducts = (filters?: SliceFilters) =>
@@ -1220,7 +1477,12 @@ export interface UploadResult {
 }
 
 export const getConnections = () =>
-  getJson<{ platforms: PlatformConnection[]; domain_counts?: Record<string, number> }>('/api/v1/workbench/connections');
+  getJson<{
+    platforms: PlatformConnection[];
+    domain_counts?: Record<string, number>;
+    data_lineage?: DataLineageMeta;
+    extended_scenarios?: ExtendedScenariosMeta;
+  }>('/api/v1/workbench/connections');
 
 export const postDisconnect = (connectionId: string, deleteData: boolean) =>
   postJson<{ purged_records?: number; status_cn?: string; error?: string }>(

@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DataLineageMeta,
+  DataMode,
+  ExtendedScenariosMeta,
   FailureKind,
   getConnections,
   getUploads,
@@ -15,6 +18,7 @@ import {
   UploadRecord,
   UploadResult,
 } from '../api/client';
+import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
 import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
 import { parseHashSearchParams } from '../api/routeParams';
@@ -22,6 +26,9 @@ import { SAMPLE_SCENARIO_TILES } from '../data/mockData';
 
 interface Props {
   routeSearch?: string;
+  refreshVersion?: number;
+  dataMode?: DataMode;
+  onDataModeChange?: (mode: DataMode) => void;
   onDataMutated?: () => void;
   onToast: (msg: string) => void;
 }
@@ -76,13 +83,22 @@ const badgeFor = (state: string) =>
         ? 'badge-danger'
         : 'badge-neutral';
 
-export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutated, onToast }) => {
+export const ConnectorsPage: React.FC<Props> = ({
+  routeSearch = '',
+  refreshVersion = 0,
+  dataMode,
+  onDataModeChange,
+  onDataMutated,
+  onToast,
+}) => {
   const focusKey = parseHashSearchParams(routeSearch).get('focus') || '';
   const focusMeta = focusKey ? FOCUS_META[focusKey] ?? FOCUS_META.extensible : null;
   const coverageRef = useRef<HTMLElement | null>(null);
   const extensibleRef = useRef<HTMLElement | null>(null);
   const [platforms, setPlatforms] = useState<PlatformConnection[] | null>(null);
   const [domainCounts, setDomainCounts] = useState<Record<string, number> | null>(null);
+  const [dataLineage, setDataLineage] = useState<DataLineageMeta | null>(null);
+  const [extendedScenarios, setExtendedScenarios] = useState<ExtendedScenariosMeta | null>(null);
   const [failure, setFailure] = useState<FailureKind | null>(null);
   const [datasets, setDatasets] = useState<UploadDataset[]>([]);
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
@@ -116,6 +132,8 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
     }
     setPlatforms(c.data.platforms);
     setDomainCounts(c.data.domain_counts ?? null);
+    setDataLineage(c.data.data_lineage ?? null);
+    setExtendedScenarios(c.data.extended_scenarios ?? null);
     if (u.data && !u.kind) {
       setUploadsFailure(null);
       setDatasets(u.data.datasets);
@@ -146,7 +164,7 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, refreshVersion]);
 
   useEffect(() => {
     if (!focusMeta || !platforms) return;
@@ -306,6 +324,7 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
 
   const publicReviewTotal =
     domainCounts?.review ?? platforms.reduce((acc, p) => acc + (p.public_reviews || 0), 0);
+  const socialCount = domainCounts?.social ?? 0;
   const orderCount = domainCounts?.order ?? 0;
   const returnCount = domainCounts?.return ?? 0;
   const buyerMsgCount = domainCounts?.buyer_message ?? 0;
@@ -329,8 +348,13 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
   const coveragePillars = [
     {
       title: '公开评论与多语口碑',
-      ready: publicReviewTotal > 0,
-      countText: publicReviewTotal > 0 ? `已入库 ${publicReviewTotal} 条` : '待采集入库',
+      ready: publicReviewTotal > 0 || socialCount > 0,
+      countText:
+        publicReviewTotal > 0 || socialCount > 0
+          ? socialCount > 0
+            ? `已入库 ${publicReviewTotal} 条评论 · ${socialCount} 条社区讨论`
+            : `已入库 ${publicReviewTotal} 条`
+          : '待采集入库',
       unlocks: '总览重点发现 · 1+10 竞品对比 · 估算 NPS',
     },
     {
@@ -403,6 +427,8 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
           </button>
         )}
       </div>
+
+      <DataLineageBar lineage={dataLineage} dataMode={dataMode} onChangeMode={onDataModeChange} />
 
       {focusMeta && (
         <div
@@ -660,109 +686,179 @@ export const ConnectorsPage: React.FC<Props> = ({ routeSearch = '', onDataMutate
         </div>
       </section>
 
-      {/* Dedicated Extensible Monitoring Capabilities (Unconnected) section, strictly isolated from real connected sources */}
-      <section
-        ref={extensibleRef}
-        className={`card stack-md ${focusMeta ? 'finding-card-spotlight' : ''}`}
-        aria-label="扩展监测能力（未接入）"
-        data-testid="connectors-extensible-section"
-      >
-        <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <div>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <h2 className="section-title">扩展监测能力（未接入）</h2>
-              <span className="badge badge-neutral">与已接入真实数据严格隔离</span>
-            </div>
-            <p className="page-subtitle">
-              以下 3 项场景尚未接入真实数据源，当前不参与总览、商品与报告统计；补齐前置数据源后自动解锁。
-            </p>
-          </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            aria-expanded={showExtensiblePreview}
-            onClick={() => setShowExtensiblePreview((v) => !v)}
+      {/* Dedicated Extensible Monitoring Capabilities section: dynamically lights up connected scenarios */}
+      {(() => {
+        const logi = extendedScenarios?.logistics;
+        const qa = extendedScenarios?.qa;
+        const ai = extendedScenarios?.ai_visibility;
+        const connectedExtCount = [logi?.connected, qa?.connected, ai?.connected].filter(Boolean).length;
+        const extItems = [
+          {
+            key: 'logistics',
+            name: '物流与包装破损',
+            connected: Boolean(logi?.connected),
+            isCalibrated: Boolean(logi?.is_calibrated),
+            empiricalLabel: '100% 真实履约',
+            headline: logi?.connected ? logi.headline : null,
+            liveDetail: logi?.connected ? logi.detail : null,
+            prereq: '前置条件：补齐承运商物流轨迹、仓储履约时效与破损理赔字段（已连接的 Shopify 独立站暂仅含基础订单与退货原因）',
+            required: '所需数据源：承运商轨迹 / 仓储履约时效 / 破损理赔明细 CSV',
+            sampleHint: '接入后按站点与承运商自动计算破损、漏发与时效矩阵（未接入时不显示 0）。',
+            onOpen: () => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+            cta: logi?.connected ? '上传或替换生产批次 / 履约表' : '去上传物流/理赔 CSV',
+          },
+          {
+            key: 'qa',
+            name: '站内问答与售前顾虑',
+            connected: Boolean(qa?.connected),
+            isCalibrated: Boolean(qa?.is_calibrated),
+            empiricalLabel: '100% 真实工单',
+            headline: qa?.connected ? qa.headline : null,
+            liveDetail: qa?.connected ? qa.detail : null,
+            prereq: '前置条件：公开商品问答采集通道开通或客服工单含售前咨询标签',
+            required: '所需数据源：Amazon / 站点商品页买家问答（Q&A）或售前工单',
+            sampleHint: '接入后自动汇总高频未解售前顾虑，辅助详情页 FAQ 与客服话术前置。',
+            onOpen: () => setShowExtensiblePreview(true),
+            cta: '查看演示形态',
+          },
+          {
+            key: 'ai_visibility',
+            name: 'AI 搜索口碑可见度',
+            connected: Boolean(ai?.connected),
+            isCalibrated: Boolean(ai?.is_calibrated),
+            empiricalLabel: '100% 真实跑测',
+            headline: ai?.connected ? ai.headline : null,
+            liveDetail: ai?.connected ? ai.detail : null,
+            prereq: '前置条件：配置主流 AI 问答平台监测账号并启动周期实测',
+            required: '所需数据源：主流 AI 问答平台品类推荐监测结果',
+            sampleHint: '接入后自动跟踪品牌在 AI 搜索问答中的品类推荐位次与提及情感。',
+            onOpen: () => setShowExtensiblePreview(true),
+            cta: '查看演示形态',
+          },
+        ];
+
+        return (
+          <section
+            ref={extensibleRef}
+            className={`card stack-md ${focusMeta ? 'finding-card-spotlight' : ''}`}
+            aria-label={connectedExtCount > 0 ? '扩展监测能力' : '扩展监测能力（未接入）'}
+            data-testid="connectors-extensible-section"
           >
-            {showExtensiblePreview ? '收起演示示例预览' : '查看演示示例预览'}
-          </button>
-        </div>
-
-        <div className="grid-3">
-          {[
-            {
-              key: 'logistics',
-              name: '物流与包装破损',
-              prereq: '前置条件：补齐承运商物流轨迹、仓储履约时效与破损理赔字段（已连接的 Shopify 独立站暂仅含基础订单与退货原因）',
-              required: '所需数据源：承运商轨迹 / 仓储履约时效 / 破损理赔明细 CSV',
-              sampleHint: '接入后按站点与承运商自动计算破损、漏发与时效矩阵（未接入时不显示 0）。',
-              onOpen: () => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-              cta: '去上传物流/理赔 CSV',
-            },
-            {
-              key: 'qa',
-              name: '站内问答与售前顾虑',
-              prereq: '前置条件：公开商品问答采集通道开通并关联监测商品',
-              required: '所需数据源：Amazon / 站点商品页买家问答（Q&A）',
-              sampleHint: '接入后自动汇总高频未解售前顾虑，辅助详情页 FAQ 与客服话术前置。',
-              onOpen: () => setShowExtensiblePreview(true),
-              cta: '查看演示形态',
-            },
-            {
-              key: 'ai_visibility',
-              name: 'AI 搜索口碑可见度',
-              prereq: '前置条件：配置主流 AI 问答平台监测账号并启动周期实测',
-              required: '所需数据源：主流 AI 问答平台品类推荐监测结果',
-              sampleHint: '接入后自动跟踪品牌在 AI 搜索问答中的品类推荐位次与提及情感。',
-              onOpen: () => setShowExtensiblePreview(true),
-              cta: '查看演示形态',
-            },
-          ].map((item) => (
-            <div
-              key={item.key}
-              className={`card-subtle stack-xs ${focusKey === item.key ? 'finding-card-spotlight' : ''}`}
-              style={{ padding: 14 }}
-            >
-              <div className="row-between" style={{ gap: 6 }}>
-                <strong style={{ fontSize: 'var(--text-sm)' }}>{item.name}</strong>
-                <span className="badge badge-neutral">未接入</span>
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <h2 className="section-title">
+                    {connectedExtCount > 0
+                      ? `扩展监测能力（已接入 ${connectedExtCount} / 3 项）`
+                      : '扩展监测能力（未接入）'}
+                  </h2>
+                  <span className={`badge ${connectedExtCount > 0 ? 'badge-success' : 'badge-neutral'}`}>
+                    {connectedExtCount > 0 ? '已自动解锁总览与单品扩展视图' : '与已接入真实数据严格隔离'}
+                  </span>
+                </div>
+                <p className="page-subtitle">
+                  {connectedExtCount > 0
+                    ? '以下 3 项扩展能力依据工作区真实入库与推算校准状态动态点亮；未接入项不参与统计且不显示 0。'
+                    : '以下 3 项场景尚未接入真实数据源，当前不参与总览、商品与报告统计；补齐前置数据源后自动解锁。'}
+                </p>
               </div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{item.prereq}</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{item.required}</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>{item.sampleHint}</div>
-              <div style={{ paddingTop: 4 }}>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={item.onOpen}>
-                  {item.cta} →
+              {connectedExtCount < 3 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-expanded={showExtensiblePreview}
+                  onClick={() => setShowExtensiblePreview((v) => !v)}
+                >
+                  {showExtensiblePreview ? '收起演示示例预览' : '查看演示示例预览'}
                 </button>
-              </div>
+              )}
             </div>
-          ))}
-        </div>
 
-        {showExtensiblePreview && (
-          <div className="card-subtle stack-sm" role="note" data-testid="connectors-extensible-demo" style={{ padding: 12 }}>
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <span className="badge badge-warning">演示示例 · 非真实店铺数据</span>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                以下仅用于演示接入后的指标卡片形态，不会计入任何真实报表或交接任务。
-              </span>
-            </div>
-            <div className="grid-2">
-              {SAMPLE_SCENARIO_TILES.map((tile) => (
-                <div key={tile.id} className="card stack-xs" style={{ padding: 12 }}>
-                  <div className="row-between">
-                    <strong style={{ fontSize: 'var(--text-sm)' }}>{tile.name}</strong>
-                    <span className="sample-note">示例数据</span>
+            <div className="grid-3">
+              {extItems.map((item) => (
+                <div
+                  key={item.key}
+                  className={`card-subtle stack-xs ${focusKey === item.key ? 'finding-card-spotlight' : ''}`}
+                  data-testid={`connector-ext-${item.key}`}
+                  data-connected={item.connected ? 'true' : 'false'}
+                  style={{ padding: 14 }}
+                >
+                  <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 'var(--text-sm)' }}>{item.name}</strong>
+                    <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                      {item.connected ? (
+                        <>
+                          <span className="badge badge-success">已接入</span>
+                          <span className={`badge ${item.isCalibrated ? 'badge-warning' : 'badge-info'}`}>
+                            {item.isCalibrated ? '推算校准数据' : item.empiricalLabel}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="badge badge-neutral">未接入</span>
+                      )}
+                    </div>
                   </div>
-                  <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--chart-blue-1)' }}>
-                    演示形态：{tile.headline}
-                  </div>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{tile.metricText}</div>
+                  {item.connected && item.headline ? (
+                    <>
+                      <div style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--chart-blue-1)' }}>
+                        {item.headline}
+                      </div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>
+                        {item.liveDetail}
+                      </div>
+                      {item.key === 'logistics' && (
+                        <div style={{ paddingTop: 4 }}>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={item.onOpen}>
+                            {item.cta} →
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{item.prereq}</div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{item.required}</div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>
+                        {item.sampleHint}
+                      </div>
+                      <div style={{ paddingTop: 4 }}>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={item.onOpen}>
+                          {item.cta} →
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               ))}
             </div>
-          </div>
-        )}
-      </section>
+
+            {showExtensiblePreview && (
+              <div className="card-subtle stack-sm" role="note" data-testid="connectors-extensible-demo" style={{ padding: 12 }}>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <span className="badge badge-warning">演示示例 · 非真实店铺数据</span>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    以下仅用于演示接入后的指标卡片形态，不会计入任何真实报表或交接任务。
+                  </span>
+                </div>
+                <div className="grid-2">
+                  {SAMPLE_SCENARIO_TILES.map((tile) => (
+                    <div key={tile.id} className="card stack-xs" style={{ padding: 12 }}>
+                      <div className="row-between">
+                        <strong style={{ fontSize: 'var(--text-sm)' }}>{tile.name}</strong>
+                        <span className="sample-note">示例数据</span>
+                      </div>
+                      <div style={{ fontSize: 'var(--text-base)', fontWeight: 700, color: 'var(--chart-blue-1)' }}>
+                        演示形态：{tile.headline}
+                      </div>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{tile.metricText}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       <section className="card stack-md" ref={uploadRef} aria-label="上传数据文件">
         <div>

@@ -392,19 +392,53 @@ def seed_demo_database(db: Database) -> dict:
     return {"tenant_id": "tenant_ws", "workspace_id": "ws_main", "seeded": True, "themes_loaded": len(themes)}
 
 
-def build_static_tokens(env: Optional[Mapping[str, str]] = None) -> Dict[str, Dict[str, Any]]:
+def build_static_tokens(
+    env: Optional[Mapping[str, str]] = None,
+    *,
+    tenant_id: str = "tenant_ws",
+    workspace_id: str = "ws_main",
+    user_id: str = "user_owner",
+) -> Dict[str, Dict[str, Any]]:
     """Return static dev session tokens; guaranteed empty when VOC_ENV=production."""
     env_map = os.environ if env is None else env
     if str(env_map.get("VOC_ENV", "development")).strip().lower() == "production":
         return {}
+    token_val = str(env_map.get("VOC_DEV_BEARER_TOKEN") or "sage_internal_dev_token").strip()
     return {
-        "sage_internal_dev_token": {
-            "tenant_id": "tenant_ws",
-            "workspace_id": "ws_main",
-            "user_id": "user_owner",
+        token_val: {
+            "tenant_id": str(env_map.get("VOC_TENANT_ID") or tenant_id),
+            "workspace_id": str(env_map.get("VOC_WORKSPACE_ID") or workspace_id),
+            "user_id": str(env_map.get("VOC_USER_ID") or user_id),
             "role": "admin",
         }
     }
+
+
+def _build_optional_tagger(
+    env_map: Mapping[str, str],
+) -> tuple[Any, Optional[Path], Optional[bool]]:
+    """Mount an A7-gated OpenAICompatiblePredictor when VOC_REAL_TAGGER_ENABLED=true."""
+    enabled = str(env_map.get("VOC_REAL_TAGGER_ENABLED") or "").strip().lower() == "true"
+    raw_receipt = str(env_map.get("VOC_TAGGER_GATE_RECEIPT") or "").strip()
+    receipt_path = Path(raw_receipt) if raw_receipt else None
+    if not enabled:
+        return None, receipt_path, None
+
+    from backend.nlp.openai_predictor import THEMES_60_PATH, OpenAICompatiblePredictor
+    from backend.nlp.serving import verify_serving_gate_receipt
+
+    provider = str(env_map.get("VOC_TAGGER_PROVIDER") or "deepseek").strip().lower()
+    model = str(env_map.get("VOC_LLM_MODEL") or "").strip() or None
+    max_budget = float(env_map.get("VOC_TAGGER_MAX_BUDGET_USD") or "25.0")
+    predictor = OpenAICompatiblePredictor.from_env(
+        provider,
+        env=env_map,
+        model=model,
+        max_budget_usd=max_budget,
+        themes_path=THEMES_60_PATH,
+    )
+    verify_serving_gate_receipt(receipt_path, predictor.binding_fingerprint(), approval_enabled=True)
+    return predictor, receipt_path, True
 
 
 def main() -> None:
@@ -422,26 +456,67 @@ def main() -> None:
             )
             sys.exit(1)
 
-    db_path = os.environ.get("VOC_DB_PATH", str(ROOT / "backend" / "voc_workbench_dev.sqlite3"))
+    default_db_path = str(ROOT / "backend" / "voc_workbench_dev.sqlite3")
+    explicit_db = str(os.environ.get("VOC_DB_PATH") or "").strip()
+    db_path = explicit_db or default_db_path
     host = os.environ.get("VOC_HOST", "127.0.0.1")
     port = int(os.environ.get("VOC_PORT", "8787"))
 
+    from backend.analytics.extended_insights import resolve_lineage_manifest, resolve_listing_pack
+
     db = Database(db_path)
+    db.apply_migrations()
+    existing_tenant = db.fetch_one("SELECT tenant_id, workspace_id, name FROM tenants LIMIT 1")
     if voc_env == "production":
-        db.apply_migrations()
-        info = {"mode": "production", "seeded": False}
+        info: Dict[str, Any] = {"mode": "production", "seeded": False}
+    elif explicit_db and existing_tenant is not None:
+        # Never seed demo data into an existing external / staging database.
+        info = {
+            "mode": "external_db",
+            "tenant_id": str(existing_tenant["tenant_id"]),
+            "workspace_id": str(existing_tenant["workspace_id"]),
+            "seeded": False,
+        }
     else:
         info = seed_demo_database(db)
-    static_tokens = build_static_tokens(os.environ)
+
+    active_tenant_id = str(info.get("tenant_id") or "tenant_ws")
+    active_workspace_id = str(info.get("workspace_id") or "ws_main")
+    admin_row = db.fetch_one(
+        "SELECT user_id FROM users WHERE tenant_id = ? AND workspace_id = ? LIMIT 1",
+        (active_tenant_id, active_workspace_id),
+    )
+    active_user_id = str(admin_row["user_id"]) if admin_row else "user_owner"
+
+    lineage_manifest = resolve_lineage_manifest(db_path=db_path if explicit_db else None, env=os.environ)
+    listing_pack = resolve_listing_pack(lineage_manifest, env=os.environ)
+    predictor, receipt_path, real_tagger_enabled = _build_optional_tagger(os.environ)
+
+    static_tokens = build_static_tokens(
+        os.environ,
+        tenant_id=active_tenant_id,
+        workspace_id=active_workspace_id,
+        user_id=active_user_id,
+    )
     router = VocApiRouter(
         db,
         SessionTokenStore(db, static_tokens),
+        default_workspace_id=active_workspace_id,
         sso_config=SsoConfig.from_env(),
         connector_config=ConnectorConfig.from_env(),
         runtime_env=voc_env,
+        tagger_predictor=predictor,
+        gate_receipt_path=receipt_path,
+        real_tagger_enabled=real_tagger_enabled,
+        lineage_manifest=lineage_manifest,
+        listing_pack=listing_pack,
     )
     srv = create_http_server(router, host=host, port=port)
-    print(f"Sage Customer Voice Workbench API listening on http://{host}:{port} | seed={info}", flush=True)
+    print(
+        f"Sage Customer Voice Workbench API listening on http://{host}:{port} | seed={info} | "
+        f"lineage={'loaded' if lineage_manifest else 'none'} | real_tagger={bool(real_tagger_enabled)}",
+        flush=True,
+    )
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

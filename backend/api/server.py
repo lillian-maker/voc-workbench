@@ -7,6 +7,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 from urllib.parse import parse_qs, urlparse
 
@@ -16,6 +17,15 @@ from ..analytics.effect_review import (
     InvalidStateTransitionError,
     run_n9_retest,
     sync_app_task_status,
+)
+from ..analytics.extended_insights import (
+    apply_data_mode_to_voices,
+    build_ads_pain_insights,
+    build_extended_scenarios,
+    build_lineage_context,
+    build_product_extended_diagnostics,
+    hydrate_report_payload_from_tables,
+    serialize_lineage_for_api,
 )
 from ..analytics.sound_base import dual_sort_themes
 from ..analytics.workspace_views import (
@@ -188,6 +198,10 @@ class VocApiRouter:
         connector_config: Optional[ConnectorConfig] = None,
         runtime_env: Optional[str] = None,
         tagger_predictor: Optional[OpenAICompatiblePredictor] = None,
+        gate_receipt_path: Optional[Path] = None,
+        real_tagger_enabled: Optional[bool] = None,
+        lineage_manifest: Optional[Mapping[str, Any]] = None,
+        listing_pack: Optional[Mapping[str, Any]] = None,
     ) -> None:
         self.sso_config = sso_config
         self.connector_config = connector_config
@@ -198,6 +212,18 @@ class VocApiRouter:
         self.trust_client_quota_date = trust_client_quota_date
         self.runtime_env = (runtime_env or "development").strip().lower()
         self.tagger_predictor = tagger_predictor
+        self.gate_receipt_path = Path(gate_receipt_path) if gate_receipt_path else None
+        self.real_tagger_enabled = real_tagger_enabled
+        self.lineage_manifest = dict(lineage_manifest) if lineage_manifest else None
+        self.listing_pack = dict(listing_pack) if listing_pack else None
+
+    def _lineage_ctx(
+        self,
+        params: Mapping[str, Any],
+        raw_voices: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        mode = str(params.get("data_mode") or "full").strip().lower()
+        return build_lineage_context(self.lineage_manifest, data_mode=mode, raw_voices=raw_voices)
 
     def _resolve_workspace(
         self,
@@ -242,6 +268,8 @@ class VocApiRouter:
         raw_voices = self.db.tenant_select(
             "voices", tenant_id=tenant_id, workspace_id=workspace_id
         )
+        lineage_ctx = self._lineage_ctx(params, raw_voices)
+        mode_voices = apply_data_mode_to_voices(raw_voices, lineage_ctx)
         actions = self.db.tenant_select(
             "action_items", tenant_id=tenant_id, workspace_id=workspace_id
         )
@@ -249,7 +277,7 @@ class VocApiRouter:
             "reports", tenant_id=tenant_id, workspace_id=workspace_id
         )
         slice_filters = _parse_slice_filters(params)
-        voices, filter_meta = filter_voices(raw_voices, **slice_filters)
+        voices, filter_meta = filter_voices(mode_voices, **slice_filters)
         neg_voices = [v for v in voices if v.get("rating") is not None and float(v["rating"]) <= 2.0]
         own_ids = {str(p["product_id"]) for p in products if int(p["is_own_product"]) == 1}
         own_voices = [v for v in voices if str(v.get("product_id")) in own_ids]
@@ -514,6 +542,7 @@ class VocApiRouter:
 
         include_vine = _parse_bool(params.get("include_vine"))
         slice_filters = _parse_slice_filters(params)
+        lineage_ctx = self._lineage_ctx(params)
         has_slice = bool(
             slice_filters["window_days"]
             or slice_filters["country_code"]
@@ -522,6 +551,7 @@ class VocApiRouter:
             or rating_min is not None
             or rating_max is not None
             or not include_vine
+            or lineage_ctx.get("active_mode") == "real_only"
         )
         needs_post_filter = bool(theme_id or sentiment or keyword or has_slice)
         voices = self.db.tenant_select(
@@ -533,6 +563,7 @@ class VocApiRouter:
             order_by="occurred_at DESC",
             limit=None if needs_post_filter else limit,
         )
+        voices = apply_data_mode_to_voices(voices, lineage_ctx)
         voices, _ = filter_voices(
             voices,
             include_vine=include_vine,
@@ -882,11 +913,17 @@ class VocApiRouter:
     # Workbench report helpers
     # ------------------------------------------------------------------
 
-    def _product_tables(self, tenant_id: str, workspace_id: str) -> Tuple[List[Dict[str, Any]], ...]:
-        return tuple(
-            self.db.tenant_select(table, tenant_id=tenant_id, workspace_id=workspace_id)
-            for table in ("monitored_products", "voices", "label_results", "theme_trees", "action_items")
-        )
+    def _product_tables(
+        self, tenant_id: str, workspace_id: str, *, data_mode: str = "full"
+    ) -> Tuple[List[Dict[str, Any]], ...]:
+        products = self.db.tenant_select("monitored_products", tenant_id=tenant_id, workspace_id=workspace_id)
+        raw_voices = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+        lineage_ctx = build_lineage_context(self.lineage_manifest, data_mode=data_mode, raw_voices=raw_voices)
+        voices = apply_data_mode_to_voices(raw_voices, lineage_ctx)
+        labels = self.db.tenant_select("label_results", tenant_id=tenant_id, workspace_id=workspace_id)
+        themes = self.db.tenant_select("theme_trees", tenant_id=tenant_id, workspace_id=workspace_id)
+        actions = self.db.tenant_select("action_items", tenant_id=tenant_id, workspace_id=workspace_id)
+        return (products, voices, labels, themes, actions)
 
     def _report_payload_from_workspace(
         self,
@@ -898,8 +935,10 @@ class VocApiRouter:
         """Fill report inputs the caller did not supply from the workspace's own data."""
         payload: Dict[str, Any] = dict(base)
         raw_voices = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+        lineage_ctx = self._lineage_ctx(base, raw_voices)
+        mode_raw_voices = apply_data_mode_to_voices(raw_voices, lineage_ctx)
         slice_filters = _parse_slice_filters(base)
-        voices, _ = filter_voices(raw_voices, **slice_filters)
+        voices, _ = filter_voices(mode_raw_voices, **slice_filters)
         labels = self.db.tenant_select(
             "label_results", tenant_id=tenant_id, workspace_id=workspace_id
         )
@@ -1028,6 +1067,19 @@ class VocApiRouter:
                 "numerator", sum(1 for v in rated if float(v["rating"]) <= 2.0)
             )
             payload.setdefault("denominator", max(1, len(rated)))
+        payload = hydrate_report_payload_from_tables(
+            self.db,
+            tenant_id,
+            workspace_id,
+            template_code,
+            payload,
+            raw_voices,
+            voices,
+            labels,
+            products,
+            lineage_ctx,
+            listing_pack=self.listing_pack,
+        )
         return payload
 
     def _submit_report_appeal(
@@ -1328,12 +1380,17 @@ class VocApiRouter:
         # 3. Workbench REST endpoints
         if m == "GET" and clean_path == "/api/v1/workbench/overview":
             slice_filters = _parse_slice_filters(params)
+            data_mode = str(params.get("data_mode") or "full").strip().lower()
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
             overview = self._cap_get_overview(tenant_id, workspace_id, params)
             overview["price_catalog"] = get_price_catalog(self.db)
             overview["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
+            overview["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
             overview.update(self._setup_status(tenant_id, workspace_id, overview))
+            tables = self._product_tables(tenant_id, workspace_id, data_mode=data_mode)
             findings_view = build_overview_findings(
-                *self._product_tables(tenant_id, workspace_id),
+                *tables,
                 **slice_filters,
                 confirmed_keys=self._confirmed_cause_keys(tenant_id, workspace_id),
                 include_all=_parse_bool(params.get("all")),
@@ -1348,12 +1405,39 @@ class VocApiRouter:
             overview["available_filters"] = findings_view["available_filters"]
             overview["active_filters"] = findings_view["active_filters"]
             overview["vine_excluded_count"] = findings_view["vine_excluded_count"]
+
+            seller_rows = self.db.tenant_select("seller_table_rows", tenant_id=tenant_id, workspace_id=workspace_id)
+            ai_runs = self.db.tenant_select("ai_visibility_runs", tenant_id=tenant_id, workspace_id=workspace_id)
+            ai_answers = self.db.tenant_select("ai_visibility_answers", tenant_id=tenant_id, workspace_id=workspace_id)
+            ad_rows = self.db.tenant_select("ad_search_term_rows", tenant_id=tenant_id, workspace_id=workspace_id)
+            overview["extended_scenarios"] = build_extended_scenarios(
+                raw_voices_all, seller_rows, ai_runs, ai_answers, lineage_ctx
+            )
+            own_prods = [p for p in tables[0] if int(p.get("is_own_product") or 0) == 1]
+            if own_prods:
+                p0_prod = own_prods[0]
+                p0_voices = [v for v in tables[1] if str(v.get("product_id")) == str(p0_prod["product_id"])]
+                p0_vids = {str(v["voice_id"]) for v in p0_voices}
+                p0_labels = [lb for lb in countable_labels(tables[2]) if str(lb.get("voice_id")) in p0_vids]
+                p0_diag = build_product_extended_diagnostics(
+                    p0_prod,
+                    p0_voices,
+                    p0_labels,
+                    seller_rows,
+                    ad_rows,
+                    lineage_ctx,
+                    listing_pack=self.listing_pack,
+                )
+                overview["financial_loss"] = p0_diag.get("financial_loss")
+                overview["ads_pain_cross"] = p0_diag.get("ads_pain_cross")
+                overview["survey_nps"] = p0_diag.get("survey_nps")
             return 200, overview
 
         if m == "GET" and clean_path == "/api/v1/workbench/findings":
             slice_filters = _parse_slice_filters(params)
+            data_mode = str(params.get("data_mode") or "full").strip().lower()
             return 200, build_overview_findings(
-                *self._product_tables(tenant_id, workspace_id),
+                *self._product_tables(tenant_id, workspace_id, data_mode=data_mode),
                 **slice_filters,
                 confirmed_keys=self._confirmed_cause_keys(tenant_id, workspace_id),
                 include_all=_parse_bool(params.get("all")),
@@ -1362,6 +1446,9 @@ class VocApiRouter:
         if m == "GET" and clean_path == "/api/v1/workbench/themes":
             scope_param = str(params.get("product_scope") or "").strip().lower()
             pid_param = str(params.get("product_id") or "").strip()
+            voices_ws_raw = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, voices_ws_raw)
+            voices_ws = apply_data_mode_to_voices(voices_ws_raw, lineage_ctx)
             allowed_voice_ids: Optional[set] = None
             if pid_param or scope_param in ("own", "competitors"):
                 prods_ws = self.db.tenant_select(
@@ -1373,9 +1460,6 @@ class VocApiRouter:
                     target_pids = {str(p["product_id"]) for p in prods_ws if int(p.get("is_own_product") or 0) == 1}
                 else:
                     target_pids = {str(p["product_id"]) for p in prods_ws if int(p.get("is_own_product") or 0) == 0}
-                voices_ws = self.db.tenant_select(
-                    "voices", tenant_id=tenant_id, workspace_id=workspace_id
-                )
                 allowed_voice_ids = {
                     str(v["voice_id"])
                     for v in voices_ws
@@ -1389,9 +1473,6 @@ class VocApiRouter:
                 )
             )
             if allowed_voice_ids is None:
-                voices_ws = self.db.tenant_select(
-                    "voices", tenant_id=tenant_id, workspace_id=workspace_id
-                )
                 allowed_voice_ids = {
                     str(v["voice_id"])
                     for v in voices_ws
@@ -1450,6 +1531,8 @@ class VocApiRouter:
                     predictor=self.tagger_predictor,
                     voice_ids=params.get("voice_ids"),
                     limit=int(params.get("limit") or 50),
+                    approval_enabled=self.real_tagger_enabled,
+                    receipt_path=self.gate_receipt_path,
                 )
                 return 200, res
             except ServingGateError as exc:
@@ -1484,9 +1567,19 @@ class VocApiRouter:
 
         if m == "GET" and clean_path == "/api/v1/workbench/reports/templates":
             billing = get_workspace_billing_summary(self.db, tenant_id, workspace_id)
-            voices_ws = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
-            ai_runs = self.db.tenant_select("ai_visibility_runs", tenant_id=tenant_id, workspace_id=workspace_id)
+            voices_ws_raw = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, voices_ws_raw)
+            voices_ws = apply_data_mode_to_voices(voices_ws_raw, lineage_ctx)
+            cal_codes = lineage_ctx.get("calibrated_codes") or frozenset()
+            real_only = lineage_ctx.get("active_mode") == "real_only"
+            ai_runs = (
+                []
+                if (real_only and "D34" in cal_codes)
+                else self.db.tenant_select("ai_visibility_runs", tenant_id=tenant_id, workspace_id=workspace_id)
+            )
             uploads_ws = self.db.tenant_select("seller_uploads", tenant_id=tenant_id, workspace_id=workspace_id)
+            if real_only:
+                uploads_ws = [u for u in uploads_ws if str(u.get("dataset_code") or "").upper() not in cal_codes]
             has_public_reviews = any(str(v.get("source_domain") or "") == "review" for v in voices_ws)
             has_social = any(
                 str(v.get("platform") or "").lower() in ("reddit", "tiktok", "youtube", "instagram")
@@ -1494,37 +1587,60 @@ class VocApiRouter:
                 for v in voices_ws
             )
             has_ai_vis = len(ai_runs) > 0
-            has_logistics_batch = any(str(u.get("dataset_code") or "").upper() in ("D10", "D12", "D13") for u in uploads_ws)
+            has_logistics_batch = any(
+                str(u.get("dataset_code") or "").upper() in ("D10", "D12", "D13", "D27") for u in uploads_ws
+            ) or any(str(v.get("source_domain") or "").lower() == "fulfillment" for v in voices_ws)
+            has_pre_qa = any(
+                str(v.get("source_domain") or "").lower() == "qa"
+                or (
+                    str(v.get("source_domain") or "").lower() == "service_ticket"
+                    and str(v.get("journey_node") or "").lower() in ("pre_purchase_qa", "pre_purchase", "qa")
+                )
+                for v in voices_ws
+            )
             countries_ws = {str(v.get("country_code") or "").upper() for v in voices_ws if v.get("country_code")}
 
             def _readiness_for(tpl_code: int) -> Dict[str, Any]:
                 if tpl_code in (1, 3, 4):
                     if has_public_reviews:
+                        is_cal_tpl = tpl_code == 3 and (not real_only) and ("D14" in cal_codes)
                         return {
                             "readiness_status": "ready",
                             "readiness_label_cn": "数据就绪 · 可生成",
-                            "readiness_note_cn": "已接入本品与 10 款竞品公开评论及私有渠道样本，可直接生成。",
+                            "readiness_note_cn": "已接入本品与竞品公开评论及私有渠道样本，可直接生成。",
                             "missing_sources": [],
+                            "is_calibrated_derived": is_cal_tpl,
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
                         "readiness_note_cn": "请先添加监测商品并收集公开评论后再生成。",
                         "missing_sources": ["公开评论"],
+                        "is_calibrated_derived": False,
                     }
                 if tpl_code == 5:
+                    if has_public_reviews and has_pre_qa and (self.listing_pack is not None and not (real_only and "LISTING_PACK" in cal_codes)):
+                        return {
+                            "readiness_status": "ready",
+                            "readiness_label_cn": "数据就绪 · 可生成",
+                            "readiness_note_cn": "已具备分站点好评卖点、售前工单问答与 Listing 卖点包，可直接生成完整优化报告。",
+                            "missing_sources": [],
+                            "is_calibrated_derived": "LISTING_PACK" in cal_codes,
+                        }
                     if has_public_reviews:
                         return {
                             "readiness_status": "partial",
                             "readiness_label_cn": "部分维度待接入",
                             "readiness_note_cn": "已具备分站点好评卖点与竞品短板数据，站内买家问答（Q&A）暂未接入；可先基于已有维度生成卖点与 Listing 优化报告。",
                             "missing_sources": ["站内商品问答（Q&A）"],
+                            "is_calibrated_derived": False,
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
                         "readiness_note_cn": "请先添加监测商品并收集公开评论后再生成。",
                         "missing_sources": ["公开评论", "站内商品问答（Q&A）"],
+                        "is_calibrated_derived": False,
                     }
                 if tpl_code == 2:
                     if has_public_reviews:
@@ -1533,12 +1649,14 @@ class VocApiRouter:
                             "readiness_label_cn": "部分维度待接入",
                             "readiness_note_cn": f"当前已覆盖 {', '.join(sorted(countries_ws)) or '基础'} 站评论，可先生成已有站点分析；季节趋势与新品类扩站声量待补充。",
                             "missing_sources": ["扩站本地声量与季节趋势"],
+                            "is_calibrated_derived": False,
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
                         "readiness_note_cn": "请先接入多站点公开评论数据。",
                         "missing_sources": ["多站点公开评论"],
+                        "is_calibrated_derived": False,
                     }
                 if tpl_code == 6:
                     if has_social:
@@ -1547,12 +1665,14 @@ class VocApiRouter:
                             "readiness_label_cn": "数据就绪 · 可生成",
                             "readiness_note_cn": "站外社媒讨论已接入，可直接生成。",
                             "missing_sources": [],
+                            "is_calibrated_derived": False,
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
                         "readiness_note_cn": "当前尚未接入 Reddit 与站外社媒舆情通道，暂不支持生成真实报告；可先查看示例结构或前往数据源开通。",
                         "missing_sources": ["Reddit 与社媒公开讨论"],
+                        "is_calibrated_derived": False,
                     }
                 if tpl_code == 7:
                     if has_logistics_batch:
@@ -1561,6 +1681,7 @@ class VocApiRouter:
                             "readiness_label_cn": "数据就绪 · 可生成",
                             "readiness_note_cn": "评论、退货工单与物流/批次明细均已齐备，可直接生成。",
                             "missing_sources": [],
+                            "is_calibrated_derived": bool((not real_only) and ({"D10", "D27", "FULFILLMENT"} & cal_codes)),
                         }
                     if has_public_reviews:
                         return {
@@ -1568,12 +1689,14 @@ class VocApiRouter:
                             "readiness_label_cn": "部分维度待接入",
                             "readiness_note_cn": "可先基于现有评论、退货原因与客服工单生成质量复盘；仓储承运商物流追踪与生产批次表未接入，相关章节将标为未接入。",
                             "missing_sources": ["承运商物流轨迹与生产批次 CSV"],
+                            "is_calibrated_derived": False,
                         }
                     return {
                         "readiness_status": "blocked",
                         "readiness_label_cn": "需先接入数据源",
                         "readiness_note_cn": "请先接入店铺评论与退货数据。",
                         "missing_sources": ["公开评论", "退货与物流明细"],
+                        "is_calibrated_derived": False,
                     }
                 # tpl_code == 8: AI Search Visibility
                 if has_ai_vis:
@@ -1582,12 +1705,14 @@ class VocApiRouter:
                         "readiness_label_cn": "数据就绪 · 可生成",
                         "readiness_note_cn": "AI 平台监测结果已入库，可直接生成。",
                         "missing_sources": [],
+                        "is_calibrated_derived": bool((not real_only) and ("D34" in cal_codes)),
                     }
                 return {
                     "readiness_status": "blocked",
                     "readiness_label_cn": "需先接入数据源",
                     "readiness_note_cn": "当前尚未配置主流 AI 问答平台监测账号与实测任务，暂不支持生成真实报告；可先查看示例结构或前往数据源开通。",
                     "missing_sources": ["AI 搜索口碑可见度监测"],
+                    "is_calibrated_derived": False,
                 }
 
             tiers = [("标准", "标准"), ("深度", "深度"), ("全量", "全量")]
@@ -1621,6 +1746,7 @@ class VocApiRouter:
                 "subscription_tier": billing["current_subscription_tier"],
                 "subscription_name_cn": billing["current_subscription_name_cn"],
                 "pricing_pending_t1": billing["pricing_pending_t1"],
+                "data_lineage": serialize_lineage_for_api(lineage_ctx),
                 "templates": templates_out,
             }
 
@@ -1632,7 +1758,26 @@ class VocApiRouter:
             return 200, res
 
         if m == "GET" and clean_path == "/api/v1/workbench/connections":
-            return 200, list_connections(self.db, tenant_id, workspace_id)
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            conn_out = list_connections(self.db, tenant_id, workspace_id)
+            seller_rows = self.db.tenant_select("seller_table_rows", tenant_id=tenant_id, workspace_id=workspace_id)
+            ai_runs = self.db.tenant_select("ai_visibility_runs", tenant_id=tenant_id, workspace_id=workspace_id)
+            ai_answers = self.db.tenant_select("ai_visibility_answers", tenant_id=tenant_id, workspace_id=workspace_id)
+            if lineage_ctx.get("active_mode") == "real_only":
+                cal_domains = lineage_ctx.get("calibrated_domains") or frozenset()
+                cal_codes = lineage_ctx.get("calibrated_codes") or frozenset()
+                dc = dict(conn_out.get("domain_counts") or {})
+                for d in cal_domains:
+                    dc[d] = 0
+                if "D13" in cal_codes:
+                    dc["ads_search_terms"] = 0
+                conn_out["domain_counts"] = dc
+            conn_out["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
+            conn_out["extended_scenarios"] = build_extended_scenarios(
+                raw_voices_all, seller_rows, ai_runs, ai_answers, lineage_ctx
+            )
+            return 200, conn_out
 
         if m == "POST" and clean_path == "/api/v1/workbench/connections/amazon-messages/relay":
             return setup_relay(self.db, self.connector_config, tenant_id, workspace_id, user_id, params.get("region"))
@@ -1674,18 +1819,41 @@ class VocApiRouter:
 
         if m == "GET" and clean_path == "/api/v1/workbench/products":
             slice_filters = _parse_slice_filters(params)
-            view = build_products_view(*self._product_tables(tenant_id, workspace_id), **slice_filters)
+            data_mode = str(params.get("data_mode") or "full").strip().lower()
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            view = build_products_view(*self._product_tables(tenant_id, workspace_id, data_mode=data_mode), **slice_filters)
             view["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
+            view["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
             return 200, view
 
         if m == "GET" and clean_path.startswith("/api/v1/workbench/products/"):
             product_id = clean_path.rsplit("/", 1)[1]
             slice_filters = _parse_slice_filters(params)
-            detail = build_product_detail(
-                product_id, *self._product_tables(tenant_id, workspace_id), **slice_filters
-            )
+            data_mode = str(params.get("data_mode") or "full").strip().lower()
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            tables = self._product_tables(tenant_id, workspace_id, data_mode=data_mode)
+            detail = build_product_detail(product_id, *tables, **slice_filters)
             if detail is None:
                 return 404, {"error": "not_found", "message": f"Product '{product_id}' not found"}
+            prod_row = next((p for p in tables[0] if str(p["product_id"]) == str(product_id)), None)
+            if prod_row is not None:
+                p_voices = [v for v in tables[1] if str(v.get("product_id")) == str(product_id)]
+                p_vids = {str(v["voice_id"]) for v in p_voices}
+                p_labels = [lb for lb in countable_labels(tables[2]) if str(lb.get("voice_id")) in p_vids]
+                seller_rows = self.db.tenant_select("seller_table_rows", tenant_id=tenant_id, workspace_id=workspace_id)
+                ad_rows = self.db.tenant_select("ad_search_term_rows", tenant_id=tenant_id, workspace_id=workspace_id)
+                detail["extended_diagnostics"] = build_product_extended_diagnostics(
+                    prod_row,
+                    p_voices,
+                    p_labels,
+                    seller_rows,
+                    ad_rows,
+                    lineage_ctx,
+                    listing_pack=self.listing_pack,
+                )
+            detail["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
             return 200, detail
 
         if m == "GET" and clean_path == "/api/v1/workbench/actions":
