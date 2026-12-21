@@ -194,7 +194,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             mention_text = pg.locator("main").inner_text()
             runner.check(
                 "商品矩阵：支持短板 / 卖点 / 热度三模式切换",
-                "全量好评提及率" in pos_text and "全量总提及率" in mention_text,
+                "公开评论同口径 · 好评提及率" in pos_text and "公开评论同口径 · 总提及率" in mention_text,
             )
 
             # Product detail shows honest return count without dividing by total voices when orders table is empty

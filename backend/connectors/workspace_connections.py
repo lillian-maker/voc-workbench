@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -34,7 +35,7 @@ PLATFORM_CATALOG: Tuple[Dict[str, Any], ...] = (
         "name_cn": "Amazon 卖家中心",
         "category": "核心电商平台",
         "mode": "approval",
-        "domains": ("order", "return", "buyer_message"),
+        "domains": ("order", "return", "buyer_message", "seller_feedback"),
         "note_cn": "订单与退货接口审批中，期间可上传后台导出的 CSV。",
         "unlocks_cn": (
             "按入仓批次定位问题，锁定受影响批次而非全线排查",
@@ -126,7 +127,7 @@ DATASETS: Dict[str, Dict[str, Any]] = {
     "D24": {"name_cn": "成本表", "group": "seller", "adapter": SellerUploadAdapter},
 }
 
-_RECORD_DOMAIN = {"order": "order", "return": "return", "feedback": "buyer_message"}
+_RECORD_DOMAIN = {"order": "order", "return": "return", "feedback": "seller_feedback"}
 
 ROW_ERROR_CN = {
     "REQUIRED_FIELD_EMPTY": "必填列为空",
@@ -338,6 +339,8 @@ def refresh_workspace_connections(
 
 
 def _note_for(p: Mapping[str, Any], public_reviews: int) -> str:
+    if p["platform"] == "reddit":
+        return "已同步站外社区公开讨论，无需授权。" if public_reviews > 0 else str(p["note_cn"])
     if p["platform"] != "amazon":
         return str(p["note_cn"])
     prefix = "公开评论已同步；" if public_reviews else "添加商品后自动采集公开评论；"
@@ -462,10 +465,15 @@ def list_connections(
             }
         )
     domain_counts: Dict[str, int] = {}
+    own_domain_counts: Dict[str, int] = {}
     for v in voices:
         dom = str(v.get("source_domain") or "review").lower()
         domain_counts[dom] = domain_counts.get(dom, 0) + 1
+        if int(v.get("is_own_product") or 0) == 1:
+            own_domain_counts[dom] = own_domain_counts.get(dom, 0) + 1
     domain_counts["orders_fact"] = len(orders_rows)
+    domain_counts["own_review"] = own_domain_counts.get("review", 0)
+    domain_counts["comp_review"] = max(0, domain_counts.get("review", 0) - own_domain_counts.get("review", 0))
     return {"platforms": platforms, "domain_counts": domain_counts, "orders_count": len(orders_rows)}
 
 
@@ -608,6 +616,15 @@ def _dataset_view(code: str) -> Dict[str, Any]:
     }
 
 
+def _clean_upload_filename(code: str, raw_filename: str) -> str:
+    """Replace raw internal code filenames (e.g. d09_orders_calibrated.csv) with clean business filenames."""
+    fn = str(raw_filename or "").strip()
+    if not fn or re.match(r"^d(?:0[1-9]|[12]\d|3[0-4])[_\-]", fn, re.IGNORECASE) or "calibrated" in fn.lower():
+        biz = DATASETS.get(code, {}).get("name_cn", "商家数据表")
+        return f"{biz}（CSV 导入）.csv"
+    return fn
+
+
 def list_uploads(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
     rows = db.tenant_select(
         "seller_uploads", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
@@ -619,7 +636,7 @@ def list_uploads(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, A
                 "upload_id": r["upload_id"],
                 "dataset_code": r["dataset_code"],
                 "name_cn": DATASETS.get(r["dataset_code"], {}).get("name_cn", r["dataset_code"]),
-                "filename": r["filename_redacted"],
+                "filename": _clean_upload_filename(str(r["dataset_code"]), str(r["filename_redacted"] or "")),
                 "accepted_rows": int(r["accepted_rows"]),
                 "rejected_rows": int(r["rejected_rows"]),
                 "stripped_columns": json.loads(r["stripped_columns_json"] or "[]"),

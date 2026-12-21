@@ -102,7 +102,8 @@ const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => {
               星级与文本情绪存在反差
             </span>
           )}
-          <strong>匿名买家</strong> · {channelText} · {q.lang_cn || localizeLangCn(q.lang)}
+          <strong>匿名买家</strong> · {channelText}
+          {q.country_code ? ` · ${q.country_code} 站` : ''} · {q.lang_cn || localizeLangCn(q.lang)}
           {q.theme_name ? ` · ${q.theme_name}` : ''}
         </span>
         <span>
@@ -925,7 +926,9 @@ export const ProductsPage: React.FC<Props> = ({
                   {p.health_weight_note_cn
                     ? p.health_weight_note_cn
                     : p.is_own
-                      ? '健康分口径：综合口碑（45%）+ 差评控制（35%）+ 安全扣分（12%）+ 退货控制（8%），有 P0 安全风险封顶 ≤ 69。'
+                      ? p.health_has_return_data
+                        ? '健康分口径：综合口碑（45%）+ 差评控制（35%）+ 安全扣分（12%）+ 退货控制（8%），有 P0 安全风险封顶 ≤ 69。'
+                        : '健康分口径（未接退货数据时自动回补权重）：综合口碑（49.5%）+ 差评控制（38.5%）+ 安全扣分（12%），有 P0 安全风险封顶 ≤ 69。'
                       : '竞品健康分口径：基于公开评论平均星级、估算 NPS 与差评控制计算，与本品同榜对标。'}
                 </div>
                 {d.one_star_gap && d.one_star_gap.one_star_reviews > 0 ? (
@@ -1333,18 +1336,33 @@ export const ProductsPage: React.FC<Props> = ({
                           }`
                         : undefined
                     }
-                    data={ratingRankingRows.map((c, idx) => ({
-                      label: `${idx + 1}. ${
-                        c.is_own
-                          ? `${c.title}（本品）`
+                    data={(() => {
+                      const prefixCounts = new Map<string, number>();
+                      for (const item of ratingRankingRows) {
+                        const key = item.title.trim().slice(0, 11).toLowerCase();
+                        prefixCounts.set(key, (prefixCounts.get(key) ?? 0) + 1);
+                      }
+                      return ratingRankingRows.map((c, idx) => {
+                        const key = c.title.trim().slice(0, 11).toLowerCase();
+                        const dupBrand = (prefixCounts.get(key) ?? 0) > 1;
+                        const modelSuffix = dupBrand ? ` (${c.sku.slice(-4)})` : '';
+                        const baseLabel = c.is_own
+                          ? `${c.title.slice(0, 10)}（本品）`
                           : c.product_id === p.product_id
-                            ? `${c.title}（当前竞品）`
-                            : c.title
-                      }`,
-                      value: c.avg_rating ?? 0,
-                      displayValue: `${fmtRating(c.avg_rating)}（${c.product_id === p.product_id && ratedTotal > 0 ? ratedTotal : c.samples} 条评分）`,
-                      highlight: c.product_id === p.product_id,
-                    }))}
+                            ? `${c.title.slice(0, 9)}${modelSuffix}（当前）`
+                            : dupBrand
+                              ? `${c.title.slice(0, 9)}${modelSuffix}`
+                              : c.title;
+                        return {
+                          label: `${idx + 1}. ${baseLabel}`,
+                          value: c.avg_rating ?? 0,
+                          displayValue: `${fmtRating(c.avg_rating)}（${
+                            c.product_id === p.product_id && ratedTotal > 0 ? ratedTotal : c.rated_samples ?? c.samples
+                          } 条）`,
+                          highlight: c.product_id === p.product_id,
+                        };
+                      });
+                    })()}
                     maxVal={5}
                   />
                 )}
@@ -1378,46 +1396,70 @@ export const ProductsPage: React.FC<Props> = ({
                           当前各站点详情页重点宣称暂无显著差评反噬。
                         </div>
                       ) : (
-                        <div className="table-wrap">
-                          <table className="data-table data-table-compact">
-                            <thead>
-                              <tr>
-                                <th>站点 / 卖点宣称</th>
-                                <th>差评占比 / 提及</th>
-                                <th>行动</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {ed.listing_diagnostics.over_promises.map((cell) => (
-                                <tr key={`op-${cell.country_code}-${cell.selling_point_key}`}>
-                                  <td>
-                                    <span className="badge badge-neutral" style={{ marginRight: 6 }}>
-                                      {cell.country_code}
-                                    </span>
-                                    <strong style={{ fontSize: 'var(--text-xs)' }}>{cell.selling_point_label}</strong>
-                                  </td>
-                                  <td className="mono" style={{ whiteSpace: 'nowrap', fontSize: 'var(--text-xs)' }}>
-                                    <strong style={{ color: 'var(--status-danger)' }}>
-                                      {cell.negative_rate_pct.toFixed(1)}%
-                                    </strong>
-                                    <div style={{ color: 'var(--ink-muted)' }}>
-                                      提及 {cell.mentions}/{cell.total_reviews}
+                        <div className="stack-xs">
+                          {Object.values(
+                            ed.listing_diagnostics.over_promises.reduce<
+                              Record<string, { key: string; cn: string; raw: string; cells: ListingDiagnosticCell[] }>
+                            >((acc, cell) => {
+                              const k = cell.selling_point_key || cell.selling_point_label;
+                              if (!acc[k]) {
+                                acc[k] = {
+                                  key: k,
+                                  cn: cell.selling_point_cn || cell.selling_point_label,
+                                  raw: cell.selling_point_label,
+                                  cells: [],
+                                };
+                              }
+                              acc[k].cells.push(cell);
+                              return acc;
+                            }, {})
+                          ).map((grp) => {
+                            const lead = [...grp.cells].sort((a, b) => b.negative_rate_pct - a.negative_rate_pct)[0];
+                            return (
+                              <div
+                                key={`op-grp-${grp.key}`}
+                                className="card stack-xs"
+                                style={{ padding: '10px 12px' }}
+                              >
+                                <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={{ fontWeight: 700, fontSize: 'var(--text-xs)' }}>
+                                      {grp.cn}
+                                      {grp.raw && grp.raw !== grp.cn && (
+                                        <span style={{ fontWeight: 400, color: 'var(--ink-muted)', marginLeft: 6 }}>
+                                          （{grp.raw}）
+                                        </span>
+                                      )}
                                     </div>
-                                  </td>
-                                  <td style={{ whiteSpace: 'nowrap' }}>
-                                    <button
-                                      type="button"
-                                      className="btn btn-secondary btn-sm"
-                                      style={{ fontSize: 12, padding: '3px 8px' }}
-                                      onClick={() => openDrawerForListingCell(d, cell, 'over_promise')}
-                                    >
-                                      核验并交给专家 →
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                                    <div className="row" style={{ gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                                      {grp.cells.map((cell) => {
+                                        const negCnt =
+                                          cell.negative_mentions ??
+                                          Math.round((cell.negative_rate_pct / 100) * cell.mentions);
+                                        return (
+                                          <span
+                                            key={`op-pill-${cell.country_code}-${cell.selling_point_key}`}
+                                            className="badge badge-danger"
+                                            style={{ fontSize: 11 }}
+                                          >
+                                            {cell.country_code} 站 · 差评率 {cell.negative_rate_pct.toFixed(1)}%（{negCnt}/{cell.mentions} · 该站 {cell.total_reviews} 条）
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ fontSize: 12, padding: '3px 8px', flexShrink: 0 }}
+                                    onClick={() => openDrawerForListingCell(d, lead, 'over_promise')}
+                                  >
+                                    核验并交给专家 →
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1434,46 +1476,70 @@ export const ProductsPage: React.FC<Props> = ({
                           当前暂无明显的未覆盖好评卖点缺口。
                         </div>
                       ) : (
-                        <div className="table-wrap">
-                          <table className="data-table data-table-compact">
-                            <thead>
-                              <tr>
-                                <th>站点 / 买家好评卖点</th>
-                                <th>好评占比 / 提及</th>
-                                <th>行动</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {ed.listing_diagnostics.listing_gaps.map((cell) => (
-                                <tr key={`lg-${cell.country_code}-${cell.selling_point_key}`}>
-                                  <td>
-                                    <span className="badge badge-neutral" style={{ marginRight: 6 }}>
-                                      {cell.country_code}
-                                    </span>
-                                    <strong style={{ fontSize: 'var(--text-xs)' }}>{cell.selling_point_label}</strong>
-                                  </td>
-                                  <td className="mono" style={{ whiteSpace: 'nowrap', fontSize: 'var(--text-xs)' }}>
-                                    <strong style={{ color: 'var(--status-success)' }}>
-                                      {cell.positive_rate_pct.toFixed(1)}%
-                                    </strong>
-                                    <div style={{ color: 'var(--ink-muted)' }}>
-                                      提及 {cell.mentions}/{cell.total_reviews}
+                        <div className="stack-xs">
+                          {Object.values(
+                            ed.listing_diagnostics.listing_gaps.reduce<
+                              Record<string, { key: string; cn: string; raw: string; cells: ListingDiagnosticCell[] }>
+                            >((acc, cell) => {
+                              const k = cell.selling_point_key || cell.selling_point_label;
+                              if (!acc[k]) {
+                                acc[k] = {
+                                  key: k,
+                                  cn: cell.selling_point_cn || cell.selling_point_label,
+                                  raw: cell.selling_point_label,
+                                  cells: [],
+                                };
+                              }
+                              acc[k].cells.push(cell);
+                              return acc;
+                            }, {})
+                          ).map((grp) => {
+                            const lead = [...grp.cells].sort((a, b) => b.positive_rate_pct - a.positive_rate_pct)[0];
+                            return (
+                              <div
+                                key={`lg-grp-${grp.key}`}
+                                className="card stack-xs"
+                                style={{ padding: '10px 12px' }}
+                              >
+                                <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                                  <div style={{ minWidth: 0, flex: 1 }}>
+                                    <div style={{ fontWeight: 700, fontSize: 'var(--text-xs)' }}>
+                                      {grp.cn}
+                                      {grp.raw && grp.raw !== grp.cn && (
+                                        <span style={{ fontWeight: 400, color: 'var(--ink-muted)', marginLeft: 6 }}>
+                                          （{grp.raw}）
+                                        </span>
+                                      )}
                                     </div>
-                                  </td>
-                                  <td style={{ whiteSpace: 'nowrap' }}>
-                                    <button
-                                      type="button"
-                                      className="btn btn-secondary btn-sm"
-                                      style={{ fontSize: 12, padding: '3px 8px' }}
-                                      onClick={() => openDrawerForListingCell(d, cell, 'listing_gap')}
-                                    >
-                                      核验并交给专家 →
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                                    <div className="row" style={{ gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
+                                      {grp.cells.map((cell) => {
+                                        const positiveCount =
+                                          cell.positive_mentions ??
+                                          Math.round((cell.positive_rate_pct / 100) * cell.mentions);
+                                        return (
+                                          <span
+                                            key={`lg-pill-${cell.country_code}-${cell.selling_point_key}`}
+                                            className="badge badge-success"
+                                            style={{ fontSize: 11 }}
+                                          >
+                                            {cell.country_code} 站 · 好评率 {cell.positive_rate_pct.toFixed(1)}%（{positiveCount}/{cell.mentions} · 该站 {cell.total_reviews} 条）
+                                          </span>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    style={{ fontSize: 12, padding: '3px 8px', flexShrink: 0 }}
+                                    onClick={() => openDrawerForListingCell(d, lead, 'listing_gap')}
+                                  >
+                                    核验并交给专家 →
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -2360,25 +2426,70 @@ export const ProductsPage: React.FC<Props> = ({
     );
   };
 
-  // Sort dimensions per active quick sort mode (P0 always #1 in safety_first)
+  const ownProd =
+    v.own_products.find((op) => op.product_id === selectedMatrixOwnId) ?? v.own_products[0] ?? null;
+  const ownMatrixRow = ownProd ? v.matrix.rows.find((r) => r.product_id === ownProd.product_id) : undefined;
+  const compMatrixRows = v.matrix.rows.filter((r) => !r.is_own);
+
+  // Derive selected own product's metrics per dimension so multi-own-product switching drives the bottom 1+10 matrix
+  const dimMetricsForOwn = (dim: MatrixDimension) => {
+    const isPrimaryOwn = !ownProd || ownProd.product_id === v.own_products[0]?.product_id;
+    const cell = ownMatrixRow?.cells[dim.theme_id];
+    const ownTotal = isPrimaryOwn
+      ? dim.own_total_labels ?? ownMatrixRow?.samples ?? ownProd?.countable_samples ?? ownProd?.samples ?? 0
+      : ownMatrixRow?.samples ?? ownProd?.countable_samples ?? ownProd?.samples ?? 0;
+    const ownNegCount = isPrimaryOwn ? dim.own_neg_count ?? 0 : cell?.negative_count ?? 0;
+    const ownPosCount = isPrimaryOwn ? dim.own_pos_count ?? 0 : cell?.positive_count ?? 0;
+    const ownSamples = isPrimaryOwn ? dim.own_samples ?? 0 : cell?.samples ?? 0;
+    const ownNegRate = isPrimaryOwn
+      ? dim.own_neg_rate_pct ?? 0
+      : ownTotal > 0
+        ? Math.round((ownNegCount / ownTotal) * 1000) / 10
+        : 0;
+    const ownPosRate = isPrimaryOwn
+      ? dim.own_pos_rate_pct ?? 0
+      : ownTotal > 0
+        ? Math.round((ownPosCount / ownTotal) * 1000) / 10
+        : 0;
+    const deltaNeg =
+      dim.comp_median_neg_rate_pct !== undefined
+        ? Math.round((ownNegRate - dim.comp_median_neg_rate_pct) * 10) / 10
+        : dim.delta_vs_comp_neg_pp;
+    const deltaPos =
+      dim.comp_median_pos_rate_pct !== undefined
+        ? Math.round((ownPosRate - dim.comp_median_pos_rate_pct) * 10) / 10
+        : dim.delta_vs_comp_pos_pp;
+    return { ownTotal, ownNegCount, ownPosCount, ownSamples, ownNegRate, ownPosRate, deltaNeg, deltaPos, cell };
+  };
+
+  // Sort dimensions per active quick sort mode (P0 always #1 in safety_first; secondary sort strictly matches matrixMode)
   const sortedDimensions = [...v.matrix.dimensions].sort((a, b) => {
+    const ma = dimMetricsForOwn(a);
+    const mb = dimMetricsForOwn(b);
     if (matrixSort === 'safety_first') {
       if (a.is_safety && !b.is_safety) return -1;
       if (!a.is_safety && b.is_safety) return 1;
+      if (matrixMode === 'negative') {
+        if (mb.ownNegRate !== ma.ownNegRate) return mb.ownNegRate - ma.ownNegRate;
+        if (mb.ownNegCount !== ma.ownNegCount) return mb.ownNegCount - ma.ownNegCount;
+      } else if (matrixMode === 'positive') {
+        if (mb.ownPosRate !== ma.ownPosRate) return mb.ownPosRate - ma.ownPosRate;
+        if (mb.ownPosCount !== ma.ownPosCount) return mb.ownPosCount - ma.ownPosCount;
+      }
       return (b.total_mentions ?? 0) - (a.total_mentions ?? 0);
     }
     if (matrixSort === 'lead_max') {
       if (a.is_safety && !b.is_safety) return -1;
       if (!a.is_safety && b.is_safety) return 1;
-      const da = a.delta_vs_comp_neg_pp ?? 999;
-      const db = b.delta_vs_comp_neg_pp ?? 999;
+      const da = matrixMode === 'positive' ? -(ma.deltaPos ?? -999) : ma.deltaNeg ?? 999;
+      const db = matrixMode === 'positive' ? -(mb.deltaPos ?? -999) : mb.deltaNeg ?? 999;
       return da - db;
     }
     if (matrixSort === 'lag_max') {
       if (a.is_safety && !b.is_safety) return -1;
       if (!a.is_safety && b.is_safety) return 1;
-      const da = a.delta_vs_comp_neg_pp ?? -999;
-      const db = b.delta_vs_comp_neg_pp ?? -999;
+      const da = matrixMode === 'positive' ? -(ma.deltaPos ?? 999) : ma.deltaNeg ?? -999;
+      const db = matrixMode === 'positive' ? -(mb.deltaPos ?? 999) : mb.deltaNeg ?? -999;
       return db - da;
     }
     return 0;
@@ -2388,7 +2499,8 @@ export const ProductsPage: React.FC<Props> = ({
     if (d.is_safety) return true;
     if (d.has_competitor_data === false) return false;
     // In weakness mode, hide dimensions where both own & competitor median negative rate are 0
-    if (matrixMode === 'negative' && (d.own_neg_count ?? 0) === 0 && (d.comp_median_neg_rate_pct ?? 0) === 0) {
+    const m = dimMetricsForOwn(d);
+    if (matrixMode === 'negative' && m.ownNegCount === 0 && (d.comp_median_neg_rate_pct ?? 0) === 0) {
       return false;
     }
     return true;
@@ -2399,11 +2511,6 @@ export const ProductsPage: React.FC<Props> = ({
     showAllMatrixDims || fullMatrixDimensions.length <= 10
       ? fullMatrixDimensions
       : fullMatrixDimensions.slice(0, 10);
-
-  const ownProd =
-    v.own_products.find((op) => op.product_id === selectedMatrixOwnId) ?? v.own_products[0] ?? null;
-  const ownMatrixRow = ownProd ? v.matrix.rows.find((r) => r.product_id === ownProd.product_id) : undefined;
-  const compMatrixRows = v.matrix.rows.filter((r) => !r.is_own);
 
   const dimDisplayName = (dim: MatrixDimension) =>
     matrixMode === 'positive'
@@ -2430,7 +2537,7 @@ export const ProductsPage: React.FC<Props> = ({
           </div>
           <h1 className="page-title">商品健康排行与 1+10 竞品对比矩阵</h1>
           <p className="page-subtitle">
-            全量可计数样本提及率对比 10 款竞品中位基准；P0 安全维度强制置顶，有信号的维度支持直接核验原话并交给专家。
+            公开评论同口径对比 10 款竞品中位基准；P0 安全维度强制置顶，有信号的维度支持直接核验原话并交给专家。
           </p>
         </div>
       </div>
@@ -2475,7 +2582,11 @@ export const ProductsPage: React.FC<Props> = ({
               商品健康排行（本品 {v.own_products.length} 款 · 竞品 {v.competitor_products.length} 款）
             </h2>
             <p style={{ margin: '2px 0 0', fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-              满分 100 分（综合口碑 45% + 差评控制 35% + 安全扣分 12% + 退货控制 8%，有 P0 封顶 ≤ 69）· 默认按健康分从高到低排行，点击表头可切换排序
+              {ownProd?.health_weight_note_cn
+                ? `${ownProd.health_weight_note_cn} · 排行按公开评论同口径公平对标，点击表头可切换排序`
+                : ownProd?.health_has_return_data
+                  ? '满分 100 分（基础口碑 45% + 负面控制 35% + 安全扣分 12% + 退货控制 8%，有 P0 封顶 ≤ 69）· 排行按公开评论同口径公平对标'
+                  : '满分 100 分（未接入退货数据时，8% 权重按 45:35 自动回补：基础口碑 49.5% + 负面控制 38.5% + 安全扣分 12%，有 P0 封顶 ≤ 69）· 排行按公开评论同口径公平对标'}
             </p>
           </div>
           {v.own_products.length > 1 && (
@@ -2498,15 +2609,36 @@ export const ProductsPage: React.FC<Props> = ({
         </div>
         {v.own_products.length === 1 && ownProd && (
           <div
-            className="card-subtle row-between"
+            className="card-subtle"
             data-testid="own-product-pinned-summary"
-            style={{ padding: '8px 14px', gap: 10, flexWrap: 'wrap', borderLeft: '4px solid var(--brand-primary)' }}
+            style={{
+              padding: '8px 14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'nowrap',
+              overflowX: 'auto',
+              borderLeft: '4px solid var(--brand-primary)',
+            }}
           >
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
-              <span className="badge badge-info">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'nowrap',
+                whiteSpace: 'nowrap',
+                fontSize: 'var(--text-xs)',
+                minWidth: 0,
+              }}
+            >
+              <span className="badge badge-info" style={{ flexShrink: 0 }}>
                 本品定位 · 第 {ownProd.health_rank ?? rankMap.get(ownProd.product_id) ?? 1} / {allProductsRaw.length} 名
               </span>
-              <strong>{ownProd.title}</strong>
+              <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 260 }} title={ownProd.title}>
+                {ownProd.title}
+              </strong>
               <span>健康分 <strong>{fmtHealth(ownProd.health_score)}</strong></span>
               <span>星级 <strong>{fmtRating(ownProd.avg_rating)}</strong></span>
               <span>可计数样本 <strong>{ownProd.countable_samples ?? ownProd.samples} 条</strong></span>
@@ -2515,6 +2647,7 @@ export const ProductsPage: React.FC<Props> = ({
             <button
               type="button"
               className="btn btn-primary btn-sm"
+              style={{ flexShrink: 0 }}
               onClick={() => onNavigate(buildRouteWithContext(`/products/${ownProd.product_id}`, filters))}
             >
               进入本品详情 →
@@ -2576,12 +2709,7 @@ export const ProductsPage: React.FC<Props> = ({
                         </span>
                       </td>
                       <td>
-                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                          <span style={{ fontWeight: 700 }}>{p.title}</span>
-                          {p.is_own && p.safety_alerts > 0 && (
-                            <span className="badge badge-danger">⚠ P0 安全</span>
-                          )}
-                        </div>
+                        <div style={{ fontWeight: 700 }}>{p.title}</div>
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                           {p.is_own ? '主力本品' : `竞品 ${p.slot_index}`} · {p.sku}
                         </div>
@@ -2592,18 +2720,20 @@ export const ProductsPage: React.FC<Props> = ({
                       <td className="mono">{fmtRating(p.avg_rating)}</td>
                       <td className="mono">{p.countable_samples ?? p.samples}</td>
                       <td className="mono">{fmtNps(p.nps_estimate)}</td>
-                      <td>
-                        <div className="stack-xs" style={{ gap: 2 }}>
+                      <td style={{ minWidth: 168 }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                           {p.safety_alerts > 0 && (
-                            <span className="badge badge-danger" style={{ alignSelf: 'flex-start', fontSize: 11 }}>
-                              ⚠ 安全预警（{p.safety_alerts} 项）
-                            </span>
+                            <div>
+                              <span className="badge badge-danger" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
+                                ⚠ 安全预警（{p.safety_alerts} 项）
+                              </span>
+                            </div>
                           )}
-                          <span style={{ fontSize: 'var(--text-xs)' }}>
+                          <div style={{ fontSize: 'var(--text-xs)', lineHeight: 1.4, wordBreak: 'keep-all' }}>
                             {p.safety_alerts > 0
                               ? `常规短板：${p.top_regular_issue ?? p.top_issue ?? '暂无'}`
                               : p.top_issue ?? '暂无'}
-                          </span>
+                          </div>
                         </div>
                       </td>
                       <td>
@@ -2692,16 +2822,16 @@ export const ProductsPage: React.FC<Props> = ({
             <div className="card stack-sm" data-testid="matrix-action-table">
               <div className="row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
                 <strong style={{ fontSize: 'var(--text-sm)' }}>
-                  本品 vs 10 款竞品中位（
+                  {ownProd ? `${ownProd.title}（本品）` : '本品'} vs 10 款竞品中位（公开评论同口径 ·{' '}
                   {matrixMode === 'positive'
-                    ? '全量好评提及率'
+                    ? '好评提及率'
                     : matrixMode === 'mention'
-                      ? '全量总提及率'
-                      : '全量负面提及率'}
+                      ? '总提及率'
+                      : '负面提及率'}
                   ）
                 </strong>
                 <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  点击本品数字可抽样看原话；有行动信号的维度可直接拉起统一抽屉交给专家
+                  本品与竞品均按公开评论同口径核算，点击本品数字可抽样看原话；有行动信号的维度可直接拉起统一抽屉交给专家
                 </span>
               </div>
               <div className="table-wrap">
@@ -2709,7 +2839,7 @@ export const ProductsPage: React.FC<Props> = ({
                   <thead>
                     <tr>
                       <th>监测维度</th>
-                      <th>本品全量提及率（点击看原话）</th>
+                      <th>本品公开评论提及率（同口径）</th>
                       <th>10 款竞品中位</th>
                       <th>相对竞品差值</th>
                       <th>推荐动作与专家</th>
@@ -2719,14 +2849,15 @@ export const ProductsPage: React.FC<Props> = ({
                     {displayedDimensions.map((dim) => {
                       const isPos = matrixMode === 'positive';
                       const isMention = matrixMode === 'mention';
-                      const ownTotalLabels = dim.own_total_labels ?? ownProd?.countable_samples ?? ownProd?.samples ?? 0;
+                      const dm = dimMetricsForOwn(dim);
+                      const ownTotalLabels = dm.ownTotal;
                       const ownMentionRate =
-                        ownTotalLabels > 0 ? Math.round(((dim.own_samples ?? 0) / ownTotalLabels) * 1000) / 10 : 0;
+                        ownTotalLabels > 0 ? Math.round((dm.ownSamples / ownTotalLabels) * 1000) / 10 : 0;
                       const ownRate = isPos
-                        ? dim.own_pos_rate_pct ?? 0
+                        ? dm.ownPosRate
                         : isMention
                           ? ownMentionRate
-                          : dim.own_neg_rate_pct ?? 0;
+                          : dm.ownNegRate;
                       const compMedMention = v.matrix.competitor_median?.[dim.theme_id]?.mention_rate_pct;
                       const compRate = isPos
                         ? dim.comp_median_pos_rate_pct
@@ -2734,23 +2865,23 @@ export const ProductsPage: React.FC<Props> = ({
                           ? compMedMention
                           : dim.comp_median_neg_rate_pct;
                       const delta = isPos
-                        ? dim.delta_vs_comp_pos_pp
+                        ? dm.deltaPos
                         : isMention
                           ? compRate !== undefined
                             ? Math.round((ownRate - compRate) * 10) / 10
                             : undefined
-                          : dim.delta_vs_comp_neg_pp;
+                          : dm.deltaNeg;
 
-                      const ownCell = ownMatrixRow?.cells[dim.theme_id];
+                      const ownCell = dm.cell;
                       const ownNum = isPos
-                        ? dim.own_pos_count ?? 0
+                        ? dm.ownPosCount
                         : isMention
-                          ? dim.own_samples ?? 0
-                          : dim.own_neg_count ?? 0;
+                          ? dm.ownSamples
+                          : dm.ownNegCount;
                       const ownTotal = ownTotalLabels;
                       const withinRate = isPos
-                        ? dim.own_within_pos_rate_pct
-                        : dim.own_within_neg_rate_pct;
+                        ? ownCell?.within_theme_pos_rate_pct ?? dim.own_within_pos_rate_pct
+                        : ownCell?.within_theme_neg_rate_pct ?? dim.own_within_neg_rate_pct;
 
                       const isLead = delta !== undefined && (isPos ? delta >= 0 : delta <= 0);
                       const gapLabel =

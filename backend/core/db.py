@@ -80,14 +80,44 @@ class Database:
             self.conn.close()
 
     def apply_migrations(self, migration_path: Optional[os.PathLike] = None) -> None:
-        """Apply the CR-01..CR-14 SQL migration idempotently."""
+        """Apply SQL migrations idempotently while preventing older table-rebuild migrations from downgrading newer schemas."""
         if migration_path is not None:
             paths = [Path(migration_path)]
         else:
             paths = sorted(Path(DEFAULT_MIGRATION_PATH).parent.glob("*.sql"))
         with self._lock:
+            self.conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    filename TEXT PRIMARY KEY,
+                    applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                """
+            )
+            cur = self.conn.execute("SELECT filename FROM schema_migrations")
+            applied = {str(r[0]) for r in cur.fetchall()}
+            cur.close()
             for path in paths:
+                if path.name in applied:
+                    continue
+                if path.name == "0011_social_source_domain.sql":
+                    # Never let 0011 rebuild `voices` with an older CHECK constraint if 0013 already widened it.
+                    c2 = self.conn.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='table' AND name='voices'"
+                    )
+                    row = c2.fetchone()
+                    c2.close()
+                    if row and "'seller_feedback'" in str(row[0] or ""):
+                        self.conn.execute(
+                            "INSERT OR IGNORE INTO schema_migrations(filename) VALUES (?)",
+                            (path.name,),
+                        )
+                        continue
                 self.conn.executescript(path.read_text(encoding="utf-8"))
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(filename) VALUES (?)",
+                    (path.name,),
+                )
             # executescript resets implicit transaction state; re-assert foreign_keys pragma.
             self.conn.execute("PRAGMA foreign_keys = ON;")
 

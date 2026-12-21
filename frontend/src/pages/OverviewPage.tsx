@@ -98,6 +98,14 @@ const LANG_SHORT_MAP: Record<string, string> = {
   瑞典语: '瑞',
   荷兰语: '荷',
   波兰语: '波',
+  葡萄牙语: '葡',
+  韩语: '韩',
+  丹麦语: '丹',
+  挪威语: '挪',
+  芬兰语: '芬',
+  土耳其语: '土',
+  俄语: '俄',
+  阿拉伯语: '阿',
 };
 
 const SITE_TO_LANG: Record<string, string> = {
@@ -114,6 +122,9 @@ const SITE_TO_LANG: Record<string, string> = {
   NL: '荷兰语',
   SE: '瑞典语',
   PL: '波兰语',
+  BR: '葡萄牙语',
+  PT: '葡萄牙语',
+  KR: '韩语',
 };
 
 const SITE_PRIORITY = ['US', 'DE', 'UK', 'JP', 'FR', 'CA', 'IT', 'ES', 'AU', 'NL', 'SE', 'PL'];
@@ -228,6 +239,7 @@ export const OverviewPage: React.FC<Props> = ({
   const [showAllUrgent, setShowAllUrgent] = useState(false);
   const [oppDisplayOverride, setOppDisplayOverride] = useState<'collapsed' | 'default' | 'all' | null>(null);
   const [expandedOrigIds, setExpandedOrigIds] = useState<Record<string, boolean>>({});
+  const [expandedFullIds, setExpandedFullIds] = useState<Record<string, boolean>>({});
   const [samplePreviewKey, setSamplePreviewKey] = useState<IsolatedSamplePreview['key'] | null>(null);
   const [selectedOwnProductId, setSelectedOwnProductId] = useState<string>('');
   const [filters, setFilters] = useState<SliceFilters>(() => parseSliceFiltersFromHash(routeSearch));
@@ -772,19 +784,27 @@ export const OverviewPage: React.FC<Props> = ({
     // CS role: own private channels breakdown + stale count + multilingual 1-star highlight
     const sources = stats?.available_filters?.sources ?? [];
     const privateSources = sources.filter((s) => isPrivateSourceDomain(s.domain));
-    const privateTotal = privateSources.reduce((acc, s) => acc + s.count, 0);
+    const bd = stats?.own_sample_breakdown;
     const shortDomainName: Record<string, string> = {
       return: '退货',
       service_ticket: '工单',
-      buyer_message: '消息',
+      buyer_message: '买家消息',
       seller_feedback: '卖家反馈',
       order: '订单备注',
       fulfillment: '履约',
     };
+    const rawPrivateMap = bd?.private_raw_breakdown ?? {};
+    const rawPrivateEntries = Object.entries(rawPrivateMap).filter(([, cnt]) => cnt > 0);
+    const privateRawTotal =
+      bd?.private_raw_total ?? privateSources.reduce((acc, s) => acc + s.count, 0);
+    const privateLabeledTotal = bd?.private_labeled ?? privateRawTotal;
     const privateBreakdown =
-      privateSources.length > 0
-        ? privateSources.map((s) => `${shortDomainName[s.domain] ?? localizeDomainCn(s.domain)} ${s.count}`).join(' · ')
-        : '暂无私有渠道记录';
+      rawPrivateEntries.length > 0
+        ? rawPrivateEntries.map(([dom, cnt]) => `${shortDomainName[dom] ?? localizeDomainCn(dom)} ${cnt}`).join(' · ')
+        : privateSources.length > 0
+          ? privateSources.map((s) => `${shortDomainName[s.domain] ?? localizeDomainCn(s.domain)} ${s.count}`).join(' · ')
+          : '暂无私有渠道记录';
+    const privateTotal = privateRawTotal;
     const staleDomainsMap = stats?.data_freshness?.is_stale ? stats?.data_freshness?.stale_domains ?? {} : {};
     const staleDomainEntries = Object.values(staleDomainsMap);
     const maxStaleHours = staleDomainEntries.reduce((m, item) => Math.max(m, item.age_hours ?? 0), 0);
@@ -829,6 +849,7 @@ export const OverviewPage: React.FC<Props> = ({
       fastestNonP0,
       topOpp,
       privateTotal,
+      privateLabeledTotal,
       privateBreakdown,
       stalePrivateBadge,
       hasStalePrivate: staleDomainEntries.length > 0,
@@ -904,8 +925,12 @@ export const OverviewPage: React.FC<Props> = ({
               {countableShort && <span className="badge badge-info">{countableShort}</span>}
             </div>
             <span className="kpi-pulse-sub">
-              {primaryOwn?.nps_ci
-                ? `NPS 95% 置信区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}`
+              {kp.own_nps_estimate !== null
+                ? `估算 NPS ${fmtNps(kp.own_nps_estimate)}（${kp.own_rated_samples ?? primaryOwn?.rated_samples ?? 0} 条含星级）${
+                    primaryOwn?.nps_ci
+                      ? ` · 95% 置信区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}`
+                      : ''
+                  }`
                 : '点看单品统计明细与 95% 置信区间'}
             </span>
           </button>
@@ -941,7 +966,9 @@ export const OverviewPage: React.FC<Props> = ({
             </div>
             <span className="kpi-pulse-sub">
               {leadingGap
-                ? `本品负面 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}% vs 竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}% · 直达对比矩阵`
+                ? leadingGap.lead_mode === 'positive_mention_lead'
+                  ? `本品正面 ${(leadingGap.own_pos_pct ?? 0).toFixed(1)}% vs 竞品中位 ${(leadingGap.competitor_median_pos_pct ?? 0).toFixed(1)}% · 直达对比矩阵`
+                  : `本品负面 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}% vs 竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}% · 直达对比矩阵`
                 : '点击查看 1+10 竞品对比矩阵'}
             </span>
           </button>
@@ -968,8 +995,8 @@ export const OverviewPage: React.FC<Props> = ({
             </div>
             <span className="kpi-pulse-sub">
               {kp.competitor_nps_median !== null
-                ? `竞品中位 ${fmtNps(kp.competitor_nps_median)} · 公开评论推算`
-                : '竞品不足 3 款，暂不出中位数对照'}
+                ? `竞品中位 ${fmtNps(kp.competitor_nps_median)} · 含星级评价估算（${kp.own_rated_samples ?? primaryOwn?.rated_samples ?? 0} 条）`
+                : `含星级评价估算（${kp.own_rated_samples ?? primaryOwn?.rated_samples ?? 0} 条）`}
             </span>
           </button>
 
@@ -1132,7 +1159,11 @@ export const OverviewPage: React.FC<Props> = ({
               </span>
             </div>
             <span className="kpi-pulse-sub">
-              {roleKpiMetrics.privateBreakdown} ·{' '}
+              全量 {roleKpiMetrics.privateBreakdown}
+              {roleKpiMetrics.privateLabeledTotal !== roleKpiMetrics.privateTotal
+                ? ` · 已打标 ${roleKpiMetrics.privateLabeledTotal} 条`
+                : ''}
+              {' · '}
               {filters.source_domain === 'private_all' ? '已筛选全部私有渠道' : '点击一键筛选全部私有渠道'}
             </span>
           </button>
@@ -1239,7 +1270,7 @@ export const OverviewPage: React.FC<Props> = ({
           }
           onClick={() => onNavigate(productDetailRoute)}
         >
-          <span className="kpi-pulse-label">综合估算 NPS（公开评论推算）</span>
+          <span className="kpi-pulse-label">综合估算 NPS（含星级评价）</span>
           <div className="kpi-pulse-value-row">
             <strong className="kpi-pulse-value">{fmtNps(kp.own_nps_estimate)}</strong>
             {kp.nps_gap_vs_comp !== null && (
@@ -1251,8 +1282,8 @@ export const OverviewPage: React.FC<Props> = ({
           </div>
           <span className="kpi-pulse-sub">
             {kp.competitor_nps_median !== null
-              ? `竞品中位 ${fmtNps(kp.competitor_nps_median)} · 公开评论推算`
-              : '竞品不足 3 款，暂不出中位数对照'}
+              ? `竞品中位 ${fmtNps(kp.competitor_nps_median)} · 含星级评价估算（${kp.own_rated_samples ?? primaryOwn?.rated_samples ?? 0} 条）`
+              : `含星级评价估算（${kp.own_rated_samples ?? primaryOwn?.rated_samples ?? 0} 条）`}
           </span>
         </button>
 
@@ -1302,7 +1333,21 @@ export const OverviewPage: React.FC<Props> = ({
       : item.quotes[0];
     // Boss role defaults to concise Chinese-only quote summary on cards with on-demand original expand toggle
     const isOrigExpanded = Boolean(expandedOrigIds[item.id]);
+    const isFullExpanded = Boolean(expandedFullIds[item.id]);
     const showBossZhOnly = isBossRole && !isOrigExpanded && !item.insufficientSample && Boolean(q0?.zh);
+    const isLongQuote = Boolean(
+      q0 &&
+        (showBossZhOnly
+          ? (q0.zh?.length ?? 0) > 120
+          : (q0.original?.length ?? 0) > 165 || (q0.zh?.length ?? 0) > 110)
+    );
+    const showPriorityReasonBadge =
+      isUrgent &&
+      !isOpsRole &&
+      !isCsRole &&
+      Boolean(item.priorityReason) &&
+      !item.isSafety &&
+      !(item.isBrandCompliance && String(item.priorityReason || '').includes('品牌与合规'));
 
     return (
       <article
@@ -1356,8 +1401,8 @@ export const OverviewPage: React.FC<Props> = ({
               </span>
             )}
 
-            {/* Non-Ops & non-CS urgency reason (CS drops competitor benchmark noise) */}
-            {isUrgent && !isOpsRole && !isCsRole && item.priorityReason && !item.isSafety && (
+            {/* Non-Ops & non-CS urgency reason (CS drops competitor benchmark noise; avoid duplicating P1 品牌与合规风险) */}
+            {showPriorityReasonBadge && (
               <span className="badge badge-neutral">{item.priorityReason}</span>
             )}
 
@@ -1378,6 +1423,20 @@ export const OverviewPage: React.FC<Props> = ({
             {item.isSample && <span className="sample-note">示例数据</span>}
           </div>
           <div className="row" style={{ gap: 6, flexShrink: 0, alignItems: 'center' }}>
+            {isLongQuote && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                data-testid={`quote-expand-btn-${item.id}`}
+                style={{ padding: '2px 8px', minHeight: 26, fontSize: 11, color: 'var(--ink-muted)' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpandedFullIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
+                }}
+              >
+                {isFullExpanded ? '收起全文' : '展开全文'}
+              </button>
+            )}
             {isBossRole && q0 && q0.zh && q0.original && q0.zh !== q0.original && (
               <button
                 type="button"
@@ -1507,10 +1566,14 @@ export const OverviewPage: React.FC<Props> = ({
               <div
                 style={{
                   color: 'var(--ink-primary)',
-                  display: '-webkit-box',
-                  WebkitLineClamp: WORKBENCH_CONFIG.quoteCollapseLines,
-                  WebkitBoxOrient: 'vertical',
-                  overflow: 'hidden',
+                  ...(isFullExpanded
+                    ? {}
+                    : {
+                        display: '-webkit-box',
+                        WebkitLineClamp: WORKBENCH_CONFIG.quoteCollapseLines,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }),
                 }}
               >
                 {q0.zh}
@@ -1520,10 +1583,14 @@ export const OverviewPage: React.FC<Props> = ({
                 <div
                   style={{
                     color: 'var(--ink-primary)',
-                    display: '-webkit-box',
-                    WebkitLineClamp: WORKBENCH_CONFIG.quoteCollapseLines,
-                    WebkitBoxOrient: 'vertical',
-                    overflow: 'hidden',
+                    ...(isFullExpanded
+                      ? {}
+                      : {
+                          display: '-webkit-box',
+                          WebkitLineClamp: WORKBENCH_CONFIG.quoteCollapseLines,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }),
                   }}
                 >
                   {q0.original}
@@ -1533,10 +1600,14 @@ export const OverviewPage: React.FC<Props> = ({
                     style={{
                       color: 'var(--ink-secondary)',
                       marginTop: 2,
-                      display: '-webkit-box',
-                      WebkitLineClamp: 3,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
+                      ...(isFullExpanded
+                        ? {}
+                        : {
+                            display: '-webkit-box',
+                            WebkitLineClamp: 3,
+                            WebkitBoxOrient: 'vertical',
+                            overflow: 'hidden',
+                          }),
                     }}
                   >
                     中文对照：{q0.zh}
@@ -1564,7 +1635,9 @@ export const OverviewPage: React.FC<Props> = ({
         <span className="badge badge-success">竞品对比领先</span>
         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
           {leadingGap
-            ? `「${leadingGap.theme_name}」本品该主题负面占比 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}%（${leadingGap.competitor_count} 款竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}%，领先约 ${leadingGap.advantage_pp.toFixed(1)}pp）`
+            ? leadingGap.lead_mode === 'positive_mention_lead'
+              ? `「${leadingGap.theme_name}」本品正面提及率 ${(leadingGap.own_pos_pct ?? 0).toFixed(1)}%（${leadingGap.competitor_count} 款竞品中位 ${(leadingGap.competitor_median_pos_pct ?? 0).toFixed(1)}%，领先约 ${leadingGap.advantage_pp.toFixed(1)}pp）`
+              : `「${leadingGap.theme_name}」本品该主题负面占比 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}%（${leadingGap.competitor_count} 款竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}%，领先约 ${leadingGap.advantage_pp.toFixed(1)}pp）`
             : '在商品页查看本品与竞品在高频主题上的短板、卖点与热度对照'}
         </span>
       </div>

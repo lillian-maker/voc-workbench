@@ -52,7 +52,13 @@ class WorkbenchReportsTest(unittest.TestCase):
                 self.assertEqual(st_gen == 200, tier["available"], (tpl["template_code"], tier))
 
     def test_generation_uses_real_workspace_sample(self) -> None:
-        st, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 3})
+        # Full tier covers all monitored competitors (up to 10); standard tier caps competitors at 3
+        st_std, res_std = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 3, "tier": "标准"})
+        self.assertEqual(st_std, 200)
+        self.assertLessEqual(res_std["body"]["sections"]["竞品与市场对照"]["有效对标竞品数"], 3)
+        self.assertEqual(res_std["body"]["sections"]["竞品与市场对照"]["档位竞品上限"], 3)
+
+        st, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 3, "tier": "全量"})
         self.assertEqual(st, 200)
         self.assertEqual(res["self_check"]["status"], "PASS")
         bench = res["body"]["sections"]["竞品与市场对照"]
@@ -61,6 +67,8 @@ class WorkbenchReportsTest(unittest.TestCase):
             "SELECT COUNT(*) AS c FROM voices WHERE source_domain = 'review' AND rating IS NOT NULL"
         )["c"]
         self.assertEqual(bench["本品样本数"] + bench["竞品样本数"], voices)
+        self.assertNotIn("caliber", bench)
+        self.assertNotIn("benchmark_stat", bench)
         themes = res["body"]["sections"]["重点主题与原话"]["themes_by_volume"]
         self.assertTrue(themes and all("name_cn" in t for t in themes))
 

@@ -70,7 +70,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             boss_opp1_text = boss_opp_sec.locator("article").first.inner_text()
             runner.check(
                 "角色 1（老板）：专属 4 卡 KPI + P0 独立置顶加 3 常规风险 / 2 重点机会 + 精简中文原话（隐藏外语原文与 95% 置信区间）",
-                boss_kpis == ["本品综合星级 · 健康分", "安全预警（P0 置顶）", "综合估算 NPS（公开评论推算）", "改良闭环进度（同步自专家）"]
+                boss_kpis == ["本品综合星级 · 健康分", "安全预警（P0 置顶）", "综合估算 NPS（含星级评价）", "改良闭环进度（同步自专家）"]
                 and boss_urg_sec.locator("article").count() == 4
                 and boss_opp_sec.locator("article").count() == 2
                 and "95% 置信区间" not in boss_p1_text
@@ -95,7 +95,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "角色 2（产品）：切换工程专属 4 卡 KPI + 硬件故障置顶 + 完整 95% 置信区间 / 分母拆解 / 外语原文",
                 prod_kpis == ["安全预警（P0 硬件隐患）", "硬件/功能类负面聚焦", "可计数样本与统计口径", "待研发闭环项"]
                 and "12 条" in prod_kpi_all
-                and "NPS 95% 置信区间" in prod_kpi_all
+                and "估算 NPS" in prod_kpi_all
+                and "95% 置信区间" in prod_kpi_all
                 and prod_urg_titles[:3] == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
                 and len(prod_urg_titles) == 4
                 and "95% 置信区间" in prod_p1_text

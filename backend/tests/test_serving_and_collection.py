@@ -468,9 +468,9 @@ class FailClosedTaggerAndServingTest(unittest.TestCase):
         self.addCleanup(legacy_db.close)
 
         mig_dir = PROJECT_ROOT / "backend" / "migrations"
-        # Simulate pre-0011 schema without 'social' in 0001 and before 0011 existed
+        # Simulate pre-0011 schema without 'social' in 0001 and before 0011+ existed
         for sql_path in sorted(mig_dir.glob("*.sql")):
-            if sql_path.name.startswith("0011_"):
+            if sql_path.name >= "0011_":
                 continue
             sql_text = sql_path.read_text(encoding="utf-8")
             if sql_path.name.startswith("0001_"):

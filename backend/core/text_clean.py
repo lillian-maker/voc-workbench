@@ -26,15 +26,36 @@ _ZENDESK_HEADER_RE = re.compile(
     re.IGNORECASE,
 )
 _RAW_DIVIDER_RE = re.compile(r"[=_\-~]{4,}")
+_ZENDESK_HASH_DIVIDER_RE = re.compile(r"(?:^|\n)\s*#{1,6}\s*(?=\n|$)")
+_INLINE_HASH_DIVIDER_RE = re.compile(r"\s+#{1,6}\s+")
 _ATTACHMENT_NAME_RE = re.compile(
     r"(?<!\w)(?:IMG|DSC|VID|MOV|PXL|Screenshot|Screen\s*Shot|Photo|Video|Image|Attachment|Invoice|Receipt|Order|Document|文件|图片|影片|视频)[\w\-\s().]{0,36}\.(?:heic|heif|jpe?g|png|gif|webp|bmp|pdf|mov|mp4|avi|mkv|docx?|xlsx?|csv|zip)\b",
     re.IGNORECASE,
 )
 _BARE_IMAGE_TOKEN_RE = re.compile(r"\b(?:image\d{1,3}|attachment\d{1,3})\b", re.IGNORECASE)
 _MISSING_PUNCT_SPACE_RE = re.compile(r"([.!?])([A-ZÀ-ÖØ-Þ](?:[a-zà-öø-ÿ]|\s))")
-_TITLE_BODY_GLUE_RE = re.compile(r"([a-z0-9])([A-Z][a-z]{2,})")
+_PAREN_GLUE_RE = re.compile(r"(\))([A-Za-zÀ-ÖØ-öø-ÿ])")
+_BULLET_LEFT_GLUE_RE = re.compile(r"([:.;!?)A-Za-zÀ-ÖØ-öø-ÿ0-9])([•·▪►])")
+_BULLET_RIGHT_GLUE_RE = re.compile(r"([•▪►])([^\s•▪►])")
+_ALLCAPS_CAP_GLUE_RE = re.compile(r"\b([A-ZÀ-ÖØ-Þ]{3,})([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]{1,})\b")
+_LOWER_UPPER_WORD_RE = re.compile(r"\b([a-zà-öø-ÿ]{3,})([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]{2,}[A-Za-zÀ-ÖØ-öø-ÿ]*)\b")
+_CAMELCASE_ALLOWLIST = frozenset(
+    {
+        "warmsprout", "youtube", "iphone", "ipad", "icloud", "macbook", "airpods",
+        "paypal", "whatsapp", "tiktok", "ebay", "oneplus", "playstation", "fedex", "github",
+        "linkedin", "powerbank", "highend", "amazonprime", "trustpilot",
+        "superclean", "quickwash", "autodry", "steamclean", "fastclean",
+    }
+)
 _MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 _MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
+
+
+def _split_glued_camel_token(match: re.Match) -> str:
+    full = match.group(0)
+    if full.lower() in _CAMELCASE_ALLOWLIST:
+        return full
+    return f"{match.group(1)} {match.group(2)}"
 
 
 def is_textless_order_log(text: Optional[str], source_domain: Optional[str] = None) -> bool:
@@ -60,15 +81,22 @@ def hash_order_id(tenant_id: str, raw_order_id: str) -> str:
 def normalize_voice_text(text: Optional[str], *, title: Optional[str] = None) -> str:
     """Clean ingested customer text per PRD 7.1 while preserving genuine semantic content."""
     body = str(text or "")
-    # Strip Zendesk headers, raw dividers, and bare attachment filenames
+    body = body.replace("\r\n", "\n").replace("\r", "\n")
+    # Strip Zendesk headers, raw dividers, standalone `#` dividers, and bare attachment filenames
     body = _ZENDESK_HEADER_RE.sub("\n", body)
+    body = _ZENDESK_HASH_DIVIDER_RE.sub("\n", body)
+    body = _INLINE_HASH_DIVIDER_RE.sub(" ", body)
     body = _RAW_DIVIDER_RE.sub(" ", body)
     body = _ATTACHMENT_NAME_RE.sub(" ", body)
     body = _BARE_IMAGE_TOKEN_RE.sub(" ", body)
-    # Repair missing space after sentence punctuation (e.g., `months.I` -> `months. I`)
+    # Repair missing space after sentence punctuation, closing parens, bullets, and glued title+body words
     body = _MISSING_PUNCT_SPACE_RE.sub(r"\1 \2", body)
+    body = _PAREN_GLUE_RE.sub(r"\1 \2", body)
+    body = _BULLET_LEFT_GLUE_RE.sub(r"\1 \2", body)
+    body = _BULLET_RIGHT_GLUE_RE.sub(r"\1 \2", body)
+    body = _ALLCAPS_CAP_GLUE_RE.sub(r"\1 \2", body)
+    body = _LOWER_UPPER_WORD_RE.sub(_split_glued_camel_token, body)
     # Normalize whitespace without erasing paragraph breaks
-    body = body.replace("\r\n", "\n").replace("\r", "\n")
     body = _MULTI_SPACE_RE.sub(" ", body)
     body = _MULTI_NEWLINE_RE.sub("\n\n", body)
     lines = [ln.strip() for ln in body.split("\n")]

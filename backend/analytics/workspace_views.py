@@ -15,6 +15,7 @@ from ..core.voc_config import (
     BRAND_COMPLIANCE_P1_THEME_IDS,
     CORE_QUALITY_THEME_PREFIXES,
     DOMAIN_LABELS_CN,
+    GENERIC_EMOTION_THEMES,
     LANG_LABELS_CN,
     MIN_REGULAR_RISKS_BELOW_P0,
     NON_LISTING_OPPORTUNITY_THEMES,
@@ -447,10 +448,25 @@ class _Index:
             else None
         )
 
-        # Public-review-only rating & NPS for apples-to-apples cross-competitor comparison
+        # Public-review-only metrics for fair 1+10 apples-to-apples ranking (PRD 6.4 #1)
+        # Competitors only have public reviews; ranking own product on the same public-review caliber
+        # prevents own private tickets from unfairly ranking a 4.21★/+49.9 own product below a 4.13★/+46.8 competitor.
+        # Private-channel P0 & ticket risk is surfaced separately so zero safety risks are ever hidden.
         pub_review_voices = [v for v in voices if str(v.get("source_domain") or "review").lower() == "review"]
+        pub_review_vids = {str(v["voice_id"]) for v in pub_review_voices}
         pub_rated = [float(v["rating"]) for v in pub_review_voices if v.get("rating") is not None]
         pub_avg_rating = round(sum(pub_rated) / len(pub_rated), 2) if pub_rated else avg
+        pub_neg_rated = sum(1 for r in pub_rated if r <= 2.0)
+        pub_neg_rate = (pub_neg_rated / len(pub_rated)) if pub_rated else neg_rate
+
+        pub_safety_theme_ids = {
+            str(lb["theme_id"])
+            for lb in prod_labels
+            if str(lb["voice_id"]) in pub_review_vids
+            and str(lb.get("sentiment") or "").lower() != "positive"
+            and str(lb["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS
+        }
+        private_safety_theme_ids = safety_theme_ids - pub_safety_theme_ids
 
         stars, sents = product_nps_inputs(voices, prod_labels)
         pub_stars, pub_sents = product_nps_inputs(pub_review_voices, prod_labels)
@@ -462,21 +478,48 @@ class _Index:
             nps = compute_calibrated_nps(stars, sents, object_id=pid)
             if sum(pub_stars.values()) > 0:
                 pub_nps = compute_calibrated_nps(pub_stars, pub_sents, object_id=pid)
-            # Core quality/design negative voice rate (unique labeled voices)
-            core_neg_vids = {
+            # Public-review apples-to-apples core quality/design negative voice rate (dissatisfied <=3★ or unrated,
+            # so 4-5★ glowing reviews with minor suggestions do not unfairly penalize complex products).
+            def _is_dissatisfied(vid_s: str) -> bool:
+                v_row = self.voice_by_id.get(vid_s)
+                if v_row is None or v_row.get("rating") is None:
+                    return True
+                return float(v_row["rating"]) <= 3.0
+
+            pub_core_neg_vids = {
+                str(lb["voice_id"])
+                for lb in prod_labels
+                if str(lb["voice_id"]) in pub_review_vids
+                and str(lb.get("sentiment") or "").lower() == "negative"
+                and str(lb["theme_id"]).startswith(CORE_QUALITY_THEME_PREFIXES)
+                and _is_dissatisfied(str(lb["voice_id"]))
+            }
+            all_core_neg_vids = {
                 str(lb["voice_id"])
                 for lb in prod_labels
                 if str(lb.get("sentiment") or "").lower() == "negative"
                 and str(lb["theme_id"]).startswith(CORE_QUALITY_THEME_PREFIXES)
+                and _is_dissatisfied(str(lb["voice_id"]))
             }
-            core_neg_rate = (len(core_neg_vids) / countable_n) if countable_n > 0 else neg_rate
+            use_pub_caliber = bool(pub_rated and public_review_countable_n > 0)
+            rank_avg = pub_avg_rating if use_pub_caliber and pub_avg_rating is not None else (avg or 4.0)
+            rank_nps = float(pub_nps["calibrated_nps"]) if (use_pub_caliber and pub_nps) else float(nps["calibrated_nps"])
+            rank_core_neg = (
+                (len(pub_core_neg_vids) / public_review_countable_n)
+                if use_pub_caliber
+                else ((len(all_core_neg_vids) / countable_n) if countable_n > 0 else pub_neg_rate)
+            )
+            rank_p0_cnt = len(pub_safety_theme_ids) if use_pub_caliber else len(safety_theme_ids)
             v12_health = compute_v12_health_score(
-                avg_rating=avg or 4.0,
-                nps_estimate=float(nps["calibrated_nps"]),
-                core_negative_rate=core_neg_rate,
-                p0_theme_count=len(safety_theme_ids),
+                avg_rating=rank_avg,
+                nps_estimate=rank_nps,
+                core_negative_rate=rank_core_neg,
+                p0_theme_count=rank_p0_cnt,
                 return_rate=return_rate,
             )
+            # If private channels carry P0 safety themes not yet in public reviews, keep tier alert honest while preserving fair public ranking score
+            effective_tier_cn = "高危" if safety_theme_ids else v12_health["tier_cn"]
+            effective_rec = "立刻修补" if safety_theme_ids else v12_health["recommendation_category"]
             legacy_health = compute_product_health(
                 {
                     "product_id": pid,
@@ -494,11 +537,13 @@ class _Index:
             health = {
                 **legacy_health,
                 "health_score": v12_health["health_score"],
-                "tier_cn": v12_health["tier_cn"],
-                "recommendation_category": v12_health["recommendation_category"],
+                "tier_cn": effective_tier_cn,
+                "recommendation_category": effective_rec,
                 "p0_capped": v12_health["p0_capped"],
                 "has_return_data": v12_health["has_return_data"],
                 "weight_note_cn": v12_health["weight_note_cn"],
+                "ranking_caliber_cn": "公开评论同口径评分" if use_pub_caliber else "全渠道评分",
+                "private_p0_count": len(private_safety_theme_ids),
                 "components": v12_health["components"],
             }
 
@@ -558,7 +603,10 @@ class _Index:
             "health_score": health["health_score"] if health else None,
             "health_tier_cn": health["tier_cn"] if health else None,
             "health_weight_note_cn": health["weight_note_cn"] if health else None,
+            "health_ranking_caliber_cn": health.get("ranking_caliber_cn") if health else None,
+            "health_has_return_data": bool(health.get("has_return_data")) if health else False,
             "health_p0_capped": bool(health["p0_capped"]) if health else False,
+            "private_p0_count": int(health.get("private_p0_count") or 0) if health else 0,
             "recommendation": health["recommendation_category"] if health else None,
             "nps_estimate": nps["calibrated_nps"] if nps else None,
             "public_nps_estimate": pub_nps["calibrated_nps"] if pub_nps else (nps["calibrated_nps"] if nps else None),
@@ -1042,10 +1090,26 @@ def build_product_detail(
     for lb in idx.labels_by_product.get(product_id, []):
         vid = str(lb["voice_id"])
         all_labels_by_vid[vid].append(lb)
-        if vid not in label_meta_by_vid or str(lb.get("label_method")) == "human":
+        cur = label_meta_by_vid.get(vid)
+        v_obj = idx.voice_by_id.get(vid)
+        vr = float(v_obj["rating"]) if (v_obj and v_obj.get("rating") is not None) else None
+        s_lb = str(lb.get("sentiment") or "").lower()
+        s_cur = str(cur.get("sentiment") or "").lower() if cur else ""
+        lb_p0 = str(lb["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and s_lb != "positive"
+        cur_p0 = bool(cur and str(cur["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and s_cur != "positive")
+        # 1★ conflict guard + 4★ hardware-fault guard: never hide a negative fault label behind a positive label
+        lb_neg_fault = s_lb == "negative" and (vr is None or vr <= 4.0)
+        cur_neg_fault = bool(cur and s_cur == "negative" and (vr is None or vr <= 4.0))
+        if cur is None:
+            label_meta_by_vid[vid] = lb
+        elif lb_p0 and not cur_p0:
+            label_meta_by_vid[vid] = lb
+        elif not cur_p0 and (lb_neg_fault and not cur_neg_fault):
+            label_meta_by_vid[vid] = lb
+        elif not cur_p0 and str(lb.get("label_method")) == "human" and not (vr is not None and vr <= 1.5 and s_lb == "positive"):
             label_meta_by_vid[vid] = lb
         tid = str(lb["theme_id"])
-        if vid in idx.voice_by_id and str(lb.get("sentiment") or "").lower() == "negative" and vid not in seen_neg_vid_by_theme[tid]:
+        if vid in idx.voice_by_id and s_lb == "negative" and vid not in seen_neg_vid_by_theme[tid]:
             seen_neg_vid_by_theme[tid].add(vid)
             neg_voices_by_theme[tid].append(idx.voice_by_id[vid])
 
@@ -1239,6 +1303,10 @@ def build_product_detail(
         lb = label_meta_by_vid.get(vid)
         tid = str(lb["theme_id"]) if lb else None
         sent = str(lb.get("sentiment")) if lb else None
+        vr = float(v["rating"]) if v.get("rating") is not None else None
+        star_conflict = has_star_sentiment_conflict(vr, sent)
+        if vr is not None and vr <= 1.5 and str(sent or "").lower() == "positive":
+            sent = "negative"
         raw_tname = idx.theme_names.get(tid) if tid else None
         q = _quote(v, display_theme_for_sentiment(tid, raw_tname, sent))
         q["theme_id"] = tid
@@ -1248,7 +1316,7 @@ def build_product_detail(
         q["is_safety"] = bool((tid in P0_HARDWARE_SAFETY_THEME_IDS or tid in safety_tids) and sent != "positive")
         q["label_method"] = str(lb.get("label_method")) if lb else None
         q["country_code"] = v.get("country_code")
-        q["star_sentiment_conflict"] = has_star_sentiment_conflict(v.get("rating"), sent)
+        q["star_sentiment_conflict"] = star_conflict
         enriched_quotes.append(q)
 
     # Weekly star-proxy NPS trend for Tab 4 (7 weeks, null for empty weeks)
@@ -1851,6 +1919,11 @@ _GENERIC_NEGATIVE_FACETS: Tuple[Tuple[str, re.Pattern, frozenset], ...] = (
         frozenset({"THM-PQ-02"}),
     ),
     (
+        "开箱漏水 / 密封破损",
+        re.compile(r"(\bleak\w*|\bseal\w*|\bgasket\b|\bdrip\w*|\bcrack\w*|\bbroken\s+out\s+of\s+box|漏水|渗漏|破损|裂开)", re.I),
+        frozenset({"THM-PQ-04"}),
+    ),
+    (
         "漏水渗漏 / 密封失效",
         re.compile(r"(\bleak\w*|\bseal\w*|\bgasket\b|\bdrip\w*|\bspill\w*|water\s+pool|漏水|渗漏|密封|洒漏|积水)", re.I),
         frozenset({"THM-PQ-10", "THM-PQ-05", "THM-PQ-08"}),
@@ -1949,9 +2022,14 @@ _GENERIC_POSITIVE_FACETS: Tuple[Tuple[str, re.Pattern, frozenset], ...] = (
         frozenset({"THM-UD-06", "THM-UD-08", "THM-UD-09"}),
     ),
     (
-        "静音运行 / 质感出色",
-        re.compile(r"(quiet|silent|whisper|sleek|sturdy|well\s+made|solid\s+build|high\s+quality|静音|声音小|做工扎实|质感好|外观好看)", re.I),
-        frozenset({"THM-PQ-06", "THM-PQ-08", "THM-PQ-09", "THM-PQ-11", "THM-UD-09"}),
+        "静音运行 / 低噪平稳",
+        re.compile(r"(quiet|silent|whisper|low\s+noise|静音|声音小|安静)", re.I),
+        frozenset({"THM-PQ-11"}),
+    ),
+    (
+        "外观精美 / 质感扎实",
+        re.compile(r"(sleek|sturdy|well\s+made|solid\s+build|high\s+quality|modern|stylish|looks?\s+great|aesthetic|做工扎实|质感好|外观好看|颜值高)", re.I),
+        frozenset({"THM-PQ-06", "THM-PQ-08", "THM-PQ-09", "THM-UD-09"}),
     ),
     (
         "物超所值 / 强烈推荐复购",
@@ -2307,19 +2385,28 @@ def build_effect_attribution_series(
     # Separate own private-channel summary (never mixed into public competitor DID curve)
     priv_neg = sum(1 for _, v in own_priv_dated if sent_by_vid.get(str(v["voice_id"])) == "negative")
     priv_pos = sum(1 for _, v in own_priv_dated if sent_by_vid.get(str(v["voice_id"])) == "positive")
+    priv_other = max(0, len(own_priv_dated) - priv_neg - priv_pos)
     priv_pre = priv_post = 0
     if intervention_dt:
         priv_pre = sum(1 for dt, _ in own_priv_dated if dt <= intervention_dt)
         priv_post = sum(1 for dt, _ in own_priv_dated if dt > intervention_dt)
+    priv_dom_counts: Counter = Counter(str(v.get("source_domain") or "service_ticket").lower() for _, v in own_priv_dated)
+    priv_channel_names = "、".join(localize_domain(d) for d, _ in priv_dom_counts.most_common()) or "私有售后渠道"
 
+    window_own_samples = sum(int(pt["own_samples"]) for pt in series)
+    window_comp_samples = sum(int(pt["control_samples"]) for pt in series)
+    own_pub_labeled_n = sum(1 for _, v in own_pub_dated if str(v["voice_id"]) in sent_by_vid)
     comp_n_label = len(comp_pos_by_prod)
     return {
         "has_live_series": True,
         "has_intervention": has_intervention,
         "metric_name_cn": "公开评论正面占比（同口径）",
-        "caliber_note_cn": f"公开评论同口径对比（{window_start_dt.strftime('%Y-%m-%d')} 至 {max_dt.strftime('%Y-%m-%d')}，近 {weeks} 周窗口）· 竞品基准取 {comp_n_label} 款竞品中位",
+        "caliber_note_cn": f"公开评论同口径对比 · 竞品基准取 {comp_n_label} 款竞品中位",
         "control_label_cn": f"{comp_n_label} 款竞品中位（公开评论）" if comp_n_label else "竞品中位",
         "own_samples": len(own_pub_dated),
+        "own_labeled_samples": own_pub_labeled_n,
+        "window_own_samples": window_own_samples,
+        "window_control_samples": window_comp_samples,
         "control_samples": len(comp_pub_dated),
         "own_positive_pct": full_own_pos_pct,
         "control_positive_pct": full_comp_pos_median,
@@ -2334,9 +2421,11 @@ def build_effect_attribution_series(
             "total_records": len(own_priv_dated),
             "negative_count": priv_neg,
             "positive_count": priv_pos,
+            "neutral_or_unlabeled_count": priv_other,
+            "channels_label_cn": priv_channel_names,
             "before_count": priv_pre,
             "after_count": priv_post,
-            "note_cn": f"本品私有工单/退货共 {len(own_priv_dated)} 条（负面 {priv_neg} 条 / 正面 {priv_pos} 条），单独追踪改前与改后，不混入公开评论竞品对标曲线",
+            "note_cn": f"本品{priv_channel_names}共 {len(own_priv_dated)} 条（负面 {priv_neg} / 正面 {priv_pos} / 中性及待归类 {priv_other}），单独追踪改前与改后，不混入公开评论竞品对标曲线",
         },
         "series": series,
     }
@@ -2986,18 +3075,28 @@ def build_overview_findings(
                     }
                 )
 
-    # PRD v1.2 Item 5: Competitor gap opportunities (Brand KPI 1 & Section 2 strip) MUST ALSO pass
-    # unified 3-state pure_advantage polarity check on public reviews — NEVER reporting a 64.3%-negative theme as a win!
-    competitor_gap_opportunities: List[Dict[str, Any]] = []
-    for tid, cb in sorted(
-        comp_baselines.items(),
-        key=lambda kv: (-float(kv[1]["median_negative_rate_pct"]), kv[0]),
-    ):
-        if tid in P0_HARDWARE_SAFETY_THEME_IDS:
+    # PRD v1.2 Item 5 & Stage 2: Competitor gap opportunities (Brand KPI 1 & Section 2 strip) MUST pass
+    # unified 3-state pure_advantage polarity check — NEVER reporting a high-negative theme as a win!
+    # Tier 1: Competitor within-theme negative rate significantly worse than own pure_advantage theme.
+    # Tier 2 fallback (when competitors also have low within-theme neg <25%): own pure_advantage theme
+    # leading competitor median on public positive mention rate or lower within-theme negative rate.
+    comp_products_all = [p for p in idx.products if int(p["is_own_product"]) == 0]
+    comp_pos_mention_rates: Dict[str, List[float]] = defaultdict(list)
+    for cp in comp_products_all:
+        cpid = str(cp["product_id"])
+        cp_tot = idx.unique_labeled_count(cpid, public_review_only=True)
+        if cp_tot <= 0:
             continue
-        comp_med = float(cb["median_negative_rate_pct"])
-        pub_st = own_pub_theme_stats.get(tid)
-        if not pub_st:
+        cp_stats = {str(st["theme_id"]): st for st in idx.theme_stats(cpid, public_review_only=True)}
+        for tid_k in set(own_pub_theme_stats.keys()) | set(comp_baselines.keys()):
+            st_c = cp_stats.get(tid_k)
+            c_pos = int(st_c["positive_count"]) if st_c else 0
+            comp_pos_mention_rates[tid_k].append(_pct(c_pos / cp_tot))
+
+    competitor_gap_opportunities: List[Dict[str, Any]] = []
+    competitor_pos_lead_fallback: List[Dict[str, Any]] = []
+    for tid, pub_st in own_pub_theme_stats.items():
+        if tid in P0_HARDWARE_SAFETY_THEME_IDS:
             continue
         own_pos_c = int(pub_st["positive_count"])
         own_neg_c = int(pub_st["negative_count"])
@@ -3008,25 +3107,67 @@ def build_overview_findings(
             own_neu_c,
             workspace_labeled_total=max(1, own_pub_labeled_total),
         )
+        # Also allow themes that pass pure_advantage on full own labeled voices (e.g. THM-VP-01) provided public within_neg <= 28%
         if not own_pol["is_pure_advantage"]:
-            continue
+            matching_opp = next((o for o in opp_candidates if o["theme_id"] == tid), None)
+            if not (matching_opp and float(own_pol["within_neg_rate_pct"]) <= 28.0 and own_pos_c > own_neg_c):
+                continue
         own_within_neg = float(own_pol["within_neg_rate_pct"])
-        if comp_med >= 25.0 and own_within_neg <= comp_med - 8.0:
-            competitor_gap_opportunities.append(
-                {
-                    "theme_id": tid,
-                    "theme_name": positive_theme_label(tid, cb["theme_name"]),
-                    "negative_theme_name": cb["theme_name"],
-                    "competitor_count": cb["competitor_count"],
-                    "competitor_median_neg_pct": comp_med,
-                    "own_neg_pct": own_within_neg,
-                    "own_pos_count": own_pos_c,
-                    "own_neg_count": own_neg_c,
-                    "advantage_pp": round(comp_med - own_within_neg, 1),
-                    "pain_quotes": cb["pain_quotes"][:2],
-                    "handoff_target": "品牌增长与详情页专家",
-                }
-            )
+        cb = comp_baselines.get(tid)
+        tname_raw = idx.theme_names.get(tid, tid)
+        if cb:
+            comp_med = float(cb["median_negative_rate_pct"])
+            if comp_med >= 20.0 and own_within_neg <= comp_med - 8.0:
+                competitor_gap_opportunities.append(
+                    {
+                        "theme_id": tid,
+                        "theme_name": positive_theme_label(tid, cb["theme_name"]),
+                        "negative_theme_name": cb["theme_name"],
+                        "competitor_count": cb["competitor_count"],
+                        "competitor_median_neg_pct": comp_med,
+                        "own_neg_pct": own_within_neg,
+                        "own_pos_count": own_pos_c,
+                        "own_neg_count": own_neg_c,
+                        "advantage_pp": round(comp_med - own_within_neg, 1),
+                        "lead_mode": "comp_pain_gap",
+                        "pain_quotes": cb["pain_quotes"][:2],
+                        "handoff_target": "品牌增长与详情页专家",
+                    }
+                )
+                continue
+        # Tier 2 fallback: public positive mention lead or lower within-theme negative vs competitor median
+        c_pos_list = comp_pos_mention_rates.get(tid, [])
+        if len(c_pos_list) >= 3 and own_pub_labeled_total > 0:
+            own_pub_pos_pct = _pct(own_pos_c / own_pub_labeled_total)
+            comp_med_pos_pct = round(float(statistics.median(c_pos_list)), 1)
+            pos_lead_pp = round(own_pub_pos_pct - comp_med_pos_pct, 1)
+            wneg_lead_pp = round(float(cb["median_negative_rate_pct"]) - own_within_neg, 1) if cb else 0.0
+            best_lead = max(pos_lead_pp, wneg_lead_pp)
+            if best_lead >= 1.0:
+                use_pos_mode = pos_lead_pp >= wneg_lead_pp
+                competitor_pos_lead_fallback.append(
+                    {
+                        "theme_id": tid,
+                        "theme_name": positive_theme_label(tid, tname_raw),
+                        "negative_theme_name": tname_raw,
+                        "competitor_count": len(c_pos_list),
+                        "competitor_median_neg_pct": float(cb["median_negative_rate_pct"]) if cb else 0.0,
+                        "competitor_median_pos_pct": comp_med_pos_pct,
+                        "own_pos_pct": own_pub_pos_pct,
+                        "own_neg_pct": own_within_neg,
+                        "own_pos_count": own_pos_c,
+                        "own_neg_count": own_neg_c,
+                        "advantage_pp": pos_lead_pp if use_pos_mode else wneg_lead_pp,
+                        "lead_mode": "positive_mention_lead" if use_pos_mode else "comp_pain_gap",
+                        "pain_quotes": (cb["pain_quotes"][:2] if cb else []),
+                        "handoff_target": "品牌增长与详情页专家",
+                    }
+                )
+
+    if not competitor_gap_opportunities and competitor_pos_lead_fallback:
+        # Prefer concrete product attributes over generic THM-ME-10 advocacy when both have strong positive lead
+        concrete_fb = [x for x in competitor_pos_lead_fallback if x["theme_id"] not in GENERIC_EMOTION_THEMES]
+        competitor_gap_opportunities = concrete_fb if concrete_fb else competitor_pos_lead_fallback
     competitor_gap_opportunities.sort(key=lambda x: (-x["advantage_pp"], -x["own_pos_count"], x["theme_id"]))
 
     urgent_candidates.sort(key=lambda x: x["_sort_key"])
@@ -3051,7 +3192,19 @@ def build_overview_findings(
         dept_owner = item.pop("dept_owner")
         note_flags = item.pop("_note_flags", {})
         item.pop("_sort_key", None)
-        item["role_order"] = _role_order(dept_owner, item["is_safety"], rank)
+        if item["layer"] == "opportunity":
+            # Strictly preserve PRD 6.4 #2 Opportunity Score ranking across all roles;
+            # Ops elevates Listing-compliant product attributes ahead of shipping/CS/promo praise.
+            is_listing_ok = bool(item.get("listing_compliant", True))
+            item["role_order"] = {
+                "老板": rank,
+                "产品": rank,
+                "品牌": rank,
+                "运营": (rank if is_listing_ok else 500 + rank),
+                "客服": rank,
+            }
+        else:
+            item["role_order"] = _role_order(dept_owner, item["is_safety"], rank)
         item["role_note"] = _role_notes(
             theme_id=item["theme_id"],
             theme_name=item["theme_name"],
@@ -3121,8 +3274,8 @@ def build_overview_findings(
         part_texts.append(f"私有声音 {labeled_split['private_total']}")
     parts_str = " + ".join(part_texts)
     summary_cn = (
-        f"本品 {len(own_products)} 款：已打标可计数 {labeled_split['total']} 条"
-        + (f"（{parts_str}）" if parts_str else "")
+        f"本品 {len(own_products)} 款：已打标可计数 {labeled_split['total']} / 共 {all_valid_split['total']} 条有效声音"
+        + (f"（已打标：{parts_str}）" if parts_str else "")
         + f" · 对比竞品 {comp_products_count} 款（公开评论 {comp_review_count} 条）"
     )
 
@@ -3137,6 +3290,7 @@ def build_overview_findings(
         "private_labeled": labeled_split["private_total"],
         "private_raw_total": all_valid_split["private_total"],
         "private_breakdown": priv_dom_map,
+        "private_raw_breakdown": {item["domain"]: item["count"] for item in all_valid_split["private_by_domain"]},
         "raw_total_own_voices": all_valid_split["total"],
         "orders_count": len(orders),
         "competitor_review_count": comp_review_count,

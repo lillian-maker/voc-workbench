@@ -107,7 +107,7 @@ export const HorizontalBarChart: React.FC<{
       }}
     >
       <svg
-        viewBox={`0 0 520 ${height}`}
+        viewBox={`0 0 560 ${height}`}
         style={{ width: '100%', height: 'auto', display: 'block' }}
         role="img"
         aria-label={`${label}：${data.map((d) => `${d.label} ${d.displayValue ?? `${d.value}%`}`).join('；')}`}
@@ -115,7 +115,7 @@ export const HorizontalBarChart: React.FC<{
         {data.map((d, idx) => {
           const y = idx * rowH + 8;
           // Zero values render 0 bar width (never draw a misleading phantom bar for 0-count items)
-          const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 252);
+          const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 230);
           const fill = d.highlight ? 'var(--chart-blue-1)' : 'var(--chart-blue-3)';
           const safeLabel = String(d.label ?? '');
           return (
@@ -127,13 +127,13 @@ export const HorizontalBarChart: React.FC<{
             >
               <title>{onRowClick ? `${safeLabel}：${d.displayValue ?? `${d.value}%`}（点击筛选或下钻）` : `${safeLabel}：${d.displayValue ?? `${d.value}%`}`}</title>
               <text x={0} y={16} fontSize={12} fill={onRowClick ? 'var(--brand-primary)' : 'var(--ink-secondary)'} fontWeight={d.highlight ? 700 : 500}>
-                {safeLabel.length > 13 ? `${safeLabel.slice(0, 12)}…` : safeLabel}
+                {safeLabel.length > 15 ? `${safeLabel.slice(0, 14)}…` : safeLabel}
               </text>
-              <rect x={148} y={4} width={252} height={16} rx={4} fill="var(--bg-surface-hover)" />
+              <rect x={176} y={4} width={230} height={16} rx={4} fill="var(--bg-surface-hover)" />
               {barW > 0 && (
                 <>
                   <rect
-                    x={148}
+                    x={176}
                     y={4}
                     width={barW}
                     height={16}
@@ -144,11 +144,11 @@ export const HorizontalBarChart: React.FC<{
                   />
                   {!d.highlight && (
                     // Diagonal hatching gives non-highlighted bars a pattern, so emphasis does not rely on colour alone.
-                    <rect x={148} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
+                    <rect x={176} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
                   )}
                 </>
               )}
-              <text x={410} y={16} fontSize={12} fontWeight={600} fill="var(--ink-primary)">
+              <text x={414} y={16} fontSize={11.5} fontWeight={600} fill="var(--ink-primary)">
                 {d.displayValue ?? `${d.value}%`}
               </text>
             </g>
@@ -172,32 +172,35 @@ function computeCleanZeroAxis(values: number[], unit: string): { minV: number; m
   if (lockZero) {
     if (unit === '%') {
       if (rawMax === 0) return { minV: 0, maxV: 20, ticks: [0, 10, 20] };
-      if (rawMax <= 15) {
-        const top = Math.max(15, Math.ceil(rawMax / 5) * 5);
+      // Reserve >= 15% top headroom so peak data labels never clip the top border or collide with Y ticks
+      const paddedMax = rawMax * 1.15;
+      if (paddedMax <= 15) {
+        const top = Math.max(15, Math.ceil(paddedMax / 5) * 5);
         const ticks: number[] = [];
         for (let v = 0; v <= top; v += 5) ticks.push(v);
         return { minV: 0, maxV: top, ticks };
       }
-      if (rawMax <= 30) {
-        const top = Math.ceil(rawMax / 10) * 10;
+      if (paddedMax <= 40) {
+        const top = Math.ceil(paddedMax / 10) * 10;
         const ticks: number[] = [];
         for (let v = 0; v <= top; v += 10) ticks.push(v);
         return { minV: 0, maxV: top, ticks };
       }
-      if (rawMax <= 60) {
-        const top = Math.ceil(rawMax / 20) * 20;
+      if (paddedMax <= 80) {
+        const top = Math.ceil(paddedMax / 20) * 20;
         const ticks: number[] = [];
         for (let v = 0; v <= top; v += 20) ticks.push(v);
         return { minV: 0, maxV: top, ticks };
       }
-      const top = Math.min(100, Math.ceil(rawMax / 25) * 25);
+      const top = Math.min(100, Math.ceil(Math.min(100, paddedMax) / 25) * 25);
       const ticks: number[] = [];
       for (let v = 0; v <= top; v += 25) ticks.push(v);
       return { minV: 0, maxV: top, ticks };
     }
-    // Count or non-negative series: clean integer ticks anchored at 0.
-    const step = rawMax <= 3 ? 1 : rawMax <= 8 ? 2 : rawMax <= 15 ? 5 : Math.ceil(rawMax / 3 / 5) * 5;
-    const top = Math.max(step * 3, Math.ceil(rawMax / step) * step);
+    // Count or non-negative series: clean integer ticks anchored at 0 with headroom.
+    const paddedMax = rawMax * 1.15;
+    const step = paddedMax <= 3 ? 1 : paddedMax <= 8 ? 2 : paddedMax <= 20 ? 5 : Math.ceil(paddedMax / 3 / 5) * 5;
+    const top = Math.max(step * 3, Math.ceil(paddedMax / step) * step);
     const ticks: number[] = [];
     for (let v = 0; v <= top; v += step) ticks.push(v);
     return { minV: 0, maxV: top, ticks };
@@ -466,22 +469,44 @@ export const BeforeAfterEffectChart: React.FC<{
         {showControl && cPath && (
           <>
             <path d={cPath} fill="none" stroke="var(--chart-blue-3)" strokeWidth={2} strokeDasharray="5 4" />
-            {cPts.map((p) =>
-              p.y === null ? null : (
-                <rect
-                  key={`c-${p.label}`}
-                  x={p.x - 3.5}
-                  y={p.y - 3.5}
-                  width={7}
-                  height={7}
-                  fill="var(--bg-canvas)"
-                  stroke="var(--chart-blue-3)"
-                  strokeWidth={1.6}
-                >
-                  <title>{`${p.label} ${controlLabel}：${fmtCell(p.control, p.controlSamples)}`}</title>
-                </rect>
-              )
-            )}
+            {cPts.map((p, idx) => {
+              if (p.y === null || p.control === null) return null;
+              const tPt = tPts[idx];
+              const ownY = tPt?.y;
+              const placeBelow =
+                ownY !== null && ownY !== undefined
+                  ? p.y >= ownY
+                  : p.y < padT + 14;
+              const cLabelY = placeBelow
+                ? Math.min(height - padB - 6, p.y + 14)
+                : Math.max(12, p.y - 8);
+              return (
+                <g key={`c-${p.label}`}>
+                  <rect
+                    x={p.x - 3.5}
+                    y={p.y - 3.5}
+                    width={7}
+                    height={7}
+                    fill="var(--bg-canvas)"
+                    stroke="var(--chart-blue-3)"
+                    strokeWidth={1.6}
+                  >
+                    <title>{`${p.label} ${controlLabel}：${fmtCell(p.control, p.controlSamples)}`}</title>
+                  </rect>
+                  <text
+                    x={p.x}
+                    y={cLabelY}
+                    textAnchor="middle"
+                    fontSize={9}
+                    fontWeight={500}
+                    fill="var(--ink-muted)"
+                  >
+                    {p.control}
+                    {unit}
+                  </text>
+                </g>
+              );
+            })}
           </>
         )}
         {tPath && (

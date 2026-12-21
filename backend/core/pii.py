@@ -36,6 +36,44 @@ _NON_PERSON_ROLES: FrozenSet[str] = frozenset(
         "equipe",
         "équipe",
         "service client",
+        "friends",
+        "there",
+        "warmsprout",
+    }
+)
+
+_NON_PERSON_TOKENS: FrozenSet[str] = frozenset(
+    {
+        "thanks", "thank", "you", "kindly", "again", "advance", "regards", "best", "kind", "warm",
+        "sincerely", "cheers", "cordialement", "merci", "mfg", "grüße", "gruesse", "vielen", "dank",
+        "hello", "hi", "hey", "dear", "good", "morning", "afternoon", "evening", "night",
+        "please", "help", "can", "could", "would", "will", "hope", "looking", "forward", "hearing",
+        "sent", "from", "my", "iphone", "ipad", "android", "outlook", "mobile", "mail", "app",
+        "envoyé", "envoye", "enviado", "gesendet", "abbestellen", "unsubscribe",
+        "yes", "no", "ok", "okay", "sure", "confirmed", "understood", "done", "resolved", "solved",
+        "great", "awesome", "perfect", "excellent", "amazing", "wonderful", "fantastic", "super",
+        "recommend", "recommended", "worth", "love", "loved", "happy", "satisfied", "disappointed",
+        "terrible", "horrible", "awful", "broken", "defective", "leaking", "working", "works",
+        "product", "products", "bottle", "bottles", "washer", "warmer", "sterilizer", "dryer",
+        "dishwasher", "machine", "unit", "device", "item", "items", "order", "return", "refund",
+        "replacement", "warranty", "support", "service", "customer", "team", "company", "brand",
+        "store", "shop", "seller", "amazon", "shopify", "walmart", "target", "reddit",
+        "warmsprout", "pro", "plus", "mini", "travel", "portable", "cordless",
+        "tablets", "tablet", "pods", "filter", "hose", "tray", "rack", "lid", "cap", "pump", "cooler",
+        "water", "milk", "formula", "baby", "newborn", "mom", "dad", "parents", "family",
+        "address", "street", "city", "state", "zip", "postal", "code", "country", "phone", "email",
+        "number", "name", "full", "invoice", "receipt", "photo", "photos", "picture", "pictures",
+        "video", "videos", "screenshot", "attached", "attachment", "update", "notification", "settings",
+        "canada", "united", "states", "kingdom", "usa", "uk", "germany", "france", "italy", "spain",
+        "australia", "cyprus", "ontario", "quebec", "california", "texas", "florida", "york",
+        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+        "october", "november", "december", "monday", "tuesday", "wednesday", "thursday", "friday",
+        "saturday", "sunday", "today", "yesterday", "tomorrow", "week", "weekend", "day", "days",
+        "the", "and", "for", "with", "that", "this", "from", "have", "has", "had", "not", "but",
+        "very", "much", "anyways", "anyway", "sorry", "apologies", "issue", "problem", "question",
+        "status", "delivered", "pending", "shipped", "cancelled", "tracking", "delivery", "shipping",
+        "price", "match", "discount", "code", "offer", "deal", "sale", "prime", "credit",
+        "still", "waiting", "needed", "urgently", "asap", "soon", "now", "here", "below", "above",
     }
 )
 
@@ -48,7 +86,7 @@ class PIILeakError(AssertionError):
     """Raised when assert_zero_pii detects unredacted PII in text."""
 
 
-# Ordered detectors: URLs & emails & Amazon Order IDs must run before phone numbers.
+# Ordered detectors: URLs & emails & Order IDs must run before phone numbers.
 _URL_RE: Pattern[str] = re.compile(
     r"(?:https?://|s3://|\bwww\.)[^\s<>\"'\)\]]+",
     re.IGNORECASE,
@@ -60,6 +98,15 @@ _EMAIL_RE: Pattern[str] = re.compile(
 
 _AMAZON_ORDER_RE: Pattern[str] = re.compile(r"\b\d{3}-\d{7}-\d{7}\b")
 _PLAIN_ORDER_ID_RE: Pattern[str] = re.compile(r"\bord_[A-Za-z0-9_]{6,}\b")
+_STORE_ORDER_ID_RE: Pattern[str] = re.compile(
+    r"(?:#[A-Z]{1,3}\d{5,10}\b|\bBLS-\d{6,10}\b|\b(?:Bestellung|Order)\s*#?\s*[A-Z]{1,3}\d{5,10}\b)",
+    re.IGNORECASE,
+)
+_LABELED_ORDER_NUM_RE: Pattern[str] = re.compile(
+    r"(\border\s*(?:number|no\.?|code|#)\s*(?:is|of|:)?\s*#?\s*)(?!\[订单号\])([A-Z0-9-]{6,20})\b",
+    re.IGNORECASE,
+)
+_REQUEST_TICKET_ID_RE: Pattern[str] = re.compile(r"\brequest\s*#\d{5,9}\b", re.IGNORECASE)
 
 _ADDRESS_NON_STREET_WORDS = frozenset(
     {
@@ -76,35 +123,64 @@ _ADDRESS_NON_STREET_WORDS = frozenset(
         "have", "has", "had", "do", "does", "did", "can", "will", "would", "could",
         "maybe", "about", "almost", "around", "only", "just", "over", "under", "more", "less",
         "all", "both", "each", "every", "other", "another", "first", "last", "next", "new", "old",
+        "clean", "wash", "dry", "steam", "sterilize", "heat", "warm", "drain", "rinse",
+        "upper", "lower", "top", "bottom", "front", "back", "side", "inside", "outside",
+        "plastic", "silicone", "glass", "metal", "steel", "water", "milk", "soap", "detergent",
+        "dishwasher", "washer", "warmer", "machine", "unit", "rack", "tray", "lid", "hose",
+        "baby", "formula", "breast", "pump", "pacifier", "nipple", "nipples",
     }
 )
 
 _EN_ADDRESS_FULL_RE: Pattern[str] = re.compile(
-    r"\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?P<street>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,2})\s+"
-    r"(?P<suffix>Street|Avenue|Road|Boulevard|Drive|Lane|Court|Terrace|Parkway|Highway|Way|Place)"
+    r"\b\d{1,6}(?:-\d{1,5})?\s+(?:[NSEW]\.?\s+)?(?P<street>[A-Za-z][A-Za-z.'-]*(?:\s+[A-Za-z][A-Za-z.'-]*){0,2})\s+"
+    r"(?P<suffix>Street|Avenue|Road|Boulevard|Drive|Lane|Court|Terrace|Parkway|Highway|Way|Place|Circle|Trail|Crescent|Gardens|House|Bank)"
     r"(?=$|[\s,;.)!?])"
     r"(?:(?:,\s*|\s+)(?:Apt\.?|Unit|Suite|Ste\.?|#)\s*[A-Za-z0-9-]+)?"
-    r"(?:,\s*[A-Za-z .'-]+,\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?)?",
+    r"(?:(?:,\s*|\s+)[A-Za-z .'-]+(?:,\s*|\s+)(?:[A-Z]{2}|Maryland|California|Texas|Florida|Virginia|Ontario|Quebec)\s*\d{5}(?:-\d{4})?)?",
     re.IGNORECASE,
 )
 
 # Abbreviated suffixes require TitleCase street name + strict trailing boundary so
 # `5 foot drain hose`, `4 bottles plus`, `20 min steaming`, `72 Stunden steril` NEVER match.
 _EN_ADDRESS_ABBR_RE: Pattern[str] = re.compile(
-    r"\b\d{1,6}\s+(?:[NSEW]\.?\s+)?(?P<street>[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,2})\s+"
-    r"(?P<suffix>St\.?|Ave\.?|Rd\.?|Blvd\.?|Dr\.?|Ln\.?|Ct\.?|Ter\.?|Pl\.?|Pkwy\.?)"
+    r"\b\d{1,6}(?:-\d{1,5})?\s+(?:[NSEW]\.?\s+)?(?P<street>[A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,2})\s+"
+    r"(?P<suffix>St\.?|Ave\.?|Rd\.?|Blvd\.?|Dr\.?|Ln\.?|Ct\.?|Ter\.?|Pl\.?|Pkwy\.?|Cir\.?|Trl\.?|Cres\.?)"
     r"(?=$|[\s,;.)!?])"
     r"(?:(?:,\s*|\s+)(?:Apt\.?|Unit|Suite|Ste\.?|#)\s*[A-Za-z0-9-]+)?"
     r"(?:,\s*[A-Za-z .'-]+,\s*[A-Z]{2}\s*\d{5}(?:-\d{4})?)?"
 )
 
+_HYPHEN_ADDR_PREFIX_RE: Pattern[str] = re.compile(r"\b\d{1,5}-\[地址\]")
+
 _FR_ADDRESS_RE: Pattern[str] = re.compile(
-    r"\b\d{1,5}(?:\s*(?:bis|ter))?\s+"
-    r"(?:Rue|Avenue|Boulevard|Chemin|Allée|Impasse)\s+"
-    r"[A-Za-zÀ-ÖØ-öø-ÿ0-9.'-]+(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ0-9.'-]+){0,4}"
+    r"\b\d{1,5}(?:\s*(?:bis|ter|e|er|ème))?\s+"
+    r"(?:\d{1,3}(?:e|er|ème)\s+)?"
+    r"(?:Rue|Avenue|Boulevard|Chemin|Allée|Impasse)\b"
+    r"(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ0-9.'-]+){0,4}"
     r"(?=$|[\s,;.)!?])"
     r"(?:,?\s*\d{5}\s+[A-Za-zÀ-ÖØ-öø-ÿ-]+)?",
     re.IGNORECASE,
+)
+
+_DE_ADDRESS_RE: Pattern[str] = re.compile(
+    r"\b[A-ZÄÖÜ][a-zäöüß-]{2,28}(?:straße|strasse)\b(?:\s+\d{1,5}[a-z]?)?"
+)
+
+_IT_ADDRESS_RE: Pattern[str] = re.compile(
+    r"\b(?:Street\s+Number\s*:\s*)[A-Za-zÀ-ÖØ-öø-ÿ0-9.' -]{4,45}(?=\n|$)",
+    re.IGNORECASE,
+)
+
+_CITY_STATE_ZIP_RE: Pattern[str] = re.compile(
+    r"(?:^|\n)\s*[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?,?\s+(?:[A-Z]{2}|QC|ON|BC|AB|NS|NB|MB|SK|NL|PE)\s*,?\s*(?:\d{5}(?:-\d{4})?|[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTVWXYZ]\s*\d[ABCEGHJ-NPRSTVWXYZ]\d)\b"
+)
+
+_POSTCODE_RE: Pattern[str] = re.compile(
+    r"(?:\b[A-Z]{1,2}\d[A-Z\d]?\s+\d[A-Z]{2}\b"
+    r"|\b[ABCEGHJ-NPRSTVXY]\d[ABCEGHJ-NPRSTVWXYZ]\s+\d[ABCEGHJ-NPRSTVWXYZ]\d\b"
+    r"|(?<=Postal Code : )[A-Z0-9 ]{4,10}\b"
+    r"|(?<=Postal Code: )[A-Z0-9 ]{4,10}\b"
+    r"|(?<=Zip: )\d{5}(?:-\d{4})?\b)"
 )
 
 _ZH_ADDRESS_RE: Pattern[str] = re.compile(
@@ -118,6 +194,7 @@ _ADDRESS_PATTERNS: Tuple[Pattern[str], ...] = (
     _EN_ADDRESS_FULL_RE,
     _EN_ADDRESS_ABBR_RE,
     _FR_ADDRESS_RE,
+    _DE_ADDRESS_RE,
     _ZH_ADDRESS_RE,
 )
 
@@ -131,13 +208,16 @@ def _is_valid_en_address_match(match: re.Match) -> bool:
         return False
     if tokens[0] in _ADDRESS_NON_STREET_WORDS or tokens[-1] in _ADDRESS_NON_STREET_WORDS:
         return False
-    # Common words `way` / `place` require capitalized street + suffix (e.g. `120 Sunset Way`)
-    if suffix.lower() in ("way", "place") and not (street[0].isupper() and suffix[0].isupper()):
-        return False
-    # Guard against `Dr. Browns` brand mentions
+    # Common words `way` / `place` / `house` / `bank` / `circle` / `trail` require capitalized street + suffix or titlecase street
+    if suffix.lower() in ("way", "place", "house", "bank", "circle", "trail", "gardens", "close"):
+        if not street[0].isupper():
+            return False
+        if suffix.lower() in ("way", "place", "bank") and not suffix[0].isupper():
+            return False
+    # Guard against possessive brand names after `Dr.` (e.g., `Dr. Name's`)
     if suffix.lower().rstrip(".") == "dr":
-        tail = match.string[match.end() : match.end() + 12].lstrip().lower()
-        if tail.startswith("brown"):
+        tail = match.string[match.end() : match.end() + 20].lstrip()
+        if re.match(r"[A-Z][a-z]+(?:'s|s)\b", tail):
             return False
     return True
 
@@ -154,8 +234,18 @@ def _redact_addresses(text: str) -> Tuple[str, int]:
 
     out = _EN_ADDRESS_FULL_RE.sub(_en_repl, text)
     out = _EN_ADDRESS_ABBR_RE.sub(_en_repl, out)
+    out, c_hy = _HYPHEN_ADDR_PREFIX_RE.subn("[地址]", out)
+    total += c_hy
     out, c_fr = _FR_ADDRESS_RE.subn("[地址]", out)
     total += c_fr
+    out, c_de = _DE_ADDRESS_RE.subn("[地址]", out)
+    total += c_de
+    out, c_it = _IT_ADDRESS_RE.subn("Street Number: [地址]", out)
+    total += c_it
+    out, c_csz = _CITY_STATE_ZIP_RE.subn(lambda m: ("\n" if m.group(0).startswith("\n") else "") + "[地址]", out)
+    total += c_csz
+    out, c_pc = _POSTCODE_RE.subn("[地址]", out)
+    total += c_pc
     out, c_zh = _ZH_ADDRESS_RE.subn("[地址]", out)
     total += c_zh
     return out, total
@@ -166,7 +256,14 @@ def _has_address_pii(text: str) -> bool:
         for m in pat.finditer(text):
             if _is_valid_en_address_match(m):
                 return True
-    return bool(_FR_ADDRESS_RE.search(text) or _ZH_ADDRESS_RE.search(text))
+    return bool(
+        _FR_ADDRESS_RE.search(text)
+        or _DE_ADDRESS_RE.search(text)
+        or _IT_ADDRESS_RE.search(text)
+        or _CITY_STATE_ZIP_RE.search(text)
+        or _POSTCODE_RE.search(text)
+        or _ZH_ADDRESS_RE.search(text)
+    )
 
 _PHONE_PATTERNS: Tuple[Pattern[str], ...] = (
     # International E.164 / spaced (+1-415-555-0199, +86 138-1234-5678, +33 6 12 34 56 78)
@@ -175,6 +272,8 @@ _PHONE_PATTERNS: Tuple[Pattern[str], ...] = (
     # generated hex IDs such as snp_18481345734d are not read as phones; CJK text around a
     # number still counts as a boundary.
     re.compile(r"(?<![A-Za-z0-9_])1[3-9]\d[\s-]?\d{4}[\s-]?\d{4}(?![A-Za-z0-9_])"),
+    # UK mobile (11 digits starting with 07)
+    re.compile(r"(?<![A-Za-z0-9_])07\d{3}[\s-]?\d{6}(?![A-Za-z0-9_])"),
     # China landline (e.g., 010-88886666, 0755-26668888)
     re.compile(r"(?<!\d)0\d{2,3}-\d{7,8}(?!\d)"),
     # US/CA 10-digit with separators: (415) 555-0199, 415-555-0199, 415.555.0199
@@ -183,22 +282,77 @@ _PHONE_PATTERNS: Tuple[Pattern[str], ...] = (
     re.compile(r"(?<!\d)0[1-9](?:[\s.-]\d{2}){4}(?!\d)"),
 )
 
+_LABELED_PHONE_RE: Pattern[str] = re.compile(
+    r"((?:contact\s+number|phone\s*(?:number|no\.?)|mobile|tel\.?)\s*(?:is|:)\s*)(?!\[电话\])(\d{7,12})\b",
+    re.IGNORECASE,
+)
+
 _EN_FR_GREETING_RE: Pattern[str] = re.compile(
-    r"\b(Dear|Hello|Hi|Bonjour|Bonsoir)\s+"
+    r"\b(Dear|Hello|Hi|Hey|Bonjour|Bonsoir)\s+"
     r"((?:(?:Mr|Mrs|Ms|Dr|Mme|Mlle|M)\.?\s+)?[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+"
     r"(?:\s+[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+){0,2})(?=[,!:\n]|$)"
 )
 
 _EN_FR_SIGNOFF_RE: Pattern[str] = re.compile(
-    r"\b(Thanks|Thank you|Sincerely|Best regards|Kind regards|Warm regards|"
-    r"Regards|Best|Cheers|Cordialement|Merci|Bien à vous),\s*"
-    r"([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+(?:\s+[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+){0,2})(?=[.!,\n]|$)"
+    r"(?:^|\n|[.!?]\s+)\*{0,2}"
+    r"((?i:Thanks(?:\s+(?:a\s+lot|so\s+much|very\s+much|kindly|in\s+advance|again))?"
+    r"|Thank\s+you(?:\s+(?:so\s+much|very\s+much|in\s+advance|for\s+your\s+\w+(?:\s+\w+){0,4}))?"
+    r"|Sincerely|Best\s+regards|Kind\s+regards|Warm\s+regards|With\s+love"
+    r"|Regards|Best|Cheers|Cordialement|Merci|Bien\s+à\s+vous|MfG|Mit\s+freundlichen\s+Grüßen|Viele\s+Grüße|Liebe\s+Grüße)"
+    r"|Love)"
+    r"[.,!*\s]*(?:,\s*|\n[*\s]*|(?<=With love)\s+|(?<=with love)\s+)(?:\[姓名\]\s*\n[*\s]*)?"
+    r"([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:\s+(?:[A-Z]\.|(?:\([A-Z][a-z]+\))|[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+|[a-zà-öø-ÿ]{2,14})){0,3})[*\s]*(?=\s*[.!,\n]|$)"
+)
+
+_STRUCTURED_NAME_RE: Pattern[str] = re.compile(
+    r"(?<!(?i:product)\s)(?<!(?i:item)\s)(?<!(?i:brand)\s)(?<!(?i:model)\s)"
+    r"\b((?i:full\s*name|name\s+on\s+order|vollst[äa]ndiger\s+name|recipient(?:\s+name)?|customer\s+name|name)\s*[:：]\s*(?:\n\s*-?\s*)?)"
+    r"(?!\[姓名\])([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:\s+(?:[A-Z]\.|[A-ZÀ-ÖØ-Þa-zà-öø-ÿ'-]+)){1,3})(?=\s*[,;.\n]|$)"
+)
+
+_CONTEXT_NAME_RE: Pattern[str] = re.compile(
+    r"\b((?i:my\s+name\s+is|new\s+question\s+from|as\s+request(?:ed)?\s+by|conversation\s+with|"
+    r"send(?:ing)?\s+(?:(?:the\s+)?(?:replacement|both\s+items|items?|it)\s+)?to:?))\s+"
+    r"(?!\[姓名\])([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ0-9_-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+){0,2}|(?<=with\s)[a-z][a-z0-9_]{5,24})(?=\s*[,!.\n]|$|\s+(?:and|on|at|earlier|today|via))"
+)
+
+_EMAIL_WROTE_RE: Pattern[str] = re.compile(
+    r"\b([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zà-öø-ÿ'-]+){1,2})\s+(wrote|schrieb|a\s+écrit)\s*:",
+)
+
+_NAME_BEFORE_CONTACT_RE: Pattern[str] = re.compile(
+    r"(?:^|\n)[*\s]*([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zà-öø-ÿ'-]+){1,2})[*\s]*"
+    r"(?=(?:\n|\s+)(?:\[地址\]|\[邮箱\]|\[电话\]|Mobile\s*:|Phone\s*:|Email\s*:|Street\s|Sent\s+from\s+my\s+i(?:Phone|Pad)))"
+)
+
+_TRAILING_SIG_LINE_RE: Pattern[str] = re.compile(
+    r"(\n)[*\s]*([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]{2,18}(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zà-öø-ÿ'-]{1,20}){0,2})[*\s]*\.?\s*$"
 )
 
 _ZH_NAME_RE: Pattern[str] = re.compile(
     r"(请联系|联系|联系人[：:]|收件人[：:]|客户[：:]|买家[：:])\s*([\u4e00-\u9fff]{2,4})"
     r"(?=[，。！？、\s,;:\n]|$)"
 )
+
+
+def _looks_like_person_name(candidate: str, *, allow_single: bool = False) -> bool:
+    raw = candidate.strip(" *.,!:")
+    if not raw or "[" in raw or "]" in raw:
+        return False
+    low = raw.lower()
+    if low in _NON_PERSON_ROLES:
+        return False
+    tokens = [t.strip("().,!*'-").lower() for t in raw.split() if t.strip("().,!*'-")]
+    if not tokens or (not allow_single and len(tokens) < 2):
+        return False
+    if len(tokens) > 4:
+        return False
+    if any(t in _NON_PERSON_TOKENS or t in _NON_PERSON_ROLES or t.isdigit() for t in tokens):
+        return False
+    # Reject all-lowercase multi-word phrases unless explicitly structured
+    if not any(tok[0].isupper() for tok in raw.split() if tok and tok[0].isalpha()):
+        return False
+    return True
 
 
 def strip_blacklisted_fields(record: Any) -> Any:
@@ -216,7 +370,7 @@ def strip_blacklisted_fields(record: Any) -> Any:
 
 
 def redact_pii(text: str) -> Tuple[str, int]:
-    """Redact emails, phones, addresses, Amazon order IDs, URLs, and greeting/sign-off names.
+    """Redact emails, phones, addresses, order IDs, URLs, and greeting/sign-off/signature names.
 
     Returns:
         (redacted_text, findings_count)
@@ -235,26 +389,34 @@ def redact_pii(text: str) -> Tuple[str, int]:
     redacted, count = _EMAIL_RE.subn("[邮箱]", redacted)
     findings += count
 
-    # 3. Amazon & Plaintext Order IDs -> [订单号]
+    # 3. Amazon, Plaintext & Store Order IDs -> [订单号]
     redacted, count = _AMAZON_ORDER_RE.subn("[订单号]", redacted)
     findings += count
     redacted, count = _PLAIN_ORDER_ID_RE.subn("[订单号]", redacted)
+    findings += count
+    redacted, count = _STORE_ORDER_ID_RE.subn("[订单号]", redacted)
+    findings += count
+    redacted, count = _LABELED_ORDER_NUM_RE.subn(r"\1[订单号]", redacted)
+    findings += count
+    redacted, count = _REQUEST_TICKET_ID_RE.subn("[工单号]", redacted)
     findings += count
 
     # 4. Phone numbers -> [电话]
     for pattern in _PHONE_PATTERNS:
         redacted, count = pattern.subn("[电话]", redacted)
         findings += count
+    redacted, count = _LABELED_PHONE_RE.subn(r"\1[电话]", redacted)
+    findings += count
 
-    # 5. Street addresses -> [地址] (word-boundary & non-product-word guarded)
+    # 5. Street addresses & postcodes -> [地址] (word-boundary & non-product-word guarded)
     redacted, count = _redact_addresses(redacted)
     findings += count
 
-    # 6. Greeting / sign-off names -> [姓名]
+    # 6. Greeting / sign-off / structured / address-block / trailing signature names -> [姓名]
     def _replace_greeting(match: re.Match) -> str:
         nonlocal findings
         prefix, name = match.group(1), match.group(2)
-        if name.strip().lower() in _NON_PERSON_ROLES:
+        if not _looks_like_person_name(name, allow_single=True):
             return match.group(0)
         findings += 1
         return f"{prefix} [姓名]"
@@ -262,10 +424,51 @@ def redact_pii(text: str) -> Tuple[str, int]:
     def _replace_signoff(match: re.Match) -> str:
         nonlocal findings
         prefix, name = match.group(1), match.group(2)
-        if name.strip().lower() in _NON_PERSON_ROLES:
+        if not _looks_like_person_name(name, allow_single=True):
             return match.group(0)
         findings += 1
-        return f"{prefix}, [姓名]"
+        raw_full = match.group(0)
+        lead_idx = raw_full.find(prefix)
+        lead = raw_full[:lead_idx] if lead_idx > 0 else ""
+        return f"{lead}{prefix}, [姓名]"
+
+    def _replace_structured_name(match: re.Match) -> str:
+        nonlocal findings
+        prefix, name = match.group(1), match.group(2)
+        if not _looks_like_person_name(name, allow_single=False):
+            return match.group(0)
+        findings += 1
+        return f"{prefix}[姓名]"
+
+    def _replace_context_name(match: re.Match) -> str:
+        nonlocal findings
+        prefix, name = match.group(1), match.group(2)
+        if prefix.lower().startswith("conversation with"):
+            if name.strip().lower() in ("web", "user", "guest", "customer", "anonymous"):
+                return match.group(0)
+            findings += 1
+            return f"{prefix} [姓名]"
+        if not _looks_like_person_name(name, allow_single=True):
+            return match.group(0)
+        findings += 1
+        return f"{prefix} [姓名]"
+
+    def _replace_before_contact(match: re.Match) -> str:
+        nonlocal findings
+        name = match.group(1)
+        if not _looks_like_person_name(name, allow_single=False):
+            return match.group(0)
+        findings += 1
+        lead = "\n" if match.group(0).startswith("\n") else ""
+        return f"{lead}[姓名]"
+
+    def _replace_trailing_sig(match: re.Match) -> str:
+        nonlocal findings
+        nl, name = match.group(1), match.group(2)
+        if not _looks_like_person_name(name, allow_single=True):
+            return match.group(0)
+        findings += 1
+        return f"{nl}[姓名]"
 
     def _replace_zh_name(match: re.Match) -> str:
         nonlocal findings
@@ -275,8 +478,24 @@ def redact_pii(text: str) -> Tuple[str, int]:
         findings += 1
         return f"{prefix}[姓名]"
 
+    def _replace_email_wrote(match: re.Match) -> str:
+        nonlocal findings
+        name, verb = match.group(1), match.group(2)
+        if not _looks_like_person_name(name, allow_single=False):
+            return match.group(0)
+        findings += 1
+        return f"[姓名] {verb}:"
+
     redacted = _EN_FR_GREETING_RE.sub(_replace_greeting, redacted)
+    redacted = _STRUCTURED_NAME_RE.sub(_replace_structured_name, redacted)
+    redacted = _CONTEXT_NAME_RE.sub(_replace_context_name, redacted)
+    redacted = _EMAIL_WROTE_RE.sub(_replace_email_wrote, redacted)
     redacted = _EN_FR_SIGNOFF_RE.sub(_replace_signoff, redacted)
+    # Second pass in case a sign-off had `[姓名]\nFull Name`
+    redacted = _EN_FR_SIGNOFF_RE.sub(_replace_signoff, redacted)
+    redacted = _NAME_BEFORE_CONTACT_RE.sub(_replace_before_contact, redacted)
+    if "\n" in redacted:
+        redacted = _TRAILING_SIG_LINE_RE.sub(_replace_trailing_sig, redacted)
     redacted = _ZH_NAME_RE.sub(_replace_zh_name, redacted)
 
     return redacted, findings
@@ -293,23 +512,41 @@ def assert_zero_pii(text: str) -> bool:
         leaks.append("url")
     if _EMAIL_RE.search(text):
         leaks.append("email")
-    if _AMAZON_ORDER_RE.search(text) or _PLAIN_ORDER_ID_RE.search(text):
+    if _AMAZON_ORDER_RE.search(text) or _PLAIN_ORDER_ID_RE.search(text) or _STORE_ORDER_ID_RE.search(text):
         leaks.append("amazon_order_id")
     for pattern in _PHONE_PATTERNS:
         if pattern.search(text):
             leaks.append("phone")
             break
+    if "phone" not in leaks and _LABELED_PHONE_RE.search(text):
+        leaks.append("phone")
     if _has_address_pii(text):
         leaks.append("address")
 
     for match in _EN_FR_GREETING_RE.finditer(text):
-        if match.group(2).strip().lower() not in _NON_PERSON_ROLES:
+        if _looks_like_person_name(match.group(2), allow_single=True):
             leaks.append("greeting_name")
             break
     for match in _EN_FR_SIGNOFF_RE.finditer(text):
-        if match.group(2).strip().lower() not in _NON_PERSON_ROLES:
+        if _looks_like_person_name(match.group(2), allow_single=True):
             leaks.append("signoff_name")
             break
+    for match in _STRUCTURED_NAME_RE.finditer(text):
+        if _looks_like_person_name(match.group(2), allow_single=False):
+            leaks.append("structured_name")
+            break
+    for match in _EMAIL_WROTE_RE.finditer(text):
+        if _looks_like_person_name(match.group(1), allow_single=False):
+            leaks.append("email_quote_name")
+            break
+    for match in _NAME_BEFORE_CONTACT_RE.finditer(text):
+        if _looks_like_person_name(match.group(1), allow_single=False):
+            leaks.append("contact_block_name")
+            break
+    if "\n" in text:
+        m_tail = _TRAILING_SIG_LINE_RE.search(text)
+        if m_tail and _looks_like_person_name(m_tail.group(2), allow_single=True):
+            leaks.append("trailing_signature_name")
     for match in _ZH_NAME_RE.finditer(text):
         if match.group(2) not in _ZH_NON_PERSON_WORDS:
             leaks.append("zh_contact_name")

@@ -28,7 +28,7 @@ from ..core.publish_gates import (
     register_claims,
 )
 from ..core.text_clean import has_chinese_chars
-from ..core.voc_config import REPORT_TIER_SPECS, REPORT_WINDOW_DECOUPLED, localize_domain
+from ..core.voc_config import REPORT_OPP_TIER_CN, REPORT_TIER_SPECS, REPORT_WINDOW_DECOUPLED, localize_domain
 
 
 class BudgetCircuitBreakerError(RuntimeError):
@@ -162,9 +162,12 @@ BUDGET_TIERS: Dict[str, Dict[str, Any]] = {
 }
 
 _INTERNAL_LEAK_RE = re.compile(
-    r"(?:\btpl[1-8]-v\d+\.\d+\b|\bD(?:0[1-9]|[12]\d|3[0-4])_[A-Z]+\b|\bord_[A-Za-z0-9_]{6,}\b|因果校准推算|推算校准表|热替换|强制\s*4\s*段输出)",
+    r"(?:\btpl[1-8]-v\d+\.\d+\b|\bD(?:0[1-9]|[12]\d|3[0-4])_[A-Z]+\b|\bord_[A-Za-z0-9_]{6,}\b|\[地址\]ain|因果校准推算|推算校准表|热替换|强制\s*4\s*段输出|\bTier\s+[SABC]\b)",
     re.IGNORECASE,
 )
+
+_RAW_BENCHMARK_KEYS = frozenset({"caliber", "benchmark_stat", "median", "fulfillment"})
+_FAKE_ZH_RE = re.compile(r"(?:【中文要点】|【译文生成中】)")
 
 _HOLLOW_SUMMARY_EXACT = frozenset(
     {
@@ -233,7 +236,7 @@ def run_report_publish_self_checks_v12(
                     break
     _add("R1_NO_OWN_COMP_MIX", "本品/竞品混算阻断", not mixed_fail, mixed_detail)
 
-    # Check 2: Cross-section closure (positive + negative <= total, channel sums close)
+    # Check 2: Cross-section closure (channel sums, Section 3 theme denominators == Section 2 denominator, Section 4 public sample count)
     closure_ok = True
     closure_detail = "各段落样本总数、正负条数与分渠道拆解闭合误差为 0"
     if isinstance(sec2.get("channel_breakdown"), list) and sec2.get("own_total_samples") is not None:
@@ -241,18 +244,38 @@ def run_report_publish_self_checks_v12(
         if ch_sum != int(sec2["own_total_samples"]):
             closure_ok = False
             closure_detail = f"第 2 段渠道拆解合计 {ch_sum} 与本品总数 {sec2['own_total_samples']} 不闭合"
-    if closure_ok and sec4.get("本品样本数") is not None and ctx.get("expected_own_public_samples") is not None:
-        if int(sec4["本品样本数"]) != int(ctx["expected_own_public_samples"]):
+    if closure_ok and strict_v12:
+        sec2_labeled_den = sec2.get("own_unique_labeled_samples")
+        sec3_sev_themes = sec3.get("themes_by_severity_rate") or []
+        if sec2_labeled_den is not None and int(sec2_labeled_den) > 0 and sec3_sev_themes:
+            expected_den = int(sec2_labeled_den)
+            for th in sec3_sev_themes:
+                if not isinstance(th, Mapping):
+                    continue
+                if th.get("denominator") is None or th.get("negative_count") is None:
+                    closure_ok = False
+                    closure_detail = f"第 3 段主题「{th.get('name_cn') or th.get('theme_id')}」缺少分子或分母"
+                    break
+                th_den = int(round(float(th["denominator"])))
+                if th_den != expected_den:
+                    closure_ok = False
+                    closure_detail = (
+                        f"第 3 段主题分母 {th_den} 与第 2 段去重已打标分母 {expected_den} 不一致（误差 {abs(th_den - expected_den)}）"
+                    )
+                    break
+    sec4_own_n = sec4.get("本品公开评论样本数") if "本品公开评论样本数" in sec4 else sec4.get("本品样本数")
+    if closure_ok and sec4_own_n is not None and ctx.get("expected_own_public_samples") is not None:
+        if int(sec4_own_n) != int(ctx["expected_own_public_samples"]):
             closure_ok = False
-            closure_detail = f"第 4 段本品公开样本 {sec4['本品样本数']} 与全站口径 {ctx['expected_own_public_samples']} 不一致"
+            closure_detail = f"第 4 段本品公开样本 {sec4_own_n} 与全站口径 {ctx['expected_own_public_samples']} 不一致"
     _add("R2_CROSS_SECTION_CLOSURE", "交叉闭合阻断", closure_ok, closure_detail)
 
-    # Check 3: Five-tuple completeness in Section 2
+    # Check 3: Five-tuple completeness + concrete named finding titles in Section 2 (ZERO generic `核心指标`)
     summary_str = str(sec1.get("summary") or "").strip()
     is_unconnected = "尚未接入" in summary_str or "暂无结论" in summary_str
     findings_list = sec2.get("findings") or []
     ft_ok = True
-    ft_detail = "第 2 段核心指标均携带完整分子、分母与口径标注"
+    ft_detail = "第 2 段核心指标均携带具名标题、分子、分母与口径标注"
     if not findings_list and not is_unconnected:
         ft_ok = False
         ft_detail = "第 2 段缺少核心量化发现"
@@ -266,21 +289,32 @@ def run_report_publish_self_checks_v12(
                     ft_ok = False
                     ft_detail = "第 2 段存在缺失分子/分母或口径的五元组"
                     break
+                if strict_v12:
+                    f_title = str(f.get("title_cn") or f.get("name") or f.get("metric_label") or "").strip()
+                    if not f_title or f_title == "核心指标":
+                        ft_ok = False
+                        ft_detail = "第 2 段存在无主语或名为「核心指标」的空泛指标卡"
+                        break
     _add("R3_FIVE_TUPLE_COMPLETE", "五元组完整性阻断", ft_ok, ft_detail)
 
-    # Check 4: Competitor benchmark uses MEDIAN + public review apples-to-apples caliber
+    # Check 4: Competitor benchmark uses MEDIAN + public review apples-to-apples + 100% Chinese keys
     comp_ok = True
-    comp_detail = "第 4 段竞品基准采用公开评论同口径中位数"
+    comp_detail = "第 4 段竞品基准采用公开评论同口径中位数且字段全汉化"
     if sec4:
-        if "竞品平均星级" in sec4 and "竞品星级中位" not in sec4:
+        bad_raw_keys = [k for k in sec4.keys() if str(k).strip().lower() in _RAW_BENCHMARK_KEYS]
+        raw_median_vals = [k for k, v in sec4.items() if str(v).strip().lower() == "median"]
+        if bad_raw_keys or raw_median_vals:
+            comp_ok = False
+            comp_detail = f"第 4 段存在未汉化的原始英文键或统计词：{', '.join(bad_raw_keys or raw_median_vals)}"
+        elif "竞品平均星级" in sec4 and "竞品星级中位" not in sec4:
             comp_ok = False
             comp_detail = "第 4 段竞品基准违规回退为算术均值（应为竞品中位数）"
-        elif sec4.get("benchmark_stat") and str(sec4.get("benchmark_stat")).lower() != "median":
+        elif sec4.get("基准统计方式") and "中位" not in str(sec4.get("基准统计方式")):
             comp_ok = False
-            comp_detail = f"第 4 段竞品统计量不是中位数：{sec4.get('benchmark_stat')}"
-        elif sec4.get("caliber") and "公开评论" not in str(sec4.get("caliber")) and "public" not in str(sec4.get("caliber")).lower():
+            comp_detail = f"第 4 段竞品统计量不是中位数：{sec4.get('基准统计方式')}"
+        elif sec4.get("对标口径") and "公开评论" not in str(sec4.get("对标口径")):
             comp_ok = False
-            comp_detail = f"第 4 段竞品对标未采用公开评论同口径：{sec4.get('caliber')}"
+            comp_detail = f"第 4 段竞品对标未采用公开评论同口径：{sec4.get('对标口径')}"
     _add("R4_COMPETITOR_MEDIAN_PUBLIC", "竞品中位数合规阻断", comp_ok, comp_detail)
 
     # Check 5: Non-empty quantitative executive summary (no hollow boilerplate)
@@ -328,16 +362,16 @@ def run_report_publish_self_checks_v12(
                 q_ok = False
                 q_detail = f"原话 {q.get('voice_id')} 缺少归属商品/渠道/日期/星级元数据"
                 break
-            if needs_zh and not has_chinese_chars(zh_txt):
+            if needs_zh and (not has_chinese_chars(zh_txt) or _FAKE_ZH_RE.search(zh_txt)):
                 q_ok = False
-                q_detail = f"非中文原话 {q.get('voice_id')} 缺少中文译文"
+                q_detail = f"非中文原话 {q.get('voice_id')} 缺少真实中文译文或命中伪译文模板"
                 break
     _add("R7_QUOTE_META_AND_ZH", "原话元数据与译文完整阻断", q_ok, q_detail)
 
-    # Check 8: Zero PII, zero plaintext order IDs, and zero internal template/table codes in seller-facing sections
+    # Check 8: Zero PII, zero plaintext order IDs, zero raw English enums, and zero internal codes in seller-facing sections
     visible_payload = json.dumps(sections, ensure_ascii=False)
     pii_ok = True
-    leak_detail = "正文与口径声明 0 PII、0 明文订单号、0 内部代号外露"
+    leak_detail = "正文与口径声明 0 PII、0 明文订单号、0 内部代号与英文裸键外露"
     try:
         assert_zero_pii(visible_payload)
     except PIILeakError as exc:
@@ -348,6 +382,13 @@ def run_report_publish_self_checks_v12(
         if m_leak:
             pii_ok = False
             leak_detail = f"检测到内部代号或研发术语外露：{m_leak.group(0)}"
+    if pii_ok and strict_v12:
+        if _FAKE_ZH_RE.search(visible_payload):
+            pii_ok = False
+            leak_detail = "检测到伪翻译占位符（【中文要点】或【译文生成中】）"
+        elif re.search(r'"(?:caliber|benchmark_stat)"\s*:', json.dumps(sec4, ensure_ascii=False)):
+            pii_ok = False
+            leak_detail = "第 4 段检测到未汉化英文字段键（caliber / benchmark_stat）"
     _add("R8_ZERO_PII_AND_INTERNAL_CODES", "隐私与内部编号零外露阻断", pii_ok, leak_detail)
 
     failed = [c for c in checks if not c["passed"] and c["severity"] == "HARD_BLOCK"]
@@ -972,17 +1013,35 @@ def _execute_and_publish_report(
             param_version=p_ver,
             caliber="workspace_market_opportunity_gap",
         )
+        cand_by_id = {
+            str(c.get("opportunity_id") or c.get("theme_id") or c.get("name") or ""): c
+            for c in (payload.get("candidates") or [])
+        }
         for opp in opp_res["opportunities"]:
             ft = dict(opp["five_tuple"])
             ft["time_window"] = time_window
             claims_to_register.append(ft)
+            tier_cn = REPORT_OPP_TIER_CN.get(str(opp["tier"]).upper(), f"{opp['tier']} 级")
+            raw_c = cand_by_id.get(str(opp["opportunity_id"]), {})
+            comp_w = float(raw_c.get("competitor_weakness", opp["dissatisfaction_rate"]))
+            mkt_g = float(raw_c.get("market_growth", 0.5))
+            feas = float(raw_c.get("feasibility", 0.7))
+            breakdown_cn = (
+                f"综合机会分 {opp['composite_score']:.1f}（{tier_cn}）· "
+                f"需求缺口 {opp['demand_gap'] * 100:.0f}% / 不满率 {opp['dissatisfaction_rate'] * 100:.1f}% / "
+                f"竞品短板 {comp_w * 100:.1f}% / 增长 {mkt_g * 100:.0f}% / 可行性 {feas * 100:.0f}%"
+            )
             key_findings.append(
                 {
                     "rank": opp["rank"],
                     "opportunity_id": opp["opportunity_id"],
                     "name": opp["name"],
+                    "title_cn": f"#{opp['rank']} {opp['name']}（{tier_cn}）",
+                    "metric_label": f"{opp['name']} · 不满占比",
+                    "score_breakdown_cn": breakdown_cn,
                     "composite_score": opp["composite_score"],
                     "tier": opp["tier"],
+                    "tier_cn": tier_cn,
                     "n1_expansion_flag": opp["n1_expansion_flag"],
                     "five_tuple": ft,
                 }
@@ -990,7 +1049,7 @@ def _execute_and_publish_report(
             if not action_package and opp["rank"] <= 3:
                 action_package.append(
                     {
-                        "title": f"立项评估：{opp['name']}（Tier {opp['tier']}）",
+                        "title": f"立项评估：{opp['name']}（{tier_cn} · 综合 {opp['composite_score']:.1f} 分）",
                         "priority": "P1" if opp["tier"] == "S" else "P2",
                         "target_owner": "product_rd",
                         "handoff_target": "产品研发与体验改良专家",
@@ -1018,6 +1077,9 @@ def _execute_and_publish_report(
         key_findings.append(
             {
                 "metric": "calibrated_nps",
+                "title_cn": "本品推荐意愿（估算 NPS）",
+                "metric_label": "推荐意愿（估算 NPS）",
+                "score_breakdown_cn": f"基于 {nps_res['effective_n']} 条含星级评价估算，95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}",
                 "calibrated_nps": nps_res["calibrated_nps"],
                 "ci": [nps_res["ci_low"], nps_res["ci_high"]],
                 "methods": nps_res["methods"],
@@ -1056,6 +1118,9 @@ def _execute_and_publish_report(
             time_window=time_window,
         )
         mkt["five_tuple"] = ft_mkt
+        mkt["title_cn"] = "详情页卖点过度承诺占比"
+        mkt["metric_label"] = "卖点过度承诺占比"
+        mkt["score_breakdown_cn"] = f"已核验 {len(payload.get('review_signals') or [])} 组卖点信号：过度承诺 {len(mkt['over_promises'])} 项 · 埋没卖点 {len(mkt['listing_gaps'])} 项"
         key_findings.append(mkt)
         claims_to_register.append(ft_mkt)
         if not summary_text and payload.get("review_signals"):
@@ -1088,6 +1153,9 @@ def _execute_and_publish_report(
             time_window=time_window,
         )
         logi["five_tuple"] = ft_logi
+        logi["title_cn"] = "质量与履约异常占比"
+        logi["metric_label"] = "质量与履约异常占比"
+        logi["score_breakdown_cn"] = f"异常/不良 {def_cnt} / {logi['total_records']} 条 · 覆盖 {len(logi['batch_attribution'])} 个批次"
         key_findings.append(logi)
         claims_to_register.append(ft_logi)
         if not summary_text and payload.get("logistics_records"):
@@ -1112,6 +1180,9 @@ def _execute_and_publish_report(
             time_window=time_window,
             param_version=p_ver,
         )
+        vis["title_cn"] = "AI 搜索综合可见率"
+        vis["metric_label"] = "AI 搜索可见率"
+        vis["score_breakdown_cn"] = f"跨平台采样 {len(payload.get('period_b_runs') or [])} 次 · {vis['attribution_label']}"
         key_findings.append(vis)
         claims_to_register.append(vis["five_tuple"])
         if not summary_text and payload.get("period_b_runs"):
@@ -1143,7 +1214,15 @@ def _execute_and_publish_report(
             time_window=time_window,
         )
         claims_to_register.append(ft)
-        key_findings.append({"five_tuple": ft, "metric_label": str(payload.get("primary_metric_label") or tpl["name_cn"])})
+        m_lbl = str(payload.get("primary_metric_label") or f"{tpl['name_cn']} · 本品差评占比")
+        key_findings.append(
+            {
+                "five_tuple": ft,
+                "title_cn": m_lbl,
+                "metric_label": m_lbl,
+                "score_breakdown_cn": f"基于本品去重可计数样本 {int(den)} 条，负面命中 {int(num)} 条（{(num / den) * 100:.1f}%）",
+            }
+        )
         if not summary_text:
             top_t = themes[0]["name_cn"] if themes else "核心维度"
             summary_text = (
@@ -1292,7 +1371,14 @@ def _execute_and_publish_report(
 
     # 6. Insert draft report + Gate 2 & Gate 3 atomic_publish_report
     report_id = f"rpt_{uuid.uuid4().hex[:12]}"
-    version = int(payload.get("version", 1))
+    if payload.get("version") is not None:
+        version = int(payload["version"])
+    else:
+        row_v = db.fetch_one(
+            "SELECT COALESCE(MAX(version), 0) AS max_v FROM reports WHERE tenant_id = ? AND workspace_id = ? AND template_code = ?",
+            (tenant_id, workspace_id, template_code),
+        )
+        version = int((row_v or {}).get("max_v") or 0) + 1
     with db.transaction():
         db.execute(
             """

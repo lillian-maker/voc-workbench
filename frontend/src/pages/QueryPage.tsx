@@ -5,6 +5,7 @@ import {
   getProducts,
   getQueryQuota,
   getThemes,
+  isPrivateSourceDomain,
   postRefreshFreshness,
   postSmartQuery,
   QueryAggregations,
@@ -55,18 +56,20 @@ function wilsonRangePct(k: number, n: number): [number, number] | null {
 }
 
 function quotesToCsv(quotes: QueryQuote[]): string {
+  const sentCn = (s?: string | null) =>
+    s === 'negative' ? '负面' : s === 'positive' ? '正面' : s === 'neutral' ? '中性' : '';
   const rows: string[][] = [['原话编号', '商品编号', '渠道', '站点', '语种', '星级', '日期', '主题', '情感', '脱敏原话', '中文对照']];
   for (const q of quotes) {
     rows.push([
       q.voice_id,
       q.product_id,
-      DOMAIN_CN[q.source_domain] ?? q.source_domain,
+      DOMAIN_CN[q.source_domain] ?? localizeDomainCn(q.source_domain),
       q.country_code ?? '',
-      q.source_lang ?? '',
-      q.rating !== null ? String(q.rating) : '',
-      q.occurred_at ?? '',
+      q.source_lang ? localizeLangCn(q.source_lang) : '',
+      q.rating !== null ? String(q.rating) : '无星级',
+      (q.occurred_at ?? '').slice(0, 10),
       q.theme_name ?? '',
-      q.sentiment ?? '',
+      sentCn(q.sentiment),
       q.content_redacted,
       q.translated_zh ?? '',
     ]);
@@ -150,32 +153,32 @@ function roleQuickPresets(
         { label: `本品「${riskLabel}」负面原话核验`, productSelection: SCOPE_OWN, themeId: opts?.topRiskThemeId, sentiment: 'negative' },
         { label: '本品全部高危与负面原话（含无星级工单）', productSelection: SCOPE_OWN, sentiment: 'negative' },
         { label: '全部私有渠道退货与故障工单', productSelection: SCOPE_OWN, sourceDomain: 'private_all' },
-        { label: `${site2} 站 1★ 公开差评原话`, productSelection: SCOPE_OWN, country: site2, rating: '1' },
+        { label: `${site2} 站 1★ 公开差评原话`, productSelection: SCOPE_OWN, country: site2, sourceDomain: 'review', rating: '1' },
       ];
     case '品牌':
       return [
         { label: '本品高星好评卖点原话', productSelection: SCOPE_OWN, sentiment: 'positive' },
         { label: '本品与竞品好评差异对比', productSelection: SCOPE_ALL, sentiment: 'positive' },
         { label: '站外社区讨论真实声音', productSelection: SCOPE_OWN, sourceDomain: 'social' },
-        { label: '影响口碑心智的 1★ 公开差评', productSelection: SCOPE_OWN, rating: '1' },
+        { label: '影响口碑心智的 1★ 公开差评', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
       ];
     case '运营':
       return [
-        { label: '近 30 天本品 1★ 公开差评', productSelection: SCOPE_OWN, windowDays: '30', rating: '1' },
+        { label: '近 30 天本品 1★ 公开差评', productSelection: SCOPE_OWN, windowDays: '30', sourceDomain: 'review', rating: '1' },
         { label: '可写入详情页的本品高星卖点', productSelection: SCOPE_OWN, sentiment: 'positive' },
-        { label: `${site2} 站 1★ 公开差评原话`, productSelection: SCOPE_OWN, country: site2, rating: '1' },
+        { label: `${site2} 站 1★ 公开差评原话`, productSelection: SCOPE_OWN, country: site2, sourceDomain: 'review', rating: '1' },
         { label: '本品退货原因原话', productSelection: SCOPE_OWN, sourceDomain: 'return' },
       ];
     case '客服':
       return [
         { label: '全部私有渠道（工单 / 退货 / 消息）', productSelection: SCOPE_OWN, sourceDomain: 'private_all' },
         { label: '本品全部无星级私有工单与反馈', productSelection: SCOPE_OWN, rating: 'unrated' },
-        { label: '本品 1★ 公开差评核验', productSelection: SCOPE_OWN, rating: '1' },
+        { label: '本品 1★ 公开差评核验', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
         { label: '本品全部客服工单原话', productSelection: SCOPE_OWN, sourceDomain: 'service_ticket' },
       ];
     default:
       return [
-        { label: '本品 1★ 公开差评核验', productSelection: SCOPE_OWN, rating: '1' },
+        { label: '本品 1★ 公开差评核验', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
         { label: '本品全部高危/负面（含无星级工单）', productSelection: SCOPE_OWN, sentiment: 'negative' },
         { label: '对比竞品核心优势与短板', productSelection: SCOPE_ALL },
         { label: '近 30 天新增负面反馈核验', productSelection: SCOPE_OWN, windowDays: '30', sentiment: 'negative' },
@@ -213,6 +216,7 @@ export const QueryPage: React.FC<Props> = ({
   const [activeQueryTitle, setActiveQueryTitle] = useState('');
   const [inheritedRole, setInheritedRole] = useState<string>(() => initialParams.get('role') || '');
   const [showAllQuotes, setShowAllQuotes] = useState(false);
+  const [expandedQuoteIds, setExpandedQuoteIds] = useState<Record<string, boolean>>({});
   const [showAllGenericThemes, setShowAllGenericThemes] = useState(false);
   const [syncingFreshness, setSyncingFreshness] = useState(false);
 
@@ -250,6 +254,24 @@ export const QueryPage: React.FC<Props> = ({
   const isFirstUse = setupStage === 'not_started' || setupStage === 'collecting';
   const primaryProductId = overviewData?.primary_product_id ?? null;
   const availableCountries = overviewData?.available_filters?.countries ?? [];
+  const availableSourceCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const s of overviewData?.available_filters?.sources ?? []) {
+      map[s.domain] = s.count;
+    }
+    return map;
+  }, [overviewData?.available_filters?.sources]);
+  const privateSourcesTotal = useMemo(
+    () =>
+      (overviewData?.available_filters?.sources ?? [])
+        .filter((s) => isPrivateSourceDomain(s.domain))
+        .reduce((acc, s) => acc + s.count, 0),
+    [overviewData?.available_filters?.sources]
+  );
+  const connectedSourceCount = useMemo(() => {
+    const activeDomCount = (overviewData?.available_filters?.sources ?? []).filter((s) => s.count > 0).length;
+    return Math.max(activeDomCount, overviewData?.connected_sources_count ?? 0);
+  }, [overviewData]);
   const dataFreshness = overviewData?.data_freshness;
   const liveFindings = useMemo<FindingItem[]>(
     () => (overviewData?.findings ? overviewData.findings.map(findingFromApi) : []),
@@ -637,7 +659,8 @@ export const QueryPage: React.FC<Props> = ({
         (a, b) => b[1].count - a[1].count
       )[0];
     const isSmallSample = total < 10;
-    const bars = sortedBuckets.slice(0, 11).map(([label, meta]) => ({
+    const displayBuckets = agg ? sortedBuckets : sortedBuckets.slice(0, 11);
+    const bars = displayBuckets.map(([label, meta]) => ({
       label: meta.isSafety ? `⚠ ${label}` : label,
       themeId: meta.themeId,
       rawLabel: label,
@@ -1047,7 +1070,9 @@ export const QueryPage: React.FC<Props> = ({
               </button>
             </div>
           ) : (
-            <span className="badge badge-success">全渠道已同步最新</span>
+            <span className="badge badge-success">
+              {connectedSourceCount > 0 ? `已接入渠道已同步（${connectedSourceCount} 源）` : '已接入渠道已同步'}
+            </span>
           )}
         </div>
       )}
@@ -1250,15 +1275,19 @@ export const QueryPage: React.FC<Props> = ({
                 value={sourceDomain}
                 onChange={(e) => setSourceDomain(e.target.value)}
               >
-                <option value="">全部渠道</option>
-                <option value="review">公开评论</option>
-                <option value="social">社区讨论</option>
-                <option value="private_all">全部私有渠道</option>
-                <option value="return">退货原因</option>
-                <option value="service_ticket">客服工单</option>
-                <option value="buyer_message">买家消息</option>
-                <option value="order">订单备注</option>
-                <option value="fulfillment">物流履约</option>
+                <option value="">全部已接入渠道</option>
+                {(['review', 'social', 'private_all', 'service_ticket', 'seller_feedback', 'return', 'buyer_message', 'order', 'fulfillment'] as const).map(
+                  (dom) => {
+                    const cnt = dom === 'private_all' ? privateSourcesTotal : availableSourceCounts[dom] ?? 0;
+                    const label = DOMAIN_CN[dom] ?? localizeDomainCn(dom);
+                    const hasData = overviewData ? cnt > 0 : true;
+                    return (
+                      <option key={dom} value={dom} disabled={!hasData && sourceDomain !== dom}>
+                        {overviewData ? (cnt > 0 ? `${label} (${cnt})` : `${label} (未接入)`) : label}
+                      </option>
+                    );
+                  }
+                )}
               </select>
             </label>
 
@@ -1585,7 +1614,10 @@ export const QueryPage: React.FC<Props> = ({
 
                   {visibleQuotes.map((q) => {
                     const isPrivate = q.source_domain && q.source_domain !== 'review';
-                    const chLabel = DOMAIN_CN[q.source_domain] ?? q.source_domain;
+                    const chLabel = DOMAIN_CN[q.source_domain] ?? localizeDomainCn(q.source_domain);
+                    const isExpanded = Boolean(expandedQuoteIds[q.voice_id]);
+                    const isLong =
+                      (q.content_redacted?.length ?? 0) > 180 || (q.translated_zh?.length ?? 0) > 120;
                     return (
                       <div key={q.voice_id} className="quote-card">
                         <div className="quote-meta">
@@ -1607,27 +1639,43 @@ export const QueryPage: React.FC<Props> = ({
                             {q.sentiment ? ` · ${q.sentiment === 'negative' ? '负面' : q.sentiment === 'positive' ? '正面' : '中性'}` : ''}
                           </span>
                           <span>
-                            {q.rating !== null ? `${q.rating}★ · ` : isPrivate ? '' : '匿名评分 · '}
+                            {q.rating !== null ? `${q.rating}★ · ` : isPrivate ? '无星级渠道 · ' : '无星级 · '}
                             {(q.occurred_at || '').slice(0, 10)}
                           </span>
                         </div>
-                        <p className="quote-original">{q.content_redacted}</p>
-                        {q.translated_zh && (
-                          <p className="quote-zh">
+                        <p className={`quote-original ${!isExpanded && isLong ? 'quote-clamp' : ''}`}>
+                          {q.content_redacted}
+                        </p>
+                        {q.translated_zh && q.translated_zh !== q.content_redacted && (
+                          <p className={`quote-zh ${!isExpanded && isLong ? 'quote-clamp-3' : ''}`}>
                             <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[中文对照]</span>
                             {q.translated_zh}
                           </p>
                         )}
                         <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-                          <InlineLabelCorrector
-                            voiceId={q.voice_id}
-                            currentThemeId={q.theme_id}
-                            currentSentiment={q.sentiment}
-                            onCorrected={() => {
-                              onLabelCorrected?.();
-                              void runLiveQuery(activeQueryTitle || query);
-                            }}
-                          />
+                          <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                            <InlineLabelCorrector
+                              voiceId={q.voice_id}
+                              currentThemeId={q.theme_id}
+                              currentSentiment={q.sentiment}
+                              onCorrected={() => {
+                                onLabelCorrected?.();
+                                void runLiveQuery(activeQueryTitle || query);
+                              }}
+                            />
+                            {isLong && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ fontSize: 11, padding: '2px 8px', minHeight: 24, color: 'var(--ink-muted)' }}
+                                onClick={() =>
+                                  setExpandedQuoteIds((prev) => ({ ...prev, [q.voice_id]: !prev[q.voice_id] }))
+                                }
+                              >
+                                {isExpanded ? '收起全文' : '展开全文'}
+                              </button>
+                            )}
+                          </div>
                           {q.theme_id && onSelectFinding && (
                             <button
                               type="button"

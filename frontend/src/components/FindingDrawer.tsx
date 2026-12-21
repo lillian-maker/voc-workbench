@@ -41,16 +41,23 @@ const DOMAIN_CN: Record<string, string> = DOMAIN_LABELS_CN;
 
 const EXPERT_OPTIONS: readonly string[] = UNIFIED_EXPERT_OPTIONS;
 
-function truncateClean(text: string, maxLen = 78): string {
-  const s = (text || '').trim();
+function truncateClean(text: string, maxLen = 96): string {
+  const s = (text || '').replace(/\s+/g, ' ').trim();
   if (s.length <= maxLen) return s;
-  const cut = s.slice(0, maxLen);
-  // Avoid chopping an ASCII word mid-way when there is a space near the boundary
-  const lastSpace = cut.lastIndexOf(' ');
-  if (lastSpace > maxLen * 0.65 && /[A-Za-z0-9]$/.test(cut)) {
-    return `${cut.slice(0, lastSpace)}…`;
+  // Prefer complete sentence boundary when within reasonable range
+  const head = s.slice(0, maxLen);
+  const sentenceEnd = Math.max(head.lastIndexOf('。'), head.lastIndexOf('！'), head.lastIndexOf('？'), head.lastIndexOf('. '));
+  if (sentenceEnd >= Math.floor(maxLen * 0.45)) {
+    return s.slice(0, sentenceEnd + 1).trim();
   }
-  return `${cut}…`;
+  // Never split an ASCII word mid-way: walk back to the nearest whitespace
+  if (/[A-Za-z0-9]/.test(s[maxLen] ?? '')) {
+    const lastSpace = head.lastIndexOf(' ');
+    if (lastSpace > 0) {
+      return `${head.slice(0, lastSpace).trimEnd()}…`;
+    }
+  }
+  return `${head.trimEnd()}…`;
 }
 
 function dynamicCausePlaceholder(finding: FindingItem, isActiveHandedOff: boolean): string {
@@ -441,7 +448,13 @@ export const FindingDrawer: React.FC<Props> = ({
             {cleanedPriorityReason ? ` · ${cleanedPriorityReason}` : ''}
           </div>
         </div>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} aria-label="关闭发现详情（Esc）">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          style={{ flexShrink: 0, marginRight: 4, border: '1px solid var(--border-hairline)' }}
+          onClick={onClose}
+          aria-label="关闭发现详情（Esc）"
+        >
           关闭
         </button>
       </div>
@@ -547,8 +560,8 @@ export const FindingDrawer: React.FC<Props> = ({
         {activeTab === 'summary' && (
           <>
             {subIssues.length > 0 && (
-              <div data-testid="drawer-sub-issues">
-                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: 6 }}>
+              <div className="card-subtle stack-xs" style={{ padding: 12 }} data-testid="drawer-sub-issues">
+                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
                   {isOpportunity ? '高频具体卖点拆解' : '高频具体子问题拆解'}
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -1104,24 +1117,29 @@ export const FindingDrawer: React.FC<Props> = ({
                     <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)' }}>
                       随包附带原话摘要（共 {selectedQuotesPreview.length} 条 · 已脱敏）
                     </div>
-                    {selectedQuotesPreview.slice(0, 4).map((q) => (
-                      <div
-                        key={`preview-${q.id}`}
-                        style={{
-                          fontSize: 'var(--text-xs)',
-                          color: 'var(--ink-secondary)',
-                          background: 'var(--bg-canvas)',
-                          padding: '6px 8px',
-                          borderRadius: 'var(--radius-sm)',
-                          border: '1px solid var(--border-hairline)',
-                        }}
-                      >
-                        <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>
-                          {quoteChannelLabel(q)} · {q.langLabel} · {q.rating !== null ? `${q.rating}★` : '无星级'} · {q.date}
-                        </span>
-                        <span>{truncateClean(q.zh || q.original, 78)}</span>
-                      </div>
-                    ))}
+                    {selectedQuotesPreview.slice(0, 4).map((q) => {
+                      const previewText = q.zh && q.zh.trim() ? q.zh.trim() : truncateClean(q.original, 110);
+                      return (
+                        <div
+                          key={`preview-${q.id}`}
+                          style={{
+                            fontSize: 'var(--text-xs)',
+                            color: 'var(--ink-secondary)',
+                            background: 'var(--bg-canvas)',
+                            padding: '6px 10px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--border-hairline)',
+                          }}
+                        >
+                          <div style={{ color: 'var(--ink-muted)', marginBottom: 2 }}>
+                            {quoteChannelLabel(q)} · {q.langLabel} · {q.rating !== null ? `${q.rating}★` : '无星级'} · {q.date}
+                          </div>
+                          <div className="quote-clamp-2" title={previewText}>
+                            {previewText}
+                          </div>
+                        </div>
+                      );
+                    })}
                     {selectedQuotesPreview.length > 4 && (
                       <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                         另含 {selectedQuotesPreview.length - 4} 条已勾选原话将随包发送
@@ -1185,7 +1203,7 @@ export const FindingDrawer: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="stack-xs">
+            <div className="card-subtle stack-xs" style={{ padding: 12 }}>
               <label htmlFor="cause-note-input" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
                 {isActiveHandedOff
                   ? '追加补充说明 / 新原话（写入当前交接单并自动脱敏，不重复建单）：'

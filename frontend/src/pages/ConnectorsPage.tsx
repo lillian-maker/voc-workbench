@@ -73,7 +73,7 @@ function hoursSince(ts: string | null): number | null {
 }
 
 const badgeFor = (state: string) =>
-  state === '已连接'
+  state === '已连接' || state === '已接入'
     ? 'badge-success'
     : state === '审批过渡期' || state === '等待首封邮件'
       ? 'badge-warning'
@@ -320,10 +320,13 @@ export const ConnectorsPage: React.FC<Props> = ({
 
   const publicReviewTotal =
     domainCounts?.review ?? platforms.reduce((acc, p) => acc + (p.public_reviews || 0), 0);
+  const ownReviewCount = domainCounts?.own_review ?? null;
+  const compReviewCount = domainCounts?.comp_review ?? null;
   const socialCount = domainCounts?.social ?? 0;
   const orderCount = domainCounts?.order ?? 0;
   const returnCount = domainCounts?.return ?? 0;
   const buyerMsgCount = domainCounts?.buyer_message ?? 0;
+  const sellerFeedbackCount = domainCounts?.seller_feedback ?? 0;
   const ticketCount = domainCounts?.service_ticket ?? 0;
   const ownedCommerceTotal =
     domainCounts !== null
@@ -333,7 +336,7 @@ export const ConnectorsPage: React.FC<Props> = ({
           .reduce((acc, p) => acc + (p.owned_records || 0), 0);
   const supportTotal =
     domainCounts !== null
-      ? buyerMsgCount + ticketCount
+      ? buyerMsgCount + ticketCount + sellerFeedbackCount
       : platforms
           .filter((p) => p.platform === 'zendesk' || p.platform === 'edesk' || p.platform === 'amazon_messages')
           .reduce((acc, p) => acc + (p.owned_records || 0), 0);
@@ -341,16 +344,25 @@ export const ConnectorsPage: React.FC<Props> = ({
     .filter((p) => p.platform === 'amazon_ads')
     .reduce((acc, p) => acc + (p.structured_rows || 0), 0);
 
+  const reviewPillarParts: string[] = [];
+  if (ownReviewCount !== null && compReviewCount !== null) {
+    reviewPillarParts.push(`本品评论 ${ownReviewCount} 条`);
+    if (compReviewCount > 0) reviewPillarParts.push(`竞品评论 ${compReviewCount} 条`);
+  } else if (publicReviewTotal > 0) {
+    reviewPillarParts.push(`评论 ${publicReviewTotal} 条`);
+  }
+  if (socialCount > 0) reviewPillarParts.push(`社区讨论 ${socialCount} 条`);
+
+  const supportPillarParts: string[] = [];
+  if (ticketCount > 0) supportPillarParts.push(`工单 ${ticketCount}`);
+  if (buyerMsgCount > 0) supportPillarParts.push(`买家消息 ${buyerMsgCount}`);
+  if (sellerFeedbackCount > 0) supportPillarParts.push(`卖家反馈 ${sellerFeedbackCount}`);
+
   const coveragePillars = [
     {
       title: '公开评论与多语口碑',
       ready: publicReviewTotal > 0 || socialCount > 0,
-      countText:
-        publicReviewTotal > 0 || socialCount > 0
-          ? socialCount > 0
-            ? `已入库 ${publicReviewTotal} 条评论 · ${socialCount} 条社区讨论`
-            : `已入库 ${publicReviewTotal} 条`
-          : '待采集入库',
+      countText: reviewPillarParts.length > 0 ? `已入库 ${reviewPillarParts.join(' · ')}` : '待采集入库',
       unlocks: '总览重点发现 · 1+10 竞品对比 · 估算 NPS',
     },
     {
@@ -363,11 +375,11 @@ export const ConnectorsPage: React.FC<Props> = ({
       unlocks: '真实退货率计入健康分 · 退货与差评交叉归因',
     },
     {
-      title: '买家消息与客服工单',
+      title: '客服工单与反馈通道',
       ready: supportTotal > 0,
       countText:
         supportTotal > 0
-          ? `已入库 ${supportTotal} 条${domainCounts !== null ? `（工单 ${ticketCount} · 买家消息 ${buyerMsgCount}）` : ''}`
+          ? `已入库 ${supportTotal} 条${supportPillarParts.length > 0 ? `（${supportPillarParts.join(' · ')}）` : ''}`
           : '未接入',
       unlocks: '安全隐患提前预警 · 售后高频排查沉淀',
     },
@@ -379,7 +391,7 @@ export const ConnectorsPage: React.FC<Props> = ({
     },
   ];
 
-  // Priority ordering: 已连接（过期置顶）→ 审批过渡期 → 未连接/已断开 → 即将开放
+  // Priority ordering: 已连接（过期置顶）→ 已接入公开源 → 审批过渡期 → 未连接/已断开 → 即将开放
   const platformPriority = (p: PlatformConnection): number => {
     const c = p.connection;
     if (c?.status === 'connected') {
@@ -387,6 +399,7 @@ export const ConnectorsPage: React.FC<Props> = ({
       const isStale = age === null || age > STALE_AFTER_HOURS;
       return isStale ? 0 : 1;
     }
+    if (p.mode === 'public' && p.public_reviews > 0) return 1;
     if (p.mode === 'approval' || c?.status === 'pending_review') return 2;
     if (p.mode === 'planned' || p.mode === 'public') return 4;
     return 3;
@@ -443,9 +456,13 @@ export const ConnectorsPage: React.FC<Props> = ({
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              onClick={() => {
+                setDatasetCode('D27');
+                setUploadResult(null);
+                uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
             >
-              前往上传物流/退货 CSV →
+              前往上传生产批次表 CSV →
             </button>
           )}
         </div>
@@ -506,9 +523,11 @@ export const ConnectorsPage: React.FC<Props> = ({
             const stale = connected && (age === null || age > STALE_AFTER_HOURS);
             const hasOwnedSource = p.mode !== 'public';
             const pendingRelay = p.mode === 'relay' && c?.status === 'pending_review';
-            const canSync = connected && (p.mode === 'token' || p.platform === 'amazon_ads');
-            const isComingSoon = p.mode === 'planned' || p.mode === 'public';
-            const displayStateBadge = isComingSoon ? '即将开放' : p.state_cn;
+            const isPublicActive = p.mode === 'public' && p.public_reviews > 0;
+            const canSyncTokenOrAds = connected && (p.mode === 'token' || p.platform === 'amazon_ads');
+            const canSyncOauth = connected && p.mode === 'oauth' && !stale;
+            const isComingSoon = p.mode === 'planned' || (p.mode === 'public' && !isPublicActive);
+            const displayStateBadge = isPublicActive ? '已接入' : isComingSoon ? '即将开放' : p.state_cn;
             const structuredLabel = p.structured_label_cn ?? null;
             return (
               <div
@@ -530,15 +549,17 @@ export const ConnectorsPage: React.FC<Props> = ({
                 <div className="row-between" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                   <span>
                     {!hasOwnedSource
-                      ? '站外公开源 · 规划接入中'
+                      ? isPublicActive
+                        ? `已同步站外社区讨论 ${p.public_reviews} 条`
+                        : '站外公开源 · 规划接入中'
                       : structuredLabel && (connected || (p.structured_rows ?? 0) > 0)
                         ? `${structuredLabel} ${p.structured_rows ?? 0} 条`
                         : p.mode === 'approval' && p.owned_records > 0
-                          ? `已同步基础退货/消息样本 ${p.owned_records} 条（手动上传 CSV ${uploads.length} 份）`
+                          ? `已同步本店退货/反馈 ${p.owned_records} 条（已上传 CSV ${uploads.length} 份）`
                           : connected || p.owned_records > 0
                             ? `本店数据 ${p.owned_records} 条`
                             : '未接入 · 暂无本店数据'}
-                    {p.public_reviews > 0 ? ` · 公开评论 ${p.public_reviews} 条` : ''}
+                    {hasOwnedSource && p.public_reviews > 0 ? ` · 本品公开评论 ${p.public_reviews} 条` : ''}
                   </span>
                   {c && !pendingRelay && (
                     <span>{connected ? `同步：${fmtTime(c.last_refreshed_at)}` : `断开：${fmtTime(c.disconnected_at)}`}</span>
@@ -595,7 +616,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                   </div>
                 )}
                 <div className="row" style={{ marginTop: 4, gap: 6, flexWrap: 'wrap' }}>
-                  {canSync && (
+                  {canSyncTokenOrAds && (
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
@@ -604,6 +625,17 @@ export const ConnectorsPage: React.FC<Props> = ({
                       aria-label={`立即同步：${p.name_cn}`}
                     >
                       {syncing === p.platform ? '同步中…' : '立即同步'}
+                    </button>
+                  )}
+                  {canSyncOauth && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={syncingAllStale}
+                      onClick={() => void refreshSource(p)}
+                      aria-label={`立即同步：${p.name_cn}`}
+                    >
+                      {syncingAllStale ? '同步中…' : '立即同步'}
                     </button>
                   )}
                   {(p.mode === 'relay' || p.mode === 'token') && !connected && !pendingRelay && !expired && (
@@ -651,7 +683,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                       上传后台导出的 CSV
                     </button>
                   )}
-                  {(p.mode === 'planned' || p.mode === 'public') && (
+                  {isComingSoon && (
                     <button type="button" className="btn btn-secondary btn-sm" disabled>
                       即将开放
                     </button>
@@ -697,11 +729,15 @@ export const ConnectorsPage: React.FC<Props> = ({
             empiricalLabel: '真实履约',
             headline: logi?.connected ? logi.headline : null,
             liveDetail: logi?.connected ? logi.detail : null,
-            prereq: '前置条件：补齐承运商物流轨迹、仓储履约时效与破损理赔字段（已连接的 Shopify 独立站暂仅含基础订单与退货原因）',
-            required: '所需数据源：承运商轨迹 / 仓储履约时效 / 破损理赔明细 CSV',
-            sampleHint: '接入后按站点与承运商自动计算破损、漏发与时效矩阵（未接入时不显示 0）。',
-            onOpen: () => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-            cta: logi?.connected ? '上传或替换生产批次 / 履约表' : '去上传物流/理赔 CSV',
+            prereq: '前置条件：补齐生产批次表与 Amazon 退货报告，接入仓储履约时效后可追踪承运商破损',
+            required: '支持直接上传：生产批次表（D27）· Amazon 退货报告（D10）',
+            sampleHint: '接入后按站点与承运商自动计算破损、漏发与批次相对风险 RR（未接入时不显示 0）。',
+            onOpen: () => {
+              setDatasetCode('D27');
+              setUploadResult(null);
+              uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            },
+            cta: logi?.connected ? '上传或替换生产批次表 CSV' : '去上传生产批次表 CSV',
           },
           {
             key: 'qa' as const,

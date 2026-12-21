@@ -379,10 +379,13 @@ class PrdV12FoundationTests(unittest.TestCase):
                     "结论摘要": {"summary": "本品公开评论 38 条，综合估算 NPS 为 -26.3，首要风险负面提及率 14.58%。"},
                     "关键发现与数据口径": {
                         "own_total_samples": 48,
+                        "own_unique_labeled_samples": 48,
                         "channel_breakdown": [{"domain": "review", "count": 38}, {"domain": "return", "count": 10}],
                         "findings": [
                             {
                                 "title": "核心功能失效与故障",
+                                "title_cn": "核心功能失效与故障 · 负面提及率",
+                                "metric_label": "核心功能失效与故障 · 负面提及率",
                                 "five_tuple": {
                                     "metric_name": "core_negative_rate",
                                     "value": 0.1458,
@@ -397,8 +400,8 @@ class PrdV12FoundationTests(unittest.TestCase):
                         ],
                     },
                     "重点主题与原话": {
-                        "themes_by_volume": [{"theme_id": "THM-PQ-05", "name_cn": "核心功能失效与故障", "volume": 7, "negative_count": 7, "severity_rate": 0.1458}],
-                        "themes_by_severity_rate": [{"theme_id": "THM-PQ-05", "name_cn": "核心功能失效与故障", "volume": 7, "negative_count": 7, "severity_rate": 0.1458}],
+                        "themes_by_volume": [{"theme_id": "THM-PQ-05", "name_cn": "核心功能失效与故障", "volume": 7, "negative_count": 7, "denominator": 48, "severity_rate": 0.1458}],
+                        "themes_by_severity_rate": [{"theme_id": "THM-PQ-05", "name_cn": "核心功能失效与故障", "volume": 7, "negative_count": 7, "denominator": 48, "severity_rate": 0.1458}],
                         "quotes": [
                             {
                                 "voice_id": "v_01",
@@ -415,8 +418,8 @@ class PrdV12FoundationTests(unittest.TestCase):
                         ],
                     },
                     "竞品与市场对照": {
-                        "caliber": "公开评论同口径",
-                        "benchmark_stat": "median",
+                        "对标口径": "公开评论同口径 · 竞品中位数",
+                        "基准统计方式": "竞品中位数",
                         "本品样本数": 38,
                         "竞品样本数": 120,
                         "竞品星级中位": 4.2,
@@ -497,6 +500,44 @@ class PrdV12FoundationTests(unittest.TestCase):
         self.assertFalse(r8["passed"])
         self.assertIn("R8_ZERO_PII_AND_INTERNAL_CODES", r8["failed_codes"])
 
+        # Extra programmatic HARD_BLOCK guards (Stage 1+2 rework):
+        # 1) Unnamed generic `核心指标` in Section 2
+        b_anon = _clean_body()
+        b_anon["sections"]["关键发现与数据口径"]["findings"][0]["title_cn"] = "核心指标"
+        b_anon["sections"]["关键发现与数据口径"]["findings"][0]["metric_label"] = "核心指标"
+        r_anon = run_report_publish_self_checks_v12(b_anon, base_ctx)
+        self.assertFalse(r_anon["passed"])
+        self.assertIn("R3_FIVE_TUPLE_COMPLETE", r_anon["failed_codes"])
+
+        # 2) Raw English metadata keys (`caliber` / `benchmark_stat` / `median`) in Section 4
+        b_rawk = _clean_body()
+        b_rawk["sections"]["竞品与市场对照"]["caliber"] = "公开评论同口径"
+        b_rawk["sections"]["竞品与市场对照"]["benchmark_stat"] = "median"
+        r_rawk = run_report_publish_self_checks_v12(b_rawk, base_ctx)
+        self.assertFalse(r_rawk["passed"])
+        self.assertIn("R4_COMPETITOR_MEDIAN_PUBLIC", r_rawk["failed_codes"])
+
+        # 3) Section 3 vs Section 2 denominator drift
+        b_drift = _clean_body()
+        b_drift["sections"]["重点主题与原话"]["themes_by_severity_rate"][0]["denominator"] = 890
+        r_drift = run_report_publish_self_checks_v12(b_drift, base_ctx)
+        self.assertFalse(r_drift["passed"])
+        self.assertIn("R2_CROSS_SECTION_CLOSURE", r_drift["failed_codes"])
+
+        # 4) Fake `【中文要点】` translation template blocked by R7 & R8
+        b_fakezh = _clean_body()
+        b_fakezh["sections"]["重点主题与原话"]["quotes"][0]["translated_zh"] = "【中文要点】公开评论：围绕「核心功能」"
+        r_fakezh = run_report_publish_self_checks_v12(b_fakezh, base_ctx)
+        self.assertFalse(r_fakezh["passed"])
+        self.assertIn("R7_QUOTE_META_AND_ZH", r_fakezh["failed_codes"])
+
+        # 5) Raw `Tier S` English label in Section 5 blocked by R8
+        b_tiers = _clean_body()
+        b_tiers["sections"]["建议动作包"]["actions"][0]["title"] = "立项评估：新结构（Tier S）"
+        r_tiers = run_report_publish_self_checks_v12(b_tiers, base_ctx)
+        self.assertFalse(r_tiers["passed"])
+        self.assertIn("R8_ZERO_PII_AND_INTERNAL_CODES", r_tiers["failed_codes"])
+
         # End-to-end generate_and_publish_report HARD_BLOCK rejects publication and refunds credits (0 net charged)
         with self.assertRaises(PublishGateError) as ctx:
             generate_and_publish_report(
@@ -543,6 +584,81 @@ class PrdV12FoundationTests(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertEqual(ov["data_lineage"]["active_mode"], "real_only")
             self.assertFalse(ov["data_lineage"]["debug_preview_active"])
+
+    # 10. PII sign-off & standalone signature redaction with zero review false positives
+    def test_pii_signature_redaction_and_zero_review_false_positives(self) -> None:
+        from backend.core.pii import assert_zero_pii, redact_pii
+
+        samples = [
+            "Please see photos attached\nAlex",
+            "I want it replaced .\nAlex",
+            "Thanks,\nTaylor Reed",
+            "Name: Jordan Vance\n123 Oak Street, Toronto",
+            "Hi, my name is Morgan Lane and my order #ZX994422 broke.",
+        ]
+        for raw in samples:
+            redacted, cnt = redact_pii(raw)
+            self.assertGreater(cnt, 0, f"Expected PII redaction on: {raw!r}")
+            assert_zero_pii(redacted)
+            for leaked in ("Alex", "Taylor", "Reed", "Jordan", "Vance", "Morgan", "Lane", "ZX994422"):
+                self.assertNotIn(leaked, redacted, f"Leaked {leaked!r} in {redacted!r}")
+
+        # Normal product reviews must NEVER trigger false-positive [姓名] redaction
+        clean_reviews = [
+            "Best investment for new parents! Worth every penny.",
+            "Love this bottle washer, saves so much time every night.",
+            "Thank you for designing such a quiet sterilizer and dryer.",
+        ]
+        for rev in clean_reviews:
+            out, _ = redact_pii(rev)
+            self.assertNotIn("[姓名]", out, f"False positive [姓名] on: {rev!r} -> {out!r}")
+
+    # 11. Text gluing normalization (ALLCAPS+Cap, lower+Upper, bullet, paren, # divider)
+    def test_text_gluing_normalization_cases(self) -> None:
+        cases = [
+            ("AVOIDING PLASTICIt's great", "AVOIDING PLASTIC It's great"),
+            ("IMPECCABLEPropre et efficace", "IMPECCABLE Propre et efficace"),
+            ("Main concerns:•Leaking", "Main concerns: • Leaking"),
+            ("equipmentOnce installed", "equipment Once installed"),
+            ("occursUntil reset", "occurs Until reset"),
+            ("puéricultureAvec séchage", "puériculture Avec séchage"),
+            ("good(worked)Now broken", "good(worked) Now broken"),
+            ("Cracking warranty # Good evening", "Cracking warranty Good evening"),
+            ("WarmSprout Pro works with iPhone", "WarmSprout Pro works with iPhone"),
+        ]
+        for raw, expected in cases:
+            self.assertEqual(normalize_voice_text(raw), expected)
+
+    # 12. Query 1-star conflict guard + P0 pinning before top-10 slicing + seller_feedback domain
+    def test_query_one_star_conflict_guard_and_p0_pinning(self) -> None:
+        with self.db.transaction():
+            # Insert a 1-star voice mistakenly labeled positive, plus a low-count P0 safety voice
+            self.db.execute(
+                "INSERT INTO voices (voice_id, tenant_id, workspace_id, product_id, platform, site, source_domain, source_lang, country_code, rating, content_redacted, translated_zh, occurred_at, pii_redacted_at, dedup_hash) "
+                "VALUES ('v_1s_err', 'tenant_ws', 'ws_main', 'prod_ws_01', 'amazon', 'amazon.com', 'review', 'en', 'US', 1, 'Broken on day one!', '第一天就坏了！', '2026-12-10T10:00:00Z', '2026-12-10T10:00:00Z', 'dh_1s_err')"
+            )
+            self.db.execute(
+                "INSERT INTO label_results (label_id, tenant_id, workspace_id, voice_id, theme_id, sentiment, confidence, label_method, is_countable) "
+                "VALUES ('lbl_1s_err', 'tenant_ws', 'ws_main', 'v_1s_err', 'THM-PQ-05', 'positive', 0.9, 'model', 1)"
+            )
+            # Also verify seller_feedback domain inserts cleanly after migration 0013 and survives re-applying migrations
+            self.db.execute(
+                "INSERT INTO voices (voice_id, tenant_id, workspace_id, product_id, platform, site, source_domain, source_lang, country_code, rating, content_redacted, translated_zh, occurred_at, pii_redacted_at, dedup_hash) "
+                "VALUES ('v_sf_01', 'tenant_ws', 'ws_main', 'prod_ws_01', 'amazon', 'amazon.com', 'seller_feedback', 'en', 'US', 5, 'Fast delivery and well packed.', '配送很快且包装完好。', '2026-12-10T10:00:00Z', '2026-12-10T10:00:00Z', 'dh_sf_01')"
+            )
+        self.db.apply_migrations()
+
+        st, qres = self._post(
+            "/api/v1/workbench/query",
+            {"query": "1星公开差评", "product_scope": "own", "source_domain": "review", "rating": 1},
+        )
+        self.assertEqual(st, 200)
+        agg = qres["aggregations"]
+        # 1-star reviews must NEVER report positive sentiment!
+        self.assertEqual(agg["sentiment_counts"]["positive"], 0)
+        # All matched P0 safety themes must appear explicitly in theme_distribution (never folded into __others__)
+        p0_bars = [b for b in agg["theme_distribution"] if b.get("is_safety")]
+        self.assertEqual(sum(b["count"] for b in p0_bars), agg["p0_count"])
 
 
 if __name__ == "__main__":

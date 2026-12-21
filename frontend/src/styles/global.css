@@ -684,22 +684,17 @@ a {
   gap: var(--space-3);
 }
 
-.drawer-html {
-  scroll-padding-top: calc(var(--nav-height) + 16px);
-}
-
-section,
-[id] {
-  scroll-margin-top: calc(var(--nav-height) + 16px);
-}
-
-body {
+.drawer-body {
   padding: var(--space-5) var(--space-6);
   overflow-y: auto;
   flex: 1;
 }
 
 .drawer-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  flex-shrink: 0;
   padding: var(--space-4) var(--space-6);
   border-top: 1px solid var(--border-hairline);
   background: var(--bg-surface);
@@ -758,6 +753,27 @@ body {
   font-size: var(--text-sm);
   color: var(--ink-primary);
   margin: 0 0 6px;
+}
+
+.quote-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.quote-clamp-3 {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.quote-clamp-2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .quote-zh {

@@ -211,6 +211,8 @@ def build_lineage_context(
         for t in targets:
             for m in domain_re.finditer(t):
                 matched_domains.append(m.group(1))
+        if code == "D16" and "seller_feedback" not in matched_domains:
+            matched_domains.append("seller_feedback")
         entry = {
             "dataset_code": code,
             "label_cn": _DATASET_LABELS_CN.get(code, code),
@@ -533,6 +535,7 @@ def build_product_extended_diagnostics(
     lineage_ctx: Mapping[str, Any],
     *,
     listing_pack: Optional[Mapping[str, Any]] = None,
+    competitor_titles: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """Build deep single-product diagnostics for Tabs 1, 2, 4 (all strictly tenant-scoped)."""
     is_own = int(product.get("is_own_product") or 0) == 1
@@ -702,8 +705,15 @@ def build_product_extended_diagnostics(
                             "country_code": cc,
                             "selling_point_key": sp_key,
                             "selling_point_label": _pretty_selling_point(sp_key, spec_map),
+                            "selling_point_cn": (
+                                positive_theme_label(primary_tid, str(_CORE_THEMES_BY_ID.get(primary_tid, {}).get("name_cn") or sp_key))
+                                if bucket_name == "listing_gaps"
+                                else str(_CORE_THEMES_BY_ID.get(primary_tid, {}).get("name_cn") or _pretty_selling_point(sp_key, spec_map))
+                            ),
                             "theme_id": primary_tid,
                             "mentions": int(cell["mentions"]),
+                            "negative_mentions": int(round(float(cell["negative_rate"]) * int(cell["mentions"]))),
+                            "positive_mentions": int(round(float(cell["positive_rate"]) * int(cell["mentions"]))),
                             "total_reviews": sig_total_map.get((cc, sp_key), int(cell["mentions"])),
                             "mention_rate_pct": round(float(cell["mention_rate"]) * 100.0, 1),
                             "positive_rate_pct": round(float(cell["positive_rate"]) * 100.0, 1),
@@ -990,7 +1000,7 @@ def build_product_extended_diagnostics(
 
     # ---- 7. D13 Ad Search Terms × Review Pain-Point Cross Insights ----
     ads_pain_cross = build_ads_pain_insights(
-        ad_rows, own_labels, lineage_ctx, own_voices=eff_voices
+        ad_rows, own_labels, lineage_ctx, own_voices=eff_voices, competitor_titles=competitor_titles
     )
 
     return {
@@ -1010,6 +1020,7 @@ def build_ads_pain_insights(
     lineage_ctx: Mapping[str, Any],
     *,
     own_voices: Optional[Sequence[Mapping[str, Any]]] = None,
+    competitor_titles: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """Cross-match high-spend low-conversion ad search terms with own negative review themes."""
     d13_is_cal = "D13" in (lineage_ctx.get("calibrated_codes") or frozenset())
@@ -1050,6 +1061,16 @@ def build_ads_pain_insights(
         for tid, cnt in neg_counts.most_common(12)
     ]
 
+    # Extract monitored competitor brand prefixes dynamically for competitor-keyword routing (PRD 6.4 #5)
+    comp_brand_tokens: List[Tuple[str, str]] = []
+    for ct in competitor_titles:
+        clean_ct = str(ct or "").strip()
+        toks = [w for w in re.split(r"[^A-Za-z0-9']+", clean_ct) if len(w) >= 3]
+        if toks:
+            brand_tok = toks[0].lower()
+            if brand_tok not in ("baby", "bottle", "washer", "sterilizer", "electric", "portable", "steam", "the"):
+                comp_brand_tokens.append((brand_tok, toks[0]))
+
     total_spend = sum(x["cost"] for x in agg.values())
     total_sales = sum(x["sales"] for x in agg.values())
     terms_enriched: List[Dict[str, Any]] = []
@@ -1063,28 +1084,35 @@ def build_ads_pain_insights(
         cvr = round((purchases / clicks) * 100.0, 1) if clicks > 0 else 0.0
         acos = round((cost / sales) * 100.0, 1) if sales > 0 else None
 
-        # Match search term to a relevant negative review theme
+        # PRD 6.4 #5: Three-way semantic routing: competitor brand -> feature/attribute -> generic broad
         low_term = x["search_term"].lower()
         matched_tid: Optional[str] = None
         matched_name: Optional[str] = None
         matched_cnt = 0
-        for triggers, thm_ids, extra_kws in _GENERIC_CONCEPT_MAP:
-            if any(t in low_term for t in triggers) or any(k in low_term for k in extra_kws if len(k) >= 4):
-                for candidate_tid in thm_ids:
-                    if neg_counts.get(candidate_tid, 0) > 0:
-                        matched_tid = candidate_tid
-                        matched_cnt = neg_counts[candidate_tid]
-                        matched_name = str(_CORE_THEMES_BY_ID.get(candidate_tid, {}).get("name_cn") or candidate_tid)
-                        break
-                if matched_tid:
-                    break
-        if matched_tid is None and top_neg_themes:
-            # PRD 6.4 #5: Explicitly mark generic/broad terms as broad-term reference instead of blindly cloning #1 pain
-            matched_tid, matched_cnt, tmeta = top_neg_themes[0]
-            matched_name = f"关联本品 Top 转化痛点（泛词参考：{tmeta.get('name_cn') or matched_tid}）"
-            match_kind = "generic_broad"
+        match_kind = "generic_broad"
+
+        matched_comp = next((disp for tok, disp in comp_brand_tokens if tok in low_term), None)
+        if matched_comp:
+            match_kind = "competitor_brand"
+            matched_name = f"竞品词对照（{matched_comp} · 建议承接页前置本品对比优势）"
+            if top_neg_themes:
+                matched_tid, matched_cnt, _ = top_neg_themes[0]
         else:
-            match_kind = "semantic_attribute"
+            for triggers, thm_ids, extra_kws in _GENERIC_CONCEPT_MAP:
+                if any(t in low_term for t in triggers) or any(k in low_term for k in extra_kws if len(k) >= 4):
+                    for candidate_tid in thm_ids:
+                        if neg_counts.get(candidate_tid, 0) > 0:
+                            matched_tid = candidate_tid
+                            matched_cnt = neg_counts[candidate_tid]
+                            matched_name = str(_CORE_THEMES_BY_ID.get(candidate_tid, {}).get("name_cn") or candidate_tid)
+                            match_kind = "semantic_attribute"
+                            break
+                    if matched_tid:
+                        break
+            if matched_tid is None and top_neg_themes:
+                matched_tid, matched_cnt, tmeta = top_neg_themes[0]
+                matched_name = f"关联本品 Top 转化痛点（泛词参考：{tmeta.get('name_cn') or matched_tid}）"
+                match_kind = "generic_broad"
 
         terms_enriched.append(
             {

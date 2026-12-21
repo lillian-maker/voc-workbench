@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FailureKind,
+  FiveTuple,
   getOverview,
   getReport,
   getReports,
@@ -123,9 +124,19 @@ const REPORT_SECTIONS = [
 
 function metricLabel(name: string): string {
   if (METRIC_LABELS[name]) return METRIC_LABELS[name];
-  if (/primary_rate$/.test(name)) return '差评占比';
+  if (/primary_rate$/.test(name)) return '负面提及率';
   if (/sample_rate$/.test(name)) return '样本覆盖率';
-  return '核心指标';
+  if (/opportunity/i.test(name)) return '机会综合分';
+  return '主题提及率';
+}
+
+function findingCardHeading(f: Record<string, unknown>, t: FiveTuple): string {
+  const named = String(f.title_cn || f.name || '').trim();
+  const mLabel = String(f.metric_label || '').trim();
+  if (named && mLabel && !named.includes(mLabel)) return `${named} · ${mLabel}`;
+  if (named) return named;
+  if (mLabel) return mLabel;
+  return metricLabel(t.metric_name);
 }
 
 function formatValue(name: string, v: number): string {
@@ -150,9 +161,11 @@ function reportToCsv(body: ReportBody): string {
   s.关键发现与数据口径.findings.forEach((f) => {
     const t = f.five_tuple;
     if (t) {
+      const heading = findingCardHeading(f, t);
+      const breakdown = f.score_breakdown_cn ? `；${String(f.score_breakdown_cn)}` : '';
       rows.push([
         '关键发现',
-        `${metricLabel(t.metric_name)} ${formatValue(t.metric_name, t.value)}（${t.numerator}/${t.denominator}，95% 置信区间 ${formatValue(t.metric_name, t.ci_low)}–${formatValue(t.metric_name, t.ci_high)}）`,
+        `${heading} ${formatValue(t.metric_name, t.value)}（${t.numerator}/${t.denominator}，95% 置信区间 ${formatValue(t.metric_name, t.ci_low)}–${formatValue(t.metric_name, t.ci_high)}）${breakdown}`,
       ]);
     }
   });
@@ -179,8 +192,10 @@ function reportToMarkdown(body: ReportBody): string {
   for (const f of s.关键发现与数据口径.findings) {
     if (f.five_tuple) {
       const t = f.five_tuple;
+      const heading = findingCardHeading(f, t);
+      const breakdown = f.score_breakdown_cn ? ` · ${String(f.score_breakdown_cn)}` : '';
       lines.push(
-        `- ${metricLabel(t.metric_name)}：${formatValue(t.metric_name, t.value)}（${t.numerator}/${t.denominator}，95% 置信区间 ${formatValue(t.metric_name, t.ci_low)}–${formatValue(t.metric_name, t.ci_high)}）`
+        `- ${heading}：${formatValue(t.metric_name, t.value)}（${t.numerator}/${t.denominator}，95% 置信区间 ${formatValue(t.metric_name, t.ci_low)}–${formatValue(t.metric_name, t.ci_high)}）${breakdown}`
       );
     }
   }
@@ -248,6 +263,7 @@ export const ReportsPage: React.FC<Props> = ({
   const [sourceDomain, setSourceDomain] = useState<string>(() => hashParams.get('source_domain') || '');
   const [includeUnconnectedPlan, setIncludeUnconnectedPlan] = useState(false);
   const [selectedSnippetIds, setSelectedSnippetIds] = useState<Record<string, boolean>>({});
+  const [showAllReportQuotes, setShowAllReportQuotes] = useState(false);
   const [showSampleStructure, setShowSampleStructure] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generateFailure, setGenerateFailure] = useState<FailureKind | null>(null);
@@ -371,19 +387,24 @@ export const ReportsPage: React.FC<Props> = ({
         setCanvasMode('workspace');
       }
     } else if (res.data.reports.length > 0 && !openWorkspaceParam) {
-      setActiveId((cur) => cur ?? res.data?.reports[0]?.report_id ?? null);
+      const preferred =
+        recommendedCodes
+          .map((code) => res.data?.reports.find((r) => r.template_code === code))
+          .find(Boolean) ?? res.data.reports[0];
+      setActiveId((cur) => cur ?? preferred?.report_id ?? null);
       setCanvasMode('reader');
     } else if (res.data.reports.length === 0) {
       setActiveId(null);
       setCanvasMode('workspace');
     }
-  }, [openWorkspaceParam, hasExplicitTplParam, initialTplParam]);
+  }, [openWorkspaceParam, hasExplicitTplParam, initialTplParam, recommendedCodes]);
 
   useEffect(() => {
     void loadList();
   }, [loadList, refreshVersion]);
 
   useEffect(() => {
+    setShowAllReportQuotes(false);
     if (!activeId) {
       setDetail(null);
       setDetailState('empty');
@@ -477,13 +498,15 @@ export const ReportsPage: React.FC<Props> = ({
     return map;
   }, [reports]);
 
-  // Sort left catalog so activeRole's 2 recommended reports float up smoothly within filter
+  // Sort left catalog so activeRole's recommended reports appear in exact priority order at top-left
   const visibleCatalog = useMemo(() => {
     const base = REPORT_CATALOG.filter((c) => group === '全部' || c.group === group);
     return [...base].sort((a, b) => {
-      const ra = recommendedCodes.includes(a.code) ? 0 : 1;
-      const rb = recommendedCodes.includes(b.code) ? 0 : 1;
-      if (ra !== rb) return ra - rb;
+      const ra = recommendedCodes.indexOf(a.code);
+      const rb = recommendedCodes.indexOf(b.code);
+      const ia = ra === -1 ? 999 : ra;
+      const ib = rb === -1 ? 999 : rb;
+      if (ia !== ib) return ia - ib;
       return a.code - b.code;
     });
   }, [group, recommendedCodes]);
@@ -624,27 +647,50 @@ export const ReportsPage: React.FC<Props> = ({
             <div className="stack-sm">
               {findings.map((f, i) => {
                 const t = f.five_tuple!;
+                const titleCn = String(f.title_cn || f.name || '').trim();
+                const metricLbl = String(f.metric_label || metricLabel(t.metric_name)).trim();
+                const breakdownCn = f.score_breakdown_cn ? String(f.score_breakdown_cn) : null;
+                const tierCn = f.tier_cn ? String(f.tier_cn) : null;
                 return (
-                  <div key={i} className="tuple-strip">
-                    <div className="tuple-item">
-                      <span className="tuple-label">{metricLabel(t.metric_name)}</span>
-                      <span className="tuple-value">{formatValue(t.metric_name, t.value)}</span>
-                    </div>
-                    <div className="tuple-item">
-                      <span className="tuple-label">分子 / 分母</span>
-                      <span className="tuple-value">
-                        {t.numerator} / {t.denominator}
-                      </span>
-                    </div>
-                    <div className="tuple-item">
-                      <span className="tuple-label">95% 置信区间</span>
-                      <span className="tuple-value">
-                        {formatValue(t.metric_name, t.ci_low)} – {formatValue(t.metric_name, t.ci_high)}
-                      </span>
-                    </div>
-                    <div className="tuple-item">
-                      <span className="tuple-label">统计窗口</span>
-                      <span className="tuple-value">{t.time_window ?? '近 30 天'}</span>
+                  <div key={i} className="card stack-xs" style={{ padding: '10px 12px' }}>
+                    {(titleCn || tierCn || breakdownCn) && (
+                      <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                          {titleCn && (
+                            <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>
+                              {titleCn}
+                            </strong>
+                          )}
+                          {tierCn && <span className="badge badge-info">{tierCn}</span>}
+                        </div>
+                        {breakdownCn && (
+                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                            {breakdownCn}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <div className="tuple-strip">
+                      <div className="tuple-item">
+                        <span className="tuple-label">{metricLbl}</span>
+                        <span className="tuple-value">{formatValue(t.metric_name, t.value)}</span>
+                      </div>
+                      <div className="tuple-item">
+                        <span className="tuple-label">分子 / 分母</span>
+                        <span className="tuple-value">
+                          {t.numerator} / {t.denominator}
+                        </span>
+                      </div>
+                      <div className="tuple-item">
+                        <span className="tuple-label">95% 置信区间</span>
+                        <span className="tuple-value">
+                          {formatValue(t.metric_name, t.ci_low)} – {formatValue(t.metric_name, t.ci_high)}
+                        </span>
+                      </div>
+                      <div className="tuple-item">
+                        <span className="tuple-label">统计窗口</span>
+                        <span className="tuple-value">{t.time_window ?? '全部时间'}</span>
+                      </div>
                     </div>
                   </div>
                 );
@@ -689,13 +735,16 @@ export const ReportsPage: React.FC<Props> = ({
               </ul>
             </div>
             <div>
-              <div className="report-subtitle">按差评率</div>
+              <div className="report-subtitle">按差评率（占同期去重已打标样本）</div>
               <ul className="report-list">
                 {riskThemes.map((t) => (
                   <li key={t.theme_id}>
                     {t.name_cn ?? '未命名主题'} · {((t.severity_rate ?? 0) * 100).toFixed(1)}%
+                    {t.denominator
+                      ? `（${t.negative_count}/${t.denominator}）`
+                      : `（${t.negative_count}/${t.volume}）`}
                     {t.ci_low !== undefined && t.ci_high !== undefined
-                      ? `（95% 置信区间 ${(t.ci_low * 100).toFixed(1)}%–${(t.ci_high * 100).toFixed(1)}%）`
+                      ? ` · 95% 置信区间 ${(t.ci_low * 100).toFixed(1)}%–${(t.ci_high * 100).toFixed(1)}%`
                       : ''}
                   </li>
                 ))}
@@ -767,21 +816,41 @@ export const ReportsPage: React.FC<Props> = ({
             </div>
           )}
 
-          <div className="report-subtitle" style={{ marginTop: 10 }}>
-            原话抽样（已脱敏，{s.重点主题与原话.quotes.length} 条）
+          <div className="row-between" style={{ marginTop: 10, marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+            <div className="report-subtitle" style={{ margin: 0 }}>
+              原话抽样（已脱敏，共 {s.重点主题与原话.quotes.length} 条）
+            </div>
+            {s.重点主题与原话.quotes.length > 15 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm no-print"
+                style={{ border: '1px solid var(--border-hairline)', fontSize: 11 }}
+                onClick={() => setShowAllReportQuotes((v) => !v)}
+              >
+                {showAllReportQuotes ? '收起至前 15 条' : `展开全部 ${s.重点主题与原话.quotes.length} 条原话`}
+              </button>
+            )}
           </div>
           <div className="stack-sm">
-            {s.重点主题与原话.quotes.slice(0, 8).map((q) => (
+            {(showAllReportQuotes ? s.重点主题与原话.quotes : s.重点主题与原话.quotes.slice(0, 15)).map((q) => (
               <div key={q.voice_id} className="quote-card">
                 <div className="quote-meta">
                   <span>
-                    <strong>{q.platform_label || '公开评论'}</strong>
+                    {(q.product_label || q.product_title) && (
+                      <span
+                        className={`badge ${q.is_own === false ? 'badge-neutral' : 'badge-info'}`}
+                        style={{ marginRight: 6, fontSize: 11 }}
+                      >
+                        {q.product_label || `${q.is_own === false ? '竞品' : '本品'} · ${q.product_title}`}
+                      </span>
+                    )}
+                    <strong>{q.source_domain_cn || q.platform_label || '公开评论'}</strong>
                     {q.country_code ? ` · ${q.country_code} 站` : ''}
                     {q.lang_cn ? ` · ${q.lang_cn}` : ''}
                     {q.theme_name ? ` · ${q.theme_name}` : ''}
                   </span>
                   <span>
-                    {q.rating !== null && q.rating !== undefined ? `${q.rating}★ · ` : ''}
+                    {q.rating !== null && q.rating !== undefined ? `${q.rating}★ · ` : '无星级 · '}
                     {(q.occurred_at || '').slice(0, 10)}
                   </span>
                 </div>
@@ -826,9 +895,9 @@ export const ReportsPage: React.FC<Props> = ({
                       优先级 {a.priority ?? 'P2'}
                     </span>
                     <span className="report-text">{a.title}</span>
-                    {a.target_owner && OWNER_LABELS[a.target_owner] && (
+                    {(a.handoff_target || (a.target_owner && OWNER_LABELS[a.target_owner])) && (
                       <span className="muted" style={{ marginLeft: 8, fontSize: 'var(--text-xs)' }}>
-                        建议负责：{OWNER_LABELS[a.target_owner]}
+                        推荐交给：{a.handoff_target || (a.target_owner ? OWNER_LABELS[a.target_owner] : '')}
                       </span>
                     )}
                   </div>
@@ -1475,6 +1544,37 @@ export const ReportsPage: React.FC<Props> = ({
                         }}
                       >
                         数据异议申诉
+                      </button>
+                    </div>
+                  </div>
+                  {/* Always-accessible Saved Query Snippets Entry Bar even in Reader mode */}
+                  <div
+                    className="card-subtle row-between no-print"
+                    data-testid="reports-saved-snippets-bar"
+                    style={{ padding: '8px 12px', gap: 8, flexWrap: 'wrap' }}
+                  >
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                      <strong>查数素材勾选池：</strong>
+                      {savedSnippets.length > 0
+                        ? `已存 ${savedSnippets.length} 条查数素材，可带入新报告配置`
+                        : '当前 0 条已存素材；可在「查数」保存原话片段后一键带入新报告'}
+                    </span>
+                    <div className="row" style={{ gap: 6 }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        style={{ color: 'var(--brand-primary)', minHeight: 24, padding: '2px 8px' }}
+                        onClick={() => onNavigate('/workbench/new')}
+                      >
+                        去查数收集素材 →
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ minHeight: 24, padding: '2px 8px' }}
+                        onClick={() => setCanvasMode('workspace')}
+                      >
+                        {savedSnippets.length > 0 ? '勾选并生成新报告' : '打开报告配置'}
                       </button>
                     </div>
                   </div>

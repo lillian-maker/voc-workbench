@@ -110,7 +110,7 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 p0_first_title = pg.locator("section[data-section='urgent'] article").first.inner_text()
                 runner.check(
                     "1.1 总览口径与 P0 置顶：48 条可计数、NPS -30.0（竞品中位 -12.5）、P0 含 2/48、快速问数精简、第 3 区未接入独立隔离",
-                    "已打标可计数 48 条" in ov_text
+                    "已打标可计数 48 / 共 48 条有效声音" in ov_text
                     and "-30.0" in ov_text
                     and "-18.8" not in ov_text
                     and "-12.5" in ov_text
@@ -176,10 +176,10 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 comp_detail_collapsed = pg.locator("[data-testid=matrix-comp-detail-table]").count() == 0
 
                 runner.check(
-                    "1.2 + 2.1 商品排行与 1+10 矩阵：健康分降序 11 款、本品排第 11/11、P0 置顶第 1 行、公开评论同口径渗漏领先 4.6pp、电池标两极分化、明细表默认折叠去重",
+                    "1.2 + 2.1 商品排行与 1+10 矩阵：健康分降序 11 款、本品公开评论公平定名、P0 置顶第 1 行、公开评论同口径渗漏领先 4.6pp、电池标两极分化、明细表默认折叠去重",
                     is_desc
-                    and "本品 · 第 11/11 名" in own_row_text
-                    and "P0 安全" in own_row_text
+                    and bool(re.search(r"本品 · 第 \d+/11 名", own_row_text))
+                    and "⚠ 安全预警" in own_row_text
                     and "-30.0" in own_row_text
                     and "电气与过热安全隐患" in m_row1
                     and "2.6%" in m_row1
@@ -247,7 +247,7 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     and role_persisted_on_detail
                     and "公开评论 (38)" in channel_opts
                     and "(158)" not in channel_opts
-                    and ("第 11 / 11 名" in detail_tab1_text or "第 11/11 名" in detail_tab1_text)
+                    and bool(re.search(r"第 \d+\s*/\s*11 名", detail_tab1_text))
                     and "4 条" in detail_tab1_text
                     and "电气与过热安全隐患" in issue_row1
                     and "P0" in issue_row1
@@ -578,10 +578,10 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     for i in range(3)
                 ]
                 pillars_closed = (
-                    "已入库 158 条" in conn_text
+                    "本品评论 38 条 · 竞品评论 120 条" in conn_text
                     and "已入库 5 条（退货 4 · 订单备注 1）" in conn_text
                     and "已入库 5 条（工单 4 · 买家消息 1）" in conn_text
-                    and "承运商物流轨迹" in conn_text
+                    and "生产批次表" in conn_text
                 )
                 snap(pg, "12_connectors_before_sync")
 

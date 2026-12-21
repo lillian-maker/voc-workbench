@@ -181,7 +181,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "数据覆盖与能力解锁概览" in c_text
                 and "公开评论与多语口碑" in c_text
                 and "订单与退货原因" in c_text
-                and "买家消息与客服工单" in c_text
+                and "客服工单与反馈通道" in c_text
                 and "广告搜索词" in c_text,
             )
 

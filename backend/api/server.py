@@ -18,6 +18,7 @@ from ..core.text_clean import has_chinese_chars, is_textless_order_log
 from ..core.voc_config import (
     P0_HARDWARE_SAFETY_THEME_IDS,
     PUBLIC_SOURCE_DOMAINS,
+    REPORT_TIER_SPECS,
     is_calibrated_preview_allowed,
     localize_domain,
     localize_lang,
@@ -627,15 +628,30 @@ class VocApiRouter:
             **{tid: str(t["name_cn"]) for tid, t in _CORE_THEMES_BY_ID.items()},
             **{str(t["theme_id"]): str(t["name_cn"]) for t in themes_rows},
         }
+        # Resolve effective primary label per voice with 1★ extreme conflict guard:
+        # a 1★ voice NEVER reports `positive` sentiment in Query summaries or primary tags.
+        voice_rating_by_id = {str(v["voice_id"]): v.get("rating") for v in voices}
         all_labels_by_vid: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
         primary_label_by_vid: Dict[str, Mapping[str, Any]] = {}
         for lb in lbls:
             vid = str(lb["voice_id"])
             all_labels_by_vid[vid].append(lb)
             cur = primary_label_by_vid.get(vid)
-            is_lb_p0 = str(lb["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and str(lb.get("sentiment") or "").lower() != "positive"
-            is_cur_p0 = bool(cur and str(cur["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and str(cur.get("sentiment") or "").lower() != "positive")
-            if cur is None or (is_lb_p0 and not is_cur_p0) or (str(lb.get("label_method")) == "human" and not is_cur_p0):
+            vr = voice_rating_by_id.get(vid)
+            is_one_star = vr is not None and float(vr) <= 1.5
+            s_lb = str(lb.get("sentiment") or "").lower()
+            s_cur = str(cur.get("sentiment") or "").lower() if cur else ""
+            is_lb_p0 = str(lb["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and s_lb != "positive"
+            is_cur_p0 = bool(cur and str(cur["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and s_cur != "positive")
+            lb_conflict = is_one_star and s_lb == "positive"
+            cur_conflict = bool(cur and is_one_star and s_cur == "positive")
+            if cur is None:
+                primary_label_by_vid[vid] = lb
+            elif is_lb_p0 and not is_cur_p0:
+                primary_label_by_vid[vid] = lb
+            elif cur_conflict and not lb_conflict and not is_cur_p0:
+                primary_label_by_vid[vid] = lb
+            elif str(lb.get("label_method")) == "human" and not is_cur_p0 and not lb_conflict:
                 primary_label_by_vid[vid] = lb
 
         if theme_id or sentiment:
@@ -686,8 +702,12 @@ class VocApiRouter:
         for v in voices:
             vid = str(v["voice_id"])
             plb = primary_label_by_vid.get(vid)
+            vr = v.get("rating")
             if plb:
                 s_val = str(plb.get("sentiment") or "neutral").lower()
+                # Extreme 1★ conflict guard: 1★ review with positive label must NOT inflate positive %
+                if vr is not None and float(vr) <= 1.5 and s_val == "positive":
+                    s_val = "negative"
                 sentiment_counts[s_val if s_val in sentiment_counts else "neutral"] += 1
                 theme_primary_counts[str(plb["theme_id"])] += 1
             else:
@@ -696,12 +716,24 @@ class VocApiRouter:
             source_counts[str(v.get("source_domain") or "review").lower()] += 1
             if v.get("country_code"):
                 country_counts[str(v.get("country_code")).upper()] += 1
-            if v.get("rating") is not None:
-                rated_vals.append(float(v["rating"]))
+            if vr is not None:
+                rated_vals.append(float(vr))
 
-        sorted_themes_agg = sorted(theme_primary_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        # Pin all matched P0 hardware safety themes BEFORE top-10 slicing so P0 items NEVER fold into `__others__`
+        p0_theme_entries = sorted(
+            [(tid_k, cnt) for tid_k, cnt in theme_primary_counts.items() if tid_k in P0_HARDWARE_SAFETY_THEME_IDS],
+            key=lambda kv: (-kv[1], kv[0]),
+        )
+        regular_theme_entries = sorted(
+            [(tid_k, cnt) for tid_k, cnt in theme_primary_counts.items() if tid_k not in P0_HARDWARE_SAFETY_THEME_IDS],
+            key=lambda kv: (-kv[1], kv[0]),
+        )
+        max_regular_slots = max(1, 10 - len(p0_theme_entries))
+        visible_theme_entries = p0_theme_entries + regular_theme_entries[:max_regular_slots]
+        rest_themes = regular_theme_entries[max_regular_slots:]
+
         theme_distribution: List[Dict[str, Any]] = []
-        for tid_k, cnt in sorted_themes_agg[:10]:
+        for tid_k, cnt in visible_theme_entries:
             if tid_k == "__unlabeled__":
                 theme_distribution.append(
                     {
@@ -727,8 +759,7 @@ class VocApiRouter:
                 )
         theme_other_count = 0
         theme_other_voices = 0
-        if len(sorted_themes_agg) > 10:
-            rest_themes = sorted_themes_agg[10:]
+        if rest_themes:
             theme_other_count = len(rest_themes)
             theme_other_voices = sum(cnt for _, cnt in rest_themes)
             theme_distribution.append(
@@ -768,8 +799,12 @@ class VocApiRouter:
             tid = str(lb["theme_id"]) if lb else None
             raw_tname = theme_name_map.get(tid) if tid else None
             sent = str(lb.get("sentiment")) if lb else None
+            vr = v.get("rating")
+            if vr is not None and float(vr) <= 1.5 and str(sent or "").lower() == "positive":
+                sent = "negative"
             dom = str(v.get("source_domain") or "review").lower()
             lang_c = str(v.get("source_lang") or "en").lower()
+            safe_redacted, _ = redact_pii(str(v.get("content_redacted") or ""))
             quotes_out.append(
                 {
                     "voice_id": v["voice_id"],
@@ -781,7 +816,7 @@ class VocApiRouter:
                     "country_code": v.get("country_code"),
                     "occurred_at": str(v.get("occurred_at") or "")[:10],
                     "rating": v["rating"],
-                    "content_redacted": v["content_redacted"],
+                    "content_redacted": safe_redacted,
                     "translated_zh": v.get("translated_zh"),
                     "theme_id": tid,
                     "theme_name": display_theme_for_sentiment(tid, raw_tname, sent),
@@ -1115,8 +1150,28 @@ class VocApiRouter:
         else:
             payload.setdefault("time_window", "全部时间")
 
+        tier_str = str(base.get("tier") or "标准").strip()
+        tier_cfg = REPORT_TIER_SPECS.get(
+            {"standard": "标准", "deep": "深度", "full": "全量"}.get(tier_str.lower(), tier_str),
+            REPORT_TIER_SPECS["标准"],
+        )
+        max_tier_comps = int(tier_cfg.get("max_competitors") or 3)
+        max_tier_quotes = int(tier_cfg.get("max_quotes") or 15)
+
         own_voices = [v for v in voices if str(v.get("product_id")) in own_ids]
-        comp_voices = [v for v in voices if str(v.get("product_id")) in comp_ids]
+        comp_voices_all = [v for v in voices if str(v.get("product_id")) in comp_ids]
+        # Rank competitors deterministically by public review count DESC and enforce tier competitor cap (3 / 6 / 10)
+        comp_pub_counts: Counter = Counter(
+            str(v.get("product_id"))
+            for v in comp_voices_all
+            if str(v.get("source_domain") or "review").lower() == "review"
+        )
+        scoped_comp_ids_list = sorted(
+            comp_ids,
+            key=lambda cpid: (-comp_pub_counts.get(cpid, 0), cpid),
+        )[:max_tier_comps]
+        scoped_comp_ids = set(scoped_comp_ids_list)
+        comp_voices = [v for v in comp_voices_all if str(v.get("product_id")) in scoped_comp_ids]
         own_vids = {str(v["voice_id"]) for v in own_voices}
         own_pub_reviews = [v for v in own_voices if str(v.get("source_domain") or "review").lower() == "review"]
         comp_pub_reviews = [v for v in comp_voices if str(v.get("source_domain") or "review").lower() == "review"]
@@ -1197,39 +1252,49 @@ class VocApiRouter:
         payload["expected_own_public_samples"] = len([v for v in own_pub_reviews if v.get("rating") is not None])
         payload["total_workspace_samples"] = len(voices)
 
-        # Enrich quotes with full required metadata + Chinese translation (PRD 6.3 Check #7)
+        # Enrich quotes with full required metadata + genuine Chinese translation (PRD 6.3 Check #7)
         if "quotes" not in payload:
             quote_pool = own_voices if own_voices else voices
             if template_code == 6:
                 soc_pool = [v for v in quote_pool if str(v.get("source_domain") or "").lower() == "social"]
                 if soc_pool:
                     quote_pool = soc_pool + [v for v in quote_pool if str(v.get("source_domain") or "").lower() != "social"]
+            def _has_real_zh(v_item: Mapping[str, Any]) -> bool:
+                zh_v = str(v_item.get("translated_zh") or "").strip()
+                raw_v = str(v_item.get("content_redacted") or "").strip()
+                if zh_v and has_chinese_chars(zh_v) and "【中文要点】" not in zh_v and "【译文生成中】" not in zh_v:
+                    return True
+                return bool(raw_v and has_chinese_chars(raw_v))
+
             ordered_q = sorted(
                 quote_pool,
                 key=lambda v: (
-                    0 if has_chinese_chars(str(v.get("translated_zh") or v.get("content_redacted") or "")) else 1,
+                    0 if _has_real_zh(v) else 1,
                     float(v["rating"]) if v.get("rating") is not None else 2.5,
                     str(v.get("occurred_at") or ""),
                 ),
             )
             enriched_q: List[Dict[str, Any]] = []
-            for v in ordered_q[:40]:
+            for v in ordered_q[:max(max_tier_quotes, 40)]:
                 pid_v = str(v.get("product_id") or "")
                 prod_obj = prod_by_id.get(pid_v) or {}
                 is_own_v = int(prod_obj.get("is_own_product") or (1 if pid_v in own_ids else 0)) == 1
                 dom_v = str(v.get("source_domain") or "review").lower()
-                raw_txt = str(v.get("content_redacted") or "")
+                raw_txt, _ = redact_pii(str(v.get("content_redacted") or ""))
                 zh_txt = str(v.get("translated_zh") or "").strip()
+                if "【中文要点】" in zh_txt or "【译文生成中】" in zh_txt:
+                    zh_txt = ""
                 if not zh_txt and has_chinese_chars(raw_txt):
                     zh_txt = raw_txt
-                elif not zh_txt and raw_txt:
-                    zh_txt = "【译文生成中】"
+                elif zh_txt:
+                    zh_txt, _ = redact_pii(zh_txt)
+                prod_title_str = str(prod_obj.get("title") or ("本品" if is_own_v else "竞品"))
                 enriched_q.append(
                     {
                         "voice_id": v["voice_id"],
                         "product_id": pid_v,
-                        "product_title": str(prod_obj.get("title") or ("本品" if is_own_v else "竞品")),
-                        "product_label": "本品" if is_own_v else f"竞品 · {prod_obj.get('title') or pid_v}",
+                        "product_title": prod_title_str,
+                        "product_label": f"本品 · {prod_title_str}" if is_own_v else f"竞品 · {prod_title_str}",
                         "is_own": is_own_v,
                         "source_domain": dom_v,
                         "source_domain_cn": localize_domain(dom_v),
@@ -1273,26 +1338,28 @@ class VocApiRouter:
             if any(t["is_safety"] or (t["negative_count"] / own_unique_den) >= 0.05 for t in payload["themes"]):
                 payload["has_p0_or_high_risk"] = True
 
-        # PRD 6.3 Check #4: Section 4 competitor benchmark strictly uses PUBLIC REVIEWS + COMPETITOR MEDIAN (never mean!)
+        # PRD 6.3 Check #4: Section 4 competitor benchmark strictly uses PUBLIC REVIEWS + COMPETITOR MEDIAN
+        # + 100% Chinese keys + tier competitor cap (standard <=3 / deep <=6 / full <=10)
         if "competitor_benchmark" not in payload:
             own_pub_r = [float(v["rating"]) for v in own_pub_reviews if v.get("rating") is not None]
             comp_prod_avg_ratings: List[float] = []
             comp_pub_rated_total = 0
-            for cpid in sorted(comp_ids):
+            for cpid in scoped_comp_ids_list:
                 cr = [float(v["rating"]) for v in comp_pub_reviews if str(v.get("product_id")) == cpid and v.get("rating") is not None]
                 if cr:
                     comp_pub_rated_total += len(cr)
                     comp_prod_avg_ratings.append(sum(cr) / len(cr))
             comp_rating_med = round(float(statistics.median(comp_prod_avg_ratings)), 2) if comp_prod_avg_ratings else None
             payload["competitor_benchmark"] = {
-                "caliber": "公开评论同口径 · 竞品中位数",
-                "benchmark_stat": "median",
+                "对标口径": f"公开评论同口径 · 竞品中位数（{tier_cfg['label_cn']}档至多 {max_tier_comps} 款竞品）",
+                "基准统计方式": "竞品中位数",
                 "本品公开星级": round(sum(own_pub_r) / len(own_pub_r), 2) if own_pub_r else None,
                 "竞品星级中位": comp_rating_med,
                 "本品样本数": len(own_pub_r),
+                "本品全渠道已打标数": len(own_unique_labeled_vids),
                 "竞品样本数": comp_pub_rated_total,
                 "有效对标竞品数": len(comp_prod_avg_ratings),
-                "监测竞品数": len(comp_ids),
+                "档位竞品上限": max_tier_comps,
             }
 
         # Populate template-specific Section 3 deep analysis modules (PRD 5.6)
@@ -1382,9 +1449,9 @@ class VocApiRouter:
                     "sites": site_rows,
                 }
             elif template_code == 4:
-                # Report #4: 30-day competitor dynamics & sentiment shifts
+                # Report #4: 30-day competitor dynamics & sentiment shifts (honoring tier competitor cap!)
                 comp_rows = []
-                for cpid in sorted(comp_ids):
+                for cpid in scoped_comp_ids_list:
                     c_vs = [v for v in comp_pub_reviews if str(v.get("product_id")) == cpid]
                     rs = [float(v["rating"]) for v in c_vs if v.get("rating") is not None]
                     neg_r = sum(1 for r in rs if r <= 2.0)
@@ -1400,8 +1467,8 @@ class VocApiRouter:
                         )
                 comp_rows.sort(key=lambda x: -x["negative_rate_pct"])
                 payload["template_deep_module"] = {
-                    "module_title": "竞品公开口碑异动与反击窗口榜",
-                    "competitor_rankings": comp_rows[:10],
+                    "module_title": f"竞品公开口碑异动与反击窗口榜（{tier_cfg['label_cn']}档 · {len(comp_rows)} 款竞品）",
+                    "competitor_rankings": comp_rows[:max_tier_comps],
                 }
 
         if template_code == 3:
@@ -2272,6 +2339,7 @@ class VocApiRouter:
                 p_labels = [lb for lb in countable_labels(tables[2]) if str(lb.get("voice_id")) in p_vids]
                 seller_rows = self.db.tenant_select("seller_table_rows", tenant_id=tenant_id, workspace_id=workspace_id)
                 ad_rows = self.db.tenant_select("ad_search_term_rows", tenant_id=tenant_id, workspace_id=workspace_id)
+                comp_titles = [str(p["title"]) for p in tables[0] if int(p.get("is_own_product") or 0) == 0]
                 detail["extended_diagnostics"] = build_product_extended_diagnostics(
                     prod_row,
                     p_voices,
@@ -2280,6 +2348,7 @@ class VocApiRouter:
                     ad_rows,
                     lineage_ctx,
                     listing_pack=self.listing_pack,
+                    competitor_titles=comp_titles,
                 )
             detail["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
             return 200, detail
@@ -2294,8 +2363,11 @@ class VocApiRouter:
                 return 400, {"error": "bad_request", "message": "template_code must be 1..8"}
             if template_code not in REPORT_TEMPLATES:
                 return 400, {"error": "bad_request", "message": "template_code must be 1..8"}
+            base_payload = dict(params.get("payload") or params)
+            if "tier" not in base_payload and params.get("tier"):
+                base_payload["tier"] = params.get("tier")
             payload = self._report_payload_from_workspace(
-                tenant_id, workspace_id, template_code, params.get("payload") or params
+                tenant_id, workspace_id, template_code, base_payload
             )
             try:
                 published = generate_and_publish_report(

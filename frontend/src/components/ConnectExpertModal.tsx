@@ -222,6 +222,20 @@ export const ConnectExpertModal: React.FC<Props> = ({
         )}
       </div>
 
+      <div
+        data-testid="expert-physical-forbidden-bar"
+        style={{
+          padding: '8px 20px',
+          background: 'var(--bg-surface)',
+          borderTop: '1px solid var(--border-hairline)',
+          fontSize: 'var(--text-xs)',
+          color: 'var(--ink-secondary)',
+        }}
+      >
+        <strong>物理禁区（永久不可授权）：</strong>
+        含买家个人信息的未脱敏原文、跨工作区数据、批量原文导出
+      </div>
+
       <div className="drawer-footer" style={{ padding: '12px 20px' }}>
         <button
           type="button"

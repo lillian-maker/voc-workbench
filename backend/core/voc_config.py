@@ -260,8 +260,12 @@ PLATFORM_LABELS_CN: Dict[str, str] = {
 }
 
 CARRIER_LABELS_CN: Dict[str, str] = {
+    "UPS_FBA": "UPS（FBA 配送）",
+    "TBA_AMZL": "亚马逊自营物流（AMZL）",
+    "AMZL_US": "亚马逊自营物流（AMZL）",
+    "FEDEX_FBA": "联邦快递（FBA 配送）",
     "FBA": "亚马逊 FBA 配送",
-    "AMZL": "亚马逊自有物流",
+    "AMZL": "亚马逊自营物流（AMZL）",
     "UPS": "UPS 快递",
     "FEDEX": "联邦快递（FedEx）",
     "USPS": "美国邮政（USPS）",
@@ -289,6 +293,28 @@ FACTORY_LABELS_CN: Dict[str, str] = {
     "NB-LineB": "宁波产线 B",
     "GD-OEM-01": "广东代工厂 1 号线",
     "GD-OEM-02": "广东代工厂 2 号线",
+    "Plant-A": "华南合作产线 A",
+    "Plant-B": "华南合作产线 B",
+    "Plant-C": "华东合作产线 C",
+}
+
+# Canonical 8 Sage App Experts (PRD 2.2)
+CANONICAL_EIGHT_EXPERTS: Tuple[str, ...] = (
+    "产品安全与客诉响应专家",
+    "品控与产品改良专家",
+    "产品研发与体验改良专家",
+    "商品卖点与内容策划专家",
+    "品牌增长与详情页专家",
+    "定价与转化优化专家",
+    "供应链与物流履约专家",
+    "客服体验与退货减损专家",
+)
+
+REPORT_OPP_TIER_CN: Dict[str, str] = {
+    "S": "S 级（优先立项）",
+    "A": "A 级（重点推进）",
+    "B": "B 级（持续观察）",
+    "C": "C 级（暂缓观察）",
 }
 
 
@@ -309,7 +335,7 @@ def localize_carrier(raw_carrier: Optional[str]) -> str:
     norm = raw.upper().replace("-", "_").replace(" ", "_")
     if norm in CARRIER_LABELS_CN:
         return CARRIER_LABELS_CN[norm]
-    for code, label in CARRIER_LABELS_CN.items():
+    for code, label in sorted(CARRIER_LABELS_CN.items(), key=lambda kv: -len(kv[0])):
         if code in norm:
             return label
     return raw
@@ -321,11 +347,14 @@ def localize_factory(raw_factory: Optional[str]) -> str:
         return "未标注产线"
     if raw in FACTORY_LABELS_CN:
         return FACTORY_LABELS_CN[raw]
-    m = re.match(r"^([A-Z]{2,4})[-_]?Line[-_]?([A-Z0-9]+)$", raw, re.I)
+    m = re.match(r"^([A-Z]{2,6})[-_]?Line[-_]?([A-Z0-9]+)$", raw, re.I)
     if m:
-        region_map = {"DG": "东莞", "SZ": "深圳", "NB": "宁波", "GD": "广东", "ZJ": "浙江", "JS": "江苏"}
+        region_map = {"DG": "东莞", "SZ": "深圳", "NB": "宁波", "GD": "广东", "ZJ": "浙江", "JS": "江苏", "PLANT": "合作"}
         reg = region_map.get(m.group(1).upper(), m.group(1).upper())
         return f"{reg}产线 {m.group(2).upper()}"
+    m_plant = re.match(r"^Plant[-_\s]?([A-Z0-9]+)$", raw, re.I)
+    if m_plant:
+        return f"合作产线 {m_plant.group(1).upper()}"
     return raw
 
 

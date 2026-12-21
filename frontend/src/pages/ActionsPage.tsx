@@ -727,18 +727,22 @@ export const ActionsPage: React.FC<Props> = ({
                   本品 vs 10 款竞品中位 · 公开评论同口径周度正面口碑走势（真实数据）
                 </strong>
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                  {attribution?.caliber_note_cn || '本品与竞品均按公开评论同口径每周计算（空周留空不补齐，括号内标注单周样本量 n）：'}
+                  {attribution?.caliber_note_cn || '本品与竞品均按公开评论同口径每周计算（空周留空不补齐，括号内标注单周样本量 n）。'}
                   {attribution?.window_start && attribution?.window_end
-                    ? ` 同步窗口 ${attribution.window_start} ~ ${attribution.window_end}；`
+                    ? ` 近 ${workspaceSeries.length} 周同步窗口：${attribution.window_start} ~ ${attribution.window_end}${
+                        attribution.window_own_samples != null ? `（本品 ${attribution.window_own_samples} 条）` : ''
+                      }；`
                     : ' '}
-                  本品公开评论正面占比{' '}
+                  全周期公开评论：本品正面占比{' '}
                   <strong>
                     {attribution?.own_positive_pct !== null && attribution?.own_positive_pct !== undefined
                       ? `${attribution.own_positive_pct.toFixed(1)}%`
                       : '样本不足'}
                   </strong>
                   {attribution?.own_samples
-                    ? `（样本 ${attribution.own_samples} 条）`
+                    ? attribution.own_labeled_samples && attribution.own_labeled_samples !== attribution.own_samples
+                      ? `（全量 ${attribution.own_samples} / 已打标 ${attribution.own_labeled_samples} 条）`
+                      : `（样本 ${attribution.own_samples} 条）`
                     : ''}
                   ，10 款竞品中位{' '}
                   <strong>

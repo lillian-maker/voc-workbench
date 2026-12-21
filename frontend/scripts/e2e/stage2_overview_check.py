@@ -53,7 +53,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             channel_options = pg.get_by_label("按数据渠道筛选").locator("option").all_inner_texts()
             runner.check(
                 "口径 4：页头本品 48 条（公开评论 38 + 私有声音 10）与渠道下拉仅计本品完全闭合",
-                "已打标可计数 48 条（公开评论 38 + 私有声音 10）" in subtitle
+                "已打标可计数 48 / 共 48 条有效声音（已打标：公开评论 38 + 私有声音 10）" in subtitle
                 and "对比竞品 10 款（公开评论 120 条）" in subtitle
                 and any("公开评论 (38)" in opt for opt in channel_options),
                 f"{subtitle} | {channel_options}",

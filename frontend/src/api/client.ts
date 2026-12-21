@@ -108,8 +108,11 @@ export interface ListingDiagnosticCell {
   country_code: string;
   selling_point_key: string;
   selling_point_label: string;
+  selling_point_cn?: string;
   theme_id: string;
   mentions: number;
+  negative_mentions?: number;
+  positive_mentions?: number;
   total_reviews: number;
   mention_rate_pct: number;
   positive_rate_pct: number;
@@ -673,6 +676,7 @@ export interface ReportThemeRow {
   name_cn?: string;
   volume: number;
   negative_count: number;
+  denominator?: number;
   severity_rate?: number;
   ci_low?: number;
   ci_high?: number;
@@ -687,9 +691,14 @@ export interface ReportSelfCheckItem {
 
 export interface ReportQuoteRow {
   voice_id: string;
+  product_id?: string | null;
+  product_title?: string | null;
+  product_label?: string | null;
+  is_own?: boolean;
   content_redacted: string;
   translated_zh?: string | null;
   platform_label?: string | null;
+  source_domain_cn?: string | null;
   country_code?: string | null;
   lang_cn?: string | null;
   occurred_at?: string | null;
@@ -712,7 +721,7 @@ export interface ReportBody {
       template_deep_module?: Record<string, unknown>;
     };
     竞品与市场对照: Record<string, string | number | null>;
-    建议动作包: { actions: { title: string; priority?: string; target_owner?: string }[] };
+    建议动作包: { actions: { title: string; priority?: string; target_owner?: string; handoff_target?: string }[] };
     口径与局限声明: {
       disclaimers: string[];
       self_checks_v12?: ReportSelfCheckItem[];
@@ -907,6 +916,8 @@ export interface EffectAttribution {
   metric_name_cn?: string;
   control_label_cn?: string;
   own_samples: number;
+  own_labeled_samples?: number;
+  window_own_samples?: number;
   control_samples: number;
   own_positive_pct: number | null;
   control_positive_pct: number | null;
@@ -920,6 +931,8 @@ export interface EffectAttribution {
     samples?: number;
     negative_count?: number;
     positive_count?: number;
+    neutral_or_unlabeled_count?: number;
+    channels_label_cn?: string;
     before_count: number;
     after_count: number;
     note_cn: string;
@@ -1078,6 +1091,7 @@ export interface OwnSampleBreakdown {
   private_labeled: number;
   private_raw_total: number;
   private_breakdown: Record<string, number>;
+  private_raw_breakdown?: Record<string, number>;
   raw_total_own_voices: number;
   orders_count: number;
   competitor_review_count: number;
@@ -1104,9 +1118,12 @@ export interface SubIssueItem {
 export interface CompetitorGapOpportunity {
   theme_id: string;
   theme_name: string;
+  lead_mode?: 'comp_pain_gap' | 'positive_mention_lead';
   competitor_count: number;
   competitor_median_neg_pct: number;
   own_neg_pct: number | null;
+  own_pos_pct?: number | null;
+  competitor_median_pos_pct?: number | null;
   advantage_pp: number;
   pain_quotes: OverviewQuote[];
   handoff_target: string;
@@ -1365,6 +1382,10 @@ export interface ProductSummary {
   negative_rate_ci_pct: [number, number];
   health_score: number | null;
   health_weight_note_cn?: string | null;
+  health_has_return_data?: boolean;
+  health_ranking_caliber_cn?: string | null;
+  public_p0_count?: number;
+  private_p0_count?: number;
   health_rank?: number | null;
   total_ranked?: number | null;
   rating_rank?: number | null;

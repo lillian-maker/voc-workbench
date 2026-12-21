@@ -197,7 +197,7 @@ class ExtendedInsightsAndLineageTest(unittest.TestCase):
         ed = det["extended_diagnostics"]
         self.assertTrue(ed["batch_anomalies"]["available"])
         self.assertTrue(ed["logistics_matrix"]["available"])
-        self.assertEqual(ed["logistics_matrix"]["rows"][0]["carrier"], "亚马逊 FBA 配送")
+        self.assertEqual(ed["logistics_matrix"]["rows"][0]["carrier"], "UPS（FBA 配送）")
         self.assertIsNotNone(ed["survey_nps"])
         self.assertEqual(ed["survey_nps"]["samples"], 2)
         self.assertIsNotNone(ed["financial_loss"])
