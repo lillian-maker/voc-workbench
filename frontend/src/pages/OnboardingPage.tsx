@@ -56,7 +56,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast, onDataMut
   const [recommended, setRecommended] = useState<CompetitorRecommendation[]>([]);
   const [selectedRecSkus, setSelectedRecSkus] = useState<string[]>([]);
   const [recNote, setRecNote] = useState<string>(
-    '公开采集自动发现竞品尚未开通（待确认），当前优先从同品类已监测商品推荐，也可手动粘贴最多 10 个竞品链接。'
+    '公开采集自动发现竞品正在接入中，当前优先从同品类已监测商品推荐，也可手动粘贴最多 10 个竞品链接。'
   );
   const [manualCompUrls, setManualCompUrls] = useState<string[]>(['', '', '']);
   const [selectedChannels, setSelectedChannels] = useState<{

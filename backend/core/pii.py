@@ -366,6 +366,16 @@ _TRAILING_SIG_LINE_RE: Pattern[str] = re.compile(
     r"(\n)[*_\s]*([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'’-]{2,18}(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]{1,20}){0,2})[*_\s]*\.?\s*$"
 )
 
+_COMPANY_SIG_LINE_RE: Pattern[str] = re.compile(
+    r"(?:^|\n)[*_\s]*(?:"
+    r"(?:Designer|Manager|Director|Engineer|Specialist|Coordinator|Founder|CEO|CTO|VP|President|Owner|Consultant|Attorney|Nurse|Doctor|Analyst|Architect|Assistant|Associate|Administrator|Supervisor|Lead|Partner|Principal|Officer|Representative|"
+    r"设计师|经理|总监|工程师|主管|顾问|创始人|总裁|副总裁|助理|负责人)"
+    r"\s*[,，/|·-]\s*[^\n]{2,80}"
+    r"|"
+    r"[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ0-9&.'’ -]{2,70},?\s*(?:Inc\.|LLC|Ltd\.|Corp\.|GmbH|PLLC|LLP)(?=\s|$|[,;.!?)])"
+    r")(?=\n|$)"
+)
+
 _ZH_NAME_RE: Pattern[str] = re.compile(
     r"(请联系|联系|联系人[：:]|收件人[：:]|客户[：:]|买家[：:])\s*([\u4e00-\u9fff]{2,4})"
     r"(?=[，。！？、\s,;:\n]|$)"
@@ -546,6 +556,11 @@ def redact_pii(text: str) -> Tuple[str, int]:
     redacted = _NAME_BEFORE_CONTACT_RE.sub(_replace_before_contact, redacted)
     if "\n" in redacted:
         redacted = _TRAILING_SIG_LINE_RE.sub(_replace_trailing_sig, redacted)
+    redacted, c_comp = _COMPANY_SIG_LINE_RE.subn(
+        lambda m: ("\n" if m.group(0).startswith("\n") else "") + "[已脱敏]",
+        redacted,
+    )
+    findings += c_comp
     redacted = _ZH_NAME_RE.sub(_replace_zh_name, redacted)
 
     return redacted, findings
@@ -601,6 +616,8 @@ def assert_zero_pii(text: str) -> bool:
         m_tail = _TRAILING_SIG_LINE_RE.search(text)
         if m_tail and _looks_like_person_name(m_tail.group(2), allow_single=True):
             leaks.append("trailing_signature_name")
+    if _COMPANY_SIG_LINE_RE.search(text):
+        leaks.append("company_signature")
     for match in _ZH_NAME_RE.finditer(text):
         if match.group(2) not in _ZH_NON_PERSON_WORDS:
             leaks.append("zh_contact_name")

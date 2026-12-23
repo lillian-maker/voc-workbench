@@ -80,8 +80,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"p0_h3={p0_h3}, p1_h3={p1_h3}, sku_cnt={p1_text.count('暖芽便携恒温温奶器 Pro')}, theme_cnt={p1_text.count('密封渗漏与防水失效')}",
             )
             runner.check(
-                "口径 2：P0 卡片明确标注「近 21 天环比 +9.09pp」并区分全量 4.17% (2 / 48)",
-                "4.17%" in p0_text and "2 / 48 条可计数样本" in p0_text and "近 21 天环比 +9.09pp" in p0_text,
+                "口径 2：P0 卡片明确标注「近 21 天环比 +9.09pp」并同屏展示公开同口径 2.63% (1 / 38) 与全渠道参考 4.17% (2 / 48)",
+                "2.63%" in p0_text
+                and "1 / 38 条公开评论" in p0_text
+                and "4.17%" in p0_text
+                and "2 / 48" in p0_text
+                and "近 21 天环比 +9.09pp" in p0_text,
                 p0_text.replace("\n", " ")[:220],
             )
 

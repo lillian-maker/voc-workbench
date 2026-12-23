@@ -22,7 +22,13 @@ _TEXTLESS_ORDER_LOG_RE = re.compile(
 
 # Zendesk / support transcript noise patterns
 _ZENDESK_HEADER_RE = re.compile(
-    r"(?:^|\n)\s*(?:Conversation\s+with\s+[^\n]*|Call\s+with\s+Caller[^\n]*|(?:Subject|From|To|Sent|Date)\s*:[^\n]*)(?:\n|$)",
+    r"(?:^|\n)\s*(?:"
+    r"This\s+is\s+a\s+follow-up\s+to\s+your\s+previous[^\n]*|"
+    r"这是针对您之前[^\n]*后续跟进[^\n]*|"
+    r"Conversation\s+with\s+[^\n]*|"
+    r"Call\s+with\s+Caller[^\n]*|"
+    r"(?:Subject|From|To|Sent|Date)\s*:[^\n]*"
+    r")(?:\n|$)",
     re.IGNORECASE,
 )
 _RAW_DIVIDER_RE = re.compile(r"[=_\-~]{4,}")
@@ -47,6 +53,15 @@ _GENUINE_DISH_OR_LAUNDRY_RE = re.compile(
     r"dish\s*washer|spülmaschine|spuelmaschine|geschirrspüler|geschirrspueler|lave[\s-]vaisselle|lavastoviglie|"
     r"lavavajillas|vaatwasser|opvaskemaskine|diskmaskin|zmywark|\bDW\b|washing\s*machine|waschmaschine|"
     r"lave[\s-]linge|laundry|clothes\s*washer",
+    re.IGNORECASE,
+)
+_GENUINE_MEDICINE_RE = re.compile(
+    r"\b(?:medicine|medication|pill|pills|vitamin|vitamins|prescription|ibuprofen|tylenol|pharmacy|doctor)\b",
+    re.IGNORECASE,
+)
+_FOREIGN_RESIDUAL_IN_ZH_RE = re.compile(
+    r"(?:(?:[（(]\s*(?:德|法|西|英|日|意|荷|瑞)语原评)|"
+    r"\b(?:literalmente|absolutamente|definitivamente|eigentlich|wirklich|vraiment|franchement|honestly|literally|definitely)\b)",
     re.IGNORECASE,
 )
 _FAKE_ZH_TEMPLATE_RE = re.compile(r"(?:【中文要点】|【译文生成中】|译文生成中)")
@@ -336,13 +351,20 @@ def validate_translation_zh(
             reasons.append("missing_chinese")
         if "\\n" in zh:
             reasons.append("literal_newline")
-        if zh.rstrip().endswith(("……", "...")) and not orig.rstrip().endswith(("..", "...", "…")):
+        if zh.rstrip().endswith(("…", "……", "...")) and not orig.rstrip().endswith(("..", "...", "…")):
             reasons.append("pseudo_truncated")
-        if len(orig_clean) >= 160 and len(zh_clean) < max(22, int(len(orig_clean) * 0.14)):
+        if len(orig_clean) >= 400 and len(zh_clean) < max(40, int(len(orig_clean) * 0.18)):
             reasons.append("suspiciously_short_summary")
+        elif 160 <= len(orig_clean) < 400 and len(zh_clean) < max(22, int(len(orig_clean) * 0.14)):
+            reasons.append("suspiciously_short_summary")
+        if _FOREIGN_RESIDUAL_IN_ZH_RE.search(zh_clean):
+            reasons.append("foreign_residual")
         if check_bottle_washer_terms and ("洗碗机" in zh or "洗衣机" in zh):
             if not _GENUINE_DISH_OR_LAUNDRY_RE.search(orig_clean):
                 reasons.append("bottle_washer_mistranslation")
+        if check_bottle_washer_terms and "药片" in zh:
+            if not _GENUINE_MEDICINE_RE.search(orig_clean):
+                reasons.append("detergent_tablet_mistranslation")
     return len(reasons) == 0, reasons
 
 

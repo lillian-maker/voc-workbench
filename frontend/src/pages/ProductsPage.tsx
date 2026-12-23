@@ -86,8 +86,10 @@ function competitorThemeTier(tier: string, isSafety: boolean): string {
 }
 
 const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => {
+  const [expanded, setExpanded] = useState(false);
   const isPrivate = isPrivateSourceDomain(q.source_domain);
   const channelText = localizeDomainCn(q.source_domain);
+  const isLong = (q.original?.length ?? 0) > 160 || (q.zh?.length ?? 0) > 140;
   return (
     <div className="quote-card">
       <div className="quote-meta">
@@ -121,8 +123,22 @@ const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => {
           {q.occurred_at}
         </span>
       </div>
-      <p className="quote-original">{q.original}</p>
-      {q.lang !== 'zh' && q.zh && <p className="quote-zh">{q.zh}</p>}
+      <p className={`quote-original${isLong && !expanded ? ' quote-clamp-3' : ''}`}>{q.original}</p>
+      {q.lang !== 'zh' && q.zh && (
+        <p className={`quote-zh${isLong && !expanded ? ' quote-clamp-3' : ''}`}>{q.zh}</p>
+      )}
+      {isLong && (
+        <div style={{ marginTop: 4 }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ padding: '2px 6px', fontSize: 11, minHeight: 22 }}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            {expanded ? '收起全文' : '展开全文'}
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -702,10 +718,11 @@ export const ProductsPage: React.FC<Props> = ({
         return b.negative_count - a.negative_count;
       });
 
-    // Tab 2: Positive selling points ordered by overall_pos_rate_pct DESC
-    const strengths = d.themes
-      .filter((t) => t.positive_count > 0 && !t.is_safety)
-      .sort((a, b) => (b.overall_pos_rate_pct ?? 0) - (a.overall_pos_rate_pct ?? 0))
+    // Tab 2: Positive concrete selling points ordered by public apples-to-apples positive rate DESC (PRD v1.3 P1-09)
+    const allPosThemes = d.themes.filter((t) => t.positive_count > 0 && !t.is_safety);
+    const concretePosThemes = allPosThemes.filter((t) => !t.is_generic_emotion);
+    const strengths = (concretePosThemes.length > 0 ? concretePosThemes : allPosThemes)
+      .sort((a, b) => (b.public_pos_rate_pct ?? b.overall_pos_rate_pct ?? 0) - (a.public_pos_rate_pct ?? a.overall_pos_rate_pct ?? 0))
       .slice(0, 6);
 
     // Tab 2 right: Competitors + own product sorted by neutral deterministic tie-breaker (matches backend rating_rank)
@@ -968,12 +985,12 @@ export const ProductsPage: React.FC<Props> = ({
                 <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <h3 className="section-title">
                     {p.is_own
-                      ? '问题主题诊断（P0 安全置顶 · 全量样本提及率口径）'
-                      : '竞品短板与反击切入点（全量样本提及率口径）'}
+                      ? '问题主题诊断（P0 安全置顶 · 公开评论同口径）'
+                      : '竞品短板与反击切入点（公开评论同口径）'}
                   </h3>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                     {p.is_own
-                      ? `分母为本品全渠道可计数样本 ${countableTotal} 条`
+                      ? `主指标与竞品均按公开评论同口径对比 · 全渠道可计数 ${countableTotal} 条`
                       : `分母为该竞品样本 ${countableTotal} 条（公开评论）`}
                   </span>
                 </div>
@@ -992,7 +1009,7 @@ export const ProductsPage: React.FC<Props> = ({
                       <thead>
                         <tr>
                           <th>主题与高频子问题</th>
-                          <th>负面提及率</th>
+                          <th>{p.is_own ? '负面提及率（公开同口径）' : '负面提及率'}</th>
                           <th>{p.is_own ? '风险分级' : '短板定级'}</th>
                           <th>行动</th>
                         </tr>
@@ -1001,6 +1018,13 @@ export const ProductsPage: React.FC<Props> = ({
                         {(showAllProductIssues || issues.length <= 10 ? issues : issues.slice(0, 10)).map((t) => {
                           const overallNeg =
                             t.overall_neg_rate_pct ?? (t.negative_count / Math.max(1, countableTotal)) * 100;
+                          const pubDen = t.public_total_countable ?? 0;
+                          const pubNegCnt = t.public_negative_count ?? t.public_neg_count;
+                          const usePublicPrimary =
+                            p.is_own &&
+                            pubDen > 0 &&
+                            t.public_neg_rate_pct != null &&
+                            pubNegCnt != null;
                           const delta = t.delta_vs_comp_neg_pp;
                           const rawTier = t.risk_tier ?? (t.is_safety ? 'P0 立刻阻断' : '持续观察');
                           const displayTier = p.is_own ? rawTier : competitorThemeTier(rawTier, Boolean(t.is_safety));
@@ -1052,17 +1076,13 @@ export const ProductsPage: React.FC<Props> = ({
                                 )}（${t.negative_count}/${t.samples}）`}
                               >
                                 <div style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
-                                  {fmtPct(overallNeg)}（{t.negative_count}/{countableTotal}）
+                                  {usePublicPrimary
+                                    ? `${fmtPct(t.public_neg_rate_pct!)}（${pubNegCnt}/${pubDen}）`
+                                    : `${fmtPct(overallNeg)}（${t.negative_count}/${countableTotal}）`}
                                 </div>
                                 <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                                   {p.is_own && t.comp_median_overall_neg_pct != null && delta != null
-                                    ? `${
-                                        t.public_neg_rate_pct != null &&
-                                        t.public_total_countable != null &&
-                                        t.public_total_countable !== countableTotal
-                                          ? `公开同口径 ${fmtPct(t.public_neg_rate_pct)} vs `
-                                          : ''
-                                      }竞品中位 ${fmtPct(t.comp_median_overall_neg_pct)}（${
+                                    ? `竞品中位 ${fmtPct(t.comp_median_overall_neg_pct)}（${
                                         delta > 0.05
                                           ? `落后 +${delta.toFixed(1)}pp`
                                           : delta < -0.05
@@ -1073,9 +1093,14 @@ export const ProductsPage: React.FC<Props> = ({
                                         t.within_theme_neg_rate_pct ?? (t.negative_count / Math.max(1, t.samples)) * 100
                                       )}（${t.negative_count}/${t.samples}）`}
                                 </div>
+                                {usePublicPrimary && pubDen !== countableTotal && (
+                                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                    全渠道参考 {fmtPct(overallNeg)}（{t.negative_count}/{countableTotal}）
+                                  </div>
+                                )}
                                 {showCiInline && (
                                   <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                                    主题内 95% 置信区间 {fmtPct(t.ci_pct[0])}–{fmtPct(t.ci_pct[1])}
+                                    全渠道 95% 置信区间 {fmtPct(t.ci_pct[0])}–{fmtPct(t.ci_pct[1])}
                                   </div>
                                 )}
                               </td>
@@ -1204,9 +1229,11 @@ export const ProductsPage: React.FC<Props> = ({
               <div className="grid-detail-right-narrow">
               <div className="card stack-sm" style={{ minWidth: 0 }}>
                 <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <h3 className="section-title">{p.is_own ? '核心卖点维度与竞品对比' : '竞品主要好评卖点'}</h3>
+                  <h3 className="section-title">{p.is_own ? '核心卖点维度与竞品对比（公开同口径）' : '竞品主要好评卖点'}</h3>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                    {p.is_own ? `全量可计数样本口径（${countableTotal} 条）` : `该竞品样本口径（${countableTotal} 条）`}
+                    {p.is_own
+                      ? `公开评论正面提及率同口径正对正对比 · 全渠道可计数 ${countableTotal} 条`
+                      : `该竞品样本口径（${countableTotal} 条）`}
                   </span>
                 </div>
                 {strengths.length === 0 ? (
@@ -1222,39 +1249,66 @@ export const ProductsPage: React.FC<Props> = ({
                       <thead>
                         <tr>
                           <th>正向卖点</th>
-                          <th>{p.is_own ? '本品好评提及率' : '该竞品好评提及率'}</th>
-                          <th>{p.is_own ? '竞品负面中位' : '同组负面中位'}</th>
+                          <th>{p.is_own ? '本品好评提及率（公开）' : '该竞品好评提及率'}</th>
+                          <th>{p.is_own ? '竞品好评中位' : '同组好评中位'}</th>
                           <th>口碑状态</th>
                           <th>行动</th>
                         </tr>
                       </thead>
                       <tbody>
                         {strengths.map((t) => {
-                          const posRate =
+                          const overallPosRate =
                             t.overall_pos_rate_pct ?? (t.positive_count / Math.max(1, countableTotal)) * 100;
+                          const pubDen = t.public_total_countable ?? 0;
+                          const pubPosCount = t.public_positive_count ?? t.public_pos_count;
+                          const usePubPos = p.is_own && pubDen > 0 && t.public_pos_rate_pct != null && pubPosCount != null;
+                          const posRate = usePubPos ? t.public_pos_rate_pct! : overallPosRate;
+                          const compPos = t.comp_median_overall_pos_pct;
+                          const deltaPos =
+                            t.delta_vs_comp_pos_pp != null
+                              ? t.delta_vs_comp_pos_pp
+                              : compPos != null
+                                ? Math.round((posRate - compPos) * 10) / 10
+                                : null;
                           const compNeg = t.comp_median_overall_neg_pct;
-                          const ownNegComparable =
-                            t.public_neg_rate_pct ??
-                            t.overall_neg_rate_pct ??
-                            (t.negative_count / Math.max(1, countableTotal)) * 100;
-                          const leadNeg =
-                            compNeg != null ? Math.round((compNeg - ownNegComparable) * 10) / 10 : null;
                           return (
                             <tr key={`str-${t.theme_id}`}>
                               <td style={{ fontWeight: 600 }}>{t.positive_label || t.name}</td>
                               <td className="mono">
                                 <strong>{fmtPct(posRate)}</strong>
                                 <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                                  {t.positive_count}/{countableTotal} 条好评
+                                  {usePubPos
+                                    ? `${pubPosCount}/${pubDen} 条公开评论`
+                                    : `${t.positive_count}/${countableTotal} 条好评`}
                                 </div>
+                                {usePubPos && pubDen !== countableTotal && (
+                                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                    全渠道参考 {fmtPct(overallPosRate)}（{t.positive_count}/{countableTotal}）
+                                  </div>
+                                )}
                               </td>
-                              <td className="mono">
-                                {compNeg != null ? fmtPct(compNeg) : '—'}
-                                {leadNeg != null && leadNeg > 0.05 && (
-                                  <div style={{ fontSize: 11, color: 'var(--status-success)' }}>
-                                    {p.is_own
-                                      ? `公开同口径负面低 ${leadNeg.toFixed(1)}pp`
-                                      : `该竞品负面低 ${leadNeg.toFixed(1)}pp`}
+                              <td
+                                className="mono"
+                                title={compNeg != null ? `竞品同维度公开负面中位 ${fmtPct(compNeg)}` : undefined}
+                              >
+                                {compPos != null ? fmtPct(compPos) : '—'}
+                                {deltaPos != null && (
+                                  <div
+                                    style={{
+                                      fontSize: 11,
+                                      color:
+                                        deltaPos > 0.05
+                                          ? 'var(--status-success)'
+                                          : deltaPos < -0.05
+                                            ? 'var(--status-warning)'
+                                            : 'var(--ink-muted)',
+                                    }}
+                                  >
+                                    {deltaPos > 0.05
+                                      ? `领先 +${deltaPos.toFixed(1)}pp`
+                                      : deltaPos < -0.05
+                                        ? `落后 ${deltaPos.toFixed(1)}pp`
+                                        : '与竞品中位持平'}
                                   </div>
                                 )}
                               </td>
@@ -1396,7 +1450,7 @@ export const ProductsPage: React.FC<Props> = ({
                           value: c.avg_rating ?? 0,
                           displayValue: `${fmtRating(c.avg_rating)}（${
                             c.product_id === p.product_id && ratedTotal > 0 ? ratedTotal : c.rated_samples ?? c.samples
-                          } 条）`,
+                          } 条含星级）`,
                           highlight: c.product_id === p.product_id,
                         };
                       });
@@ -2774,7 +2828,7 @@ export const ProductsPage: React.FC<Props> = ({
                   </th>
                   <th aria-sort={rankSort.key === 'samples' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('samples')}>
-                      可计数样本{sortIndicator('samples')}
+                      已打标样本{sortIndicator('samples')}
                     </button>
                   </th>
                   <th aria-sort={rankSort.key === 'nps_estimate' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>

@@ -21,6 +21,7 @@ from ..core.voc_config import (
     PUBLIC_SOURCE_DOMAINS,
     REPORT_TIER_SPECS,
     RETEST_SCHEDULE_CONFIG,
+    classify_theme_polarity,
     is_calibrated_preview_allowed,
     localize_domain,
     localize_lang,
@@ -43,7 +44,7 @@ from ..analytics.extended_insights import (
     hydrate_report_payload_from_tables,
     serialize_lineage_for_api,
 )
-from ..analytics.sound_base import dual_sort_themes
+from ..analytics.sound_base import dual_sort_themes, wilson_ci
 from ..analytics.workspace_views import (
     _CORE_THEMES_BY_ID,
     _SAFETY_THEME_IDS,
@@ -664,6 +665,20 @@ class VocApiRouter:
                 if (not theme_id or str(lb["theme_id"]) == theme_id)
                 and (not sentiment or str(lb.get("sentiment") or "").lower() == sentiment)
             }
+            if sentiment and not theme_id:
+                # Include unlabeled voices whose explicit star rating unmistakably matches the requested polarity
+                # (e.g., 1-2★ unlabeled reviews in a "1★ 公开差评" query) so star counts match Product Detail 100%,
+                # while keeping them honestly bucketed under `待归类原话` without fabricating theme tags.
+                for v_u in voices:
+                    vid_u = str(v_u["voice_id"])
+                    if vid_u in all_labels_by_vid:
+                        continue
+                    vr_u = v_u.get("rating")
+                    if vr_u is None:
+                        continue
+                    r_f = float(vr_u)
+                    if (sentiment == "negative" and r_f <= 2.0) or (sentiment == "positive" and r_f >= 4.0):
+                        matched_ids.add(vid_u)
             voices = [v for v in voices if str(v["voice_id"]) in matched_ids]
         if source_lang and source_lang != "all":
             voices = [v for v in voices if str(v.get("source_lang") or "").lower() == source_lang]
@@ -1332,18 +1347,35 @@ class VocApiRouter:
         payload["expected_own_public_samples"] = len([v for v in own_pub_reviews if v.get("rating") is not None])
         payload["total_workspace_samples"] = len(voices)
 
-        # Enrich quotes with full required metadata + 5-rule validated genuine Chinese translation (PRD 6.3 Check #7 + P1-10)
+        # Enrich quotes with template-specific stratified sampling + full metadata + 5-rule validated zh (PRD 6.3 Check #7 + P1-03)
         if "quotes" not in payload:
             quote_pool = own_voices if own_voices else voices
-            if template_code == 6:
-                soc_pool = [v for v in quote_pool if str(v.get("source_domain") or "").lower() == "social"]
-                if soc_pool:
-                    quote_pool = soc_pool + [v for v in quote_pool if str(v.get("source_domain") or "").lower() != "social"]
             p0_vids_set = {
                 str(lb["voice_id"])
                 for lb in own_countable_labels
                 if str(lb["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and str(lb.get("sentiment") or "").lower() != "positive"
             }
+            own_pos_vids_set = {
+                str(lb["voice_id"])
+                for lb in own_countable_labels
+                if str(lb.get("sentiment") or "").lower() == "positive"
+                and str(lb["theme_id"]) not in GENERIC_EMOTION_THEMES
+            }
+            all_countable_lbls = countable_labels(labels)
+            comp_neg_vids_set = {
+                str(lb["voice_id"])
+                for lb in all_countable_lbls
+                if str(lb.get("sentiment") or "").lower() == "negative"
+            }
+            social_voices_all = [v for v in voices if str(v.get("source_domain") or "").lower() == "social"]
+            soc_neg_vids = {
+                str(lb["voice_id"])
+                for lb in all_countable_lbls
+                if str(lb.get("sentiment") or "").lower() == "negative"
+            }
+            own_private_voices = [
+                v for v in own_voices if str(v.get("source_domain") or "review").lower() not in PUBLIC_SOURCE_DOMAINS
+            ]
 
             def _has_valid_zh(v_item: Mapping[str, Any]) -> bool:
                 orig_v = str(v_item.get("content_redacted") or "").strip()
@@ -1360,28 +1392,123 @@ class VocApiRouter:
                         if prefer_high
                         else (float(v["rating"]) if v.get("rating") is not None else 2.5),
                         str(v.get("occurred_at") or ""),
+                        str(v.get("voice_id") or ""),
                     ),
                 )
 
-            # Stratified balanced quote sampling (P1-10): mix P0 safety + detractors + promoters + competitors
-            target_n = max(max_tier_quotes, 40)
-            if template_code == 3:
-                p0_q = _sort_pool([v for v in own_voices if str(v["voice_id"]) in p0_vids_set])[:3]
-                det_q = _sort_pool([v for v in own_voices if v.get("rating") is not None and float(v["rating"]) <= 2.0 and str(v["voice_id"]) not in p0_vids_set])[:6]
-                pro_q = _sort_pool([v for v in own_voices if v.get("rating") is not None and float(v["rating"]) >= 4.5], prefer_high=True)[:4]
-                comp_q = _sort_pool([v for v in comp_pub_reviews if v.get("rating") is not None])[:2]
-                ordered_q: List[Mapping[str, Any]] = []
+            def _round_robin_by_key(pool: Sequence[Mapping[str, Any]], key_fn, limit_n: int) -> List[Mapping[str, Any]]:
+                buckets: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
+                for item in pool:
+                    buckets[str(key_fn(item))].append(item)
+                keys = sorted(buckets.keys(), key=lambda k: (-len(buckets[k]), k))
+                picked_rr: List[Mapping[str, Any]] = []
+                idx_rr = 0
+                while len(picked_rr) < limit_n:
+                    progressed = False
+                    for k in keys:
+                        if idx_rr < len(buckets[k]):
+                            picked_rr.append(buckets[k][idx_rr])
+                            progressed = True
+                            if len(picked_rr) >= limit_n:
+                                break
+                    if not progressed:
+                        break
+                    idx_rr += 1
+                return picked_rr
+
+            def _merge_buckets(buckets: Sequence[Sequence[Mapping[str, Any]]], cap_n: int) -> List[Mapping[str, Any]]:
+                out_q: List[Mapping[str, Any]] = []
                 seen_qids: Set[str] = set()
-                for bucket in (p0_q, det_q, pro_q, comp_q, _sort_pool(quote_pool)):
-                    for item_v in bucket:
+                for b in buckets:
+                    for item_v in b:
                         vid_q = str(item_v["voice_id"])
                         if vid_q not in seen_qids:
                             seen_qids.add(vid_q)
-                            ordered_q.append(item_v)
-                            if len(ordered_q) >= target_n:
-                                break
-                    if len(ordered_q) >= target_n:
-                        break
+                            out_q.append(item_v)
+                            if len(out_q) >= cap_n:
+                                return out_q
+                return out_q
+
+            target_n = max(max_tier_quotes, 40)
+            if template_code == 1:
+                # #1 New Product Opportunity: competitor pains + own pains + high-signal improvement ideas
+                comp_pain = _round_robin_by_key(
+                    _sort_pool([v for v in comp_pub_reviews if (v.get("rating") is not None and float(v["rating"]) <= 2.0) or str(v["voice_id"]) in comp_neg_vids_set]),
+                    lambda v: str(v.get("product_id") or ""),
+                    6,
+                )
+                own_pain = _sort_pool([v for v in own_pub_reviews if v.get("rating") is not None and float(v["rating"]) <= 2.0 and str(v["voice_id"]) not in p0_vids_set])[:5]
+                own_mid = _sort_pool([v for v in own_pub_reviews if v.get("rating") is not None and float(v["rating"]) == 3.0])[:4]
+                ordered_q = _merge_buckets((comp_pain, own_pain, own_mid, _sort_pool(quote_pool)), target_n)
+            elif template_code == 2:
+                # #2 Country/Site Expansion: stratified across multiple countries (US/DE/FR/UK/CA/ES/IT/JP...)
+                multi_neg = _round_robin_by_key(
+                    _sort_pool([v for v in own_pub_reviews if v.get("rating") is not None and float(v["rating"]) <= 3.0]),
+                    lambda v: str(v.get("country_code") or "US").upper(),
+                    10,
+                )
+                multi_pos = _round_robin_by_key(
+                    _sort_pool([v for v in own_pub_reviews if v.get("rating") is not None and float(v["rating"]) >= 4.0], prefer_high=True),
+                    lambda v: str(v.get("country_code") or "US").upper(),
+                    5,
+                )
+                ordered_q = _merge_buckets((multi_neg, multi_pos, _sort_pool(own_pub_reviews), _sort_pool(quote_pool)), target_n)
+            elif template_code == 3:
+                # #3 Monthly NPS: P0 safety + own detractors + own promoters + competitor contrast
+                p0_q = _sort_pool([v for v in own_voices if str(v["voice_id"]) in p0_vids_set])[:3]
+                det_q = _sort_pool([v for v in own_voices if v.get("rating") is not None and float(v["rating"]) <= 2.0 and str(v["voice_id"]) not in p0_vids_set])[:6]
+                pro_q = _sort_pool([v for v in own_voices if v.get("rating") is not None and float(v["rating"]) >= 4.5], prefer_high=True)[:4]
+                comp_q = _round_robin_by_key(_sort_pool([v for v in comp_pub_reviews if v.get("rating") is not None]), lambda v: str(v.get("product_id") or ""), 2)
+                ordered_q = _merge_buckets((p0_q, det_q, pro_q, comp_q, _sort_pool(quote_pool)), target_n)
+            elif template_code == 4:
+                # #4 Competitor Weekly Dynamics: MAJORITY competitor quotes (neg + pos across competitors) + own contrast
+                comp_neg_q = _round_robin_by_key(
+                    _sort_pool([v for v in comp_pub_reviews if v.get("rating") is not None and float(v["rating"]) <= 2.0]),
+                    lambda v: str(v.get("product_id") or ""),
+                    9,
+                )
+                comp_pos_q = _round_robin_by_key(
+                    _sort_pool([v for v in comp_pub_reviews if v.get("rating") is not None and float(v["rating"]) >= 4.5], prefer_high=True),
+                    lambda v: str(v.get("product_id") or ""),
+                    3,
+                )
+                own_contrast = _sort_pool([v for v in own_pub_reviews if v.get("rating") is not None and float(v["rating"]) <= 2.0])[:3]
+                ordered_q = _merge_buckets((comp_neg_q, comp_pos_q, own_contrast, _sort_pool(comp_pub_reviews), _sort_pool(quote_pool)), target_n)
+            elif template_code == 5:
+                # #5 Selling Point Matrix & Listing Pack: own pure-advantage 5★ praise + competitor pain contrast + expectation gaps
+                own_praise = _sort_pool(
+                    [v for v in own_pub_reviews if v.get("rating") is not None and float(v["rating"]) >= 4.5 and str(v["voice_id"]) in own_pos_vids_set],
+                    prefer_high=True,
+                )[:7]
+                comp_pain_5 = _round_robin_by_key(
+                    _sort_pool([v for v in comp_pub_reviews if v.get("rating") is not None and float(v["rating"]) <= 2.0]),
+                    lambda v: str(v.get("product_id") or ""),
+                    5,
+                )
+                own_gap_5 = _sort_pool([v for v in own_pub_reviews if v.get("rating") is not None and float(v["rating"]) in (2.0, 3.0)])[:3]
+                ordered_q = _merge_buckets((own_praise, comp_pain_5, own_gap_5, _sort_pool(own_pub_reviews, prefer_high=True), _sort_pool(quote_pool)), target_n)
+            elif template_code == 6:
+                # #6 Brand Mindshare & Social Sentiment: PRIMARILY social/Reddit posts (unrated social MUST NOT lose to 1★ reviews!)
+                soc_neg = sorted(
+                    [v for v in social_voices_all if str(v["voice_id"]) in soc_neg_vids],
+                    key=lambda v: (0 if _has_valid_zh(v) else 1, -len(str(v.get("content_redacted") or "")), str(v.get("voice_id") or "")),
+                )[:6]
+                soc_other = sorted(
+                    [v for v in social_voices_all if str(v["voice_id"]) not in soc_neg_vids],
+                    key=lambda v: (0 if _has_valid_zh(v) else 1, -len(str(v.get("content_redacted") or "")), str(v.get("voice_id") or "")),
+                )[:5]
+                own_pub_6 = _sort_pool(own_pub_reviews, prefer_high=True)[:2]
+                comp_pub_6 = _round_robin_by_key(_sort_pool(comp_pub_reviews), lambda v: str(v.get("product_id") or ""), 2)
+                ordered_q = _merge_buckets((soc_neg, soc_other, own_pub_6, comp_pub_6, _sort_pool(social_voices_all), _sort_pool(quote_pool)), target_n)
+            elif template_code == 7:
+                # #7 Quality Event & Monthly Review: P0 hardware safety + private Zendesk/return tickets + own 1★ quality reviews
+                p0_q7 = _sort_pool([v for v in own_voices if str(v["voice_id"]) in p0_vids_set])[:4]
+                priv_q7 = sorted(
+                    [v for v in own_private_voices if str(v["voice_id"]) not in p0_vids_set],
+                    key=lambda v: (0 if _has_valid_zh(v) else 1, 0 if str(v["voice_id"]) in soc_neg_vids else 1, str(v.get("occurred_at") or ""), str(v.get("voice_id") or "")),
+                )[:6]
+                pub_1s_q7 = _sort_pool([v for v in own_pub_reviews if v.get("rating") is not None and float(v["rating"]) <= 1.5 and str(v["voice_id"]) not in p0_vids_set])[:5]
+                ordered_q = _merge_buckets((p0_q7, priv_q7, pub_1s_q7, _sort_pool(own_private_voices), _sort_pool(quote_pool)), target_n)
             else:
                 ordered_q = _sort_pool(quote_pool)[:target_n]
 
@@ -1503,7 +1630,17 @@ class VocApiRouter:
                     }
                     for tid, vids in sorted(soc_theme_all.items(), key=lambda kv: (-len(soc_theme_neg[kv[0]]), -len(kv[1])))[:5]
                 ]
-                brand_assoc = [
+                brand_assoc_concrete = [
+                    {
+                        "theme_id": tid,
+                        "keyword_cn": positive_theme_label(tid, theme_names.get(tid, tid)),
+                        "positive_mentions": len(soc_theme_pos[tid]),
+                        "total_mentions": len(vids),
+                    }
+                    for tid, vids in sorted(soc_theme_all.items(), key=lambda kv: (-len(soc_theme_pos[kv[0]]), -len(kv[1])))
+                    if len(soc_theme_pos[tid]) > 0 and tid not in GENERIC_EMOTION_THEMES
+                ][:6]
+                brand_assoc = brand_assoc_concrete or [
                     {
                         "theme_id": tid,
                         "keyword_cn": positive_theme_label(tid, theme_names.get(tid, tid)),
@@ -1521,7 +1658,7 @@ class VocApiRouter:
                     ],
                     "brand_association_keywords": brand_assoc,
                     "controversy_topics": controversy_topics,
-                    "competitor_mindshare_note": f"基于 {len(social_voices)} 条站外社区讨论与 {len(comp_ids)} 款对标竞品公开口碑联动对比",
+                    "competitor_mindshare_note": f"基于 {len(social_voices)} 条站外社区讨论与 {len(scoped_comp_ids_list)} 款对标竞品公开口碑联动对比",
                 }
                 if social_voices:
                     soc_neg_cnt = len({vid for vids in soc_theme_neg.values() for vid in vids})
@@ -1530,11 +1667,36 @@ class VocApiRouter:
                     payload.setdefault("primary_caliber", "own_social_unique_voices")
                     payload.setdefault("primary_metric_label", "站外社媒负面讨论占比")
                     top_soc_name = controversy_topics[0]["theme_name"] if controversy_topics else "综合口碑"
+                    top_kw_name = brand_assoc[0]["keyword_cn"] if brand_assoc else "核心体验"
                     payload.setdefault(
                         "summary",
                         f"本期共监测站外社区讨论 {len(social_voices)} 条，其中争议/负面讨论 {soc_neg_cnt} 条（{(soc_neg_cnt / max(1, len(social_voices))) * 100:.1f}%），"
-                        f"核心讨论焦点集中在「{top_soc_name}」，同步覆盖本品 {len(own_pub_reviews)} 条公开评论与 {len(comp_ids)} 款竞品中位对标。",
+                        f"社区首要争议焦点为「{top_soc_name}」，最高频正向联想为「{top_kw_name}」，同步对照本品 {len(own_pub_reviews)} 条公开评论与 {len(scoped_comp_ids_list)} 款竞品中位。",
                     )
+                    if not payload.get("action_package"):
+                        soc_actions: List[Dict[str, Any]] = []
+                        if controversy_topics:
+                            c0 = controversy_topics[0]
+                            soc_actions.append(
+                                {
+                                    "title": f"社区争议回应与科普澄清：针对「{c0['theme_name']}」（社媒负面 {c0['negative']} 条）制作透明实测说明",
+                                    "priority": "P1",
+                                    "theme_id": c0["theme_id"],
+                                    "handoff_target": "品牌增长与详情页专家",
+                                }
+                            )
+                        if brand_assoc:
+                            b0 = brand_assoc[0]
+                            soc_actions.append(
+                                {
+                                    "title": f"放大社区正向品牌联想：围绕「{b0['keyword_cn']}」（正向提及 {b0['positive_mentions']} 条）扩展红人与口碑内容",
+                                    "priority": "P2",
+                                    "theme_id": b0["theme_id"],
+                                    "handoff_target": "商品卖点与内容策划专家",
+                                }
+                            )
+                        if soc_actions:
+                            payload["action_package"] = soc_actions
             elif template_code == 2:
                 # Report #2: Multi-site entry & expansion matrix
                 by_cc: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
@@ -1559,8 +1721,50 @@ class VocApiRouter:
                     "site_count": len(site_rows),
                     "sites": site_rows,
                 }
+                rated_pub_2 = [v for v in own_pub_reviews if v.get("rating") is not None]
+                neg_pub_2 = sum(1 for v in rated_pub_2 if float(v["rating"]) <= 2.0)
+                payload.setdefault("numerator", neg_pub_2)
+                payload.setdefault("denominator", max(1, len(rated_pub_2)))
+                payload.setdefault("primary_caliber", "own_rated_public_reviews")
+                payload.setdefault("primary_metric_label", "跨站点公开评论 1–2★ 差评占比")
+                qual_sites = [s for s in site_rows if not s["small_sample"] and s["negative_rate_pct"] is not None]
+                worst_site = max(qual_sites, key=lambda s: float(s["negative_rate_pct"])) if qual_sites else (site_rows[0] if site_rows else None)
+                best_site = min(qual_sites, key=lambda s: float(s["negative_rate_pct"])) if qual_sites else None
+                if worst_site and not payload.get("summary"):
+                    ws_rate = f"差评率 {worst_site['negative_rate_pct']:.1f}%" if worst_site["negative_rate_pct"] is not None else f"负面 {worst_site['negative_count']} 条"
+                    bs_clause = (
+                        f"，口碑最优高样本站点为 {best_site['country_code']}（{best_site['avg_rating']}★ / 差评率 {best_site['negative_rate_pct']:.1f}%）"
+                        if best_site and best_site["country_code"] != worst_site["country_code"]
+                        else ""
+                    )
+                    payload["summary"] = (
+                        f"本期覆盖本品 {len(site_rows)} 个国家站点、共 {len(rated_pub_2)} 条含星级公开评论（全渠道去重已打标 {own_unique_den} 条），"
+                        f"整体 1–2★ 差评 {neg_pub_2} 条（{(neg_pub_2 / max(1, len(rated_pub_2))) * 100:.1f}%）；"
+                        f"需优先本地化整改的站点为 {worst_site['country_code']}（{worst_site['samples']} 条 · {ws_rate}）{bs_clause}。"
+                    )
+                if not payload.get("action_package") and site_rows:
+                    site_actions: List[Dict[str, Any]] = []
+                    for s_item in sorted(qual_sites, key=lambda s: -float(s["negative_rate_pct"] or 0.0))[:2]:
+                        site_actions.append(
+                            {
+                                "title": f"{s_item['country_code']} 站本地化专项整改（{s_item['samples']} 条评论 · 均分 {s_item['avg_rating']}★ · 差评率 {s_item['negative_rate_pct']:.1f}%）",
+                                "priority": "P1",
+                                "handoff_target": "品牌增长与详情页专家",
+                            }
+                        )
+                    small_sites_cnt = sum(1 for s in site_rows if s["small_sample"])
+                    if small_sites_cnt > 0:
+                        site_actions.append(
+                            {
+                                "title": f"针对 {small_sites_cnt} 个小样本新兴站点持续补采公开评论并验证本地电压/插头与说明书适配",
+                                "priority": "P2",
+                                "handoff_target": "产品研发与体验改良专家",
+                            }
+                        )
+                    if site_actions:
+                        payload["action_package"] = site_actions
             elif template_code == 4:
-                # Report #4: 30-day competitor dynamics & sentiment shifts (honoring tier competitor cap!)
+                # Report #4: Competitor dynamics & sentiment shifts (honoring tier competitor cap!)
                 comp_rows = []
                 for cpid in scoped_comp_ids_list:
                     c_vs = [v for v in comp_pub_reviews if str(v.get("product_id")) == cpid]
@@ -1581,6 +1785,315 @@ class VocApiRouter:
                     "module_title": f"竞品公开口碑异动与反击窗口榜（{tier_cfg['label_cn']}档 · {len(comp_rows)} 款竞品）",
                     "competitor_rankings": comp_rows[:max_tier_comps],
                 }
+                rated_pub_4 = [v for v in own_pub_reviews if v.get("rating") is not None]
+                neg_pub_4 = sum(1 for v in rated_pub_4 if float(v["rating"]) <= 2.0)
+                payload.setdefault("numerator", neg_pub_4)
+                payload.setdefault("denominator", max(1, len(rated_pub_4)))
+                payload.setdefault("primary_caliber", "own_rated_public_reviews")
+                payload.setdefault("primary_metric_label", "本品公开评论 1–2★ 差评占比（竞品同口径基准）")
+                if comp_rows and not payload.get("summary"):
+                    top_weak_comp = comp_rows[0]
+                    med_comp_neg = round(float(statistics.median([c["negative_rate_pct"] for c in comp_rows])), 1)
+                    own_neg_pct_4 = round((neg_pub_4 / max(1, len(rated_pub_4))) * 100.0, 1)
+                    payload["summary"] = (
+                        f"本期基于本品 {len(rated_pub_4)} 条含星级公开评论（全渠道去重已打标 {own_unique_den} 条）对标 {len(comp_rows)} 款竞品公开评论，"
+                        f"本品 1–2★ 差评率 {own_neg_pct_4:.1f}%（竞品中位 {med_comp_neg:.1f}%）；"
+                        f"当前差评暴露最突出的竞品为「{top_weak_comp['title']}」（差评率 {top_weak_comp['negative_rate_pct']:.1f}% · 均分 {top_weak_comp['avg_rating']}★），形成差异化反击窗口。"
+                    )
+                if not payload.get("action_package") and comp_rows:
+                    c_actions: List[Dict[str, Any]] = [
+                        {
+                            "title": f"针对竞品「{comp_rows[0]['title']}」高差评痛点（差评率 {comp_rows[0]['negative_rate_pct']:.1f}%）策划详情页对比表与实测视频",
+                            "priority": "P1",
+                            "handoff_target": "商品卖点与内容策划专家",
+                        }
+                    ]
+                    if len(comp_rows) >= 2:
+                        c_actions.append(
+                            {
+                                "title": f"追踪竞品「{comp_rows[1]['title']}」近期差评动向（{comp_rows[1]['negative_rate_pct']:.1f}%）并布局防御性对比关键词",
+                                "priority": "P2",
+                                "handoff_target": "品牌增长与详情页专家",
+                            }
+                        )
+                    payload["action_package"] = c_actions
+            elif template_code == 5:
+                # Report #5 (PRD §5.6): Pure Selling Point Matrix & Listing Pack from own + competitor public reviews
+                own_pub_vids = {str(v["voice_id"]) for v in own_pub_reviews}
+                own_pub_lbls = [lb for lb in own_countable_labels if str(lb["voice_id"]) in own_pub_vids]
+                own_pub_labeled_n = max(1, len({str(lb["voice_id"]) for lb in own_pub_lbls}))
+                pub_t_pos: Dict[str, Set[str]] = defaultdict(set)
+                pub_t_neg: Dict[str, Set[str]] = defaultdict(set)
+                pub_t_neu: Dict[str, Set[str]] = defaultdict(set)
+                for lb in own_pub_lbls:
+                    tid_5 = str(lb["theme_id"])
+                    vid_5 = str(lb["voice_id"])
+                    s_5 = str(lb.get("sentiment") or "neutral").lower()
+                    if s_5 == "positive":
+                        pub_t_pos[tid_5].add(vid_5)
+                    elif s_5 == "negative":
+                        pub_t_neg[tid_5].add(vid_5)
+                    else:
+                        pub_t_neu[tid_5].add(vid_5)
+                # Competitor public-review medians per theme across scoped competitors
+                comp_pub_lbls_by_prod: Dict[str, List[Mapping[str, Any]]] = defaultdict(list)
+                comp_vid_to_pid = {str(v["voice_id"]): str(v["product_id"]) for v in comp_pub_reviews}
+                for lb in countable_labels(labels):
+                    cpid_5 = comp_vid_to_pid.get(str(lb["voice_id"]))
+                    if cpid_5:
+                        comp_pub_lbls_by_prod[cpid_5].append(lb)
+                comp_pos_rates_5: Dict[str, List[float]] = defaultdict(list)
+                comp_neg_rates_5: Dict[str, List[float]] = defaultdict(list)
+                for cpid_5 in scoped_comp_ids_list:
+                    clbs = comp_pub_lbls_by_prod.get(cpid_5, [])
+                    c_tot = len({str(lb["voice_id"]) for lb in clbs})
+                    if c_tot <= 0:
+                        continue
+                    c_p: Dict[str, Set[str]] = defaultdict(set)
+                    c_n: Dict[str, Set[str]] = defaultdict(set)
+                    for lb in clbs:
+                        s_c = str(lb.get("sentiment") or "").lower()
+                        if s_c == "positive":
+                            c_p[str(lb["theme_id"])].add(str(lb["voice_id"]))
+                        elif s_c == "negative":
+                            c_n[str(lb["theme_id"])].add(str(lb["voice_id"]))
+                    for tid_5 in set(pub_t_pos.keys()) | set(c_p.keys()) | set(c_n.keys()):
+                        comp_pos_rates_5[tid_5].append(round((len(c_p[tid_5]) / c_tot) * 100.0, 1))
+                        comp_neg_rates_5[tid_5].append(round((len(c_n[tid_5]) / c_tot) * 100.0, 1))
+
+                sp_rows: List[Dict[str, Any]] = []
+                for tid_5 in set(pub_t_pos.keys()):
+                    if tid_5 in P0_HARDWARE_SAFETY_THEME_IDS or tid_5 in GENERIC_EMOTION_THEMES:
+                        continue
+                    p_n = len(pub_t_pos[tid_5])
+                    n_n = len(pub_t_neg[tid_5])
+                    u_n = len(pub_t_neu[tid_5])
+                    pol_5 = classify_theme_polarity(p_n, n_n, u_n, workspace_labeled_total=own_pub_labeled_n)
+                    if not pol_5["is_pure_advantage"]:
+                        continue
+                    own_pos_r = round((p_n / own_pub_labeled_n) * 100.0, 1)
+                    c_pos_med = round(float(statistics.median(comp_pos_rates_5[tid_5])), 1) if len(comp_pos_rates_5[tid_5]) >= 3 else None
+                    c_neg_med = round(float(statistics.median(comp_neg_rates_5[tid_5])), 1) if len(comp_neg_rates_5[tid_5]) >= 3 else None
+                    sp_rows.append(
+                        {
+                            "theme_id": tid_5,
+                            "theme_name": positive_theme_label(tid_5, theme_names.get(tid_5, tid_5)),
+                            "own_pos_count": p_n,
+                            "own_neg_count": n_n,
+                            "own_pub_labeled_n": own_pub_labeled_n,
+                            "own_pos_rate_pct": own_pos_r,
+                            "within_neg_conc_pct": pol_5["effective_neg_conc_pct"],
+                            "comp_median_pos_pct": c_pos_med,
+                            "comp_median_neg_pct": c_neg_med,
+                            "lead_pos_pp": round(own_pos_r - c_pos_med, 1) if c_pos_med is not None else None,
+                        }
+                    )
+                sp_rows.sort(key=lambda x: (-x["own_pos_rate_pct"], -x["own_pos_count"]))
+                payload["template_deep_module"] = {
+                    "module_title": f"纯净差异化卖点矩阵与竞品对比（公开评论同口径 · 本品 {own_pub_labeled_n} 条 vs {len(scoped_comp_ids_list)} 款竞品）",
+                    "selling_points": sp_rows[:6],
+                    "enhancement_note": "当前已基于本品与竞品公开评论生成纯净卖点矩阵与主图/五点优化建议；接入详情页卖点宣称表与站内问答后，将额外解锁「过度承诺雷达」与「售前顾虑缺口」模块。",
+                }
+                if sp_rows and "extra_findings" not in payload:
+                    extra_5: List[Dict[str, Any]] = []
+                    for sp in sp_rows[:3]:
+                        r_val, r_lo, r_hi = wilson_ci(sp["own_pos_count"], own_pub_labeled_n)
+                        comp_str = (
+                            f" · 竞品好评中位 {sp['comp_median_pos_pct']:.1f}%（{'领先' if (sp['lead_pos_pp'] or 0) >= 0 else '落后'} {sp['lead_pos_pp']:+.1f}pp）"
+                            if sp["comp_median_pos_pct"] is not None
+                            else ""
+                        )
+                        extra_5.append(
+                            {
+                                "title_cn": f"核心纯净卖点：{sp['theme_name']}",
+                                "metric_label": f"{sp['theme_name']} · 本品公开好评占比",
+                                "score_breakdown_cn": f"{sp['own_pos_count']} / {own_pub_labeled_n} 条公开已打标评论（主题内负面仅 {sp['within_neg_conc_pct']:.1f}%）{comp_str}",
+                                "five_tuple": {
+                                    "metric_name": f"selling_point_{sp['theme_id']}",
+                                    "value": round(r_val, 4),
+                                    "numerator": sp["own_pos_count"],
+                                    "denominator": own_pub_labeled_n,
+                                    "ci_low": round(r_lo, 6),
+                                    "ci_high": round(r_hi, 6),
+                                    "time_window": str(payload.get("time_window") or "全部时间"),
+                                    "caliber": "own_public_labeled_voices",
+                                },
+                            }
+                        )
+                    payload["extra_findings"] = extra_5
+                if sp_rows and not payload.get("summary"):
+                    top_sp = sp_rows[0]
+                    payload["summary"] = (
+                        f"本期基于本品 {own_pub_labeled_n} 条公开已打标评论与 {len(scoped_comp_ids_list)} 款竞品中位对标，"
+                        f"共筛出 {len(sp_rows)} 项纯净差异化卖点（主题内负面浓度均 ≤ 25%）；"
+                        f"首位可前置放大的核心卖点为「{top_sp['theme_name']}」（正面提及 {top_sp['own_pos_rate_pct']:.1f}% · {top_sp['own_pos_count']}/{own_pub_labeled_n}）。"
+                    )
+                if not payload.get("action_package") and sp_rows:
+                    sp_actions: List[Dict[str, Any]] = [
+                        {
+                            "title": f"主图首帧与五点首条强化「{sp_rows[0]['theme_name']}」（好评提及 {sp_rows[0]['own_pos_rate_pct']:.1f}% · 纯净卖点）",
+                            "priority": "P1",
+                            "theme_id": sp_rows[0]["theme_id"],
+                            "handoff_target": "商品卖点与内容策划专家",
+                        }
+                    ]
+                    if len(sp_rows) >= 2:
+                        sp_actions.append(
+                            {
+                                "title": f"A+ 对比场景模块前置「{sp_rows[1]['theme_name']}」（{sp_rows[1]['own_pos_count']} 条真实好评支撑）",
+                                "priority": "P2",
+                                "theme_id": sp_rows[1]["theme_id"],
+                                "handoff_target": "品牌增长与详情页专家",
+                            }
+                        )
+                    payload["action_package"] = sp_actions
+            elif template_code == 7:
+                # Report #7 (PRD §5.6): Quality Event & Monthly Review from own public reviews + private after-sales tickets
+                own_priv_7 = [v for v in own_voices if str(v.get("source_domain") or "review").lower() not in PUBLIC_SOURCE_DOMAINS]
+                own_priv_vids_7 = {str(v["voice_id"]) for v in own_priv_7}
+                priv_labeled_vids_7 = {str(lb["voice_id"]) for lb in own_countable_labels if str(lb["voice_id"]) in own_priv_vids_7}
+                priv_neg_vids_7 = {
+                    str(lb["voice_id"])
+                    for lb in own_countable_labels
+                    if str(lb["voice_id"]) in own_priv_vids_7 and str(lb.get("sentiment") or "").lower() == "negative"
+                }
+                p0_themes_7 = sorted(
+                    [t for t in (payload.get("themes") or []) if t.get("is_safety") and int(t.get("negative_count") or 0) > 0],
+                    key=lambda t: -int(t.get("negative_count") or 0),
+                )
+                qual_themes_7 = sorted(
+                    [
+                        t for t in (payload.get("themes") or [])
+                        if str(t.get("theme_id") or "").startswith("THM-PQ-") and int(t.get("negative_count") or 0) > 0
+                    ],
+                    key=lambda t: (0 if t.get("is_safety") else 1, -int(t.get("negative_count") or 0)),
+                )[:6]
+                p0_total_vids_7 = {
+                    str(lb["voice_id"])
+                    for lb in own_countable_labels
+                    if str(lb["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and str(lb.get("sentiment") or "").lower() != "positive"
+                }
+                payload["template_deep_module"] = {
+                    "module_title": f"质量缺陷、P0 安全事件与私有售后工单复盘（去重样本 {own_unique_den} 条 · 私有工单 {len(own_priv_7)} 条）",
+                    "p0_safety_count": len(p0_total_vids_7),
+                    "private_ticket_count": len(own_priv_7),
+                    "private_negative_count": len(priv_neg_vids_7),
+                    "quality_themes": [
+                        {
+                            "theme_id": str(qt["theme_id"]),
+                            "theme_name": str(qt["name_cn"]),
+                            "is_safety": bool(qt.get("is_safety")),
+                            "negative_count": int(qt["negative_count"]),
+                            "rate_pct": round((int(qt["negative_count"]) / own_unique_den) * 100.0, 2),
+                        }
+                        for qt in qual_themes_7
+                    ],
+                    "enhancement_note": "当前已基于本品公开评论与私有客服工单生成质量事件复盘；接入生产批次表、物流履约异常表与单品成本表后，将额外解锁「批次 RR 异常定位」与「质量财务损失估算」模块。",
+                }
+                if "extra_findings" not in payload:
+                    extra_7: List[Dict[str, Any]] = []
+                    if p0_total_vids_7:
+                        r_p0, lo_p0, hi_p0 = wilson_ci(len(p0_total_vids_7), own_unique_den)
+                        p0_names_7 = "、".join(theme_short_name(str(pt["theme_id"]), str(pt["name_cn"])) for pt in p0_themes_7[:3])
+                        extra_7.append(
+                            {
+                                "title_cn": f"活跃 P0 硬件安全隐患总占比（{p0_names_7}）",
+                                "metric_label": "活跃 P0 安全隐患去重占比",
+                                "score_breakdown_cn": f"共 {len(p0_total_vids_7)} / {own_unique_den} 条全渠道去重已打标原话命中 {len(p0_themes_7)} 类硬件/人身安全红线",
+                                "five_tuple": {
+                                    "metric_name": "p0_safety_incident_rate",
+                                    "value": round(r_p0, 4),
+                                    "numerator": len(p0_total_vids_7),
+                                    "denominator": own_unique_den,
+                                    "ci_low": round(lo_p0, 6),
+                                    "ci_high": round(hi_p0, 6),
+                                    "time_window": str(payload.get("time_window") or "全部时间"),
+                                    "caliber": "unique_labeled_voices",
+                                },
+                            }
+                        )
+                    non_p0_q7 = [qt for qt in qual_themes_7 if not qt.get("is_safety")]
+                    if non_p0_q7:
+                        q0 = non_p0_q7[0]
+                        q0_n = int(q0["negative_count"])
+                        r_q0, lo_q0, hi_q0 = wilson_ci(q0_n, own_unique_den)
+                        extra_7.append(
+                            {
+                                "title_cn": f"头号非 P0 硬件质量缺陷：{q0['name_cn']}",
+                                "metric_label": f"{q0['name_cn']} · 全渠道负面占比",
+                                "score_breakdown_cn": f"{q0_n} / {own_unique_den} 条全渠道去重已打标原话",
+                                "five_tuple": {
+                                    "metric_name": "top_quality_defect_rate",
+                                    "value": round(r_q0, 4),
+                                    "numerator": q0_n,
+                                    "denominator": own_unique_den,
+                                    "ci_low": round(lo_q0, 6),
+                                    "ci_high": round(hi_q0, 6),
+                                    "time_window": str(payload.get("time_window") or "全部时间"),
+                                    "caliber": "unique_labeled_voices",
+                                },
+                            }
+                        )
+                    if own_priv_7:
+                        priv_den_7 = max(1, len(priv_labeled_vids_7) if priv_labeled_vids_7 else len(own_priv_7))
+                        r_pr, lo_pr, hi_pr = wilson_ci(len(priv_neg_vids_7), priv_den_7)
+                        extra_7.append(
+                            {
+                                "title_cn": "私有售后工单质量/负面诉求占比",
+                                "metric_label": "私有售后工单负面诉求占比",
+                                "score_breakdown_cn": f"{len(priv_neg_vids_7)} / {priv_den_7} 条已打标私有工单（私有售后总计 {len(own_priv_7)} 条）",
+                                "five_tuple": {
+                                    "metric_name": "private_ticket_negative_rate",
+                                    "value": round(r_pr, 4),
+                                    "numerator": len(priv_neg_vids_7),
+                                    "denominator": priv_den_7,
+                                    "ci_low": round(lo_pr, 6),
+                                    "ci_high": round(hi_pr, 6),
+                                    "time_window": str(payload.get("time_window") or "全部时间"),
+                                    "caliber": "own_private_labeled_voices",
+                                },
+                            }
+                        )
+                    if extra_7:
+                        payload["extra_findings"] = extra_7
+                if not payload.get("summary") and (qual_themes_7 or own_priv_7):
+                    top_q_name = non_p0_q7[0]["name_cn"] if (qual_themes_7 and [qt for qt in qual_themes_7 if not qt.get("is_safety")]) else (qual_themes_7[0]["name_cn"] if qual_themes_7 else "核心质量")
+                    top_q_n = int([qt for qt in qual_themes_7 if not qt.get("is_safety")][0]["negative_count"]) if [qt for qt in qual_themes_7 if not qt.get("is_safety")] else 0
+                    payload["summary"] = (
+                        f"本期质量复盘覆盖本品 {own_unique_den} 条全渠道去重已打标声音（含私有售后工单 {len(own_priv_7)} 条，其中负面诉求 {len(priv_neg_vids_7)} 条）："
+                        f"监测到 {len(p0_themes_7)} 类活跃 P0 硬件安全隐患（去重 {len(p0_total_vids_7)} 条），"
+                        f"头号常规质量缺陷为「{top_q_name}」（{top_q_n} 条负面）。"
+                    )
+                if not payload.get("action_package"):
+                    q_actions: List[Dict[str, Any]] = []
+                    for pt in p0_themes_7[:2]:
+                        q_actions.append(
+                            {
+                                "title": f"P0 安全应急排查与批次追溯：{pt['name_cn']}（{int(pt['negative_count'])} 条高危原话）",
+                                "priority": "P0",
+                                "theme_id": pt["theme_id"],
+                                "handoff_target": "产品安全与客诉响应专家",
+                            }
+                        )
+                    for qt in [x for x in qual_themes_7 if not x.get("is_safety")][:2]:
+                        q_actions.append(
+                            {
+                                "title": f"产线品控与可靠性整改：{qt['name_cn']}（全渠道负面 {int(qt['negative_count'])} 条）",
+                                "priority": "P1",
+                                "theme_id": qt["theme_id"],
+                                "handoff_target": "品控与产品改良专家",
+                            }
+                        )
+                    if own_priv_7:
+                        q_actions.append(
+                            {
+                                "title": f"针对 {len(priv_neg_vids_7)} 条私有售后负面工单升级客服排障话术与快换方案",
+                                "priority": "P1",
+                                "handoff_target": "客服体验与退货减损专家",
+                            }
+                        )
+                    if q_actions:
+                        payload["action_package"] = q_actions
 
         if template_code == 3:
             # NPS is a per-product metric on rated own voices; matches Overview & Product Detail 100%
@@ -1594,19 +2107,19 @@ class VocApiRouter:
                 top_neg_t = max(payload["themes"], key=lambda t: int(t.get("negative_count") or 0))
                 if int(top_neg_t.get("negative_count") or 0) > 0:
                     neg_n = int(top_neg_t["negative_count"])
-                    neg_r = round(neg_n / own_unique_den, 4)
+                    neg_r, neg_lo, neg_hi = wilson_ci(neg_n, own_unique_den)
                     extra_fs.append(
                         {
                             "title_cn": f"首要负向拉低：{top_neg_t['name_cn']}",
                             "metric_label": f"{top_neg_t['name_cn']} · 全渠道去重负面占比",
-                            "score_breakdown_cn": f"{neg_n} / {own_unique_den} 条全渠道去重已打标样本（与第 3 段分母完全一致）",
+                            "score_breakdown_cn": f"{neg_n} / {own_unique_den} 条全渠道去重已打标样本（与第 3 段分母及 95% 置信区间完全一致）",
                             "five_tuple": {
                                 "metric_name": "top_nps_detractor_rate",
-                                "value": neg_r,
+                                "value": round(neg_r, 4),
                                 "numerator": neg_n,
                                 "denominator": own_unique_den,
-                                "ci_low": max(0.0, round(neg_r - 0.03, 4)),
-                                "ci_high": min(1.0, round(neg_r + 0.03, 4)),
+                                "ci_low": round(neg_lo, 6),
+                                "ci_high": round(neg_hi, 6),
                                 "time_window": str(payload.get("time_window") or "全部时间"),
                                 "caliber": "unique_labeled_voices",
                             },
@@ -1616,19 +2129,19 @@ class VocApiRouter:
                 if concrete_pos_ts:
                     top_pos_t = max(concrete_pos_ts, key=lambda t: int(t.get("positive_count") or 0))
                     pos_n = int(top_pos_t["positive_count"])
-                    pos_r = round(pos_n / own_unique_den, 4)
+                    pos_r, pos_lo, pos_hi = wilson_ci(pos_n, own_unique_den)
                     extra_fs.append(
                         {
                             "title_cn": f"核心正向拉升：{positive_theme_label(str(top_pos_t['theme_id']), str(top_pos_t['name_cn']))}",
                             "metric_label": f"{positive_theme_label(str(top_pos_t['theme_id']), str(top_pos_t['name_cn']))} · 全渠道去重正面占比",
-                            "score_breakdown_cn": f"{pos_n} / {own_unique_den} 条全渠道去重已打标样本",
+                            "score_breakdown_cn": f"{pos_n} / {own_unique_den} 条全渠道去重已打标样本（Wilson 95% 置信区间）",
                             "five_tuple": {
                                 "metric_name": "top_nps_driver_rate",
-                                "value": pos_r,
+                                "value": round(pos_r, 4),
                                 "numerator": pos_n,
                                 "denominator": own_unique_den,
-                                "ci_low": max(0.0, round(pos_r - 0.03, 4)),
-                                "ci_high": min(1.0, round(pos_r + 0.03, 4)),
+                                "ci_low": round(pos_lo, 6),
+                                "ci_high": round(pos_hi, 6),
                                 "time_window": str(payload.get("time_window") or "全部时间"),
                                 "caliber": "unique_labeled_voices",
                             },
@@ -1636,10 +2149,10 @@ class VocApiRouter:
                     )
                 payload["extra_findings"] = extra_fs
         elif template_code in (2, 4, 6):
-            own_rated = [v for v in own_voices if v.get("rating") is not None]
+            own_rated = [v for v in own_pub_reviews if v.get("rating") is not None]
             payload.setdefault("numerator", sum(1 for v in own_rated if float(v["rating"]) <= 2.0))
             payload.setdefault("denominator", max(1, len(own_rated)))
-            payload.setdefault("primary_caliber", "own_rated_voices")
+            payload.setdefault("primary_caliber", "own_rated_public_reviews")
 
         payload = hydrate_report_payload_from_tables(
             self.db,
@@ -2417,6 +2930,8 @@ class VocApiRouter:
             tiers = [("标准", "标准"), ("深度", "深度"), ("全量", "全量")]
             templates_out = []
             for code, tpl in sorted(REPORT_TEMPLATES.items()):
+                readiness = _readiness_for(code)
+                is_blocked = readiness["readiness_status"] == "blocked"
                 tier_rows = []
                 for key, label in tiers:
                     q = quote_report_billing(self.db, tenant_id, workspace_id, code, tier=key)
@@ -2424,7 +2939,7 @@ class VocApiRouter:
                         {
                             "tier": key,
                             "label_cn": label,
-                            "available": q["available"],
+                            "available": bool(q["available"] and not is_blocked),
                             "catalog_credits_price": q["catalog_credits_price"],
                             "effective_credits_price": q["effective_credits_price"],
                             "is_first_free": q["is_first_free"],
@@ -2436,7 +2951,7 @@ class VocApiRouter:
                         "template_code": code,
                         "name_cn": tpl["name_cn"],
                         "tiers": tier_rows,
-                        **_readiness_for(code),
+                        **readiness,
                     }
                 )
             return 200, {

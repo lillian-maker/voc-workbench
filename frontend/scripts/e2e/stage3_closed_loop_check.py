@@ -102,9 +102,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p1_c1_text = p1_card1.inner_text()
             p1_c2_text = p1_card2.inner_text()
             runner.check(
-                "漏洞 1.2：密封渗漏（公开评论 3/38=7.9% vs 竞品中位 12.50%）显示「公开评论优于竞品中位 4.6pp」且无重复 21 天上升标签",
-                "10.42%" in p1_c1_text
-                and "5 / 48 条可计数样本" in p1_c1_text
+                "漏洞 1.2：密封渗漏（公开同口径 7.89% 3/38 vs 竞品中位 12.50%，附全渠道 10.42%）显示「公开评论优于竞品中位 4.6pp」且无重复 21 天上升标签",
+                "7.89%" in p1_c1_text
+                and "3 / 38 条公开评论" in p1_c1_text
+                and "10.42%" in p1_c1_text
+                and "5 / 48" in p1_c1_text
                 and "竞品公开评论中位 12.50%" in p1_c1_text
                 and "公开评论优于竞品中位 4.6pp" in p1_c1_text
                 and "差于竞品" not in p1_c1_text
@@ -114,9 +116,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 p1_c1_text.replace("\n", " ")[:240],
             )
             runner.check(
-                "漏洞 1.2：核心功能失效（公开评论 4/38=10.5% vs 竞品中位 12.50%）显示「公开评论优于竞品中位 2.0pp」同口径自洽",
-                "14.58%" in p1_c2_text
-                and "7 / 48 条可计数样本" in p1_c2_text
+                "漏洞 1.2：核心功能失效（公开同口径 10.53% 4/38 vs 竞品中位 12.50%，附全渠道 14.58%）显示「公开评论优于竞品中位 2.0pp」同口径自洽",
+                "10.53%" in p1_c2_text
+                and "4 / 38 条公开评论" in p1_c2_text
+                and "14.58%" in p1_c2_text
+                and "7 / 48" in p1_c2_text
                 and "竞品公开评论中位 12.50%" in p1_c2_text
                 and "公开评论优于竞品中位 2.0pp" in p1_c2_text,
                 p1_c2_text.replace("\n", " ")[:240],

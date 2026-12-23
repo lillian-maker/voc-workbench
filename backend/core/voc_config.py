@@ -128,7 +128,7 @@ SUBCLUSTER_CONFIG: Dict[str, Any] = {
     "min_theme_voices": 5,
     "min_cluster_voices": 2,
     "max_clusters": 5,
-    "max_other_share": 0.50,
+    "max_other_share": 0.25,
 }
 
 # ============================================================================

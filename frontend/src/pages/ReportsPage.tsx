@@ -264,6 +264,7 @@ export const ReportsPage: React.FC<Props> = ({
   const [includeUnconnectedPlan, setIncludeUnconnectedPlan] = useState(false);
   const [selectedSnippetIds, setSelectedSnippetIds] = useState<Record<string, boolean>>({});
   const [showAllReportQuotes, setShowAllReportQuotes] = useState(false);
+  const [expandedReportQuotes, setExpandedReportQuotes] = useState<Record<string, boolean>>({});
   const [showSampleStructure, setShowSampleStructure] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generateFailure, setGenerateFailure] = useState<FailureKind | null>(null);
@@ -767,40 +768,156 @@ export const ReportsPage: React.FC<Props> = ({
                 s.重点主题与原话.template_deep_module.brand_association_keywords.length > 0 && (
                   <div className="row" style={{ gap: 6, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
                     <span style={{ color: 'var(--ink-muted)' }}>品牌高频联想词：</span>
-                    {(s.重点主题与原话.template_deep_module.brand_association_keywords as { term: string; count: number }[]).map(
-                      (kw) => (
-                        <span key={kw.term} className="badge badge-neutral">
-                          {kw.term}（{kw.count}）
-                        </span>
-                      )
-                    )}
+                    {(
+                      s.重点主题与原话.template_deep_module.brand_association_keywords as {
+                        theme_id?: string;
+                        keyword_cn?: string;
+                        term?: string;
+                        positive_mentions?: number;
+                        total_mentions?: number;
+                        count?: number;
+                      }[]
+                    )
+                      .map((kw, idx) => {
+                        const label = (kw.keyword_cn ?? kw.term ?? '').trim();
+                        const cnt = kw.positive_mentions ?? kw.total_mentions ?? kw.count;
+                        if (!label) return null;
+                        return (
+                          <span key={`${kw.theme_id ?? label}-${idx}`} className="badge badge-neutral">
+                            {label}
+                            {cnt !== undefined && cnt !== null ? `（${cnt}）` : ''}
+                          </span>
+                        );
+                      })
+                      .filter(Boolean)}
                   </div>
                 )}
               {Array.isArray(s.重点主题与原话.template_deep_module.controversy_topics) &&
                 s.重点主题与原话.template_deep_module.controversy_topics.length > 0 && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                     <strong>核心争议与风险聚焦：</strong>
-                    {(s.重点主题与原话.template_deep_module.controversy_topics as { topic: string; negative_count: number; positive_count: number }[])
-                      .map((ct) => `${ct.topic}（负 ${ct.negative_count} / 正 ${ct.positive_count}）`)
+                    {(
+                      s.重点主题与原话.template_deep_module.controversy_topics as {
+                        theme_name?: string;
+                        topic?: string;
+                        negative?: number;
+                        negative_count?: number;
+                        positive?: number;
+                        positive_count?: number;
+                      }[]
+                    )
+                      .map((ct) => {
+                        const topicName = (ct.theme_name ?? ct.topic ?? '').trim();
+                        if (!topicName) return '';
+                        const negN = ct.negative ?? ct.negative_count ?? 0;
+                        const posN = ct.positive ?? ct.positive_count ?? 0;
+                        return `${topicName}（负 ${negN} / 正 ${posN}）`;
+                      })
+                      .filter(Boolean)
                       .join(' · ')}
+                  </div>
+                )}
+              {typeof s.重点主题与原话.template_deep_module.competitor_mindshare_note === 'string' &&
+                s.重点主题与原话.template_deep_module.competitor_mindshare_note && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                    {s.重点主题与原话.template_deep_module.competitor_mindshare_note}
                   </div>
                 )}
               {Array.isArray(s.重点主题与原话.template_deep_module.competitor_mindshare) &&
                 s.重点主题与原话.template_deep_module.competitor_mindshare.length > 0 && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                     <strong>站外竞品心智对比：</strong>
-                    {(s.重点主题与原话.template_deep_module.competitor_mindshare as { brand: string; mentions: number }[])
-                      .map((cm) => `${cm.brand}（${cm.mentions} 次）`)
+                    {(s.重点主题与原话.template_deep_module.competitor_mindshare as { brand?: string; mentions?: number }[])
+                      .filter((cm) => Boolean(cm.brand))
+                      .map((cm) => `${cm.brand}（${cm.mentions ?? 0} 次）`)
                       .join(' · ')}
                   </div>
                 )}
-              {Array.isArray(s.重点主题与原话.template_deep_module.site_rows) &&
-                s.重点主题与原话.template_deep_module.site_rows.length > 0 && (
+              {Array.isArray(s.重点主题与原话.template_deep_module.sites ?? s.重点主题与原话.template_deep_module.site_rows) &&
+                ((s.重点主题与原话.template_deep_module.sites ?? s.重点主题与原话.template_deep_module.site_rows) as unknown[]).length > 0 && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                     <strong>多站点对比摘要：</strong>
-                    {(s.重点主题与原话.template_deep_module.site_rows as { country_code: string; samples: number; avg_rating?: number | null }[])
-                      .slice(0, 6)
-                      .map((sr) => `${sr.country_code} 站（${sr.samples} 条${sr.avg_rating ? ` · ${sr.avg_rating}★` : ''}）`)
+                    {(
+                      (s.重点主题与原话.template_deep_module.sites ??
+                        s.重点主题与原话.template_deep_module.site_rows) as {
+                        country_code?: string;
+                        samples?: number;
+                        avg_rating?: number | null;
+                        negative_rate_pct?: number | null;
+                        small_sample?: boolean;
+                      }[]
+                    )
+                      .filter((sr) => Boolean(sr.country_code))
+                      .slice(0, 8)
+                      .map(
+                        (sr) =>
+                          `${sr.country_code} 站（${sr.samples ?? 0} 条${sr.avg_rating != null ? ` · ${sr.avg_rating}★` : ''}${
+                            sr.negative_rate_pct != null ? ` · 差评 ${sr.negative_rate_pct}%` : sr.small_sample ? ' · 小样本' : ''
+                          }）`
+                      )
+                      .join(' · ')}
+                  </div>
+                )}
+              {Array.isArray(s.重点主题与原话.template_deep_module.competitor_rankings) &&
+                s.重点主题与原话.template_deep_module.competitor_rankings.length > 0 && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    <strong>竞品公开口碑对比：</strong>
+                    {(
+                      s.重点主题与原话.template_deep_module.competitor_rankings as {
+                        title?: string;
+                        samples?: number;
+                        avg_rating?: number | null;
+                        negative_rate_pct?: number | null;
+                      }[]
+                    )
+                      .filter((cr) => Boolean(cr.title))
+                      .map(
+                        (cr) =>
+                          `${cr.title}（${cr.samples ?? 0} 条 · ${cr.avg_rating ?? '—'}★ · 差评率 ${cr.negative_rate_pct ?? 0}%）`
+                      )
+                      .join(' · ')}
+                  </div>
+                )}
+              {Array.isArray(s.重点主题与原话.template_deep_module.selling_points) &&
+                s.重点主题与原话.template_deep_module.selling_points.length > 0 && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    <strong>纯净差异化卖点矩阵：</strong>
+                    {(
+                      s.重点主题与原话.template_deep_module.selling_points as {
+                        theme_name?: string;
+                        own_pos_rate_pct?: number;
+                        own_pos_count?: number;
+                        own_pub_labeled_n?: number;
+                        comp_median_pos_pct?: number | null;
+                      }[]
+                    )
+                      .filter((sp) => Boolean(sp.theme_name))
+                      .map(
+                        (sp) =>
+                          `${sp.theme_name}（本品好评 ${sp.own_pos_rate_pct ?? 0}% · ${sp.own_pos_count ?? 0}/${sp.own_pub_labeled_n ?? 0}${
+                            sp.comp_median_pos_pct != null ? ` vs 竞品中位 ${sp.comp_median_pos_pct}%` : ''
+                          }）`
+                      )
+                      .join(' · ')}
+                  </div>
+                )}
+              {Array.isArray(s.重点主题与原话.template_deep_module.quality_themes) &&
+                s.重点主题与原话.template_deep_module.quality_themes.length > 0 && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    <strong>核心质量缺陷与安全事件：</strong>
+                    {(
+                      s.重点主题与原话.template_deep_module.quality_themes as {
+                        theme_name?: string;
+                        is_safety?: boolean;
+                        negative_count?: number;
+                        rate_pct?: number;
+                      }[]
+                    )
+                      .filter((qt) => Boolean(qt.theme_name))
+                      .map(
+                        (qt) =>
+                          `${qt.is_safety ? '[P0] ' : ''}${qt.theme_name}（${qt.negative_count ?? 0} 条 · ${qt.rate_pct ?? 0}%）`
+                      )
                       .join(' · ')}
                   </div>
                 )}
@@ -808,9 +925,16 @@ export const ReportsPage: React.FC<Props> = ({
                 s.重点主题与原话.template_deep_module.weekly_movers.length > 0 && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                     <strong>近期重点波动议题：</strong>
-                    {(s.重点主题与原话.template_deep_module.weekly_movers as { theme_name: string; delta_text: string }[])
-                      .map((wm) => `${wm.theme_name}（${wm.delta_text}）`)
+                    {(s.重点主题与原话.template_deep_module.weekly_movers as { theme_name?: string; delta_text?: string }[])
+                      .filter((wm) => Boolean(wm.theme_name))
+                      .map((wm) => `${wm.theme_name}（${wm.delta_text ?? ''}）`)
                       .join(' · ')}
+                  </div>
+                )}
+              {typeof s.重点主题与原话.template_deep_module.enhancement_note === 'string' &&
+                s.重点主题与原话.template_deep_module.enhancement_note && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                    {s.重点主题与原话.template_deep_module.enhancement_note}
                   </div>
                 )}
             </div>
@@ -832,37 +956,61 @@ export const ReportsPage: React.FC<Props> = ({
             )}
           </div>
           <div className="stack-sm">
-            {(showAllReportQuotes ? s.重点主题与原话.quotes : s.重点主题与原话.quotes.slice(0, 15)).map((q) => (
-              <div key={q.voice_id} className="quote-card">
-                <div className="quote-meta">
-                  <span>
-                    {(q.product_label || q.product_title) && (
-                      <span
-                        className={`badge ${q.is_own === false ? 'badge-neutral' : 'badge-info'}`}
-                        style={{ marginRight: 6, fontSize: 11 }}
-                      >
-                        {q.product_label || `${q.is_own === false ? '竞品' : '本品'} · ${q.product_title}`}
-                      </span>
-                    )}
-                    <strong>{q.source_domain_cn || q.platform_label || '公开评论'}</strong>
-                    {q.country_code ? ` · ${q.country_code} 站` : ''}
-                    {q.lang_cn ? ` · ${q.lang_cn}` : ''}
-                    {q.theme_name ? ` · ${q.theme_name}` : ''}
-                  </span>
-                  <span>
-                    {q.rating !== null && q.rating !== undefined ? `${q.rating}★ · ` : '无星级 · '}
-                    {(q.occurred_at || '').slice(0, 10)}
-                  </span>
-                </div>
-                <p className="quote-original">{q.content_redacted}</p>
-                {q.translated_zh && q.translated_zh !== q.content_redacted && (
-                  <p className="quote-zh">
-                    <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[中文对照]</span>
-                    {q.translated_zh}
+            {(showAllReportQuotes ? s.重点主题与原话.quotes : s.重点主题与原话.quotes.slice(0, 15)).map((q) => {
+              const isLongQuote =
+                (q.content_redacted?.length ?? 0) > 160 || (q.translated_zh?.length ?? 0) > 140;
+              const isExpanded = Boolean(expandedReportQuotes[q.voice_id]);
+              return (
+                <div key={q.voice_id} className="quote-card">
+                  <div className="quote-meta">
+                    <span>
+                      {(q.product_label || q.product_title) && (
+                        <span
+                          className={`badge ${q.is_own === false ? 'badge-neutral' : 'badge-info'}`}
+                          style={{ marginRight: 6, fontSize: 11 }}
+                        >
+                          {q.product_label || `${q.is_own === false ? '竞品' : '本品'} · ${q.product_title}`}
+                        </span>
+                      )}
+                      <strong>{q.source_domain_cn || q.platform_label || '公开评论'}</strong>
+                      {q.country_code ? ` · ${q.country_code} 站` : ''}
+                      {q.lang_cn ? ` · ${q.lang_cn}` : ''}
+                      {q.theme_name ? ` · ${q.theme_name}` : ''}
+                    </span>
+                    <span>
+                      {q.rating !== null && q.rating !== undefined ? `${q.rating}★ · ` : '无星级 · '}
+                      {(q.occurred_at || '').slice(0, 10)}
+                    </span>
+                  </div>
+                  <p className={`quote-original${isLongQuote && !isExpanded ? ' quote-clamp-3' : ''}`}>
+                    {q.content_redacted}
                   </p>
-                )}
-              </div>
-            ))}
+                  {q.translated_zh && q.translated_zh !== q.content_redacted && (
+                    <p className={`quote-zh${isLongQuote && !isExpanded ? ' quote-clamp-3' : ''}`}>
+                      <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[中文对照]</span>
+                      {q.translated_zh}
+                    </p>
+                  )}
+                  {isLongQuote && (
+                    <div style={{ marginTop: 4 }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm no-print"
+                        style={{ padding: '2px 6px', fontSize: 11, minHeight: 22 }}
+                        onClick={() =>
+                          setExpandedReportQuotes((prev) => ({
+                            ...prev,
+                            [q.voice_id]: !prev[q.voice_id],
+                          }))
+                        }
+                      >
+                        {isExpanded ? '收起全文' : '展开全文'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </section>
 

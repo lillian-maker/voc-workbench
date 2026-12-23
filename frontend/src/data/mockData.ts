@@ -70,6 +70,9 @@ export interface FindingItem {
   oneStarSharePct?: number | null;
   csStarSummaryCn?: string;
   ownPublicRatePct?: number | null;
+  ownPublicNumerator?: number | null;
+  ownPublicDenominator?: number | null;
+  ownPublicCiPct?: [number, number] | null;
   compBenchmarkCaliberCn?: string;
   insufficientSample?: boolean;
   isSample?: boolean;

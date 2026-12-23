@@ -565,10 +565,40 @@ export const FindingDrawer: React.FC<Props> = ({
             {finding.title}
           </h2>
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }} data-testid="drawer-header-subtitle">
-            {finding.insufficientSample ? '样本不足' : `${finding.metric.rateLabel} ${finding.metric.rate}`} ·{' '}
-            {finding.metric.numerator} / {finding.metric.denominator} 条可计数样本
-            {sources.length > 0 ? ` · ${sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ')}` : ''}
-            {cleanedPriorityReason ? ` · ${cleanedPriorityReason}` : ''}
+            {(() => {
+              const showPubHeader =
+                !isOpportunity &&
+                !finding.insufficientSample &&
+                finding.competitorMedianRatePct !== null &&
+                finding.competitorMedianRatePct !== undefined &&
+                finding.ownPublicRatePct !== null &&
+                finding.ownPublicRatePct !== undefined &&
+                finding.ownPublicNumerator !== null &&
+                finding.ownPublicNumerator !== undefined &&
+                finding.ownPublicDenominator !== null &&
+                finding.ownPublicDenominator !== undefined &&
+                finding.ownPublicDenominator > 0 &&
+                finding.ownPublicDenominator !== finding.metric.denominator;
+              if (showPubHeader) {
+                return (
+                  <>
+                    {`${finding.metric.rateLabel}（公开同口径） ${finding.ownPublicRatePct!.toFixed(2)}% · ${finding.ownPublicNumerator} / ${finding.ownPublicDenominator} 条公开评论`}
+                    {` · 竞品中位 ${finding.competitorMedianRatePct!.toFixed(2)}%`}
+                    {` · 全渠道 ${finding.metric.rate}（${finding.metric.numerator}/${finding.metric.denominator}）`}
+                    {sources.length > 0 ? ` · ${sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ')}` : ''}
+                    {cleanedPriorityReason ? ` · ${cleanedPriorityReason}` : ''}
+                  </>
+                );
+              }
+              return (
+                <>
+                  {finding.insufficientSample ? '样本不足' : `${finding.metric.rateLabel} ${finding.metric.rate}`} ·{' '}
+                  {finding.metric.numerator} / {finding.metric.denominator} 条可计数样本
+                  {sources.length > 0 ? ` · ${sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ')}` : ''}
+                  {cleanedPriorityReason ? ` · ${cleanedPriorityReason}` : ''}
+                </>
+              );
+            })()}
           </div>
         </div>
         <button
@@ -593,12 +623,26 @@ export const FindingDrawer: React.FC<Props> = ({
                 (s.step === 2 && (confirmedCause || currentStep >= 3) && !isStep2Rejected) ||
                 (s.step === 3 && (currentStep >= 4 || isClosedImproved)) ||
                 (s.step === 4 && isClosedImproved);
-              const active = !done && (isStep2Rejected || s.step === currentStep);
+              // PRD v1.3 P2-01: Keep clear active focus on the step corresponding to the viewed tab even after step 1/2 are done
+              const tabFocusStep =
+                activeTab === 'handoff' ? 3 : activeTab === 'quotes' ? 2 : confirmedCause ? 2 : 1;
+              const isLifecycleActive = !done && (isStep2Rejected || s.step === currentStep);
+              const isCurrentViewFocus = s.step === tabFocusStep;
+              const active = isLifecycleActive || isCurrentViewFocus;
               let stateText = '待进行';
               if (isStep2Rejected) {
                 stateText = '已标记有误';
               } else if (done) {
-                stateText = s.step === 2 ? '已确认（已完成）' : s.step === 4 ? '口碑已改善' : '已完成';
+                stateText =
+                  s.step === 2
+                    ? isCurrentViewFocus
+                      ? '已确认（已完成）· 查看中'
+                      : '已确认（已完成）'
+                    : s.step === 4
+                      ? '口碑已改善'
+                      : isCurrentViewFocus
+                        ? '已完成 · 查看中'
+                        : '已完成';
               } else if (s.step === 3 && (isActiveHandedOff || currentStep === 3)) {
                 stateText = finding.actionStatusLabel ? `已交接 · ${finding.actionStatusLabel}` : '已交接';
               } else if (active) {
@@ -607,8 +651,8 @@ export const FindingDrawer: React.FC<Props> = ({
               return (
                 <li
                   key={s.step}
-                  className={`drawer-step ${done ? 'is-done' : active ? 'is-active' : ''}`}
-                  aria-current={active ? 'step' : undefined}
+                  className={`drawer-step ${done ? 'is-done' : ''}${active ? ' is-active' : ''}`}
+                  aria-current={isCurrentViewFocus || isLifecycleActive ? 'step' : undefined}
                 >
                   <span className="drawer-step-label">{s.label}</span>
                   <span

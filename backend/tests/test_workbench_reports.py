@@ -73,20 +73,32 @@ class WorkbenchReportsTest(unittest.TestCase):
         self.assertTrue(themes and all("name_cn" in t for t in themes))
 
     def test_seller_facing_sections_have_no_internal_codes(self) -> None:
-        for code in range(1, 9):
+        # Templates 1,2,3,4,5,7 have required data on WarmSprout demo and MUST publish cleanly with 0 forbidden words;
+        # Templates 6 (social) and 8 (AI visibility) have no required sources connected and MUST be hard-blocked (422).
+        for code in (1, 2, 3, 4, 5, 7):
             st, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": code})
-            self.assertEqual(st, 200)
+            self.assertEqual(st, 200, (code, res))
             sections = dict(res["body"]["sections"])
             sections["口径与局限声明"] = sections["口径与局限声明"]["disclaimers"]
             text = json.dumps(sections, ensure_ascii=False)
             for word in _SELLER_FORBIDDEN:
                 self.assertNotIn(word, text, (code, word))
+        for blocked_code in (6, 8):
+            stb, _ = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": blocked_code})
+            self.assertEqual(stb, 422, blocked_code)
 
     def test_missing_source_is_stated_not_hidden(self) -> None:
-        # Templates 7 (fulfillment/batches) and 8 (AI visibility) have unconnected required sources on demo workspace
-        for code in (7, 8):
-            _, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": code})
-            self.assertIn("数据源尚未接入", res["body"]["sections"]["结论摘要"]["summary"])
+        # Template 7 has public reviews + private after-sales tickets (PRD 5.6 required sources satisfied):
+        # generates a real quality review while transparently stating batch/logistics enhancements are pending.
+        st7, res7 = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 7})
+        self.assertEqual(st7, 200, res7)
+        s7 = res7["body"]["sections"]
+        self.assertNotIn("暂无结论", s7["结论摘要"]["summary"])
+        enh_note = str((s7["重点主题与原话"].get("template_deep_module") or {}).get("enhancement_note") or "")
+        self.assertIn("批次", enh_note)
+        # Template 8 (AI visibility) lacks required source -> blocked in catalogue AND hard-blocked on generate (422)
+        st8, res8 = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 8})
+        self.assertEqual(st8, 422, res8)
 
     def test_list_detail_and_errors(self) -> None:
         self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 2})

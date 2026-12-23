@@ -28,7 +28,14 @@ from ..core.publish_gates import (
     register_claims,
 )
 from ..core.text_clean import has_chinese_chars, validate_translation_zh
-from ..core.voc_config import REPORT_OPP_TIER_CN, REPORT_TIER_SPECS, REPORT_WINDOW_DECOUPLED, localize_domain
+from ..core.voc_config import (
+    GENERIC_EMOTION_THEMES,
+    REPORT_OPP_TIER_CN,
+    REPORT_TIER_SPECS,
+    REPORT_WINDOW_DECOUPLED,
+    localize_domain,
+    theme_benefit_name,
+)
 
 
 class BudgetCircuitBreakerError(RuntimeError):
@@ -149,7 +156,7 @@ SUBSCRIPTION_TIER_SPECS: Dict[str, Dict[str, Any]] = {
     },
 }
 
-PRICING_PENDING_NOTE = "【待确认 T1】正式定价待确定，所有订阅档位与按份计费均从 price_catalog 动态读取"
+PRICING_PENDING_NOTE = "正式定价以订阅方案页公示为准，所有订阅档位与按份计费均从价格目录动态读取"
 
 # N11 User Tiers -> decoupled from time_window (PRD 【待定-04】 Scheme A)
 BUDGET_TIERS: Dict[str, Dict[str, Any]] = {
@@ -270,12 +277,12 @@ def run_report_publish_self_checks_v12(
             closure_detail = f"第 4 段本品公开样本 {sec4_own_n} 与全站口径 {ctx['expected_own_public_samples']} 不一致"
     _add("R2_CROSS_SECTION_CLOSURE", "交叉闭合阻断", closure_ok, closure_detail)
 
-    # Check 3: Five-tuple completeness + concrete named finding titles in Section 2 (ZERO generic `核心指标`)
+    # Check 3: Five-tuple completeness + concrete named finding titles + deep-module field integrity
     summary_str = str(sec1.get("summary") or "").strip()
-    is_unconnected = "尚未接入" in summary_str or "暂无结论" in summary_str
+    is_unconnected = (not strict_v12) and ("尚未接入" in summary_str or "暂无结论" in summary_str)
     findings_list = sec2.get("findings") or []
     ft_ok = True
-    ft_detail = "第 2 段核心指标均携带具名标题、分子、分母与口径标注"
+    ft_detail = "第 2 段核心指标均携带具名标题、分子、分母与口径标注，且深度模块字段完整"
     if not findings_list and not is_unconnected:
         ft_ok = False
         ft_detail = "第 2 段缺少核心量化发现"
@@ -290,12 +297,50 @@ def run_report_publish_self_checks_v12(
                     ft_detail = "第 2 段存在缺失分子/分母或口径的五元组"
                     break
                 if strict_v12:
+                    num_v = float(ft["numerator"])
+                    den_v = float(ft["denominator"])
+                    if den_v <= 1.0 and num_v == 0.0:
+                        ft_ok = False
+                        ft_detail = f"第 2 段存在空占位五元组（{num_v:g}/{den_v:g}），禁止发布空结论报告"
+                        break
                     f_title = str(f.get("title_cn") or f.get("name") or f.get("metric_label") or "").strip()
                     if not f_title or f_title == "核心指标":
                         ft_ok = False
                         ft_detail = "第 2 段存在无主语或名为「核心指标」的空泛指标卡"
                         break
-    _add("R3_FIVE_TUPLE_COMPLETE", "五元组完整性阻断", ft_ok, ft_detail)
+    if ft_ok and strict_v12 and isinstance(sec3.get("template_deep_module"), Mapping):
+        deep_mod = sec3["template_deep_module"]
+        deep_json = json.dumps(deep_mod, ensure_ascii=False)
+        if '"undefined"' in deep_json or '"NaN"' in deep_json:
+            ft_ok = False
+            ft_detail = "第 3 段模板深度模块包含未定义或非数值占位符（undefined / NaN）"
+        else:
+            for list_key, required_fields in (
+                ("brand_association_keywords", ("keyword_cn", "total_mentions")),
+                ("controversy_topics", ("theme_name", "negative", "positive")),
+                ("sites", ("country_code", "samples")),
+                ("competitor_rankings", ("title", "samples")),
+                ("selling_points", ("theme_name", "own_pos_rate_pct")),
+                ("quality_themes", ("theme_name", "negative_count")),
+            ):
+                items_dm = deep_mod.get(list_key)
+                if isinstance(items_dm, list):
+                    for item_dm in items_dm:
+                        if not isinstance(item_dm, Mapping):
+                            ft_ok = False
+                            ft_detail = f"第 3 段深度模块 {list_key} 包含非法非字典项"
+                            break
+                        for req_k in required_fields:
+                            val_dm = item_dm.get(req_k)
+                            if val_dm is None or (isinstance(val_dm, str) and not val_dm.strip()):
+                                ft_ok = False
+                                ft_detail = f"第 3 段深度模块 {list_key} 缺失关键字段 {req_k}"
+                                break
+                        if not ft_ok:
+                            break
+                if not ft_ok:
+                    break
+    _add("R3_FIVE_TUPLE_COMPLETE", "五元组与深度模块完整性阻断", ft_ok, ft_detail)
 
     # Check 4: Competitor benchmark uses MEDIAN + public review apples-to-apples + 100% Chinese keys
     comp_ok = True
@@ -317,12 +362,14 @@ def run_report_publish_self_checks_v12(
             comp_detail = f"第 4 段竞品对标未采用公开评论同口径：{sec4.get('对标口径')}"
     _add("R4_COMPETITOR_MEDIAN_PUBLIC", "竞品中位数合规阻断", comp_ok, comp_detail)
 
-    # Check 5: Non-empty quantitative executive summary (no hollow boilerplate; strict v12 requires topic/insight substance)
+    # Check 5: Non-empty quantitative executive summary (strict v12 NEVER exempts "暂无结论" / "尚未接入")
     has_quant = bool(re.search(r"\d", summary_str))
     has_substance = (not strict_v12) or is_unconnected or (len(summary_str) >= 24)
+    has_empty_conclusion = strict_v12 and ("暂无结论" in summary_str or "所需数据源尚未接入" in summary_str)
     is_hollow = (
         (not summary_str)
         or (summary_str in _HOLLOW_SUMMARY_EXACT)
+        or has_empty_conclusion
         or (not is_unconnected and (not has_quant or not has_substance))
     )
     _add(
@@ -1111,15 +1158,28 @@ def _execute_and_publish_report(
                 key_findings.append(extra_f)
         if not summary_text:
             top_neg_th = max(themes, key=lambda t: int(t.get("negative_count") or 0), default=None) if themes else None
-            top_pos_th = max(themes, key=lambda t: int(t.get("positive_count") or 0), default=None) if themes else None
+            concrete_pos_pool = [
+                t for t in themes
+                if str(t.get("theme_id") or "") not in GENERIC_EMOTION_THEMES and int(t.get("positive_count") or 0) > 0
+            ]
+            top_pos_th = (
+                max(concrete_pos_pool, key=lambda t: int(t.get("positive_count") or 0))
+                if concrete_pos_pool
+                else (max(themes, key=lambda t: int(t.get("positive_count") or 0), default=None) if themes else None)
+            )
             p0_ths = [t for t in themes if t.get("is_safety") and int(t.get("negative_count") or 0) > 0]
             neg_clause = (
                 f"，首要拉低因素为「{top_neg_th.get('name_cn')}」（{int(top_neg_th.get('negative_count') or 0)} 条负面）"
                 if top_neg_th and int(top_neg_th.get("negative_count") or 0) > 0
                 else ""
             )
+            pos_label = (
+                theme_benefit_name(str(top_pos_th.get("theme_id") or ""), str(top_pos_th.get("name_cn") or ""))
+                if top_pos_th
+                else ""
+            )
             pos_clause = (
-                f"，核心拉升卖点为「{top_pos_th.get('name_cn')}」（{int(top_pos_th.get('positive_count') or 0)} 条正面）"
+                f"，核心拉升卖点为「{pos_label}」（{int(top_pos_th.get('positive_count') or 0)} 条正面）"
                 if top_pos_th and int(top_pos_th.get("positive_count") or 0) > 0
                 else ""
             )
@@ -1162,75 +1222,95 @@ def _execute_and_publish_report(
                     }
                 )
     elif template_code == 5:
-        mkt = compute_marketing_matrix(
-            payload.get("listing_claims") or [],
-            payload.get("review_signals") or [],
-            param_version=p_ver,
-        )
-        ft_mkt = build_five_tuple(
-            "over_promise_ratio",
-            len(mkt["over_promises"]),
-            max(1, len(payload.get("review_signals") or [])),
-            "country_selling_point_matrix",
-            p_ver,
-            object_id=object_id,
-            time_window=time_window,
-        )
-        mkt["five_tuple"] = ft_mkt
-        mkt["title_cn"] = "详情页卖点过度承诺占比"
-        mkt["metric_label"] = "卖点过度承诺占比"
-        mkt["score_breakdown_cn"] = f"已核验 {len(payload.get('review_signals') or [])} 组卖点信号：过度承诺 {len(mkt['over_promises'])} 项 · 埋没卖点 {len(mkt['listing_gaps'])} 项"
-        key_findings.append(mkt)
-        claims_to_register.append(ft_mkt)
-        if not summary_text and payload.get("review_signals"):
-            summary_text = (
-                f"已核验 {len(payload.get('review_signals') or [])} 组站点卖点信号：识别 {len(mkt['over_promises'])} 项过度承诺风险、"
-                f"{len(mkt['listing_gaps'])} 项埋没优势卖点。"
+        if payload.get("review_signals"):
+            mkt = compute_marketing_matrix(
+                payload.get("listing_claims") or [],
+                payload.get("review_signals") or [],
+                param_version=p_ver,
             )
-        if not action_package and (mkt["over_promises"] or mkt["listing_gaps"]):
-            action_package.append(
-                {
-                    "title": f"优化详情页主图与五点：纠偏 {len(mkt['over_promises'])} 项过度承诺并前置 {len(mkt['listing_gaps'])} 项优势卖点",
-                    "priority": "P1",
-                    "target_owner": "brand_growth",
-                    "handoff_target": "商品卖点与内容策划专家",
-                }
+            ft_mkt = build_five_tuple(
+                "over_promise_ratio",
+                len(mkt["over_promises"]),
+                max(1, len(payload.get("review_signals") or [])),
+                "country_selling_point_matrix",
+                p_ver,
+                object_id=object_id,
+                time_window=time_window,
             )
+            mkt["five_tuple"] = ft_mkt
+            mkt["title_cn"] = "详情页卖点过度承诺占比"
+            mkt["metric_label"] = "卖点过度承诺占比"
+            mkt["score_breakdown_cn"] = f"已核验 {len(payload.get('review_signals') or [])} 组卖点信号：过度承诺 {len(mkt['over_promises'])} 项 · 埋没卖点 {len(mkt['listing_gaps'])} 项"
+            key_findings.append(mkt)
+            claims_to_register.append(ft_mkt)
+            if not summary_text:
+                summary_text = (
+                    f"已核验 {len(payload.get('review_signals') or [])} 组站点卖点信号：识别 {len(mkt['over_promises'])} 项过度承诺风险、"
+                    f"{len(mkt['listing_gaps'])} 项埋没优势卖点。"
+                )
+            if not action_package and (mkt["over_promises"] or mkt["listing_gaps"]):
+                action_package.append(
+                    {
+                        "title": f"优化详情页主图与五点：纠偏 {len(mkt['over_promises'])} 项过度承诺并前置 {len(mkt['listing_gaps'])} 项优势卖点",
+                        "priority": "P1",
+                        "target_owner": "brand_growth",
+                        "handoff_target": "商品卖点与内容策划专家",
+                    }
+                )
+        for extra_f in (payload.get("extra_findings") or []):
+            if isinstance(extra_f, dict):
+                key_findings.append(extra_f)
+                if isinstance(extra_f.get("five_tuple"), dict):
+                    ft_e = dict(extra_f["five_tuple"])
+                    ft_e.setdefault("param_version", p_ver)
+                    ft_e.setdefault("object_id", object_id)
+                    ft_e.setdefault("time_window", time_window)
+                    claims_to_register.append(ft_e)
     elif template_code == 7:
-        logi = compute_logistics_and_batch_rr(
-            payload.get("logistics_records") or [],
-            param_version=p_ver,
-        )
-        def_cnt = sum(b["defect_count"] for b in logi["batch_attribution"])
-        ft_logi = build_five_tuple(
-            "logistics_defect_rate",
-            def_cnt,
-            max(1, logi["total_records"]),
-            "mutually_exclusive_71_codes",
-            p_ver,
-            object_id=object_id,
-            time_window=time_window,
-        )
-        logi["five_tuple"] = ft_logi
-        logi["title_cn"] = "质量与履约异常占比"
-        logi["metric_label"] = "质量与履约异常占比"
-        logi["score_breakdown_cn"] = f"异常/不良 {def_cnt} / {logi['total_records']} 条 · 覆盖 {len(logi['batch_attribution'])} 个批次"
-        key_findings.append(logi)
-        claims_to_register.append(ft_logi)
-        if not summary_text and payload.get("logistics_records"):
-            summary_text = (
-                f"本期共复盘 {logi['total_records']} 条质量与履约记录，其中异常/不良 {def_cnt} 条"
-                f"（占比 {(def_cnt / max(1, logi['total_records'])) * 100:.1f}%），覆盖 {len(logi['batch_attribution'])} 个批次。"
+        if payload.get("logistics_records"):
+            logi = compute_logistics_and_batch_rr(
+                payload.get("logistics_records") or [],
+                param_version=p_ver,
             )
-        if not action_package and def_cnt > 0:
-            action_package.append(
-                {
-                    "title": f"针对 {def_cnt} 条质量与履约异常记录启动批次核查与包装加固",
-                    "priority": "P1",
-                    "target_owner": "supply_chain",
-                    "handoff_target": "供应链与物流履约专家",
-                }
+            def_cnt = sum(b["defect_count"] for b in logi["batch_attribution"])
+            ft_logi = build_five_tuple(
+                "logistics_defect_rate",
+                def_cnt,
+                max(1, logi["total_records"]),
+                "mutually_exclusive_71_codes",
+                p_ver,
+                object_id=object_id,
+                time_window=time_window,
             )
+            logi["five_tuple"] = ft_logi
+            logi["title_cn"] = "质量与履约异常占比"
+            logi["metric_label"] = "质量与履约异常占比"
+            logi["score_breakdown_cn"] = f"异常/不良 {def_cnt} / {logi['total_records']} 条 · 覆盖 {len(logi['batch_attribution'])} 个批次"
+            key_findings.append(logi)
+            claims_to_register.append(ft_logi)
+            if not summary_text:
+                summary_text = (
+                    f"本期共复盘 {logi['total_records']} 条质量与履约记录，其中异常/不良 {def_cnt} 条"
+                    f"（占比 {(def_cnt / max(1, logi['total_records'])) * 100:.1f}%），覆盖 {len(logi['batch_attribution'])} 个批次。"
+                )
+            if not action_package and def_cnt > 0:
+                action_package.append(
+                    {
+                        "title": f"针对 {def_cnt} 条质量与履约异常记录启动批次核查与包装加固",
+                        "priority": "P1",
+                        "target_owner": "supply_chain",
+                        "handoff_target": "供应链与物流履约专家",
+                    }
+                )
+        for extra_f in (payload.get("extra_findings") or []):
+            if isinstance(extra_f, dict):
+                key_findings.append(extra_f)
+                if isinstance(extra_f.get("five_tuple"), dict):
+                    ft_e = dict(extra_f["five_tuple"])
+                    ft_e.setdefault("param_version", p_ver)
+                    ft_e.setdefault("object_id", object_id)
+                    ft_e.setdefault("time_window", time_window)
+                    claims_to_register.append(ft_e)
     elif template_code == 8:
         vis = compute_ai_search_visibility_n10(
             period_b_runs=payload.get("period_b_runs") or [],
@@ -1263,11 +1343,18 @@ def _execute_and_publish_report(
         den = float(payload.get("denominator", max(1, len(quotes))))
         if den <= 0:
             den = 1.0
+        cal_key = str(payload.get("primary_caliber") or "own_unique_labeled_voices")
+        cal_noun = {
+            "own_rated_voices": "含星级公开评论",
+            "own_rated_public_reviews": "含星级公开评论",
+            "own_public_labeled_voices": "公开已打标评论",
+            "own_social_unique_voices": "站外社媒讨论",
+        }.get(cal_key, "去重已打标样本")
         ft = build_five_tuple(
             metric_name=f"template_{template_code}_primary_rate",
             numerator=num,
             denominator=den,
-            caliber=str(payload.get("primary_caliber") or "own_unique_labeled_voices"),
+            caliber=cal_key,
             param_version=p_ver,
             object_id=object_id,
             time_window=time_window,
@@ -1279,23 +1366,35 @@ def _execute_and_publish_report(
                 "five_tuple": ft,
                 "title_cn": m_lbl,
                 "metric_label": m_lbl,
-                "score_breakdown_cn": f"基于本品去重可计数样本 {int(den)} 条，负面命中 {int(num)} 条（{(num / den) * 100:.1f}%）",
+                "score_breakdown_cn": f"基于本品{cal_noun} {int(den)} 条，命中 {int(num)} 条（{(num / den) * 100:.1f}%）",
             }
         )
+        for extra_f in (payload.get("extra_findings") or []):
+            if isinstance(extra_f, dict):
+                key_findings.append(extra_f)
+                if isinstance(extra_f.get("five_tuple"), dict):
+                    ft_e = dict(extra_f["five_tuple"])
+                    ft_e.setdefault("param_version", p_ver)
+                    ft_e.setdefault("object_id", object_id)
+                    ft_e.setdefault("time_window", time_window)
+                    claims_to_register.append(ft_e)
         if not summary_text:
             top_t = themes[0]["name_cn"] if themes else "核心维度"
             summary_text = (
-                f"{tpl['name_cn']}覆盖本品 {int(den)} 条去重已打标样本，核心关注指标命中 {int(num)} 条"
+                f"{tpl['name_cn']}覆盖本品 {int(den)} 条{cal_noun}，核心关注指标命中 {int(num)} 条"
                 f"（{(num / den) * 100:.1f}%），首要聚焦主题为「{top_t}」。"
             )
 
-    required_source = {
-        1: "candidates",
-        5: "review_signals",
-        7: "logistics_records",
-        8: "period_b_runs",
-    }.get(template_code)
-    if required_source and not payload.get(required_source):
+    if template_code == 1 and not payload.get("candidates"):
+        summary_text = f"{tpl['name_cn']}所需数据源尚未接入，本期暂无结论。"
+    elif template_code == 6 and not (payload.get("template_deep_module") or {}).get("social_total_posts"):
+        if payload.get("strict_v12_checks"):
+            summary_text = f"{tpl['name_cn']}所需数据源尚未接入，本期暂无结论。"
+    elif template_code == 8 and not payload.get("period_b_runs"):
+        summary_text = f"{tpl['name_cn']}所需数据源尚未接入，本期暂无结论。"
+    elif template_code == 5 and not payload.get("review_signals") and not payload.get("extra_findings"):
+        summary_text = f"{tpl['name_cn']}所需数据源尚未接入，本期暂无结论。"
+    elif template_code == 7 and not payload.get("logistics_records") and not payload.get("extra_findings"):
         summary_text = f"{tpl['name_cn']}所需数据源尚未接入，本期暂无结论。"
 
     # Auto-populate action_package from top negative themes when empty and high-priority issues exist

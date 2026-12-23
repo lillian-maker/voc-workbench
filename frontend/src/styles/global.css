@@ -616,6 +616,11 @@ a {
   background: var(--status-success-bg);
 }
 
+.drawer-step.is-done.is-active {
+  border-color: var(--brand-primary);
+  box-shadow: inset 0 0 0 1px var(--brand-primary);
+}
+
 .drawer-step-label {
   font-weight: 700;
   color: var(--ink-primary);

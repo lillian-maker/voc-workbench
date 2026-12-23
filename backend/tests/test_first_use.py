@@ -144,7 +144,7 @@ class OverviewSetupStageTest(unittest.TestCase):
         self.assertEqual(res["setup_stage"], "collecting")
         self.assertEqual(res["collection_trigger"]["status"], "queued_pending_dih")
         self.assertTrue(str(res["collection_trigger"].get("job_id", "")).startswith("cjob_"))
-        self.assertEqual(res["collection_trigger"]["confirmation_tag"], "【待确认】")
+        self.assertNotIn("待确认", str(res["collection_trigger"].get("confirmation_tag", "")))
 
         # Overview now transitions from not_started -> collecting with 4 monitored products & saved goal
         ov = self._overview("new")

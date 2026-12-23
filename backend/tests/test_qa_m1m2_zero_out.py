@@ -28,6 +28,7 @@ from backend.analytics.effect_review import build_n9_retest_schedule
 from backend.analytics.workspace_views import build_products_view
 from backend.api.server import VocApiRouter
 from backend.core.db import Database
+from backend.core.ingest_gate import apply_ingest_gate_to_voice
 from backend.core.pii import assert_zero_pii, redact_pii
 from backend.core.sso import SessionTokenStore
 from backend.core.text_clean import (
@@ -412,6 +413,130 @@ class TestApiContractsAndGates(unittest.TestCase):
         self.assertIn("R6_NON_EMPTY_ACTION_PACK", failed)
         self.assertIn("R7_QUOTE_META_AND_ZH", failed)
         self.assertEqual(sc["status"], "HARD_BLOCK")
+
+    def test_g17_hardened_pii_text_clean_and_translation_gates(self) -> None:
+        # P0-03: Quoted Zendesk follow-up boilerplate + JobTitle, Company, Inc. signature line
+        raw_ticket = (
+            'This is a follow-up to your previous request #88412 "Conversation with Alice"\n'
+            "Hello, the lower rack arrived damaged during transit.\n"
+            "Jane Doe\n"
+            "Designer, Acme Construction Management, Inc.\n"
+            "555-312-9012"
+        )
+        raw_zh = (
+            '这是针对您之前 [工单号] “与 [姓名] 的对话 ...” 的后续跟进\n'
+            "您好，下层篮架在运输过程中损坏了。\n"
+            "设计师，Acme Construction Management, Inc."
+        )
+        gated = apply_ingest_gate_to_voice(content=raw_ticket, translated_zh=raw_zh, country_code="US")
+        self.assertNotIn("Conversation with", gated["content_redacted"])
+        self.assertNotIn("follow-up to your previous", gated["content_redacted"])
+        self.assertNotIn("Acme Construction", gated["content_redacted"])
+        self.assertNotIn("Acme Construction", gated["translated_zh"])
+        self.assertNotIn("后续跟进", gated["translated_zh"])
+        assert_zero_pii(gated["content_redacted"])
+        assert_zero_pii(gated["translated_zh"])
+
+        # P1-05 & P2-13: Single unicode ellipsis truncation, 0.18 ratio on >=400 chars, foreign residual, tablets->药片
+        long_en = "This baby bottle washer works very well for daily pumping schedules. " * 9
+        ok_ellip, r_ellip = validate_translation_zh(long_en, "这款奶瓶清洗机对日常吸奶安排非常有帮助，省下了很多时间，清洗干净且烘干彻底，每天运行多次都很稳定，我们…")
+        self.assertFalse(ok_ellip)
+        self.assertIn("pseudo_truncated", r_ellip)
+        self.assertIn("suspiciously_short_summary", r_ellip)
+
+        ok_for, r_for = validate_translation_zh("I literally use this every day!", "我 literalmente 每天都在用！")
+        self.assertFalse(ok_for)
+        self.assertIn("foreign_residual", r_for)
+
+        ok_de_mix, r_de_mix = validate_translation_zh(
+            "Eine wahre Erleichterung.",
+            "Eine wahre Erleichterung. (德语原评：真是一种解脱。)",
+        )
+        self.assertFalse(ok_de_mix)
+        self.assertIn("foreign_residual", r_de_mix)
+
+        ok_tab, r_tab = validate_translation_zh(
+            "I only use the brand detergent tablets for washing bottles.",
+            "我只使用原厂品牌的药片来清洗奶瓶。",
+            check_bottle_washer_terms=True,
+        )
+        self.assertFalse(ok_tab)
+        self.assertIn("detergent_tablet_mistranslation", r_tab)
+
+    def test_g17_reports_hard_block_empty_placeholder_and_deep_module_schema(self) -> None:
+        # P0-01 & P1-01: R3 blocks 0/1 fake five-tuples and missing deep-module fields; R5 blocks "暂无结论"
+        bad_body = {
+            "sections": {
+                "结论摘要": {"summary": "卖点矩阵与 Listing 优化包所需数据源尚未接入，本期暂无结论。"},
+                "关键发现与数据口径": {
+                    "findings": [
+                        {
+                            "title_cn": "详情页卖点过度承诺占比",
+                            "five_tuple": {
+                                "metric_name": "over_promise_ratio",
+                                "numerator": 0.0,
+                                "denominator": 1.0,
+                                "caliber": "country_selling_point_matrix",
+                            },
+                        }
+                    ]
+                },
+                "重点主题与原话": {
+                    "themes_by_volume": [],
+                    "themes_by_severity_rate": [],
+                    "quotes": [],
+                    "template_deep_module": {
+                        "brand_association_keywords": [{"keyword_cn": "", "total_mentions": None}],
+                        "controversy_topics": [{"theme_name": "undefined", "negative": 1, "positive": 0}],
+                    },
+                },
+                "竞品与市场对照": {"本品样本数": 40},
+                "建议动作包": {"actions": []},
+                "口径与局限声明": {"disclaimers": []},
+            }
+        }
+        sc = run_report_publish_self_checks_v12(bad_body, {"strict_v12_checks": True})
+        failed = {c["id"] for c in sc["checks"] if not c["passed"]}
+        self.assertIn("R3_FIVE_TUPLE_COMPLETE", failed)
+        self.assertIn("R5_NON_EMPTY_QUANT_SUMMARY", failed)
+        self.assertEqual(sc["status"], "HARD_BLOCK")
+
+    def test_g17_reports_3_5_7_consistent_ci_and_zero_pending_pricing_tag(self) -> None:
+        # P2-12: billing pricing_note has zero 【待确认】 / T1 leak
+        st_b, billing = self.router.handle_request("GET", "/api/v1/workbench/billing", headers=self.headers)
+        self.assertEqual(st_b, 200)
+        self.assertNotIn("【待确认", billing["pricing_note"])
+        self.assertNotIn("T1", billing["pricing_note"])
+
+        # P1-02: Report #3 Section 2 detractor Wilson CI matches Section 3 Wilson CI identically
+        st3, r3 = self.router.handle_request(
+            "POST", "/api/v1/workbench/reports/generate", headers=self.headers, body={"template_code": 3, "tier": "标准"}
+        )
+        self.assertEqual(st3, 200, r3)
+        secs3 = r3["body"]["sections"]
+        det_f = next(
+            f for f in secs3["关键发现与数据口径"]["findings"]
+            if (f.get("five_tuple") or {}).get("metric_name") == "top_nps_detractor_rate"
+        )
+        det_ft = det_f["five_tuple"]
+        s3_match = next(
+            t for t in secs3["重点主题与原话"]["themes_by_volume"]
+            if int(t["negative_count"]) == int(det_ft["numerator"])
+        )
+        self.assertAlmostEqual(float(det_ft["ci_low"]), float(s3_match["ci_low"]), places=3)
+        self.assertAlmostEqual(float(det_ft["ci_high"]), float(s3_match["ci_high"]), places=3)
+
+        # P1-01: Report #5 & #7 publish real non-empty findings (zero 0/1, zero "暂无结论")
+        for tc in (5, 7):
+            st_x, rx = self.router.handle_request(
+                "POST", "/api/v1/workbench/reports/generate", headers=self.headers, body={"template_code": tc, "tier": "标准"}
+            )
+            self.assertEqual(st_x, 200, (tc, rx))
+            sx = rx["body"]["sections"]
+            self.assertNotIn("暂无结论", sx["结论摘要"]["summary"])
+            for f in sx["关键发现与数据口径"]["findings"]:
+                ft = f.get("five_tuple") or {}
+                self.assertFalse(float(ft.get("denominator", 1)) <= 1.0 and float(ft.get("numerator", 0)) == 0.0)
 
 
 if __name__ == "__main__":

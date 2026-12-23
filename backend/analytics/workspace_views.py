@@ -1202,6 +1202,7 @@ def build_product_detail(
                 "neutral_label": neutral_theme_label(tid, str(t["name"])),
                 "is_safety": is_safe,
                 "is_brand_compliance": tid in BRAND_COMPLIANCE_P1_THEME_IDS,
+                "is_generic_emotion": tid in GENERIC_EMOTION_THEMES,
                 "polarity_state": pol["state"],
                 "polarity_label_cn": pol["label_cn"],
                 "is_pure_advantage": pol["is_pure_advantage"],
@@ -1991,14 +1992,24 @@ _GENERIC_NEGATIVE_FACETS: Tuple[Tuple[str, re.Pattern, frozenset], ...] = (
         frozenset({"THM-PQ-05", "THM-ME-03"}),
     ),
     (
+        "喷淋 / 排水 / 水箱供水异常",
+        re.compile(r"(spray\s*arm|spinner|drain\w*|water\s+tank|no\s+water|clog\w*|pump\s+fail|won'?t\s+drain|喷淋|排水|水箱|缺水|堵塞|抽水)", re.I),
+        frozenset({"THM-PQ-05", "THM-PQ-10"}),
+    ),
+    (
         "报错代码 / 停机死机",
-        re.compile(r"(error\s*code|e\d{1,2}\s*error|stopped\s+working|won'?t\s+turn\s+on|dead|malfunction|shut\s*off|报错|故障码|停机|不开机|无法启动|失灵)", re.I),
-        frozenset({"THM-PQ-04", "THM-PQ-05", "THM-PQ-06"}),
+        re.compile(r"(error\s*code|\be\d{1,2}\b|stopped\s+working|won'?t\s+turn\s+on|dead|malfunction|shut\s*off|报错|故障码|停机|不开机|无法启动|失灵)", re.I),
+        frozenset({"THM-PQ-04", "THM-PQ-05"}),
     ),
     (
         "部件开裂 / 老化磨损",
-        re.compile(r"(crack\w*|broke\s+after|snapped|flimsy|peel\w*|deteriorat\w*|rust\w*|worn\s+out|开裂|断裂|不耐用|生锈|老化|变形)", re.I),
+        re.compile(r"(crack\w*|broke\s+after|snapped|flimsy|peel\w*|deteriorat\w*|rust\w*|worn\s+out|crumbl\w*|disintegrat\w*|brittle|fragile|warp\w*|开裂|断裂|碎裂|脆裂|粉化|不耐用|生锈|老化|变形)", re.I),
         frozenset({"THM-PQ-06", "THM-PQ-08", "THM-PQ-09"}),
+    ),
+    (
+        "短期损毁 / 寿命未达预期",
+        re.compile(r"(didn'?t\s+last|short\s+lifespan|less\s+than\s+a\s+year|few\s+months|after\s+\d+\s*(?:weeks?|months?)|within\s+\d+\s*(?:weeks?|months?)|months?\s+of\s+use|不到一年|几个月|没用多久|寿命短|很快就坏|短期内坏)", re.I),
+        frozenset({"THM-PQ-06"}),
     ),
     (
         "续航衰减 / 充电故障",
@@ -2059,9 +2070,14 @@ _GENERIC_POSITIVE_FACETS: Tuple[Tuple[str, re.Pattern, frozenset], ...] = (
         frozenset({"THM-PQ-05", "THM-UD-07", "THM-PQ-03", "THM-ME-10"}),
     ),
     (
-        "安装简便 / 操作直观",
-        re.compile(r"(easy\s+to\s+use|easy\s+to\s+set\s*up|simple|intuitive|one\s+button|plug\s+and\s+play|操作简单|一键|上手快|安装方便)", re.I),
-        frozenset({"THM-UD-01", "THM-UD-02", "THM-UD-04"}),
+        "安装简便 / 上手顺畅",
+        re.compile(r"(easy\s+to\s+set\s*up|simple\s+setup|plug\s+and\s+play|quick\s+setup|安装方便|安装简单|上手快)", re.I),
+        frozenset({"THM-UD-01", "THM-UD-02"}),
+    ),
+    (
+        "按键面板直观 / 模式切换清晰",
+        re.compile(r"(button\w*|screen|display|panel|touch|control\w*|interface|timer|countdown|\bled\b|mode\s+option|cycle\s+option|setting\w*|intuitive\s+control|one\s+button|按键|按钮|屏幕|触控|面板|倒计时|界面|模式切换|一键操作)", re.I),
+        frozenset({"THM-UD-04"}),
     ),
     (
         "空间紧凑 / 便携好收纳",
@@ -2158,20 +2174,26 @@ def _extract_sub_issues(
         if cnt >= min_cluster_n
     ]
 
-    # PRD 6.2 #3 purity guardrail (P1-01): NEVER fall back to raw Chinese n-gram fragments (`个月`/`的奶瓶`/`缺点`);
-    # only structured semantic facets meeting min_cluster_n are returned, and catch-all `其他` is suppressed when > 50%.
+    # PRD 6.2 #3 purity guardrail (P1-01 / P2-02): NEVER fall back to raw Chinese n-gram fragments;
+    # only structured semantic facets meeting min_cluster_n are returned, and catch-all `其他` is suppressed
+    # unless unmatched share <= 25% AND >= 2 concrete facets already exist.
     if not concrete:
         return []
     matched_n = n_voices - len(unmatched_blobs)
     unmatched_share = (len(unmatched_blobs) / n_voices) if n_voices > 0 else 0.0
-    if unmatched_share <= float(SUBCLUSTER_CONFIG["max_other_share"]) and len(unmatched_blobs) >= min_cluster_n and len(concrete) < max_clusters:
-        if matched_n >= min_cluster_n:
-            concrete.append(
-                {
-                    "label": "其他正向细分反馈" if is_positive else "其他细分反馈",
-                    "count": len(unmatched_blobs),
-                }
-            )
+    if (
+        len(concrete) >= 2
+        and unmatched_share <= float(SUBCLUSTER_CONFIG["max_other_share"])
+        and len(unmatched_blobs) >= min_cluster_n
+        and len(concrete) < max_clusters
+        and matched_n >= min_cluster_n
+    ):
+        concrete.append(
+            {
+                "label": "其他正向细分反馈" if is_positive else "其他细分反馈",
+                "count": len(unmatched_blobs),
+            }
+        )
     return concrete[:max_clusters]
 
 
@@ -2430,14 +2452,22 @@ def build_effect_attribution_series(
     window_comp_samples = sum(int(pt["control_samples"]) for pt in series)
     own_pub_labeled_n = sum(1 for _, v in own_pub_dated if str(v["voice_id"]) in sent_by_vid)
     comp_n_label = len(comp_pos_by_prod)
+    own_latest_str = own_max.strftime("%Y-%m-%d") if own_max else None
+    window_end_str = max_dt.strftime("%Y-%m-%d")
+    window_trunc_note = (
+        f" · 已按本品与竞品共同覆盖期截齐至 {window_end_str}（本品最新样本至 {own_latest_str}）"
+        if (own_max and max_dt and own_max.date() > max_dt.date())
+        else ""
+    )
     return {
         "has_live_series": True,
         "has_intervention": has_intervention,
         "metric_name_cn": "公开评论正面占比（同口径）",
-        "caliber_note_cn": f"公开评论同口径对比 · 竞品基准取 {comp_n_label} 款竞品中位",
+        "caliber_note_cn": f"公开评论同口径对比 · 竞品基准取 {comp_n_label} 款竞品中位{window_trunc_note}",
         "control_label_cn": f"{comp_n_label} 款竞品中位（公开评论）" if comp_n_label else "竞品中位",
         "own_samples": len(own_pub_dated),
         "own_labeled_samples": own_pub_labeled_n,
+        "own_latest_date": own_latest_str,
         "window_own_samples": window_own_samples,
         "window_control_samples": window_comp_samples,
         "control_samples": len(comp_pub_dated),
@@ -2446,7 +2476,7 @@ def build_effect_attribution_series(
         "full_period_own_positive_pct": full_own_pos_pct,
         "full_period_control_positive_pct": full_comp_pos_median,
         "window_start": window_start_dt.strftime("%Y-%m-%d"),
-        "window_end": max_dt.strftime("%Y-%m-%d"),
+        "window_end": window_end_str,
         "own_nps_estimate": own_nps_est,
         "comp_nps_median": comp_nps_med,
         "private_channel_summary": {
@@ -2897,8 +2927,13 @@ def build_overview_findings(
                         cs_star_summary = f"1★ 占比 {one_star_share_pct:.1f}%（{one_star_cnt}/{rated_cnt} 含星级）"
                     else:
                         cs_star_summary = "无星级渠道"
-                    worse_than_comp = delta_vs_comp is not None and delta_vs_comp >= 1.5
-                    better_than_comp = delta_vs_comp is not None and delta_vs_comp <= -1.5
+                    is_comp_flat = (
+                        delta_vs_comp is not None
+                        and abs(delta_vs_comp) < 0.3
+                        and not (comp_med_mention_neg == 0.0 and (own_for_comp or 0.0) > 0.0)
+                    )
+                    worse_than_comp = delta_vs_comp is not None and not is_comp_flat and delta_vs_comp > 0.0
+                    better_than_comp = delta_vs_comp is not None and not is_comp_flat and delta_vs_comp < 0.0
                     priority_score = round(
                         (1000.0 if is_safety else 0.0)
                         + (rate_pct or 0.0) * 0.6
@@ -2919,10 +2954,16 @@ def build_overview_findings(
                         reasons.append(f"公开评论差于竞品中位 +{delta_vs_comp:.1f}pp")
                     elif better_than_comp and delta_vs_comp is not None:
                         reasons.append(f"公开评论优于竞品中位 {abs(delta_vs_comp):.1f}pp")
-                    elif delta_vs_comp is not None and not is_safety:
+                    elif is_comp_flat and not is_safety:
                         reasons.append("与竞品中位持平")
                     if not reasons:
                         reasons.append(f"高频负面集中（{num} 条）")
+
+                    if pub_denominator > 0 and not insufficient:
+                        _, pub_neg_lo, pub_neg_hi = wilson_ci(pub_neg_n, pub_denominator)
+                        own_pub_neg_ci = [_pct(pub_neg_lo), _pct(pub_neg_hi)]
+                    else:
+                        own_pub_neg_ci = None
 
                     summary = (
                         f"「{product['title']}」在「{tname}」下共有 {num} 条相关原话（总样本 {denominator} 条，样本不足，暂不出比例）。"
@@ -2987,6 +3028,9 @@ def build_overview_findings(
                             "baseline_text": baseline_text,
                             **delta_meta,
                             "own_public_rate_pct": own_pub_neg_pct,
+                            "own_public_numerator": pub_neg_n if pub_denominator > 0 else None,
+                            "own_public_denominator": pub_denominator if pub_denominator > 0 else None,
+                            "own_public_ci_pct": own_pub_neg_ci,
                             "competitor_count": comp_count_for_urgent,
                             "competitor_median_rate_pct": comp_med_mention_neg,
                             "delta_vs_comp_pp": delta_vs_comp,
@@ -3118,6 +3162,13 @@ def build_overview_findings(
                         "baseline_text": baseline_text,
                         **delta_meta,
                         "own_public_rate_pct": own_pub_pos_pct,
+                        "own_public_numerator": pub_pos_n if pub_denominator > 0 else None,
+                        "own_public_denominator": pub_denominator if pub_denominator > 0 else None,
+                        "own_public_ci_pct": (
+                            [_pct(wilson_ci(pub_pos_n, pub_denominator)[1]), _pct(wilson_ci(pub_pos_n, pub_denominator)[2])]
+                            if (pub_denominator > 0 and not insufficient)
+                            else None
+                        ),
                         "competitor_count": comp_base["competitor_count"] if comp_base else None,
                         "competitor_pain_rate_pct": comp_base["median_negative_rate_pct"] if comp_base else None,
                         "competitor_pain_quotes": comp_base["pain_quotes"] if (is_comp_counter and comp_base) else [],
@@ -3145,15 +3196,15 @@ def build_overview_findings(
                             "one_star_high": False,
                             "worse_than_comp": False,
                         },
-                        "_sort_key": (-opp_score, -num, pid, tid),
+                        "_sort_key": (1 if tid in GENERIC_EMOTION_THEMES else 0, -opp_score, -num, pid, tid),
                     }
                 )
 
-    # PRD v1.2 Item 5 & Stage 2: Competitor gap opportunities (Brand KPI 1 & Section 2 strip) MUST pass
-    # unified 3-state pure_advantage polarity check — NEVER reporting a high-negative theme as a win!
-    # Tier 1: Competitor within-theme negative rate significantly worse than own pure_advantage theme.
-    # Tier 2 fallback (when competitors also have low within-theme neg <25%): own pure_advantage theme
-    # leading competitor median on public positive mention rate or lower within-theme negative rate.
+    # PRD v1.3 P1-06 & P1-09: Competitor gap opportunities (Brand KPI 1 & Section 2 lead strip) MUST:
+    # 1) Pass unified 3-state pure_advantage polarity gate AND exclude generic emotion themes (THM-ME-10 / THM-CS-10);
+    # 2) Use 100% IDENTICAL OVERALL PUBLIC-REVIEW DENOMINATOR (`own_pub_labeled_total` vs all valid competitors median)
+    #    so `own_neg_pct`, `competitor_median_neg_pct`, `advantage_pp`, `own_pub_labeled_total`, and `competitor_count`
+    #    close with 0.0pp arithmetic error!
     comp_products_all = [p for p in idx.products if int(p["is_own_product"]) == 0]
     comp_pos_mention_rates: Dict[str, List[float]] = defaultdict(list)
     for cp in comp_products_all:
@@ -3162,7 +3213,7 @@ def build_overview_findings(
         if cp_tot <= 0:
             continue
         cp_stats = {str(st["theme_id"]): st for st in idx.theme_stats(cpid, public_review_only=True)}
-        for tid_k in set(own_pub_theme_stats.keys()) | set(comp_baselines.keys()):
+        for tid_k in set(own_pub_theme_stats.keys()) | set(comp_baselines.keys()) | set(comp_mention_medians.keys()):
             st_c = cp_stats.get(tid_k)
             c_pos = int(st_c["positive_count"]) if st_c else 0
             comp_pos_mention_rates[tid_k].append(_pct(c_pos / cp_tot))
@@ -3170,7 +3221,9 @@ def build_overview_findings(
     competitor_gap_opportunities: List[Dict[str, Any]] = []
     competitor_pos_lead_fallback: List[Dict[str, Any]] = []
     for tid, pub_st in own_pub_theme_stats.items():
-        if tid in P0_HARDWARE_SAFETY_THEME_IDS:
+        if tid in P0_HARDWARE_SAFETY_THEME_IDS or tid in GENERIC_EMOTION_THEMES:
+            continue
+        if own_pub_labeled_total <= 0:
             continue
         own_pos_c = int(pub_st["positive_count"])
         own_neg_c = int(pub_st["negative_count"])
@@ -3184,54 +3237,58 @@ def build_overview_findings(
         # Strict unified pure_advantage gate (P1-02: ZERO >25% negative concentration backdoor!)
         if not own_pol["is_pure_advantage"]:
             continue
-        own_within_neg = float(own_pol["effective_neg_conc_pct"])
+        own_pub_neg_overall = round(_pct(own_neg_c / own_pub_labeled_total), 1)
+        own_pub_pos_overall = round(_pct(own_pos_c / own_pub_labeled_total), 1)
         cb = comp_baselines.get(tid)
+        cm_info = comp_mention_medians.get(tid)
         tname_raw = idx.theme_names.get(tid, tid)
-        if cb:
-            comp_med = float(cb["median_negative_rate_pct"])
-            if comp_med >= 20.0 and own_within_neg <= comp_med - 8.0:
+        if cm_info is not None:
+            n_comp_valid, comp_med_overall_neg_raw = cm_info
+            comp_med_overall_neg = round(float(comp_med_overall_neg_raw), 1)
+            neg_gap_pp = round(comp_med_overall_neg - own_pub_neg_overall, 1)
+            if comp_med_overall_neg >= 2.0 and neg_gap_pp >= 1.5:
                 competitor_gap_opportunities.append(
                     {
                         "theme_id": tid,
-                        "theme_name": positive_theme_label(tid, cb["theme_name"]),
-                        "negative_theme_name": cb["theme_name"],
-                        "competitor_count": cb["competitor_count"],
-                        "competitor_median_neg_pct": comp_med,
-                        "own_neg_pct": own_within_neg,
+                        "theme_name": positive_theme_label(tid, tname_raw),
+                        "negative_theme_name": tname_raw,
+                        "competitor_count": n_comp_valid,
+                        "competitor_median_neg_pct": comp_med_overall_neg,
+                        "own_neg_pct": own_pub_neg_overall,
+                        "own_pos_pct": own_pub_pos_overall,
                         "own_pos_count": own_pos_c,
                         "own_neg_count": own_neg_c,
                         "own_pub_labeled_total": own_pub_labeled_total,
-                        "advantage_pp": round(comp_med - own_within_neg, 1),
+                        "advantage_pp": neg_gap_pp,
                         "lead_mode": "comp_pain_gap",
-                        "pain_quotes": cb["pain_quotes"][:2],
+                        "pain_quotes": (cb["pain_quotes"][:2] if cb else []),
                         "handoff_target": "品牌增长与详情页专家",
                     }
                 )
                 continue
-        # Tier 2 fallback: public positive mention lead or lower within-theme negative vs competitor median
+        # Tier 2 fallback: public positive mention lead vs all valid competitors median (same denominator!)
         c_pos_list = comp_pos_mention_rates.get(tid, [])
-        if len(c_pos_list) >= 3 and own_pub_labeled_total > 0:
-            own_pub_pos_pct = _pct(own_pos_c / own_pub_labeled_total)
+        if len(c_pos_list) >= 3:
             comp_med_pos_pct = round(float(statistics.median(c_pos_list)), 1)
-            pos_lead_pp = round(own_pub_pos_pct - comp_med_pos_pct, 1)
-            wneg_lead_pp = round(float(cb["median_negative_rate_pct"]) - own_within_neg, 1) if cb else 0.0
-            best_lead = max(pos_lead_pp, wneg_lead_pp)
-            if best_lead >= 1.0:
-                use_pos_mode = pos_lead_pp >= wneg_lead_pp
+            pos_lead_pp = round(own_pub_pos_overall - comp_med_pos_pct, 1)
+            comp_med_neg_disp = round(float(cm_info[1]), 1) if cm_info else 0.0
+            neg_lead_pp = round(comp_med_neg_disp - own_pub_neg_overall, 1)
+            if max(pos_lead_pp, neg_lead_pp) >= 1.0:
+                use_pos_mode = pos_lead_pp >= neg_lead_pp
                 competitor_pos_lead_fallback.append(
                     {
                         "theme_id": tid,
                         "theme_name": positive_theme_label(tid, tname_raw),
                         "negative_theme_name": tname_raw,
                         "competitor_count": len(c_pos_list),
-                        "competitor_median_neg_pct": float(cb["median_negative_rate_pct"]) if cb else 0.0,
+                        "competitor_median_neg_pct": comp_med_neg_disp,
                         "competitor_median_pos_pct": comp_med_pos_pct,
-                        "own_pos_pct": own_pub_pos_pct,
-                        "own_neg_pct": own_within_neg,
+                        "own_pos_pct": own_pub_pos_overall,
+                        "own_neg_pct": own_pub_neg_overall,
                         "own_pos_count": own_pos_c,
                         "own_neg_count": own_neg_c,
                         "own_pub_labeled_total": own_pub_labeled_total,
-                        "advantage_pp": pos_lead_pp if use_pos_mode else wneg_lead_pp,
+                        "advantage_pp": pos_lead_pp if use_pos_mode else neg_lead_pp,
                         "lead_mode": "positive_mention_lead" if use_pos_mode else "comp_pain_gap",
                         "pain_quotes": (cb["pain_quotes"][:2] if cb else []),
                         "handoff_target": "品牌增长与详情页专家",
@@ -3239,10 +3296,15 @@ def build_overview_findings(
                 )
 
     if not competitor_gap_opportunities and competitor_pos_lead_fallback:
-        # Prefer concrete product attributes over generic THM-ME-10 advocacy when both have strong positive lead
-        concrete_fb = [x for x in competitor_pos_lead_fallback if x["theme_id"] not in GENERIC_EMOTION_THEMES]
-        competitor_gap_opportunities = concrete_fb if concrete_fb else competitor_pos_lead_fallback
+        competitor_gap_opportunities = list(competitor_pos_lead_fallback)
     competitor_gap_opportunities.sort(key=lambda x: (-x["advantage_pp"], -x["own_pos_count"], x["theme_id"]))
+
+    # PRD v1.3 P1-09: Filter out generic emotion themes (THM-ME-10 / THM-CS-10) from concrete product selling points
+    # across ALL 5 roles whenever >= 2 concrete product attributes exist; on tiny demo workspaces with < 2 concrete
+    # attributes, demote generic advocacy strictly to the tail.
+    concrete_opps = [c for c in opp_candidates if c["theme_id"] not in GENERIC_EMOTION_THEMES]
+    if len(concrete_opps) >= 2:
+        opp_candidates = concrete_opps
 
     urgent_candidates.sort(key=lambda x: x["_sort_key"])
     opp_candidates.sort(key=lambda x: x["_sort_key"])

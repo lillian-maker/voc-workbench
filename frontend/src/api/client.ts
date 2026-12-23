@@ -1178,6 +1178,9 @@ export interface OverviewFinding {
   one_star_share_pct?: number | null;
   cs_star_summary_cn?: string;
   own_public_rate_pct?: number | null;
+  own_public_numerator?: number | null;
+  own_public_denominator?: number | null;
+  own_public_ci_pct?: [number, number] | null;
   comp_benchmark_caliber_cn?: string;
   category: string;
   title: string;
@@ -1629,6 +1632,7 @@ export interface ProductThemeRow {
   short_name?: string;
   is_safety?: boolean;
   is_brand_compliance?: boolean;
+  is_generic_emotion?: boolean;
   polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
   polarity_label_cn?: string;
   is_pure_advantage?: boolean;
@@ -1636,6 +1640,8 @@ export interface ProductThemeRow {
   samples: number;
   total_countable?: number;
   public_total_countable?: number;
+  public_negative_count?: number;
+  public_positive_count?: number;
   public_neg_count?: number;
   public_pos_count?: number;
   public_neg_rate_pct?: number;

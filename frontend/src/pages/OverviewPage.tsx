@@ -1476,45 +1476,93 @@ export const OverviewPage: React.FC<Props> = ({
 
         {/* Layer 2: Focused title + single fact metric line adapted to role rigor */}
         {isUrgent ? (
-          <div className="finding-headline-row" style={{ marginBottom: 8 }}>
-            <h3 style={{ margin: 0, fontSize: 'var(--text-md)', fontWeight: 700 }}>{item.title}</h3>
-            <div className="finding-metric-inline" title={metricTooltip}>
-              <span
-                className="finding-metric-big"
-                style={{ color: item.isSafety ? 'var(--status-danger)' : 'var(--chart-blue-1)' }}
-              >
-                {item.insufficientSample ? '样本不足' : item.metric.rate}
-              </span>
-              <span className="finding-metric-meta">
-                {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
-                {isProductRole && countableShort && `（${countableShort}）`}
-                {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${item.metric.range95}`}
-                {!item.insufficientSample && !isOpsRole && !isCsRole && (
-                  <>
-                    {' · '}
-                    {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
-                    {item.metric.delta}
-                  </>
-                )}
-                {isCsRole ? (
-                  <>
-                    {channelComposition && ` · 渠道构成：${channelComposition}`}
-                    {item.csStarSummaryCn
-                      ? ` · ${item.csStarSummaryCn}`
-                      : quoteSampleSize > 0 &&
-                        (item.insufficientSample
-                          ? ` · 含 1★ ${oneStarCount} 条`
-                          : ` · 1★ 占比 ${oneStarPct}%（${oneStarCount}/${quoteSampleSize} 条）`)}
-                  </>
-                ) : (
-                  !item.insufficientSample &&
-                  item.competitorMedianRatePct !== null &&
-                  item.competitorMedianRatePct !== undefined &&
-                  ` · 竞品公开评论中位 ${item.competitorMedianRatePct.toFixed(2)}%`
-                )}
-              </span>
-            </div>
-          </div>
+          (() => {
+            // PRD v1.3 P0-02: Whenever comparing against public-review competitor median (non-CS roles) and own workspace
+            // mixes private/social channels with public reviews, show apples-to-apples public-review rate as the primary
+            // metric next to competitor median so the delta closes 100%, with all-channel rate as transparent secondary line.
+            const usePublicApplesToApples =
+              !isCsRole &&
+              !item.insufficientSample &&
+              item.competitorMedianRatePct !== null &&
+              item.competitorMedianRatePct !== undefined &&
+              item.ownPublicRatePct !== null &&
+              item.ownPublicRatePct !== undefined &&
+              item.ownPublicNumerator !== null &&
+              item.ownPublicNumerator !== undefined &&
+              item.ownPublicDenominator !== null &&
+              item.ownPublicDenominator !== undefined &&
+              item.ownPublicDenominator > 0 &&
+              item.ownPublicDenominator !== item.metric.denominator;
+            const primaryRateText = item.insufficientSample
+              ? '样本不足'
+              : usePublicApplesToApples
+                ? `${item.ownPublicRatePct!.toFixed(2)}%`
+                : item.metric.rate;
+            const primaryCiText =
+              usePublicApplesToApples && item.ownPublicCiPct
+                ? `${item.ownPublicCiPct[0].toFixed(2)}% – ${item.ownPublicCiPct[1].toFixed(2)}%`
+                : item.metric.range95;
+            return (
+              <div className="finding-headline-row" style={{ marginBottom: 8 }}>
+                <h3 style={{ margin: 0, fontSize: 'var(--text-md)', fontWeight: 700 }}>{item.title}</h3>
+                <div className="finding-metric-inline" title={metricTooltip}>
+                  <span
+                    className="finding-metric-big"
+                    style={{ color: item.isSafety ? 'var(--status-danger)' : 'var(--chart-blue-1)' }}
+                  >
+                    {primaryRateText}
+                  </span>
+                  <span className="finding-metric-meta">
+                    {usePublicApplesToApples ? (
+                      <>
+                        {item.metric.rateLabel}（公开同口径）· {item.ownPublicNumerator} / {item.ownPublicDenominator} 条公开评论
+                        {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${primaryCiText}`}
+                        {` · 竞品公开评论中位 ${item.competitorMedianRatePct!.toFixed(2)}%`}
+                        {` · 全渠道参考 ${item.metric.rate}（${item.metric.numerator} / ${item.metric.denominator}）`}
+                        {isProductRole && countableShort && `（${countableShort}）`}
+                        {!item.insufficientSample && !isOpsRole && (
+                          <>
+                            {' · '}
+                            {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
+                            {item.metric.delta}
+                          </>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
+                        {isProductRole && countableShort && `（${countableShort}）`}
+                        {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${item.metric.range95}`}
+                        {!item.insufficientSample && !isOpsRole && !isCsRole && (
+                          <>
+                            {' · '}
+                            {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
+                            {item.metric.delta}
+                          </>
+                        )}
+                        {isCsRole ? (
+                          <>
+                            {channelComposition && ` · 渠道构成：${channelComposition}`}
+                            {item.csStarSummaryCn
+                              ? ` · ${item.csStarSummaryCn}`
+                              : quoteSampleSize > 0 &&
+                                (item.insufficientSample
+                                  ? ` · 含 1★ ${oneStarCount} 条`
+                                  : ` · 1★ 占比 ${oneStarPct}%（${oneStarCount}/${quoteSampleSize} 条）`)}
+                          </>
+                        ) : (
+                          !item.insufficientSample &&
+                          item.competitorMedianRatePct !== null &&
+                          item.competitorMedianRatePct !== undefined &&
+                          ` · 竞品公开评论中位 ${item.competitorMedianRatePct.toFixed(2)}%`
+                        )}
+                      </>
+                    )}
+                  </span>
+                </div>
+              </div>
+            );
+          })()
         ) : (
           <>
             <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-base)', fontWeight: 700, lineHeight: 1.45 }}>

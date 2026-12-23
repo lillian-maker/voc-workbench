@@ -14,5 +14,5 @@ artifacts/
 # 含第三方采集服务密钥的本地手册，禁止入库
 vendor/ai-nlp-voc/knowledge/skill-cards/Skill-VOC-Social-Media-Collection-Playbook.md
 # 含真实品牌样本的本地审计文档，禁止入库
-docs/engineering/QA_M1M2_*.md
+docs/engineering/QA_*.md
 

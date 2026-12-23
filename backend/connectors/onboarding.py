@@ -228,7 +228,7 @@ def trigger_public_collection(
         "status": status,
         "source_system": source_system,
         "confirmed": False,
-        "confirmation_tag": "【待确认】",
+        "confirmation_tag": "等待自动采集对接",
         "platform": platform,
         "tenant_id": tenant_id,
         "workspace_id": workspace_id,

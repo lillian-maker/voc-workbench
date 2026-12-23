@@ -198,11 +198,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # ----------------------------------------------------------------
             matrix_strip = pg.locator(".overview-matrix-strip").inner_text()
             runner.check(
-                "任务 2：竞品领先条公开评论同口径数学自洽（本品负面 0.0% vs 10 款竞品中位 66.7%，领先 +66.7pp）",
+                "任务 2：竞品领先条公开评论全量分母同口径数学自洽（本品负面 0.0% 分母 38 条 vs 10 款竞品中位 16.7%，领先 +16.7pp）",
                 "公开评论同口径" in matrix_strip
                 and "本品负面提及 0.0%" in matrix_strip
-                and "10 款竞品中位 66.7%" in matrix_strip
-                and "+66.7pp" in matrix_strip,
+                and "分母 38 条" in matrix_strip
+                and "10 款竞品中位 16.7%" in matrix_strip
+                and "+16.7pp" in matrix_strip,
                 matrix_strip.replace("\n", " "),
             )
 
