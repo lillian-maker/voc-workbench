@@ -486,14 +486,15 @@ class TestEffectReviewN9(unittest.TestCase):
             tenant_id="t_demo", workspace_id="ws_demo",
         )
         self.assertEqual(synced_p0["status"], "launched_waiting")
-        self.assertEqual(synced_p0["retest_schedule_parsed"]["label"], "+7/+30d")
-        self.assertEqual(synced_p0["retest_schedule_parsed"]["offsets_days"], [7, 30])
+        self.assertEqual(synced_p0["retest_schedule_parsed"]["label"], "+7/+21/+30d")
+        self.assertEqual(synced_p0["retest_schedule_parsed"]["offsets_days"], [7, 21, 30])
 
         synced_p2 = sync_app_task_status(
             self.db, "act_p2", "launched", launched_at="2026-04-01T00:00:00Z",
             tenant_id="t_demo", workspace_id="ws_demo",
         )
-        self.assertEqual(synced_p2["retest_schedule_parsed"]["label"], "+30/+90d")
+        self.assertEqual(synced_p2["retest_schedule_parsed"]["label"], "+7/+21/+30d")
+        self.assertEqual(synced_p2["retest_schedule_parsed"]["offsets_days"], [7, 21, 30])
 
         # DiD backtest (treatment drops 0.25 -> 0.08, control stays 0.22 -> 0.21)
         did = evaluate_effect_backtest(

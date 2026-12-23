@@ -457,15 +457,12 @@ export const OverviewPage: React.FC<Props> = ({
     return nonSafetyUrgent.slice(0, WORKBENCH_CONFIG.minRegularRisksBelowP0);
   }, [nonSafetyUrgent, firstUse, showAllUrgent]);
 
-  // PRD v1.2 Item 5 & 【待定-05】: Ops filters Listing-compliant opportunities; rank by opportunityScore / roleOrder
+  // PRD v1.2 Item 5 & 【待定-05】: Ops filters Listing-compliant opportunities (never fall back to generic emotion themes)
   const allOppSorted = useMemo(() => {
     const rawOpps = activeFindings.filter((f) => f.layer === 'opportunity');
     const opsFiltered =
       role === '运营'
-        ? (() => {
-            const compliant = rawOpps.filter((f) => f.listingCompliant !== false);
-            return compliant.length > 0 ? compliant : rawOpps;
-          })()
+        ? rawOpps.filter((f) => f.listingCompliant !== false)
         : rawOpps;
     return [...opsFiltered].sort((a, b) => {
       if (a.roleOrder[role] !== b.roleOrder[role]) return a.roleOrder[role] - b.roleOrder[role];
@@ -694,6 +691,16 @@ export const OverviewPage: React.FC<Props> = ({
     ? `当前筛选命中：${stats.total_voices} 条样本 · ${allUrgentCount + allOpportunityCount} 项发现`
     : undefined;
 
+  const staleCsChannelText = useMemo(() => {
+    const staleList = stats?.data_freshness?.stale_sources ?? [];
+    const names = staleList.map((s) => compactSourceName(s.name_cn)).filter(Boolean);
+    if (names.length > 0) return names.join(' / ');
+    const privateDoms = (stats?.available_filters?.sources ?? [])
+      .filter((s) => isPrivateSourceDomain(s.domain) && s.count > 0)
+      .map((s) => s.label_cn);
+    return privateDoms.length > 0 ? privateDoms.join(' / ') : '私有客服与售后渠道';
+  }, [stats?.data_freshness?.stale_sources, stats?.available_filters?.sources]);
+
   const roleSummaryBar = (
     <div className="role-focus-line" data-testid="role-focus-summary">
       <span>
@@ -701,7 +708,7 @@ export const OverviewPage: React.FC<Props> = ({
       </span>
       {isCsRole && stats?.data_freshness?.is_stale && (
         <span className="row" style={{ gap: 6, color: 'var(--status-warning)', fontWeight: 600 }}>
-          <span>优先关注退货原因 / 客服工单 / 买家消息 ·</span>
+          <span>优先关注 {staleCsChannelText} ·</span>
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -715,7 +722,7 @@ export const OverviewPage: React.FC<Props> = ({
             disabled={syncingFreshness}
             onClick={() => void handleRefresh()}
           >
-            {syncingFreshness ? '正在同步最新工单…' : '工单已滞后，建议先同步'}
+            {syncingFreshness ? '正在同步最新工单…' : '数据已滞后，建议先同步'}
           </button>
         </span>
       )}
@@ -954,10 +961,12 @@ export const OverviewPage: React.FC<Props> = ({
     }
 
     if (isBrandRole) {
+      const brandKpi1Label =
+        leadingGap?.lead_mode === 'positive_mention_lead' ? '正向口碑最大领先' : '竞品短板最大领先';
       return (
         <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="品牌">
           <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(matrixRoute)}>
-            <span className="kpi-pulse-label">竞品短板最大领先</span>
+            <span className="kpi-pulse-label">{brandKpi1Label}</span>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value" style={{ color: 'var(--status-success)' }}>
                 {leadingGap ? `+${leadingGap.advantage_pp.toFixed(1)}pp` : '—'}
@@ -967,8 +976,8 @@ export const OverviewPage: React.FC<Props> = ({
             <span className="kpi-pulse-sub">
               {leadingGap
                 ? leadingGap.lead_mode === 'positive_mention_lead'
-                  ? `本品正面 ${(leadingGap.own_pos_pct ?? 0).toFixed(1)}% vs 竞品中位 ${(leadingGap.competitor_median_pos_pct ?? 0).toFixed(1)}% · 直达对比矩阵`
-                  : `本品负面 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}% vs 竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}% · 直达对比矩阵`
+                  ? `公开评论同口径：本品正面 ${(leadingGap.own_pos_pct ?? 0).toFixed(1)}% vs 竞品中位 ${(leadingGap.competitor_median_pos_pct ?? 0).toFixed(1)}% · 直达对比矩阵`
+                  : `公开评论同口径：本品负面 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}% vs 竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}% · 直达对比矩阵`
                 : '点击查看 1+10 竞品对比矩阵'}
             </span>
           </button>
@@ -1076,7 +1085,7 @@ export const OverviewPage: React.FC<Props> = ({
             </div>
             <span className="kpi-pulse-sub">
               {fast
-                ? `${fast.title}${roleKpiMetrics.p0Item ? ` · P0 ${roleKpiMetrics.p0Item.metric.delta}` : ''}`
+                ? `${fast.title}（${fast.metric.rate} · ${fast.metric.numerator} 条）· 点击定位`
                 : '暂无升温风险'}
             </span>
           </button>
@@ -1632,13 +1641,19 @@ export const OverviewPage: React.FC<Props> = ({
   const matrixLeadStrip = !firstUse ? (
     <div className="card-subtle overview-matrix-strip" style={{ marginTop: isBrandRole ? 0 : 12, marginBottom: isBrandRole ? 12 : 0 }}>
       <div className="row" style={{ gap: 8, minWidth: 0 }}>
-        <span className="badge badge-success">竞品对比领先</span>
+        <span className="badge badge-success">
+          {leadingGap?.lead_mode === 'positive_mention_lead' ? '正向口碑领先' : '竞品对比领先'}
+        </span>
         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
           {leadingGap
             ? leadingGap.lead_mode === 'positive_mention_lead'
-              ? `「${leadingGap.theme_name}」本品正面提及率 ${(leadingGap.own_pos_pct ?? 0).toFixed(1)}%（${leadingGap.competitor_count} 款竞品中位 ${(leadingGap.competitor_median_pos_pct ?? 0).toFixed(1)}%，领先约 ${leadingGap.advantage_pp.toFixed(1)}pp）`
-              : `「${leadingGap.theme_name}」本品该主题负面占比 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}%（${leadingGap.competitor_count} 款竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}%，领先约 ${leadingGap.advantage_pp.toFixed(1)}pp）`
-            : '在商品页查看本品与竞品在高频主题上的短板、卖点与热度对照'}
+              ? `「${leadingGap.theme_name}」公开评论同口径：本品正面提及 ${(leadingGap.own_pos_pct ?? 0).toFixed(1)}%${
+                  leadingGap.own_pub_labeled_total ? `（分母 ${leadingGap.own_pub_labeled_total} 条公开已打标）` : ''
+                }，高于 ${leadingGap.competitor_count} 款竞品中位 ${(leadingGap.competitor_median_pos_pct ?? 0).toFixed(1)}%（领先 +${leadingGap.advantage_pp.toFixed(1)}pp）`
+              : `「${leadingGap.theme_name}」公开评论同口径：本品负面提及 ${(leadingGap.own_neg_pct ?? 0).toFixed(1)}%${
+                  leadingGap.own_pub_labeled_total ? `（分母 ${leadingGap.own_pub_labeled_total} 条公开已打标）` : ''
+                }，低于 ${leadingGap.competitor_count} 款竞品中位 ${leadingGap.competitor_median_neg_pct.toFixed(1)}%（领先 +${leadingGap.advantage_pp.toFixed(1)}pp）`
+            : '当前筛选下暂未形成显著正向反击优势，可在商品矩阵查看 1+10 竞品全维度对比'}
         </span>
       </div>
       <button

@@ -68,8 +68,7 @@ _HOST_COUNTRY_HINTS = (
 )
 
 COLLECTION_TRIGGER_NOTE = (
-    "【待确认】公开评论自动采集（D01–D34）受 B6（T2）阻塞，已预留采集触发接口并登记监测商品，"
-    "待公开采集端点确认后自动拉取真实评论。"
+    "已登记监测商品并预留公开评论自动采集队列，通道就绪后将自动拉取最新真实评价。"
 )
 
 
@@ -506,9 +505,8 @@ def recommend_competitors(
         "max_recommendations": limit,
         "remaining_slots": max(0, limit - len(candidates)),
         "public_collection_ready": False,
-        "confirmation_tag": "【待确认】",
         "source_note": (
-            "公开采集自动发现竞品受 B6 阻塞，当前优先从本工作区同品类已监测商品推荐，其余可手动粘贴竞品链接或编号。"
+            "当前优先从本工作区同品类已监测商品推荐，其余可手动粘贴竞品链接或 ASIN。"
         ),
     }
 
@@ -540,19 +538,35 @@ def parse_and_recommend(
 
 
 def get_onboarding_status(
-    db: Database, tenant_id: str, workspace_id: str
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    *,
+    exclude_domains: Sequence[str] = (),
+    exclude_codes: Sequence[str] = (),
 ) -> Dict[str, Any]:
     """Return real onboarding configuration and review-count collection progress for this workspace."""
+    from ..core.text_clean import is_textless_order_log
+    from ..core.voc_config import PLATFORM_LABELS_CN
+    from .workspace_connections import list_effective_connected_platforms
+
+    excluded_doms = {str(d).lower() for d in exclude_domains if d}
     products = db.tenant_select(
         "monitored_products",
         tenant_id=tenant_id,
         workspace_id=workspace_id,
         order_by="slot_index ASC, product_id ASC",
     )
-    voices = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
-    conns = db.tenant_select(
-        "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, where="status = 'connected'"
+    voices = [
+        v
+        for v in db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+        if not is_textless_order_log(v.get("content_redacted"), v.get("source_domain"))
+        and str(v.get("source_domain") or "review").lower() not in excluded_doms
+    ]
+    latest_conns = list_effective_connected_platforms(
+        db, tenant_id, workspace_id, exclude_codes=exclude_codes
     )
+    connected_conns = [c for c in latest_conns.values() if str(c.get("status") or "") == "connected"]
     pref_rows = db.tenant_select(
         "workspace_onboarding", tenant_id=tenant_id, workspace_id=workspace_id, limit=1
     )
@@ -565,21 +579,23 @@ def get_onboarding_status(
 
     own_products = [p for p in products if int(p["is_own_product"]) == 1]
     comp_products = [p for p in products if int(p["is_own_product"]) == 0]
-    first_batch = (own_products[:1] + comp_products[:3]) if products else []
+    ordered_all = own_products + comp_products
 
-    batch_items = []
+    all_items = []
     ready_products = 0
-    for p in first_batch:
+    for p in ordered_all:
         cnt = voice_counts.get(str(p["product_id"]), 0)
         is_ready = cnt > 0
         if is_ready:
             ready_products += 1
-        batch_items.append(
+        plat = str(p["platform"] or "").lower()
+        all_items.append(
             {
                 "product_id": p["product_id"],
                 "slot_index": int(p["slot_index"]),
                 "is_own": int(p["is_own_product"]) == 1,
-                "platform": p["platform"],
+                "platform": plat,
+                "platform_label": PLATFORM_LABELS_CN.get(plat, plat.title()),
                 "site": p["site"],
                 "country_code": p["country_code"],
                 "sku": p["external_sku_or_asin"],
@@ -589,14 +605,26 @@ def get_onboarding_status(
                 "status": "ready" if is_ready else "collecting",
             }
         )
+    batch_items = all_items[:4]
 
     total_voices = len(voices)
     if total_voices > 0:
         setup_stage = "ready"
-    elif products or conns:
+    elif products or connected_conns:
         setup_stage = "collecting"
     else:
         setup_stage = "not_started"
+
+    raw_note = str(pref["collection_note"]) if (pref and pref.get("collection_note")) else ""
+    if not raw_note or "B6" in raw_note or "D01" in raw_note or "【待确认】" in raw_note:
+        clean_note = COLLECTION_TRIGGER_NOTE
+    else:
+        clean_note = raw_note
+
+    connected_platform_keys = [str(c["platform"]) for c in connected_conns]
+    connected_platform_labels = [
+        PLATFORM_LABELS_CN.get(k, k) for k in connected_platform_keys
+    ]
 
     return {
         "setup_stage": setup_stage,
@@ -604,19 +632,20 @@ def get_onboarding_status(
         "default_role": pref["default_role"] if pref else "老板",
         "completed_at": pref["completed_at"] if pref else None,
         "monitored_products_count": len(products),
-        "own_product": batch_items[0] if own_products else None,
+        "own_product": all_items[0] if own_products else None,
         "first_batch": batch_items,
+        "all_monitored_items": all_items,
         "ready_products": ready_products,
-        "total_products": len(batch_items),
+        "total_products": len(ordered_all),
         "total_voices": total_voices,
-        "connected_sources_count": len(conns),
-        "connected_platforms": [c["platform"] for c in conns],
+        "connected_sources_count": len(connected_conns),
+        "connected_platforms": connected_platform_keys,
+        "connected_platforms_cn": connected_platform_labels,
         "goals": list(PRIMARY_GOALS),
         "collection_trigger": {
             "status": pref["collection_status"] if pref else "not_triggered",
             "confirmed": False,
-            "confirmation_tag": "【待确认】",
-            "note": (pref["collection_note"] if pref and pref.get("collection_note") else COLLECTION_TRIGGER_NOTE),
+            "note": clean_note,
         },
     }
 

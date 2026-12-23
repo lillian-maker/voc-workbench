@@ -22,6 +22,15 @@ const FORBIDDEN_TERMS = [
   'AGT-',
   'VOC',
   'Momcozy',
+  'slot 0',
+  'D01_OWN_BS03',
+  '【待确认】',
+  'B6（T2）',
+];
+
+const FORBIDDEN_REGEXES = [
+  { label: '内部数据集代号 (D01–D34)', regex: /[（(]D(?:0[1-9]|[12]\d|3[0-4])[）)]/ },
+  { label: '内部枚举表名 MONITORED_PRODUCTS', regex: /\bMONITORED_PRODUCTS\b/ },
 ];
 
 function collectFiles(targetPath) {
@@ -57,6 +66,16 @@ for (const file of filesToScan) {
           file: path.relative(projectRoot, file),
           line: i + 1,
           term,
+          excerpt: line.trim(),
+        });
+      }
+    }
+    for (const { label, regex } of FORBIDDEN_REGEXES) {
+      if (regex.test(line)) {
+        hits.push({
+          file: path.relative(projectRoot, file),
+          line: i + 1,
+          term: label,
           excerpt: line.trim(),
         });
       }

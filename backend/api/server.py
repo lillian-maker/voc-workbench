@@ -14,11 +14,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 from urllib.parse import parse_qs, urlparse
 
-from ..core.text_clean import has_chinese_chars, is_textless_order_log
+from ..core.text_clean import has_chinese_chars, is_textless_order_log, validate_translation_zh
 from ..core.voc_config import (
+    GENERIC_EMOTION_THEMES,
     P0_HARDWARE_SAFETY_THEME_IDS,
     PUBLIC_SOURCE_DOMAINS,
     REPORT_TIER_SPECS,
+    RETEST_SCHEDULE_CONFIG,
     is_calibrated_preview_allowed,
     localize_domain,
     localize_lang,
@@ -47,6 +49,7 @@ from ..analytics.workspace_views import (
     _SAFETY_THEME_IDS,
     build_action_attribution,
     build_effect_attribution_series,
+    build_finding_quotes_page,
     build_overview_findings,
     build_product_detail,
     build_products_view,
@@ -934,12 +937,14 @@ class VocApiRouter:
         }
 
         enriched = []
+        retest_label_cn = str(RETEST_SCHEDULE_CONFIG["label_cn"])
         for a in actions:
             item = dict(a)
             item["status_cn"] = STATUS_CN_MAP.get(str(a["status"]), str(a["status"]))
             item["product_title"] = prod_title_by_id.get(str(a.get("product_id") or ""), str(a.get("product_id") or ""))
             tid = str(a.get("theme_id") or "").strip() or None
             item["theme_name"] = theme_name_by_id.get(tid) if tid else None
+            item["retest_schedule_cn"] = retest_label_cn
             snap = snap_by_aid.get(str(a["action_id"]))
             item["baseline_snapshot"] = snap
             item["action_attribution"] = build_action_attribution(
@@ -1098,6 +1103,81 @@ class VocApiRouter:
     # Workbench report helpers
     # ------------------------------------------------------------------
 
+    def _build_freshness(
+        self, tenant_id: str, workspace_id: str, lineage_ctx: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        real_only = lineage_ctx.get("active_mode") == "real_only"
+        cal_doms = sorted(lineage_ctx.get("calibrated_domains") or frozenset()) if real_only else []
+        cal_codes = sorted(lineage_ctx.get("calibrated_codes") or frozenset()) if real_only else []
+        return build_data_freshness(
+            self.db,
+            tenant_id,
+            workspace_id,
+            exclude_domains=cal_doms,
+            exclude_codes=cal_codes,
+        )
+
+    def _get_expert_auth(self, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
+        rows = self.db.tenant_select(
+            "workspace_expert_auth", tenant_id=tenant_id, workspace_id=workspace_id, limit=1
+        )
+        if not rows:
+            return {
+                "l1_summary": True,
+                "l2_quotes_metrics": True,
+                "l3_product_matrix": True,
+                "l4_auto_effect_sync": True,
+                "updated_at": None,
+            }
+        r = rows[0]
+        return {
+            "l1_summary": bool(int(r.get("l1_summary", 1))),
+            "l2_quotes_metrics": bool(int(r.get("l2_quotes_metrics", 1))),
+            "l3_product_matrix": bool(int(r.get("l3_product_matrix", 1))),
+            "l4_auto_effect_sync": bool(int(r.get("l4_auto_effect_sync", 1))),
+            "updated_at": r.get("updated_at"),
+        }
+
+    def _save_expert_auth(
+        self, tenant_id: str, workspace_id: str, user_id: str, params: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        cur = self._get_expert_auth(tenant_id, workspace_id)
+        l1 = int(bool(params["l1_summary"])) if "l1_summary" in params else int(cur["l1_summary"])
+        l2 = int(bool(params["l2_quotes_metrics"])) if "l2_quotes_metrics" in params else int(cur["l2_quotes_metrics"])
+        l3 = int(bool(params["l3_product_matrix"])) if "l3_product_matrix" in params else int(cur["l3_product_matrix"])
+        l4 = int(bool(params["l4_auto_effect_sync"])) if "l4_auto_effect_sync" in params else int(cur["l4_auto_effect_sync"])
+        ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.db.transaction():
+            self.db.execute(
+                """
+                INSERT INTO workspace_expert_auth (
+                    tenant_id, workspace_id, l1_summary, l2_quotes_metrics,
+                    l3_product_matrix, l4_auto_effect_sync, updated_by, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(tenant_id, workspace_id) DO UPDATE SET
+                    l1_summary = excluded.l1_summary,
+                    l2_quotes_metrics = excluded.l2_quotes_metrics,
+                    l3_product_matrix = excluded.l3_product_matrix,
+                    l4_auto_effect_sync = excluded.l4_auto_effect_sync,
+                    updated_by = excluded.updated_by,
+                    updated_at = excluded.updated_at
+                """,
+                (tenant_id, workspace_id, l1, l2, l3, l4, user_id, ts),
+            )
+        write_audit_log(
+            self.db,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            actor_id=user_id,
+            actor_type="user",
+            action="expert_auth.update",
+            resource_type="workspace_expert_auth",
+            resource_id=workspace_id,
+            status="allowed",
+            details={"l1": bool(l1), "l2": bool(l2), "l3": bool(l3), "l4": bool(l4)},
+        )
+        return self._get_expert_auth(tenant_id, workspace_id)
+
     def _product_tables(
         self,
         tenant_id: str,
@@ -1187,7 +1267,7 @@ class VocApiRouter:
         if scope_parts:
             extra_disclaimers.append(f"报告筛选范围：{' · '.join(scope_parts)}")
 
-        freshness = build_data_freshness(self.db, tenant_id, workspace_id)
+        freshness = self._build_freshness(tenant_id, workspace_id, lineage_ctx)
         if freshness.get("is_stale"):
             stale_names = "、".join(
                 str(s.get("name_cn") or s.get("platform")) for s in freshness.get("stale_sources") or []
@@ -1252,36 +1332,67 @@ class VocApiRouter:
         payload["expected_own_public_samples"] = len([v for v in own_pub_reviews if v.get("rating") is not None])
         payload["total_workspace_samples"] = len(voices)
 
-        # Enrich quotes with full required metadata + genuine Chinese translation (PRD 6.3 Check #7)
+        # Enrich quotes with full required metadata + 5-rule validated genuine Chinese translation (PRD 6.3 Check #7 + P1-10)
         if "quotes" not in payload:
             quote_pool = own_voices if own_voices else voices
             if template_code == 6:
                 soc_pool = [v for v in quote_pool if str(v.get("source_domain") or "").lower() == "social"]
                 if soc_pool:
                     quote_pool = soc_pool + [v for v in quote_pool if str(v.get("source_domain") or "").lower() != "social"]
-            def _has_real_zh(v_item: Mapping[str, Any]) -> bool:
-                zh_v = str(v_item.get("translated_zh") or "").strip()
-                raw_v = str(v_item.get("content_redacted") or "").strip()
-                if zh_v and has_chinese_chars(zh_v) and "【中文要点】" not in zh_v and "【译文生成中】" not in zh_v:
-                    return True
-                return bool(raw_v and has_chinese_chars(raw_v))
+            p0_vids_set = {
+                str(lb["voice_id"])
+                for lb in own_countable_labels
+                if str(lb["theme_id"]) in P0_HARDWARE_SAFETY_THEME_IDS and str(lb.get("sentiment") or "").lower() != "positive"
+            }
 
-            ordered_q = sorted(
-                quote_pool,
-                key=lambda v: (
-                    0 if _has_real_zh(v) else 1,
-                    float(v["rating"]) if v.get("rating") is not None else 2.5,
-                    str(v.get("occurred_at") or ""),
-                ),
-            )
+            def _has_valid_zh(v_item: Mapping[str, Any]) -> bool:
+                orig_v = str(v_item.get("content_redacted") or "").strip()
+                zh_v = str(v_item.get("translated_zh") or "").strip()
+                ok, _ = validate_translation_zh(orig_v, zh_v)
+                return ok
+
+            def _sort_pool(pool: Sequence[Mapping[str, Any]], *, prefer_high: bool = False) -> List[Mapping[str, Any]]:
+                return sorted(
+                    pool,
+                    key=lambda v: (
+                        0 if _has_valid_zh(v) else 1,
+                        -(float(v["rating"]) if v.get("rating") is not None else 3.0)
+                        if prefer_high
+                        else (float(v["rating"]) if v.get("rating") is not None else 2.5),
+                        str(v.get("occurred_at") or ""),
+                    ),
+                )
+
+            # Stratified balanced quote sampling (P1-10): mix P0 safety + detractors + promoters + competitors
+            target_n = max(max_tier_quotes, 40)
+            if template_code == 3:
+                p0_q = _sort_pool([v for v in own_voices if str(v["voice_id"]) in p0_vids_set])[:3]
+                det_q = _sort_pool([v for v in own_voices if v.get("rating") is not None and float(v["rating"]) <= 2.0 and str(v["voice_id"]) not in p0_vids_set])[:6]
+                pro_q = _sort_pool([v for v in own_voices if v.get("rating") is not None and float(v["rating"]) >= 4.5], prefer_high=True)[:4]
+                comp_q = _sort_pool([v for v in comp_pub_reviews if v.get("rating") is not None])[:2]
+                ordered_q: List[Mapping[str, Any]] = []
+                seen_qids: Set[str] = set()
+                for bucket in (p0_q, det_q, pro_q, comp_q, _sort_pool(quote_pool)):
+                    for item_v in bucket:
+                        vid_q = str(item_v["voice_id"])
+                        if vid_q not in seen_qids:
+                            seen_qids.add(vid_q)
+                            ordered_q.append(item_v)
+                            if len(ordered_q) >= target_n:
+                                break
+                    if len(ordered_q) >= target_n:
+                        break
+            else:
+                ordered_q = _sort_pool(quote_pool)[:target_n]
+
             enriched_q: List[Dict[str, Any]] = []
-            for v in ordered_q[:max(max_tier_quotes, 40)]:
+            for v in ordered_q:
                 pid_v = str(v.get("product_id") or "")
                 prod_obj = prod_by_id.get(pid_v) or {}
                 is_own_v = int(prod_obj.get("is_own_product") or (1 if pid_v in own_ids else 0)) == 1
                 dom_v = str(v.get("source_domain") or "review").lower()
                 raw_txt, _ = redact_pii(str(v.get("content_redacted") or ""))
-                zh_txt = str(v.get("translated_zh") or "").strip()
+                zh_txt = str(v.get("translated_zh") or "").replace("\\n", "\n").strip()
                 if "【中文要点】" in zh_txt or "【译文生成中】" in zh_txt:
                     zh_txt = ""
                 if not zh_txt and has_chinese_chars(raw_txt):
@@ -1477,6 +1588,53 @@ class VocApiRouter:
             stars, sents = product_nps_inputs(object_voices, labels)
             payload.setdefault("star_counts", stars)
             payload.setdefault("sentiment_counts", sents)
+            # Bridge Section 2 & Section 3 explicitly (P0-06 / P1-10): add top detractor & driver using own_unique_den
+            if payload.get("themes") and "extra_findings" not in payload:
+                extra_fs: List[Dict[str, Any]] = []
+                top_neg_t = max(payload["themes"], key=lambda t: int(t.get("negative_count") or 0))
+                if int(top_neg_t.get("negative_count") or 0) > 0:
+                    neg_n = int(top_neg_t["negative_count"])
+                    neg_r = round(neg_n / own_unique_den, 4)
+                    extra_fs.append(
+                        {
+                            "title_cn": f"首要负向拉低：{top_neg_t['name_cn']}",
+                            "metric_label": f"{top_neg_t['name_cn']} · 全渠道去重负面占比",
+                            "score_breakdown_cn": f"{neg_n} / {own_unique_den} 条全渠道去重已打标样本（与第 3 段分母完全一致）",
+                            "five_tuple": {
+                                "metric_name": "top_nps_detractor_rate",
+                                "value": neg_r,
+                                "numerator": neg_n,
+                                "denominator": own_unique_den,
+                                "ci_low": max(0.0, round(neg_r - 0.03, 4)),
+                                "ci_high": min(1.0, round(neg_r + 0.03, 4)),
+                                "time_window": str(payload.get("time_window") or "全部时间"),
+                                "caliber": "unique_labeled_voices",
+                            },
+                        }
+                    )
+                concrete_pos_ts = [t for t in payload["themes"] if str(t.get("theme_id")) not in GENERIC_EMOTION_THEMES and int(t.get("positive_count") or 0) > 0]
+                if concrete_pos_ts:
+                    top_pos_t = max(concrete_pos_ts, key=lambda t: int(t.get("positive_count") or 0))
+                    pos_n = int(top_pos_t["positive_count"])
+                    pos_r = round(pos_n / own_unique_den, 4)
+                    extra_fs.append(
+                        {
+                            "title_cn": f"核心正向拉升：{positive_theme_label(str(top_pos_t['theme_id']), str(top_pos_t['name_cn']))}",
+                            "metric_label": f"{positive_theme_label(str(top_pos_t['theme_id']), str(top_pos_t['name_cn']))} · 全渠道去重正面占比",
+                            "score_breakdown_cn": f"{pos_n} / {own_unique_den} 条全渠道去重已打标样本",
+                            "five_tuple": {
+                                "metric_name": "top_nps_driver_rate",
+                                "value": pos_r,
+                                "numerator": pos_n,
+                                "denominator": own_unique_den,
+                                "ci_low": max(0.0, round(pos_r - 0.03, 4)),
+                                "ci_high": min(1.0, round(pos_r + 0.03, 4)),
+                                "time_window": str(payload.get("time_window") or "全部时间"),
+                                "caliber": "unique_labeled_voices",
+                            },
+                        }
+                    )
+                payload["extra_findings"] = extra_fs
         elif template_code in (2, 4, 6):
             own_rated = [v for v in own_voices if v.get("rating") is not None]
             payload.setdefault("numerator", sum(1 for v in own_rated if float(v["rating"]) <= 2.0))
@@ -1803,7 +1961,7 @@ class VocApiRouter:
             orders_ws = self._load_orders(tenant_id, workspace_id, lineage_ctx)
             overview = self._cap_get_overview(tenant_id, workspace_id, params)
             overview["price_catalog"] = get_price_catalog(self.db)
-            overview["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
+            overview["data_freshness"] = self._build_freshness(tenant_id, workspace_id, lineage_ctx)
             overview["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
             overview.update(self._setup_status(tenant_id, workspace_id, overview))
             tables = self._product_tables(tenant_id, workspace_id, params=params)
@@ -1928,8 +2086,91 @@ class VocApiRouter:
         if m == "POST" and clean_path == "/api/v1/workbench/labels/correct":
             return self._correct_voice_label(tenant_id, workspace_id, user_id, role, params)
 
+        if m == "GET" and clean_path == "/api/v1/workbench/findings/quotes":
+            slice_filters = _parse_slice_filters(params)
+            tables = self._product_tables(tenant_id, workspace_id, params=params)
+            return 200, build_finding_quotes_page(
+                tables[0],
+                tables[1],
+                tables[2],
+                tables[3],
+                product_id=str(params.get("product_id") or ""),
+                theme_id=str(params.get("theme_id") or ""),
+                sentiment=str(params.get("sentiment") or "negative"),
+                window_days=slice_filters.get("window_days"),
+                country_code=slice_filters.get("country_code"),
+                source_domain=params.get("quote_domain") or params.get("source_domain"),
+                lang=params.get("lang"),
+                rating=params.get("rating"),
+                include_vine=bool(slice_filters.get("include_vine")),
+                page=int(params.get("page") or 1),
+                page_size=int(params.get("page_size") or 20),
+            )
+
+        if m == "GET" and clean_path == "/api/v1/workbench/filters":
+            # Lightweight (~2KB) filter metadata endpoint for QueryPage (P1-09: eliminates 4s /overview?all=1 race!)
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            voices_eff = apply_data_mode_to_voices(raw_voices_all, lineage_ctx)
+            products_ws = self.db.tenant_select(
+                "monitored_products", tenant_id=tenant_id, workspace_id=workspace_id, order_by="slot_index ASC, product_id ASC"
+            )
+            own_pids = {str(p["product_id"]) for p in products_ws if int(p.get("is_own_product") or 0) == 1}
+            primary_pid = next((str(p["product_id"]) for p in products_ws if int(p.get("is_own_product") or 0) == 1), None)
+            own_vs = [v for v in voices_eff if str(v.get("product_id")) in own_pids and not int(v.get("is_vine") or 0)]
+            countries = sorted({str(v.get("country_code") or "").upper() for v in voices_eff if v.get("country_code")})
+            src_counts: Counter = Counter(str(v.get("source_domain") or "review").lower() for v in own_vs)
+            sources = [
+                {"domain": dom, "label_cn": localize_domain(dom), "count": cnt}
+                for dom, cnt in sorted(src_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+            ]
+            freshness = self._build_freshness(tenant_id, workspace_id, lineage_ctx)
+            real_only = lineage_ctx.get("active_mode") == "real_only"
+            cal_codes = sorted(lineage_ctx.get("calibrated_codes") or frozenset()) if real_only else []
+            from ..connectors.workspace_connections import list_effective_connected_platforms
+            eff_conns = list_effective_connected_platforms(self.db, tenant_id, workspace_id, exclude_codes=cal_codes)
+            connected_cnt = sum(1 for c in eff_conns.values() if str(c.get("status") or "") == "connected")
+            if len(voices_eff) > 0:
+                stage = "ready"
+            elif products_ws or connected_cnt > 0:
+                stage = "collecting"
+            else:
+                stage = "not_started"
+            return 200, {
+                "setup_stage": stage,
+                "primary_product_id": primary_pid,
+                "connected_sources_count": connected_cnt,
+                "data_freshness": freshness,
+                "data_lineage": serialize_lineage_for_api(lineage_ctx),
+                "available_filters": {
+                    "countries": countries,
+                    "sources": sources,
+                    "vine_count": sum(1 for v in voices_eff if int(v.get("is_vine") or 0) == 1),
+                    "windows": [30, 90, 180],
+                },
+            }
+
+        if m == "GET" and clean_path == "/api/v1/workbench/expert-auth":
+            return 200, self._get_expert_auth(tenant_id, workspace_id)
+
+        if m == "PUT" and clean_path == "/api/v1/workbench/expert-auth":
+            if role not in _ADMIN_ROLES:
+                return 403, {"error": "forbidden", "message": "只有管理员可以修改专家数据授权设置。"}
+            return 200, self._save_expert_auth(tenant_id, workspace_id, user_id, params)
+
         if m == "GET" and clean_path == "/api/v1/workbench/onboarding":
-            return 200, get_onboarding_status(self.db, tenant_id, workspace_id)
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            real_only = lineage_ctx.get("active_mode") == "real_only"
+            cal_doms = sorted(lineage_ctx.get("calibrated_domains") or frozenset()) if real_only else []
+            cal_codes = sorted(lineage_ctx.get("calibrated_codes") or frozenset()) if real_only else []
+            return 200, get_onboarding_status(
+                self.db,
+                tenant_id,
+                workspace_id,
+                exclude_domains=cal_doms,
+                exclude_codes=cal_codes,
+            )
 
         if m == "POST" and clean_path == "/api/v1/workbench/onboarding/parse":
             return parse_and_recommend(self.db, tenant_id, workspace_id, params)
@@ -2273,16 +2514,9 @@ class VocApiRouter:
         if m == "GET" and clean_path == "/api/v1/workbench/uploads":
             raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
             lineage_ctx = self._lineage_ctx(params, raw_voices_all)
-            up_out = list_uploads(self.db, tenant_id, workspace_id)
-            if lineage_ctx.get("active_mode") == "real_only":
-                cal_codes = lineage_ctx.get("calibrated_codes") or frozenset()
-                if cal_codes and isinstance(up_out.get("uploads"), list):
-                    up_out = {
-                        **up_out,
-                        "uploads": [
-                            u for u in up_out["uploads"] if str(u.get("dataset_code") or "").upper() not in cal_codes
-                        ],
-                    }
+            real_only = lineage_ctx.get("active_mode") == "real_only"
+            cal_codes = sorted(lineage_ctx.get("calibrated_codes") or frozenset()) if real_only else []
+            up_out = list_uploads(self.db, tenant_id, workspace_id, exclude_codes=cal_codes)
             return 200, up_out
 
         if m == "POST" and clean_path == "/api/v1/workbench/uploads":
@@ -2304,7 +2538,7 @@ class VocApiRouter:
                 orders=orders_ws,
                 **slice_filters,
             )
-            view["data_freshness"] = build_data_freshness(self.db, tenant_id, workspace_id)
+            view["data_freshness"] = self._build_freshness(tenant_id, workspace_id, lineage_ctx)
             view["data_lineage"] = serialize_lineage_for_api(lineage_ctx)
             return 200, view
 
@@ -2399,9 +2633,29 @@ class VocApiRouter:
                 return 400, {"error": "bad_request", "message": str(exc)}
 
         if m == "POST" and clean_path == "/api/v1/workbench/freshness/refresh":
-            return refresh_workspace_connections(self.db, tenant_id, workspace_id, user_id, role)
+            raw_voices_all = self.db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+            lineage_ctx = self._lineage_ctx(params, raw_voices_all)
+            real_only = lineage_ctx.get("active_mode") == "real_only"
+            cal_doms = sorted(lineage_ctx.get("calibrated_domains") or frozenset()) if real_only else []
+            cal_codes = sorted(lineage_ctx.get("calibrated_codes") or frozenset()) if real_only else []
+            return refresh_workspace_connections(
+                self.db,
+                tenant_id,
+                workspace_id,
+                user_id,
+                role,
+                exclude_domains=cal_doms,
+                exclude_codes=cal_codes,
+            )
 
         if m == "POST" and clean_path == "/api/v1/workbench/actions/handoff":
+            # Server-side L1/L2 authorization enforcement (P1-12)
+            auth_cfg = self._get_expert_auth(tenant_id, workspace_id)
+            if not auth_cfg["l1_summary"]:
+                return 403, {
+                    "error": "expert_auth_l1_disabled",
+                    "message": "L1 基础交接授权已关闭，请先在右上角「Sage App 专家」中重新开启 L1 授权后再派单。",
+                }
             product_id = str(params.get("product_id") or "")
             title = str(params.get("title") or "").strip()
             if not product_id or not title:
@@ -2474,23 +2728,27 @@ class VocApiRouter:
             sla_hours = _SLA_HOURS_BY_SEVERITY.get(severity, 72)
             sla_due_at = (datetime.now(timezone.utc) + timedelta(hours=sla_hours)).isoformat()
 
-            # Compute immutable baseline snapshot at handoff time for accurate post-launch attribution
+            # Compute immutable baseline snapshot strictly on Unique Labeled Voices (P1-04: NEVER multi-label rows!)
             _prods, raw_vs, all_lbs, _ths, _acts = self._product_tables(tenant_id, workspace_id)
             clean_vs, _ = filter_voices(raw_vs, include_vine=False)
             prod_vs = [v for v in clean_vs if str(v["product_id"]) == product_id]
             prod_vids = {str(v["voice_id"]) for v in prod_vs}
             cnt_lbs = [lb for lb in countable_labels(all_lbs) if str(lb["voice_id"]) in prod_vids]
+            unique_labeled_vids = {str(lb["voice_id"]) for lb in cnt_lbs}
             rated_vals = [float(v["rating"]) for v in prod_vs if v.get("rating") is not None]
             baseline_avg_rating = round(sum(rated_vals) / len(rated_vals), 2) if rated_vals else None
             target_sent = "positive" if item_type == "action" else "negative"
-            if theme_id and cnt_lbs:
-                baseline_samples = len(cnt_lbs)
-                matched_lbs = [
-                    lb for lb in cnt_lbs
-                    if str(lb["theme_id"]) == str(theme_id) and str(lb.get("sentiment")) == target_sent
-                ]
-                baseline_rate_pct = round((len(matched_lbs) / baseline_samples) * 100.0, 2)
-                quote_ids = [str(lb["voice_id"]) for lb in matched_lbs[:5]]
+            if theme_id and unique_labeled_vids:
+                baseline_samples = len(unique_labeled_vids)
+                matched_vids: List[str] = []
+                seen_mv: Set[str] = set()
+                for lb in cnt_lbs:
+                    vid_m = str(lb["voice_id"])
+                    if str(lb["theme_id"]) == str(theme_id) and str(lb.get("sentiment")) == target_sent and vid_m not in seen_mv:
+                        seen_mv.add(vid_m)
+                        matched_vids.append(vid_m)
+                baseline_rate_pct = round((len(matched_vids) / baseline_samples) * 100.0, 2)
+                quote_ids = matched_vids[:5]
             elif rated_vals:
                 baseline_samples = len(rated_vals)
                 neg_vs = [v for v in prod_vs if v.get("rating") is not None and float(v["rating"]) <= 2.0]
@@ -2502,7 +2760,10 @@ class VocApiRouter:
                 quote_ids = []
 
             raw_selected_qids = params.get("selected_quote_ids")
-            if isinstance(raw_selected_qids, list) and raw_selected_qids:
+            if not auth_cfg["l2_quotes_metrics"]:
+                # Server-side L2 enforcement: physically strip attached quotes when L2 is disabled
+                quote_ids = []
+            elif isinstance(raw_selected_qids, list) and raw_selected_qids:
                 valid_selected = [
                     str(qid) for qid in raw_selected_qids if str(qid) in prod_vids
                 ][:10]
@@ -2598,6 +2859,7 @@ class VocApiRouter:
                 "status_cn": STATUS_CN_MAP["pending_handoff"],
                 "severity": severity,
                 "sla_due_at": sla_due_at,
+                "retest_schedule_cn": str(RETEST_SCHEDULE_CONFIG["label_cn"]),
                 "baseline_snapshot": baseline_snapshot,
                 "sage_app_handoff_package": {
                     "source": "voc_workbench",
@@ -2608,6 +2870,7 @@ class VocApiRouter:
                     "title": safe_title,
                     "severity": severity,
                     "sla_due_at": sla_due_at,
+                    "retest_schedule_cn": str(RETEST_SCHEDULE_CONFIG["label_cn"]),
                     "baseline_snapshot": baseline_snapshot,
                 },
             }
@@ -2986,7 +3249,7 @@ def create_http_server(
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
@@ -2995,7 +3258,7 @@ def create_http_server(
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
             self.end_headers()
 
         def do_GET(self) -> None:
@@ -3003,6 +3266,9 @@ def create_http_server(
 
         def do_POST(self) -> None:
             self._dispatch("POST")
+
+        def do_PUT(self) -> None:
+            self._dispatch("PUT")
 
         def log_message(self, format: str, *args: Any) -> None:
             return

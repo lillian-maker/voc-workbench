@@ -49,7 +49,7 @@ const LEVEL_ITEMS: {
     code: 'L2',
     title: '脱敏原话与工单片段指标包',
     desc: '随任务包附带勾选的多语种脱敏原话、退货/工单片段、分子分母与 95% 置信区间。',
-    supportedExperts: '产品安全与客诉响应专家 · 品控与产品改良专家 · 产品研发与体验改良专家 · 客服体验与退货减损专家',
+    supportedExperts: '全部 8 类专家（开启时随交接任务包附带所选脱敏原话与口径指标；关闭后仅发送基础摘要）',
     offImpact: '关闭后派单不附带原始多语种原话与退货工单片段，专家仅可见基础摘要。',
   },
   {
@@ -92,7 +92,7 @@ export const ConnectExpertModal: React.FC<Props> = ({
   return (
     <Dialog onClose={onClose} labelledBy="connect-expert-title">
       <div className="drawer-header" style={{ padding: '14px 20px' }}>
-        <div>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="row" style={{ gap: 8, marginBottom: 2, flexWrap: 'wrap' }}>
             <h2 id="connect-expert-title" className="section-title" style={{ fontSize: 'var(--text-lg)' }}>
               Sage App 专家数据授权管理（4 项授权）
@@ -102,9 +102,18 @@ export const ConnectExpertModal: React.FC<Props> = ({
             </span>
           </div>
           <p className="page-subtitle" style={{ marginTop: 2 }}>
-            开关调整实时生效；方案起草与对外执行均在 Sage App 完成，本工作台仅负责计算、核验与回看。
+            开关调整实时同步至服务端生效；方案起草与对外执行均在 Sage App 完成，本工作台仅负责计算、核验与回看。
           </p>
         </div>
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          style={{ flexShrink: 0, border: '1px solid var(--border-hairline)' }}
+          onClick={onClose}
+          aria-label="关闭专家授权管理（Esc）"
+        >
+          关闭
+        </button>
       </div>
 
       <div className="drawer-body stack-sm" style={{ padding: '12px 20px' }}>

@@ -456,7 +456,7 @@ export const ActionsPage: React.FC<Props> = ({
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
                           交接时间：{formatTime(activeAction.created_at)}
                           {activeAction.launched_at ? ` · 落地时间：${formatTime(activeAction.launched_at)}` : ' · 尚未回传落地时间'}
-                          {' · '}复检计划：{activeAction.severity === 'P0' ? '+7 / +21 / +30 天' : '+21 / +30 / +90 天'}
+                          {' · '}复检计划：{activeAction.retest_schedule_cn ?? '+7 / +21 / +30 天'}
                         </div>
                       </div>
                       <button

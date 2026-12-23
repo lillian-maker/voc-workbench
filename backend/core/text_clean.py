@@ -22,16 +22,34 @@ _TEXTLESS_ORDER_LOG_RE = re.compile(
 
 # Zendesk / support transcript noise patterns
 _ZENDESK_HEADER_RE = re.compile(
-    r"(?:^|\n)\s*(?:Conversation\s+with\s+Web\s+User[^\n]*|(?:Subject|From|To|Sent|Date)\s*:[^\n]*)(?:\n|$)",
+    r"(?:^|\n)\s*(?:Conversation\s+with\s+[^\n]*|Call\s+with\s+Caller[^\n]*|(?:Subject|From|To|Sent|Date)\s*:[^\n]*)(?:\n|$)",
     re.IGNORECASE,
 )
 _RAW_DIVIDER_RE = re.compile(r"[=_\-~]{4,}")
 _ZENDESK_HASH_DIVIDER_RE = re.compile(r"(?:^|\n)\s*#{1,6}\s*(?=\n|$)")
 _INLINE_HASH_DIVIDER_RE = re.compile(r"\s+#{1,6}\s+")
 _ATTACHMENT_NAME_RE = re.compile(
-    r"(?<!\w)(?:IMG|DSC|VID|MOV|PXL|Screenshot|Screen\s*Shot|Photo|Video|Image|Attachment|Invoice|Receipt|Order|Document|文件|图片|影片|视频)[\w\-\s().]{0,36}\.(?:heic|heif|jpe?g|png|gif|webp|bmp|pdf|mov|mp4|avi|mkv|docx?|xlsx?|csv|zip)\b",
+    r"(?<!\w)(?:IMG|DSC|VID|MOV|PXL|Screenshot|Screen\s*Shot|Photo|Video|Image|Attachment|Invoice|Receipt|Order|Document|文件|图片|影片|视频)[\w\-\s().]{0,48}\.(?:heic|heif|jpe?g|png|gif|webp|bmp|pdf|mov|mp4|avi|mkv|docx?|xlsx?|csv|zip)\b",
     re.IGNORECASE,
 )
+_LINE_ATTACHMENT_NAME_RE = re.compile(
+    r"(?:^|\n)\s*[^\n/\\:@]{2,90}\.(?:heic|heif|jpe?g|png|gif|webp|bmp|pdf|mov|mp4|avi|mkv|docx?|xlsx?|csv|zip)\s*(?=\n|$)",
+    re.IGNORECASE,
+)
+_INLINE_HYPHEN_ATTACHMENT_RE = re.compile(
+    r"(?<!\S)[A-Za-z0-9][A-Za-z0-9._-]{2,80}\.(?:heic|heif|jpe?g|png|gif|webp|bmp|pdf|mov|mp4|avi|mkv|docx?|xlsx?|csv|zip)\b",
+    re.IGNORECASE,
+)
+_REDACTION_PLACEHOLDER_RE = re.compile(
+    r"\[(?:姓名|邮箱|电话|地址|订单号|工单号|附件链接|运单号|编号已脱敏|已脱敏|删除|刪除)\]"
+)
+_GENUINE_DISH_OR_LAUNDRY_RE = re.compile(
+    r"dish\s*washer|spülmaschine|spuelmaschine|geschirrspüler|geschirrspueler|lave[\s-]vaisselle|lavastoviglie|"
+    r"lavavajillas|vaatwasser|opvaskemaskine|diskmaskin|zmywark|\bDW\b|washing\s*machine|waschmaschine|"
+    r"lave[\s-]linge|laundry|clothes\s*washer",
+    re.IGNORECASE,
+)
+_FAKE_ZH_TEMPLATE_RE = re.compile(r"(?:【中文要点】|【译文生成中】|译文生成中)")
 _BARE_IMAGE_TOKEN_RE = re.compile(r"\b(?:image\d{1,3}|attachment\d{1,3})\b", re.IGNORECASE)
 _MISSING_PUNCT_SPACE_RE = re.compile(r"([.!?])([A-ZÀ-ÖØ-Þ](?:[a-zà-öø-ÿ]|\s))")
 _PAREN_GLUE_RE = re.compile(r"(\))([A-Za-zÀ-ÖØ-öø-ÿ])")
@@ -88,6 +106,8 @@ def normalize_voice_text(text: Optional[str], *, title: Optional[str] = None) ->
     body = _INLINE_HASH_DIVIDER_RE.sub(" ", body)
     body = _RAW_DIVIDER_RE.sub(" ", body)
     body = _ATTACHMENT_NAME_RE.sub(" ", body)
+    body = _LINE_ATTACHMENT_NAME_RE.sub("\n", body)
+    body = _INLINE_HYPHEN_ATTACHMENT_RE.sub(" ", body)
     body = _BARE_IMAGE_TOKEN_RE.sub(" ", body)
     # Repair missing space after sentence punctuation, closing parens, bullets, and glued title+body words
     body = _MISSING_PUNCT_SPACE_RE.sub(r"\1 \2", body)
@@ -197,8 +217,11 @@ _LOCALE_BY_LANG = {
 
 
 def detect_language_code(text: Optional[str], fallback_country: Optional[str] = None) -> Tuple[str, str]:
-    """Detect `(language_code, locale)` strictly from text content (never blindly copying country_code)."""
-    raw = str(text or "").strip()
+    """Detect `(language_code, locale)` strictly from text content (never blindly copying country_code).
+
+    Strips Chinese redaction placeholders first so redacted English tickets are never misclassified as `zh`.
+    """
+    raw = strip_redaction_placeholders(text)
     cc = str(fallback_country or "").strip().upper()
     fallback_lang = _COUNTRY_FALLBACK_LANG.get(cc, "en")
     if not raw:
@@ -262,16 +285,76 @@ def has_star_sentiment_conflict(rating: Optional[Any], sentiment: Optional[str])
     return (r <= 1.5 and s == "positive") or (r >= 4.5 and s == "negative")
 
 
+def strip_redaction_placeholders(text: Optional[str]) -> str:
+    """Remove standard Chinese PII redaction placeholders before checking real language content."""
+    return _REDACTION_PLACEHOLDER_RE.sub(" ", str(text or "")).strip()
+
+
 def has_chinese_chars(text: Optional[str]) -> bool:
-    return bool(re.search(r"[\u4e00-\u9fff]", str(text or "")))
+    """Return True if text contains genuine Chinese characters (excluding PII placeholders)."""
+    cleaned = strip_redaction_placeholders(text)
+    return bool(re.search(r"[\u4e00-\u9fff]", cleaned))
+
+
+def validate_translation_zh(
+    original: Optional[str],
+    translated_zh: Optional[str],
+    *,
+    check_bottle_washer_terms: bool = False,
+) -> Tuple[bool, list[str]]:
+    """5-rule hard quality gate for Simplified Chinese translations.
+
+    Returns `(is_valid, reasons)`. Strips PII redaction placeholders before checking
+    real Chinese content so English tickets containing `[姓名]` / `[编号已脱敏]` never
+    bypass translation checks.
+    """
+    orig = str(original or "").strip()
+    zh = str(translated_zh or "").strip()
+    orig_clean = strip_redaction_placeholders(orig)
+    zh_clean = strip_redaction_placeholders(zh)
+    if not orig_clean:
+        return True, []
+
+    orig_han = len(re.findall(r"[\u4e00-\u9fff]", orig_clean))
+    orig_latin = len(re.findall(r"[A-Za-z]", orig_clean))
+    if orig_han >= 4 and orig_han >= orig_latin * 0.35:
+        if not zh:
+            return False, ["empty_translation"]
+        if "\\n" in zh:
+            return False, ["literal_newline"]
+        return True, []
+
+    reasons: list[str] = []
+    if not zh:
+        reasons.append("empty_translation")
+    else:
+        if _FAKE_ZH_TEMPLATE_RE.search(zh):
+            reasons.append("fake_template")
+        if zh == orig or zh_clean == orig_clean:
+            reasons.append("identical_to_original")
+        if not has_chinese_chars(zh):
+            reasons.append("missing_chinese")
+        if "\\n" in zh:
+            reasons.append("literal_newline")
+        if zh.rstrip().endswith(("……", "...")) and not orig.rstrip().endswith(("..", "...", "…")):
+            reasons.append("pseudo_truncated")
+        if len(orig_clean) >= 160 and len(zh_clean) < max(22, int(len(orig_clean) * 0.14)):
+            reasons.append("suspiciously_short_summary")
+        if check_bottle_washer_terms and ("洗碗机" in zh or "洗衣机" in zh):
+            if not _GENUINE_DISH_OR_LAUNDRY_RE.search(orig_clean):
+                reasons.append("bottle_washer_mistranslation")
+    return len(reasons) == 0, reasons
 
 
 def extract_voice_summary_zh(voice: Mapping[str, Any]) -> str:
-    """Return clean Chinese translation if present, or original if already Chinese, else honest fallback."""
-    zh = str(voice.get("translated_zh") or "").strip()
-    if zh and has_chinese_chars(zh):
-        return zh
+    """Return validated Chinese translation if present, or original if already Chinese, else empty string."""
     orig = str(voice.get("content_redacted") or voice.get("original") or "").strip()
-    if orig and has_chinese_chars(orig):
+    zh = str(voice.get("translated_zh") or "").strip()
+    if zh and zh != orig and not _FAKE_ZH_TEMPLATE_RE.search(zh) and has_chinese_chars(zh):
+        return zh.replace("\\n", "\n")
+    orig_clean = strip_redaction_placeholders(orig)
+    orig_han = len(re.findall(r"[\u4e00-\u9fff]", orig_clean))
+    orig_latin = len(re.findall(r"[A-Za-z]", orig_clean))
+    if orig and orig_han >= 4 and orig_han >= orig_latin * 0.35:
         return orig
     return ""

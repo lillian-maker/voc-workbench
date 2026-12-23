@@ -79,8 +79,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(300)
             counter_sec2 = dlg2.locator("section[aria-label='反面原话']").inner_text()
             runner.check(
-                "抽屉：常规风险展示反面原话与机器翻译对照",
-                "反面原话" in counter_sec2 and "[机器翻译]" in counter_sec2,
+                "抽屉：常规风险展示反面原话与干净中文对照（无重复 [机器翻译] 前缀）",
+                "反面原话" in counter_sec2 and "整段车程" in counter_sec2 and "[机器翻译]" not in counter_sec2,
                 counter_sec2.replace("\n", " ")[:160],
             )
             pg.keyboard.press("Escape")

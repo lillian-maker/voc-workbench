@@ -86,14 +86,15 @@ class PIILeakError(AssertionError):
     """Raised when assert_zero_pii detects unredacted PII in text."""
 
 
-# Ordered detectors: URLs & emails & Order IDs must run before phone numbers.
+# Ordered detectors: URLs & emails & Order/Tracking IDs must run before phone numbers.
 _URL_RE: Pattern[str] = re.compile(
     r"(?:https?://|s3://|\bwww\.)[^\s<>\"'\)\]]+",
     re.IGNORECASE,
 )
 
+# Avoid `\b` so markdown-wrapped emails like `_user@example.com_` or `**user@example.com**` are always caught.
 _EMAIL_RE: Pattern[str] = re.compile(
-    r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"
+    r"(?<![A-Za-z0-9])[A-Za-z0-9][A-Za-z0-9._%+-]*@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?![A-Za-z0-9])"
 )
 
 _AMAZON_ORDER_RE: Pattern[str] = re.compile(r"\b\d{3}-\d{7}-\d{7}\b")
@@ -103,10 +104,25 @@ _STORE_ORDER_ID_RE: Pattern[str] = re.compile(
     re.IGNORECASE,
 )
 _LABELED_ORDER_NUM_RE: Pattern[str] = re.compile(
-    r"(\border\s*(?:number|no\.?|code|#)\s*(?:is|of|:)?\s*#?\s*)(?!\[订单号\])([A-Z0-9-]{6,20})\b",
+    r"(\border\s*(?:number|no\.?|code|#)\s*(?:is|of|:)?\s*#?\s*)(?!\s*\[订单号\])([A-Z0-9-]{6,20})\b",
     re.IGNORECASE,
 )
 _REQUEST_TICKET_ID_RE: Pattern[str] = re.compile(r"\brequest\s*#\d{5,9}\b", re.IGNORECASE)
+_LABELED_TRACKING_RE: Pattern[str] = re.compile(
+    r"(\b(?:tracking\s*(?:number|no\.?|#|id)|waybill|parcel\s*(?:number|id))\s*(?:is|:|#)?\s*)(?!\s*\[运单号\])([A-Z0-9-]{8,30})\b",
+    re.IGNORECASE,
+)
+_CARRIER_TRACKING_RE: Pattern[str] = re.compile(
+    r"(?:\b1Z[A-Z0-9]{14,18}\b|\bYT\d{14,20}\b|\bTBA\d{10,16}\b|\b\d{2}[A-Z]{2,4}\d{8,22}\b)"
+)
+_ORDER_META_LINE_RE: Pattern[str] = re.compile(
+    r"\b(Order\s+(?:Total|Status|Date|Subtotal)\s*:\s*)(?!\s*\[已脱敏\])([^\n]{2,40})",
+    re.IGNORECASE,
+)
+_ORDER_ASIN_LINE_RE: Pattern[str] = re.compile(
+    r"(\bASIN\s*:\s*)(?!\s*\[已脱敏\])(B0[A-Z0-9]{8})\b",
+    re.IGNORECASE,
+)
 
 _ADDRESS_NON_STREET_WORDS = frozenset(
     {
@@ -169,6 +185,16 @@ _DE_ADDRESS_RE: Pattern[str] = re.compile(
 _IT_ADDRESS_RE: Pattern[str] = re.compile(
     r"\b(?:Street\s+Number\s*:\s*)[A-Za-zÀ-ÖØ-öø-ÿ0-9.' -]{4,45}(?=\n|$)",
     re.IGNORECASE,
+)
+
+# European street-number + Flat/Apt line (e.g., `Street Name 4, Flat 102/1B`) and `3083, City`
+_EU_FLAT_ADDRESS_RE: Pattern[str] = re.compile(
+    r"(?:^|\n)\s*[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ.'-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ.'-]+){0,2}\s+\d{1,5}[A-Za-z]?"
+    r",\s*(?:Flat|Apt\.?|Apartment|Suite|Unit|Floor|Block)\s*[A-Za-z0-9/-]{1,12}(?=\n|$)",
+    re.IGNORECASE,
+)
+_EU_POSTAL_CITY_RE: Pattern[str] = re.compile(
+    r"(?:^|\n)\s*\d{4,5}\s*,\s*[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]{2,24}(?:\n\s*(?:Cyprus|Greece|Germany|France|Italy|Spain|Netherlands|Belgium|Austria|Switzerland|Sweden|Poland|Portugal))?(?=\n|$)"
 )
 
 _CITY_STATE_ZIP_RE: Pattern[str] = re.compile(
@@ -242,6 +268,10 @@ def _redact_addresses(text: str) -> Tuple[str, int]:
     total += c_de
     out, c_it = _IT_ADDRESS_RE.subn("Street Number: [地址]", out)
     total += c_it
+    out, c_euf = _EU_FLAT_ADDRESS_RE.subn(lambda m: ("\n" if m.group(0).startswith("\n") else "") + "[地址]", out)
+    total += c_euf
+    out, c_eup = _EU_POSTAL_CITY_RE.subn(lambda m: ("\n" if m.group(0).startswith("\n") else "") + "[地址]", out)
+    total += c_eup
     out, c_csz = _CITY_STATE_ZIP_RE.subn(lambda m: ("\n" if m.group(0).startswith("\n") else "") + "[地址]", out)
     total += c_csz
     out, c_pc = _POSTCODE_RE.subn("[地址]", out)
@@ -260,6 +290,8 @@ def _has_address_pii(text: str) -> bool:
         _FR_ADDRESS_RE.search(text)
         or _DE_ADDRESS_RE.search(text)
         or _IT_ADDRESS_RE.search(text)
+        or _EU_FLAT_ADDRESS_RE.search(text)
+        or _EU_POSTAL_CITY_RE.search(text)
         or _CITY_STATE_ZIP_RE.search(text)
         or _POSTCODE_RE.search(text)
         or _ZH_ADDRESS_RE.search(text)
@@ -283,50 +315,55 @@ _PHONE_PATTERNS: Tuple[Pattern[str], ...] = (
 )
 
 _LABELED_PHONE_RE: Pattern[str] = re.compile(
-    r"((?:contact\s+number|phone\s*(?:number|no\.?)|mobile|tel\.?)\s*(?:is|:)\s*)(?!\[电话\])(\d{7,12})\b",
+    r"((?:contact\s+number|phone\s*(?:number|no\.?)|mobile|cell|tel\.?|call\s+me\s+at|reach\s+me\s+at)\s*(?:is|:)?\s*)(?!\[电话\])(\+?\d[\d\s.-]{7,16}\d)\b",
     re.IGNORECASE,
+)
+_STANDALONE_DIGIT_PHONE_RE: Pattern[str] = re.compile(
+    r"(?:^|\n)\s*(?!\[电话\])(\+?1?\d{10}|\d{10,11})\s*(?=\n|$)"
 )
 
 _EN_FR_GREETING_RE: Pattern[str] = re.compile(
     r"\b(Dear|Hello|Hi|Hey|Bonjour|Bonsoir)\s+"
-    r"((?:(?:Mr|Mrs|Ms|Dr|Mme|Mlle|M)\.?\s+)?[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+"
-    r"(?:\s+[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+){0,2})(?=[,!:\n]|$)"
+    r"((?:(?:Mr|Mrs|Ms|Dr|Mme|Mlle|M)\.?\s+)?[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'’-]+"
+    r"(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]+){0,2})(?=[,!:\n]|$)"
 )
 
 _EN_FR_SIGNOFF_RE: Pattern[str] = re.compile(
-    r"(?:^|\n|[.!?]\s+)\*{0,2}"
+    r"(?:^|\n|[.!?]\s+)[*_]{0,2}"
     r"((?i:Thanks(?:\s+(?:a\s+lot|so\s+much|very\s+much|kindly|in\s+advance|again))?"
     r"|Thank\s+you(?:\s+(?:so\s+much|very\s+much|in\s+advance|for\s+your\s+\w+(?:\s+\w+){0,4}))?"
     r"|Sincerely|Best\s+regards|Kind\s+regards|Warm\s+regards|With\s+love"
     r"|Regards|Best|Cheers|Cordialement|Merci|Bien\s+à\s+vous|MfG|Mit\s+freundlichen\s+Grüßen|Viele\s+Grüße|Liebe\s+Grüße)"
     r"|Love)"
-    r"[.,!*\s]*(?:,\s*|\n[*\s]*|(?<=With love)\s+|(?<=with love)\s+)(?:\[姓名\]\s*\n[*\s]*)?"
-    r"([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:\s+(?:[A-Z]\.|(?:\([A-Z][a-z]+\))|[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+|[a-zà-öø-ÿ]{2,14})){0,3})[*\s]*(?=\s*[.!,\n]|$)"
+    r"[.,!*_\s]*(?:,\s*|\n[*_\s]*|(?<=With love)\s+|(?<=with love)\s+)(?:\[姓名\][,.\s]*\n?[*_\s]*)?"
+    r"([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]+(?:\s+(?:[A-Z]\.|(?:\([A-Z][a-z]+\))|[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]+|[a-zà-öø-ÿ]{2,14})){0,3})[*_\s]*(?=\s*[.!,\n]|$)"
 )
 
 _STRUCTURED_NAME_RE: Pattern[str] = re.compile(
     r"(?<!(?i:product)\s)(?<!(?i:item)\s)(?<!(?i:brand)\s)(?<!(?i:model)\s)"
     r"\b((?i:full\s*name|name\s+on\s+order|vollst[äa]ndiger\s+name|recipient(?:\s+name)?|customer\s+name|name)\s*[:：]\s*(?:\n\s*-?\s*)?)"
-    r"(?!\[姓名\])([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:\s+(?:[A-Z]\.|[A-ZÀ-ÖØ-Þa-zà-öø-ÿ'-]+)){1,3})(?=\s*[,;.\n]|$)"
+    r"(?!\[姓名\])([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]+(?:\s+(?:[A-Z]\.|[A-ZÀ-ÖØ-Þa-zà-öø-ÿ'’-]+)){1,3})(?=\s*[,;.\n]|$)"
 )
 
 _CONTEXT_NAME_RE: Pattern[str] = re.compile(
     r"\b((?i:my\s+name\s+is|new\s+question\s+from|as\s+request(?:ed)?\s+by|conversation\s+with|"
     r"send(?:ing)?\s+(?:(?:the\s+)?(?:replacement|both\s+items|items?|it)\s+)?to:?))\s+"
-    r"(?!\[姓名\])([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ0-9_-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'-]+){0,2}|(?<=with\s)[a-z][a-z0-9_]{5,24})(?=\s*[,!.\n]|$|\s+(?:and|on|at|earlier|today|via))"
+    r"(?!\[姓名\])([A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ0-9'’_-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]+){0,2}|(?<=with\s)[a-z][a-z0-9_]{5,24})(?=\s*[,!.\n]|$|\s+(?:and|on|at|earlier|today|via))"
 )
 
 _EMAIL_WROTE_RE: Pattern[str] = re.compile(
-    r"\b([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zà-öø-ÿ'-]+){1,2})\s+(wrote|schrieb|a\s+écrit)\s*:",
+    r"\b([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'’-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]+){1,2})\s+(wrote|schrieb|a\s+écrit)\s*:",
 )
 
 _NAME_BEFORE_CONTACT_RE: Pattern[str] = re.compile(
-    r"(?:^|\n)[*\s]*([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zà-öø-ÿ'-]+){1,2})[*\s]*"
-    r"(?=(?:\n|\s+)(?:\[地址\]|\[邮箱\]|\[电话\]|Mobile\s*:|Phone\s*:|Email\s*:|Street\s|Sent\s+from\s+my\s+i(?:Phone|Pad)))"
+    r"(?:^|\n)[*_\s]*([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'’-]+(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]+){1,2})[*_\s]*"
+    r"(?=(?:\n|\s+)(?:\[地址\]|\[邮箱\]|\[电话\]|Mobile\s*:|Phone\s*:|Email\s*:|Street\s|Sent\s+from\s+my\s+i(?:Phone|Pad)|"
+    r"(?:Designer|Manager|Director|Engineer|Specialist|Coordinator|Founder|CEO|CTO|VP|President|Owner|Consultant|Attorney|Nurse|Doctor|Analyst|Architect|Assistant|Associate|Administrator)\b[^\n]{0,60}|"
+    r"[^\n]{2,60}\b(?:Inc\.|LLC|Ltd\.|Corp\.|GmbH)\b))"
 )
 
 _TRAILING_SIG_LINE_RE: Pattern[str] = re.compile(
-    r"(\n)[*\s]*([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'-]{2,18}(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zà-öø-ÿ'-]{1,20}){0,2})[*\s]*\.?\s*$"
+    r"(\n)[*_\s]*([A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ'’-]{2,18}(?:\s+[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]{1,20}){0,2})[*_\s]*\.?\s*$"
 )
 
 _ZH_NAME_RE: Pattern[str] = re.compile(
@@ -389,7 +426,7 @@ def redact_pii(text: str) -> Tuple[str, int]:
     redacted, count = _EMAIL_RE.subn("[邮箱]", redacted)
     findings += count
 
-    # 3. Amazon, Plaintext & Store Order IDs -> [订单号]
+    # 3. Amazon, Plaintext & Store Order IDs + Tracking Numbers + Order Meta -> [订单号] / [运单号] / [已脱敏]
     redacted, count = _AMAZON_ORDER_RE.subn("[订单号]", redacted)
     findings += count
     redacted, count = _PLAIN_ORDER_ID_RE.subn("[订单号]", redacted)
@@ -400,12 +437,25 @@ def redact_pii(text: str) -> Tuple[str, int]:
     findings += count
     redacted, count = _REQUEST_TICKET_ID_RE.subn("[工单号]", redacted)
     findings += count
+    redacted, count = _LABELED_TRACKING_RE.subn(r"\1[运单号]", redacted)
+    findings += count
+    redacted, count = _CARRIER_TRACKING_RE.subn("[运单号]", redacted)
+    findings += count
+    redacted, count = _ORDER_META_LINE_RE.subn(r"\1[已脱敏]", redacted)
+    findings += count
+    redacted, count = _ORDER_ASIN_LINE_RE.subn(r"\1[已脱敏]", redacted)
+    findings += count
 
     # 4. Phone numbers -> [电话]
     for pattern in _PHONE_PATTERNS:
         redacted, count = pattern.subn("[电话]", redacted)
         findings += count
     redacted, count = _LABELED_PHONE_RE.subn(r"\1[电话]", redacted)
+    findings += count
+    redacted, count = _STANDALONE_DIGIT_PHONE_RE.subn(
+        lambda m: ("\n" if m.group(0).startswith("\n") else "") + "[电话]",
+        redacted,
+    )
     findings += count
 
     # 5. Street addresses & postcodes -> [地址] (word-boundary & non-product-word guarded)
@@ -514,11 +564,15 @@ def assert_zero_pii(text: str) -> bool:
         leaks.append("email")
     if _AMAZON_ORDER_RE.search(text) or _PLAIN_ORDER_ID_RE.search(text) or _STORE_ORDER_ID_RE.search(text):
         leaks.append("amazon_order_id")
+    if _LABELED_TRACKING_RE.search(text) or _CARRIER_TRACKING_RE.search(text):
+        leaks.append("tracking_number")
+    if _ORDER_META_LINE_RE.search(text) or _ORDER_ASIN_LINE_RE.search(text):
+        leaks.append("order_meta_block")
     for pattern in _PHONE_PATTERNS:
         if pattern.search(text):
             leaks.append("phone")
             break
-    if "phone" not in leaks and _LABELED_PHONE_RE.search(text):
+    if "phone" not in leaks and (_LABELED_PHONE_RE.search(text) or _STANDALONE_DIGIT_PHONE_RE.search(text)):
         leaks.append("phone")
     if _has_address_pii(text):
         leaks.append("address")

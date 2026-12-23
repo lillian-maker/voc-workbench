@@ -767,6 +767,23 @@ async function postJson<T>(
   }
 }
 
+async function putJson<T>(
+  path: string,
+  body: unknown
+): Promise<ApiResult<T>> {
+  try {
+    const res = await fetchWithTimeout(
+      path,
+      { method: 'PUT', headers: authHeaders(), body: JSON.stringify(body) },
+      WRITE_TIMEOUT_MS
+    );
+    const parsed = (await res.json().catch(() => undefined)) as T | undefined;
+    return { live: res.status < 500, status: res.status, data: parsed, kind: failureKindFromStatus(res.status) };
+  } catch (err) {
+    return { live: false, kind: failureKindFromError(err) };
+  }
+}
+
 export interface ExchangeResult {
   token?: string;
   expires_at?: string;
@@ -902,6 +919,7 @@ export interface LiveAction {
   item_type: string;
   status: string;
   status_cn: string;
+  retest_schedule_cn?: string;
   sla_due_at: string | null;
   launched_at?: string | null;
   created_at: string;
@@ -1123,6 +1141,7 @@ export interface CompetitorGapOpportunity {
   competitor_median_neg_pct: number;
   own_neg_pct: number | null;
   own_pos_pct?: number | null;
+  own_pub_labeled_total?: number;
   competitor_median_pos_pct?: number | null;
   advantage_pp: number;
   pain_quotes: OverviewQuote[];
@@ -1249,6 +1268,7 @@ export interface OnboardingProductItem {
   slot_index: number;
   is_own: boolean;
   platform: string;
+  platform_label?: string;
   site: string;
   country_code: string;
   sku: string;
@@ -1271,11 +1291,12 @@ export interface OnboardingStatus {
   total_voices: number;
   connected_sources_count: number;
   connected_platforms: string[];
+  connected_platforms_cn?: string[];
   goals: OnboardingGoal[];
   collection_trigger: {
     status: string;
     confirmed: boolean;
-    confirmation_tag: string;
+    confirmation_tag?: string;
     note: string;
   };
 }
@@ -1292,6 +1313,7 @@ export interface ParsedProductInfo {
 export interface CompetitorRecommendation {
   product_id: string;
   platform: string;
+  platform_label?: string;
   site: string;
   country_code: string;
   sku: string;
@@ -1347,6 +1369,75 @@ export const postOnboardingSubmit = (payload: {
   add_as_additional_own?: boolean;
 }) => postJson<OnboardingSubmitResponse>('/api/v1/workbench/onboarding/submit', payload);
 
+export interface WorkbenchFiltersResponse {
+  setup_stage?: 'not_started' | 'collecting' | 'ready';
+  primary_product_id?: string | null;
+  connected_sources_count?: number;
+  data_freshness?: DataFreshness;
+  data_lineage?: DataLineageMeta;
+  available_filters: AvailableFilters;
+}
+
+export const getWorkbenchFilters = () =>
+  getJson<WorkbenchFiltersResponse>('/api/v1/workbench/filters');
+
+export interface FindingQuotesPageResponse {
+  total_count: number;
+  filtered_count: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  available_langs: string[];
+  available_domains: string[];
+  quotes: OverviewQuote[];
+}
+
+export const getFindingQuotes = (params: {
+  product_id: string;
+  theme_id: string;
+  sentiment?: 'negative' | 'positive';
+  quote_domain?: string;
+  lang?: string;
+  rating?: string;
+  page?: number;
+  page_size?: number;
+  window_days?: number | null;
+  country?: string | null;
+  include_vine?: boolean;
+}) => {
+  const qs = new URLSearchParams();
+  qs.set('product_id', params.product_id);
+  qs.set('theme_id', params.theme_id);
+  if (params.sentiment) qs.set('sentiment', params.sentiment);
+  if (params.quote_domain && params.quote_domain !== 'ALL') qs.set('quote_domain', params.quote_domain);
+  if (params.lang && params.lang !== 'ALL') qs.set('lang', params.lang);
+  if (params.rating && params.rating !== 'ALL') qs.set('rating', params.rating);
+  if (params.page && params.page > 0) qs.set('page', String(params.page));
+  if (params.page_size && params.page_size > 0) qs.set('page_size', String(params.page_size));
+  if (params.window_days && params.window_days > 0) qs.set('window_days', String(params.window_days));
+  if (params.country) qs.set('country', params.country);
+  if (params.include_vine) qs.set('include_vine', 'true');
+  return getJson<FindingQuotesPageResponse>(`/api/v1/workbench/findings/quotes?${qs.toString()}`);
+};
+
+export interface ExpertAuthApiState {
+  l1_summary: boolean;
+  l2_quotes_metrics: boolean;
+  l3_product_matrix: boolean;
+  l4_auto_effect_sync: boolean;
+  updated_at?: string | null;
+}
+
+export const getExpertAuth = () =>
+  getJson<ExpertAuthApiState>('/api/v1/workbench/expert-auth');
+
+export const putExpertAuth = (payload: {
+  l1_summary: boolean;
+  l2_quotes_metrics: boolean;
+  l3_product_matrix: boolean;
+  l4_auto_effect_sync: boolean;
+}) => putJson<ExpertAuthApiState>('/api/v1/workbench/expert-auth', payload);
+
 export const getOverview = (filters?: SliceFilters & { all?: boolean }) =>
   getJson<OverviewStats>(`/api/v1/workbench/overview${buildSliceQuery(filters)}`);
 
@@ -1361,6 +1452,7 @@ export interface ProductSummary {
   is_own: boolean;
   slot_index: number;
   platform: string;
+  platform_label?: string;
   site: string;
   country_code: string;
   sku: string;
@@ -1432,6 +1524,11 @@ export interface MatrixCell {
   negative_rate_pct?: number;
   overall_neg_rate_pct?: number;
   overall_neg_ci_pct?: [number, number];
+  public_total_countable?: number;
+  public_neg_count?: number;
+  public_pos_count?: number;
+  public_neg_rate_pct?: number;
+  public_pos_rate_pct?: number;
   within_theme_neg_rate_pct?: number;
   positive_count?: number;
   positive_rate_pct?: number;
@@ -1483,6 +1580,11 @@ export interface MatrixDimension {
   own_pos_count?: number;
   own_samples?: number;
   own_total_labels?: number;
+  own_public_total?: number;
+  own_public_neg_count?: number;
+  own_public_pos_count?: number;
+  own_public_neg_rate_pct?: number;
+  own_public_pos_rate_pct?: number;
   own_within_neg_rate_pct?: number;
   own_within_pos_rate_pct?: number;
   comp_median_neg_rate_pct?: number;
@@ -1533,6 +1635,11 @@ export interface ProductThemeRow {
   is_polarized?: boolean;
   samples: number;
   total_countable?: number;
+  public_total_countable?: number;
+  public_neg_count?: number;
+  public_pos_count?: number;
+  public_neg_rate_pct?: number;
+  public_pos_rate_pct?: number;
   negative_count: number;
   positive_count: number;
   overall_neg_rate_pct?: number;
@@ -1723,7 +1830,9 @@ export const postConnectionSync = (connectionId: string) =>
   postJson<SyncResult>(`/api/v1/workbench/connections/${encodeURIComponent(connectionId)}/sync`, {});
 
 export const getUploads = () =>
-  getJson<{ datasets: UploadDataset[]; uploads: UploadRecord[] }>('/api/v1/workbench/uploads');
+  getJson<{ datasets: UploadDataset[]; uploads: UploadRecord[]; hidden_calibrated_uploads_count?: number }>(
+    '/api/v1/workbench/uploads'
+  );
 
 export const postUpload = (datasetCode: string, filename: string, csvText: string) =>
   postJson<UploadResult>('/api/v1/workbench/uploads', {

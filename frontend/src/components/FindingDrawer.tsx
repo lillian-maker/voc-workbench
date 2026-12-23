@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DataFreshness, getOverview, isPrivateSourceDomain, postActionNote } from '../api/client';
+import {
+  DataFreshness,
+  FindingQuotesPageResponse,
+  getFindingQuotes,
+  getOverview,
+  isPrivateSourceDomain,
+  OverviewQuote,
+  postActionNote,
+} from '../api/client';
 import { DOMAIN_LABELS_CN, localizeDomainCn } from '../config/workbenchConfig';
 import { FeedbackType, postEvent, trackEvent } from '../api/events';
 import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
@@ -107,6 +115,44 @@ function cleanBuyerTag(q: OriginalQuote): string {
   return raw || '匿名买家';
 }
 
+function hasValidChineseText(text?: string | null): boolean {
+  if (!text) return false;
+  const cleaned = text.replace(/\[(?:姓名|订单号|编号已脱敏|邮箱|电话|地址|链接|脱敏|商品型号)\]/g, '');
+  return /[\u4e00-\u9fff]/.test(cleaned);
+}
+
+/** Return clean Chinese translation text, avoiding repeating English raw text or fake placeholders. */
+function safeZhDisplay(q: Pick<OriginalQuote, 'original' | 'zh' | 'lang'>): string | null {
+  const zh = (q.zh || '').trim();
+  const raw = (q.original || '').trim();
+  if (hasValidChineseText(raw) && !/[A-Za-z]{6,}/.test(raw)) {
+    return null;
+  }
+  if (zh && zh !== raw && hasValidChineseText(zh)) {
+    return zh;
+  }
+  return '中文译文待补全';
+}
+
+function mapApiQuoteToOriginal(q: OverviewQuote, fallbackTitle: string): OriginalQuote {
+  return {
+    id: q.voice_id,
+    lang: q.lang_code || (q.lang || 'EN').toUpperCase(),
+    langLabel: q.lang_label || q.lang_cn || q.lang || '英语',
+    platform: q.platform_label || q.platform || '公开评论',
+    sourceDomain: q.source_domain ?? undefined,
+    countryCode: q.country_code ?? null,
+    rating: q.rating,
+    date: q.occurred_at,
+    buyerTag: '匿名买家',
+    original: q.original,
+    zh: q.zh,
+    sku: q.product_title || fallbackTitle,
+    hasStarSentimentConflict: Boolean(q.has_star_sentiment_conflict),
+    relationNote: q.relation_note,
+  };
+}
+
 function renderQuoteRatingAndDate(q: OriginalQuote) {
   const priv = isPrivateQuote(q);
   if (q.rating !== null) {
@@ -160,8 +206,13 @@ export const FindingDrawer: React.FC<Props> = ({
   const [domainFilter, setDomainFilter] = useState<string>('ALL');
   const [langFilter, setLangFilter] = useState<string>('ALL');
   const [ratingFilter, setRatingFilter] = useState<string>('ALL');
+  const [quotePage, setQuotePage] = useState<number>(1);
+  const [pagedQuotesData, setPagedQuotesData] = useState<FindingQuotesPageResponse | null>(null);
+  const [loadingQuotesPage, setLoadingQuotesPage] = useState(false);
+  const [expandedQuoteIds, setExpandedQuoteIds] = useState<Record<string, boolean>>({});
   const [showTranslation, setShowTranslation] = useState(true);
   const [selectedQuoteIds, setSelectedQuoteIds] = useState<string[]>([]);
+  const selectedQuotesCacheRef = useRef<Map<string, OriginalQuote>>(new Map());
   const [selectedExpert, setSelectedExpert] = useState<string>('');
   const [confirmedCause, setConfirmedCause] = useState(Boolean(finding?.causeConfirmed));
   const [rejectedCause, setRejectedCause] = useState(false);
@@ -182,17 +233,24 @@ export const FindingDrawer: React.FC<Props> = ({
     setDomainFilter('ALL');
     setLangFilter('ALL');
     setRatingFilter('ALL');
+    setQuotePage(1);
+    setPagedQuotesData(null);
+    setExpandedQuoteIds({});
     setCauseNote('');
     setNoteStatusMsg(null);
     setShowForceReopen(false);
     setDuplicateReason('');
     setConfirmedCause(Boolean(finding?.causeConfirmed));
     setRejectedCause(false);
+    selectedQuotesCacheRef.current = new Map();
     if (!finding) {
       trackedId.current = null;
       setSelectedQuoteIds([]);
       setSelectedExpert('');
       return;
+    }
+    for (const q of finding.quotes) {
+      selectedQuotesCacheRef.current.set(q.id, q);
     }
     setSelectedExpert(finding.handoffTarget);
     setSelectedQuoteIds(finding.quotes.slice(0, 3).map((q) => q.id));
@@ -226,19 +284,57 @@ export const FindingDrawer: React.FC<Props> = ({
     };
   }, [finding?.id, refreshVersion]);
 
+  useEffect(() => {
+    if (!finding || activeTab !== 'quotes' || finding.isSample || !finding.productId || !finding.themeId) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingQuotesPage(true);
+    const sentimentParam: 'positive' | 'negative' = finding.layer === 'opportunity' ? 'positive' : 'negative';
+    void getFindingQuotes({
+      product_id: finding.productId,
+      theme_id: finding.themeId,
+      sentiment: sentimentParam,
+      quote_domain: domainFilter !== 'ALL' ? domainFilter : undefined,
+      lang: langFilter !== 'ALL' ? langFilter : undefined,
+      rating: ratingFilter !== 'ALL' ? ratingFilter : undefined,
+      page: quotePage,
+      page_size: 20,
+    }).then((res) => {
+      if (cancelled) return;
+      setLoadingQuotesPage(false);
+      if (res.live && res.data) {
+        setPagedQuotesData(res.data);
+        for (const rawQ of res.data.quotes) {
+          const mapped = mapApiQuoteToOriginal(rawQ, finding.productTitle || finding.sku);
+          selectedQuotesCacheRef.current.set(mapped.id, mapped);
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [finding?.id, finding?.productId, finding?.themeId, finding?.layer, finding?.isSample, activeTab, domainFilter, langFilter, ratingFilter, quotePage]);
+
   const availableDomains = useMemo(() => {
+    if (pagedQuotesData && pagedQuotesData.available_domains.length > 0) {
+      return pagedQuotesData.available_domains;
+    }
     if (!finding) return [];
     const seen = new Set<string>();
     for (const q of finding.quotes) {
       seen.add(q.sourceDomain || 'review');
     }
     return Array.from(seen);
-  }, [finding]);
+  }, [finding, pagedQuotesData]);
 
   const availableLangs = useMemo(() => {
+    if (pagedQuotesData && pagedQuotesData.available_langs.length > 0) {
+      return pagedQuotesData.available_langs;
+    }
     if (!finding) return [];
     return Array.from(new Set(finding.quotes.map((q) => q.lang).filter(Boolean)));
-  }, [finding]);
+  }, [finding, pagedQuotesData]);
 
   const expertChoices = useMemo(() => {
     if (!finding) return EXPERT_OPTIONS;
@@ -247,22 +343,41 @@ export const FindingDrawer: React.FC<Props> = ({
       : [finding.handoffTarget, ...EXPERT_OPTIONS];
   }, [finding]);
 
+  const serverPagedQuotes: OriginalQuote[] | null = useMemo(() => {
+    if (!finding || !pagedQuotesData) return null;
+    return pagedQuotesData.quotes.map((q) => mapApiQuoteToOriginal(q, finding.productTitle || finding.sku));
+  }, [pagedQuotesData, finding]);
+
   if (!finding) return null;
 
   const isActiveHandedOff = finding.handoffState === 'in_progress' && Boolean(finding.activeAction);
   const isClosedImproved = finding.handoffState === 'closed_improved';
-  const currentStep = Math.max(
+  const lifecycleStep = Math.max(
     finding.workflowStep ?? 1,
     isClosedImproved ? 4 : isActiveHandedOff ? 3 : confirmedCause ? 2 : 1
   );
+  // Sync visual focus step when user navigates to Tab 2 (quotes -> step 2) or Tab 3 (handoff -> step 3)
+  const currentStep =
+    isClosedImproved || isActiveHandedOff
+      ? lifecycleStep
+      : activeTab === 'handoff'
+        ? Math.max(lifecycleStep, 3)
+        : activeTab === 'quotes'
+          ? Math.max(lifecycleStep, 2)
+          : lifecycleStep;
   const langOptions = ['ALL', ...availableLangs];
-  const filteredQuotes = finding.quotes.filter((q) => {
-    if (domainFilter !== 'ALL' && (q.sourceDomain || 'review') !== domainFilter) return false;
-    if (langFilter !== 'ALL' && q.lang !== langFilter) return false;
-    if (ratingFilter === 'NONE' && q.rating !== null) return false;
-    if (ratingFilter !== 'ALL' && ratingFilter !== 'NONE' && String(q.rating) !== ratingFilter) return false;
-    return true;
-  });
+  const filteredQuotes =
+    serverPagedQuotes !== null
+      ? serverPagedQuotes
+      : finding.quotes.filter((q) => {
+          if (domainFilter !== 'ALL' && (q.sourceDomain || 'review') !== domainFilter) return false;
+          if (langFilter !== 'ALL' && q.lang !== langFilter) return false;
+          if (ratingFilter === 'NONE' && q.rating !== null) return false;
+          if (ratingFilter !== 'ALL' && ratingFilter !== 'NONE' && String(q.rating) !== ratingFilter) return false;
+          return true;
+        });
+  const totalPages = pagedQuotesData?.total_pages ?? 1;
+  const filteredTotalCount = pagedQuotesData?.filtered_count ?? filteredQuotes.length;
   const trend = finding.weeklyTrend ?? [];
   const counterQuotes = finding.counterQuotes ?? [];
   const sources = finding.sourceBreakdown ?? [];
@@ -272,7 +387,7 @@ export const FindingDrawer: React.FC<Props> = ({
     isSafety: finding.isSafety,
   });
   const compPainQuotes = finding.competitorPainQuotes ?? [];
-  const totalQuotes = finding.totalQuotesCount ?? finding.quotes.length;
+  const totalQuotes = pagedQuotesData?.total_count ?? finding.totalQuotesCount ?? finding.quotes.length;
   const isOpportunity = finding.layer === 'opportunity';
   const cleanedPriorityReason = (() => {
     if (!finding.priorityReason) return '';
@@ -398,7 +513,9 @@ export const FindingDrawer: React.FC<Props> = ({
     });
   };
 
-  const selectedQuotesPreview = finding.quotes.filter((q) => selectedQuoteIds.includes(q.id));
+  const selectedQuotesPreview = selectedQuoteIds
+    .map((id) => selectedQuotesCacheRef.current.get(id) ?? finding.quotes.find((q) => q.id === id))
+    .filter((q): q is OriginalQuote => Boolean(q));
   const hasSelectedPrivateQuotes = selectedQuotesPreview.some(isPrivateQuote);
   const stalePrivateSources = liveFreshness?.is_stale ? liveFreshness.stale_sources ?? [] : [];
   const stalePrivateAgeHours =
@@ -422,7 +539,7 @@ export const FindingDrawer: React.FC<Props> = ({
   return (
     <Dialog variant="drawer" onClose={onClose} labelledBy="finding-drawer-title">
       <div className="drawer-header">
-        <div style={{ flex: 1 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
           <div className="row" style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
             {finding.isSafety ? (
               <span className="badge badge-danger">安全置顶 · P0</span>
@@ -431,7 +548,13 @@ export const FindingDrawer: React.FC<Props> = ({
                 {isOpportunity ? `机会 · ${finding.opportunityType ?? finding.category}` : `${finding.priority} · ${finding.category}`}
               </span>
             )}
-            <span className="badge badge-neutral">{finding.sku}</span>
+            <span
+              className="badge badge-neutral"
+              title={finding.sku}
+              style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            >
+              {finding.sku}
+            </span>
             {rejectedCause && !isActiveHandedOff ? (
               <span className="badge badge-warning">已标记判断有误</span>
             ) : (
@@ -717,12 +840,28 @@ export const FindingDrawer: React.FC<Props> = ({
                     </span>
                     {renderQuoteRatingAndDate(firstQuote)}
                   </div>
-                  <p className="quote-original">{firstQuote.original}</p>
-                  {firstQuote.zh && (
-                    <p className="quote-zh">
-                      <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[机器翻译]</span>
-                      {firstQuote.zh}
+                  <p className={`quote-original ${!expandedQuoteIds[`preview-${firstQuote.id}`] && firstQuote.original.length > 260 ? 'quote-clamp-3' : ''}`}>
+                    {firstQuote.original}
+                  </p>
+                  {safeZhDisplay(firstQuote) && (
+                    <p className={`quote-zh ${!expandedQuoteIds[`preview-${firstQuote.id}`] && (safeZhDisplay(firstQuote) ?? '').length > 200 ? 'quote-clamp-3' : ''}`}>
+                      {safeZhDisplay(firstQuote)}
                     </p>
+                  )}
+                  {(firstQuote.original.length > 260 || (safeZhDisplay(firstQuote) ?? '').length > 200) && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      style={{ marginTop: 4, padding: '2px 6px', fontSize: 11 }}
+                      onClick={() =>
+                        setExpandedQuoteIds((prev) => ({
+                          ...prev,
+                          [`preview-${firstQuote.id}`]: !prev[`preview-${firstQuote.id}`],
+                        }))
+                      }
+                    >
+                      {expandedQuoteIds[`preview-${firstQuote.id}`] ? '收起全文' : '展开全文'}
+                    </button>
                   )}
                 </div>
               </div>
@@ -749,10 +888,10 @@ export const FindingDrawer: React.FC<Props> = ({
             <div className="stack-sm">
               <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)' }}>
-                  多语种原话核验（已匿名脱敏 · 勾选需要随任务包附带的代表原话）
+                  多语种原话核验（已匿名脱敏 · 外语原话附中文参考译文 · 勾选随任务包附带的代表原话）
                 </span>
                 <span className="badge badge-info" data-testid="drawer-selected-quotes-count">
-                  已勾选 {selectedQuoteIds.length} / {finding.quotes.length} 条随包原话
+                  已勾选 {selectedQuoteIds.length} / {totalQuotes} 条随包原话
                 </span>
               </div>
 
@@ -762,7 +901,10 @@ export const FindingDrawer: React.FC<Props> = ({
                   className="slice-select"
                   aria-label="按渠道筛选抽屉原话"
                   value={domainFilter}
-                  onChange={(e) => setDomainFilter(e.target.value)}
+                  onChange={(e) => {
+                    setDomainFilter(e.target.value);
+                    setQuotePage(1);
+                  }}
                 >
                   <option value="ALL">全部渠道</option>
                   {availableDomains.map((dom) => (
@@ -780,7 +922,10 @@ export const FindingDrawer: React.FC<Props> = ({
                       className={`segmented-btn ${langFilter === code ? 'active' : ''}`}
                       aria-pressed={langFilter === code}
                       style={{ padding: '2px 8px', fontSize: 12 }}
-                      onClick={() => setLangFilter(code)}
+                      onClick={() => {
+                        setLangFilter(code);
+                        setQuotePage(1);
+                      }}
                     >
                       {code === 'ALL' ? '全部' : code}
                     </button>
@@ -791,7 +936,10 @@ export const FindingDrawer: React.FC<Props> = ({
                   className="slice-select"
                   aria-label="按星级筛选抽屉原话"
                   value={ratingFilter}
-                  onChange={(e) => setRatingFilter(e.target.value)}
+                  onChange={(e) => {
+                    setRatingFilter(e.target.value);
+                    setQuotePage(1);
+                  }}
                 >
                   <option value="ALL">全部星级</option>
                   <option value="1">1★</option>
@@ -813,7 +961,11 @@ export const FindingDrawer: React.FC<Props> = ({
                 </label>
               </div>
 
-              {filteredQuotes.length === 0 ? (
+              {loadingQuotesPage ? (
+                <div className="card-subtle" style={{ padding: 12, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                  正在加载全量原话分页…
+                </div>
+              ) : filteredQuotes.length === 0 ? (
                 <div className="card-subtle row-between" style={{ padding: 12, gap: 8 }}>
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                     当前筛选条件（渠道 / 语种 / 星级）未命中原话。
@@ -825,6 +977,7 @@ export const FindingDrawer: React.FC<Props> = ({
                       setDomainFilter('ALL');
                       setLangFilter('ALL');
                       setRatingFilter('ALL');
+                      setQuotePage(1);
                     }}
                   >
                     重置原话筛选
@@ -835,6 +988,9 @@ export const FindingDrawer: React.FC<Props> = ({
                   {filteredQuotes.map((q) => {
                     const checked = selectedQuoteIds.includes(q.id);
                     const priv = isPrivateQuote(q);
+                    const zhText = safeZhDisplay(q);
+                    const isLong = q.original.length > 260 || (zhText ?? '').length > 200;
+                    const isExpanded = Boolean(expandedQuoteIds[q.id]);
                     return (
                       <div
                         key={q.id}
@@ -868,12 +1024,21 @@ export const FindingDrawer: React.FC<Props> = ({
                           </span>
                           {renderQuoteRatingAndDate(q)}
                         </div>
-                        <p className="quote-original">{q.original}</p>
-                        {showTranslation && q.zh && (
-                          <p className="quote-zh">
-                            <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[机器翻译]</span>
-                            {q.zh}
-                          </p>
+                        <p className={`quote-original ${!isExpanded && isLong ? 'quote-clamp-3' : ''}`}>{q.original}</p>
+                        {showTranslation && zhText && (
+                          <p className={`quote-zh ${!isExpanded && isLong ? 'quote-clamp-3' : ''}`}>{zhText}</p>
+                        )}
+                        {isLong && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ marginTop: 4, padding: '2px 6px', fontSize: 11 }}
+                            onClick={() =>
+                              setExpandedQuoteIds((prev) => ({ ...prev, [q.id]: !prev[q.id] }))
+                            }
+                          >
+                            {isExpanded ? '收起全文' : '展开全文'}
+                          </button>
                         )}
                         {!finding.isSample && (
                           <InlineLabelCorrector
@@ -890,6 +1055,40 @@ export const FindingDrawer: React.FC<Props> = ({
                       </div>
                     );
                   })}
+                  {totalPages > 1 && (
+                    <div
+                      className="row-between"
+                      data-testid="drawer-quotes-pagination"
+                      style={{
+                        paddingTop: 8,
+                        borderTop: '1px solid var(--border-hairline)',
+                        fontSize: 'var(--text-xs)',
+                        color: 'var(--ink-muted)',
+                      }}
+                    >
+                      <span>
+                        共 {filteredTotalCount} 条命中原话 · 第 {quotePage} / {totalPages} 页
+                      </span>
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={quotePage <= 1 || loadingQuotesPage}
+                          onClick={() => setQuotePage((p) => Math.max(1, p - 1))}
+                        >
+                          上一页
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={quotePage >= totalPages || loadingQuotesPage}
+                          onClick={() => setQuotePage((p) => Math.min(totalPages, p + 1))}
+                        >
+                          下一页
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -909,11 +1108,8 @@ export const FindingDrawer: React.FC<Props> = ({
                         {renderQuoteRatingAndDate(q)}
                       </div>
                       <p className="quote-original">{q.original}</p>
-                      {showTranslation && q.zh && (
-                        <p className="quote-zh">
-                          <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[机器翻译]</span>
-                          {q.zh}
-                        </p>
+                      {showTranslation && safeZhDisplay(q) && (
+                        <p className="quote-zh">{safeZhDisplay(q)}</p>
                       )}
                     </div>
                   ))}
@@ -945,11 +1141,8 @@ export const FindingDrawer: React.FC<Props> = ({
                         {renderQuoteRatingAndDate(q)}
                       </div>
                       <p className="quote-original">{q.original}</p>
-                      {showTranslation && q.zh && (
-                        <p className="quote-zh">
-                          <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[机器翻译]</span>
-                          {q.zh}
-                        </p>
+                      {showTranslation && safeZhDisplay(q) && (
+                        <p className="quote-zh">{safeZhDisplay(q)}</p>
                       )}
                     </div>
                   ))}
@@ -1118,7 +1311,9 @@ export const FindingDrawer: React.FC<Props> = ({
                       随包附带原话摘要（共 {selectedQuotesPreview.length} 条 · 已脱敏）
                     </div>
                     {selectedQuotesPreview.slice(0, 4).map((q) => {
-                      const previewText = q.zh && q.zh.trim() ? q.zh.trim() : truncateClean(q.original, 110);
+                      const zhClean = safeZhDisplay(q);
+                      const previewText =
+                        zhClean && zhClean !== '中文译文待补全' ? zhClean : truncateClean(q.original, 110);
                       return (
                         <div
                           key={`preview-${q.id}`}
@@ -1134,7 +1329,7 @@ export const FindingDrawer: React.FC<Props> = ({
                           <div style={{ color: 'var(--ink-muted)', marginBottom: 2 }}>
                             {quoteChannelLabel(q)} · {q.langLabel} · {q.rating !== null ? `${q.rating}★` : '无星级'} · {q.date}
                           </div>
-                          <div className="quote-clamp-2" title={previewText}>
+                          <div className="quote-clamp-3" title={previewText}>
                             {previewText}
                           </div>
                         </div>

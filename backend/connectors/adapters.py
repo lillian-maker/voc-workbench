@@ -429,6 +429,10 @@ class SellerUploadAdapter:
     - D14: Survey NPS
     - D23: Capability Tags
     - D24: Cost Table
+    - FULFILLMENT: Logistics & Fulfillment Anomalies
+    - D13: Advertising Search Terms
+    - LISTING_PACK: Listing Selling Points & Claims
+    - D34: AI Search Visibility Samples
     """
 
     REQUIRED_COLUMNS: Dict[str, Tuple[str, ...]] = {
@@ -436,6 +440,10 @@ class SellerUploadAdapter:
         "D14": ("response_id", "sku", "nps_score", "comment", "submitted_at"),
         "D23": ("sku", "capability_tag", "category"),
         "D24": ("sku", "unit_cost", "currency", "effective_date"),
+        "FULFILLMENT": ("event_id", "sku", "country_code", "carrier", "issue_type", "occurred_at"),
+        "D13": ("search_term", "sku", "impressions", "clicks", "spend", "orders"),
+        "LISTING_PACK": ("sku", "country_code", "selling_point", "claim_text"),
+        "D34": ("platform", "question", "brand_mentioned", "rank_position", "sampled_at"),
     }
 
     @classmethod
@@ -563,6 +571,78 @@ class SellerUploadAdapter:
                         "effective_date": row["effective_date"],
                         "return_handling_cost": float(row["return_handling_cost"]) if row.get("return_handling_cost") else 0.0,
                         "warranty_cost": float(row["warranty_cost"]) if row.get("warranty_cost") else 0.0,
+                    }
+                )
+
+            elif code == "FULFILLMENT":
+                valid_records.append(
+                    {
+                        "tenant_id": tenant_id,
+                        "source_code": "FULFILLMENT",
+                        "event_id": row["event_id"],
+                        "sku": row["sku"],
+                        "country_code": row["country_code"].upper(),
+                        "carrier": row["carrier"],
+                        "issue_type": row["issue_type"],
+                        "occurred_at": row["occurred_at"],
+                        "notes": row.get("notes") or "",
+                    }
+                )
+
+            elif code == "D13":
+                try:
+                    impr = int(row["impressions"])
+                    clicks = int(row["clicks"])
+                    spend = float(row["spend"])
+                    orders = int(row["orders"])
+                    if impr < 0 or clicks < 0 or spend < 0 or orders < 0:
+                        raise ValueError("negative ad metric")
+                except ValueError:
+                    row_errors.append(
+                        CsvRowError(row_idx, "spend", "INVALID_COST", "广告指标必须为非负数值")
+                    )
+                    continue
+                valid_records.append(
+                    {
+                        "tenant_id": tenant_id,
+                        "source_code": "D13",
+                        "search_term": row["search_term"],
+                        "sku": row["sku"],
+                        "impressions": impr,
+                        "clicks": clicks,
+                        "spend": spend,
+                        "orders": orders,
+                        "sales": float(row["sales"]) if row.get("sales") else 0.0,
+                    }
+                )
+
+            elif code == "LISTING_PACK":
+                valid_records.append(
+                    {
+                        "tenant_id": tenant_id,
+                        "source_code": "LISTING_PACK",
+                        "sku": row["sku"],
+                        "country_code": row["country_code"].upper(),
+                        "selling_point": row["selling_point"],
+                        "claim_text": row["claim_text"],
+                    }
+                )
+
+            elif code == "D34":
+                mentioned = row["brand_mentioned"].lower() in ("1", "true", "yes", "是")
+                try:
+                    rank_pos = int(row["rank_position"]) if row["rank_position"] not in ("0", "-", "") else 0
+                except ValueError:
+                    rank_pos = 0
+                valid_records.append(
+                    {
+                        "tenant_id": tenant_id,
+                        "source_code": "D34",
+                        "platform": row["platform"],
+                        "question": row["question"],
+                        "brand_mentioned": mentioned,
+                        "rank_position": rank_pos,
+                        "sampled_at": row["sampled_at"],
                     }
                 )
 

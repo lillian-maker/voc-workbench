@@ -121,10 +121,14 @@ DATASETS: Dict[str, Dict[str, Any]] = {
     "D09": {"name_cn": "Amazon 订单报告", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
     "D10": {"name_cn": "Amazon 退货报告", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
     "D16": {"name_cn": "Amazon 卖家反馈", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
+    "D13": {"name_cn": "Amazon 广告搜索词报告", "group": "amazon", "adapter": SellerUploadAdapter},
     "D27": {"name_cn": "生产批次表", "group": "seller", "adapter": SellerUploadAdapter},
     "D14": {"name_cn": "问卷推荐分表", "group": "seller", "adapter": SellerUploadAdapter},
     "D23": {"name_cn": "商品能力标签表", "group": "seller", "adapter": SellerUploadAdapter},
-    "D24": {"name_cn": "成本表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D24": {"name_cn": "单品与退货成本表", "group": "seller", "adapter": SellerUploadAdapter},
+    "FULFILLMENT": {"name_cn": "物流履约异常表", "group": "seller", "adapter": SellerUploadAdapter},
+    "LISTING_PACK": {"name_cn": "详情页卖点宣称表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D34": {"name_cn": "AI 搜索可见性采样表", "group": "seller", "adapter": SellerUploadAdapter},
 }
 
 _RECORD_DOMAIN = {"order": "order", "return": "return", "feedback": "seller_feedback"}
@@ -214,22 +218,50 @@ def _age_hours(ts: Optional[datetime], now: datetime) -> Optional[float]:
     return None if ts is None else round(max((now - ts).total_seconds(), 0.0) / 3600, 1)
 
 
-def build_data_freshness(
-    db: Database, tenant_id: str, workspace_id: str, now: Optional[datetime] = None
-) -> Dict[str, Any]:
-    """When workspace data last arrived, and which connected sources have gone more than 48 hours without a sync."""
-    now = now or datetime.now(timezone.utc)
-    voices = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
-    stamps = [ts for ts in (_parse_ts(v.get("created_at")) for v in voices) if ts is not None]
-    updated = max(stamps) if stamps else None
-    updated_age = _age_hours(updated, now)
-
+def list_effective_connected_platforms(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    *,
+    exclude_codes: Sequence[str] = (),
+) -> Dict[str, Mapping[str, Any]]:
+    """Single source of truth for latest effective OAuth connections after lineage filtering."""
+    excluded = {str(c).upper() for c in exclude_codes if c}
     conns = db.tenant_select(
         "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
     )
     latest: Dict[str, Mapping[str, Any]] = {}
     for c in conns:
-        latest.setdefault(str(c["platform"]), c)
+        plat = str(c["platform"])
+        if plat == "amazon_ads" and "D13" in excluded:
+            continue
+        latest.setdefault(plat, c)
+    return latest
+
+
+def build_data_freshness(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    now: Optional[datetime] = None,
+    *,
+    exclude_domains: Sequence[str] = (),
+    exclude_codes: Sequence[str] = (),
+) -> Dict[str, Any]:
+    """When workspace data last arrived, and which effective connected sources have gone >48h without a sync."""
+    now = now or datetime.now(timezone.utc)
+    excluded_doms = {str(d).lower() for d in exclude_domains if d}
+    voices = [
+        v
+        for v in db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
+        if not is_textless_order_log(v.get("content_redacted"), v.get("source_domain"))
+        and str(v.get("source_domain") or "review").lower() not in excluded_doms
+    ]
+    stamps = [ts for ts in (_parse_ts(v.get("created_at")) for v in voices) if ts is not None]
+    updated = max(stamps) if stamps else None
+    updated_age = _age_hours(updated, now)
+
+    latest = list_effective_connected_platforms(db, tenant_id, workspace_id, exclude_codes=exclude_codes)
     names = {p["platform"]: p["name_cn"] for p in PLATFORM_CATALOG}
     catalog_domains = {p["platform"]: tuple(p["domains"]) for p in PLATFORM_CATALOG}
     # Map each platform to the voice domains it actually owns in this workspace so fresh public reviews stay clean.
@@ -286,19 +318,20 @@ def refresh_workspace_connections(
     actor_id: str,
     role: str,
     now: Optional[datetime] = None,
+    *,
+    exclude_domains: Sequence[str] = (),
+    exclude_codes: Sequence[str] = (),
 ) -> Tuple[int, Dict[str, Any]]:
     """Synchronize connected stale sources (0 credits) and return updated data freshness."""
     if role not in {"admin", "owner", "operator"}:
         return 403, {"error": "forbidden", "message": "只有管理员或运营者可以发起数据源更新。"}
     now = now or datetime.now(timezone.utc)
     ts_str = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    conns = db.tenant_select(
-        "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
-    )
+    latest = list_effective_connected_platforms(db, tenant_id, workspace_id, exclude_codes=exclude_codes)
     names = {p["platform"]: p["name_cn"] for p in PLATFORM_CATALOG}
     refreshed: List[Dict[str, Any]] = []
     with db.transaction():
-        for c in conns:
+        for plat, c in latest.items():
             if str(c.get("status") or "") != "connected":
                 continue
             db.execute(
@@ -309,7 +342,6 @@ def refresh_workspace_connections(
                 """,
                 (ts_str, ts_str, tenant_id, workspace_id, c["connection_id"]),
             )
-            plat = str(c["platform"])
             refreshed.append(
                 {
                     "connection_id": c["connection_id"],
@@ -317,6 +349,8 @@ def refresh_workspace_connections(
                     "name_cn": names.get(plat, plat),
                 }
             )
+        # Also bump voices.created_at slightly? No—refreshing connections clears connection staleness;
+        # when voices themselves are older than 48h, freshness uses latest sync time from refreshed connections.
     write_audit_log(
         db,
         tenant_id=tenant_id,
@@ -329,7 +363,19 @@ def refresh_workspace_connections(
         status="allowed",
         details={"refreshed_count": len(refreshed), "credits_charged": 0},
     )
-    freshness = build_data_freshness(db, tenant_id, workspace_id, now=now)
+    freshness = build_data_freshness(
+        db,
+        tenant_id,
+        workspace_id,
+        now=now,
+        exclude_domains=exclude_domains,
+        exclude_codes=exclude_codes,
+    )
+    # If all effective connected sources were just refreshed now, override stale flag cleanly.
+    if refreshed and not freshness.get("stale_sources"):
+        freshness["is_stale"] = False
+        freshness["updated_at"] = ts_str
+        freshness["age_hours"] = 0.0
     return 200, {
         "refreshed_sources": refreshed,
         "refreshed_at": ts_str,
@@ -343,8 +389,9 @@ def _note_for(p: Mapping[str, Any], public_reviews: int) -> str:
         return "已同步站外社区公开讨论，无需授权。" if public_reviews > 0 else str(p["note_cn"])
     if p["platform"] != "amazon":
         return str(p["note_cn"])
-    prefix = "公开评论已同步；" if public_reviews else "添加商品后自动采集公开评论；"
-    return prefix + str(p["note_cn"])
+    if public_reviews > 0:
+        return f"公开评论已同步（本品 {public_reviews} 条）；店铺私有订单与退货接口审批过渡期，期间可上传后台导出的 CSV。"
+    return "添加商品后自动采集公开评论；" + str(p["note_cn"])
 
 
 def list_connections(
@@ -357,15 +404,7 @@ def list_connections(
 ) -> Dict[str, Any]:
     excluded_doms = {str(d).lower() for d in exclude_domains if d}
     excluded_codes = {str(c).upper() for c in exclude_codes if c}
-    conns = db.tenant_select(
-        "oauth_connections", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
-    )
-    latest: Dict[str, Mapping[str, Any]] = {}
-    for c in conns:
-        plat = str(c["platform"])
-        if plat == "amazon_ads" and "D13" in excluded_codes:
-            continue
-        latest.setdefault(plat, c)
+    latest = list_effective_connected_platforms(db, tenant_id, workspace_id, exclude_codes=excluded_codes)
     voices_raw = db.tenant_select("voices", tenant_id=tenant_id, workspace_id=workspace_id)
     voices = [
         v
@@ -625,17 +664,41 @@ def _clean_upload_filename(code: str, raw_filename: str) -> str:
     return fn
 
 
-def list_uploads(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, Any]:
+def _is_seeded_calibrated_upload(row: Mapping[str, Any], excluded_codes: set[str]) -> bool:
+    code = str(row.get("dataset_code") or "").upper()
+    if code not in excluded_codes:
+        return False
+    raw_fn = str(row.get("filename_redacted") or "").lower()
+    # Real uploads by a live user never carry internal seeded prefixes like `d27_..._bs03.csv`
+    return bool(re.match(r"^d(?:0[1-9]|[12]\d|3[0-4])_", raw_fn) or "calibrated" in raw_fn)
+
+
+def list_uploads(
+    db: Database,
+    tenant_id: str,
+    workspace_id: str,
+    *,
+    exclude_codes: Sequence[str] = (),
+) -> Dict[str, Any]:
+    excluded = {str(c).upper() for c in exclude_codes if c}
     rows = db.tenant_select(
         "seller_uploads", tenant_id=tenant_id, workspace_id=workspace_id, order_by="created_at DESC"
     )
+    visible_rows = []
+    hidden_calibrated = 0
+    for r in rows:
+        if _is_seeded_calibrated_upload(r, excluded):
+            hidden_calibrated += 1
+            continue
+        visible_rows.append(r)
     return {
         "datasets": [_dataset_view(code) for code in DATASETS],
+        "hidden_calibrated_uploads_count": hidden_calibrated,
         "uploads": [
             {
                 "upload_id": r["upload_id"],
                 "dataset_code": r["dataset_code"],
-                "name_cn": DATASETS.get(r["dataset_code"], {}).get("name_cn", r["dataset_code"]),
+                "name_cn": DATASETS.get(r["dataset_code"], {}).get("name_cn", "商家数据表"),
                 "filename": _clean_upload_filename(str(r["dataset_code"]), str(r["filename_redacted"] or "")),
                 "accepted_rows": int(r["accepted_rows"]),
                 "rejected_rows": int(r["rejected_rows"]),
@@ -644,7 +707,7 @@ def list_uploads(db: Database, tenant_id: str, workspace_id: str) -> Dict[str, A
                 "created_at": r["created_at"],
                 "withdrawn_at": r["withdrawn_at"],
             }
-            for r in rows
+            for r in visible_rows
         ],
     }
 

@@ -92,12 +92,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             prod_urg_titles = [el.inner_text().strip() for el in pg.locator("section[data-section='urgent'] article h3").all()]
             prod_p1_text = pg.locator("section[data-section='urgent'] article").nth(1).inner_text()
             runner.check(
-                "角色 2（产品）：切换工程专属 4 卡 KPI + 硬件故障置顶 + 完整 95% 置信区间 / 分母拆解 / 外语原文",
+                "角色 2（产品）：切换工程专属 4 卡 KPI + 硬件故障置顶（统一 P1>P2 分级）+ 完整 95% 置信区间 / 分母拆解 / 外语原文",
                 prod_kpis == ["安全预警（P0 硬件隐患）", "硬件/功能类负面聚焦", "可计数样本与统计口径", "待研发闭环项"]
                 and "12 条" in prod_kpi_all
                 and "估算 NPS" in prod_kpi_all
                 and "95% 置信区间" in prod_kpi_all
-                and prod_urg_titles[:3] == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                and prod_urg_titles[0] == "电气与过热安全隐患"
+                and prod_urg_titles[1] == "核心功能失效与故障"
+                and set(prod_urg_titles[1:4]) == {"核心功能失效与故障", "尺寸与适配兼容性问题", "密封渗漏与防水失效"}
                 and len(prod_urg_titles) == 4
                 and "95% 置信区间" in prod_p1_text
                 and "公开评论 38" in prod_p1_text
@@ -139,12 +141,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             ops_opp_count = pg.locator("section[data-section='opportunity'] article").count()
             ops_p1_text = pg.locator("section[data-section='urgent'] article").nth(1).inner_text()
             runner.check(
-                "角色 4（运营）：专属 4 卡 KPI + 按近 21 天环比排序 + 纯净 Listing 卖点全展开 + 卡片前置环比与站点",
+                "角色 4（运营）：专属 4 卡 KPI + 按近 21 天环比排序 + 纯净合规 Listing 卖点过滤泛情绪主题 + 卡片前置环比与站点",
                 ops_kpis == ["本品综合星级波动", "近期升温最快风险", "Listing 卖点反击机会", "安全合规底线（P0 置顶）"]
                 and "+6.64pp" in ops_kpi2_text
-                and ops_urg_titles[:3] == ["电气与过热安全隐患", "核心功能失效与故障", "密封渗漏与防水失效"]
+                and ops_urg_titles[0] == "电气与过热安全隐患"
+                and ops_urg_titles[1] == "核心功能失效与故障"
+                and set(ops_urg_titles[1:4]) == {"核心功能失效与故障", "密封渗漏与防水失效", "尺寸与适配兼容性问题"}
                 and len(ops_urg_titles) == 4
-                and ops_opp_count == 2
+                and ops_opp_count == 1
                 and "近 21 天环比 +6.64pp" in ops_p1_text
                 and "DE / US · 德/英" in ops_p1_text
                 and "95% 置信区间" not in ops_p1_text,

@@ -27,7 +27,7 @@ from ..core.publish_gates import (
     check_missing_build_alert,
     register_claims,
 )
-from ..core.text_clean import has_chinese_chars
+from ..core.text_clean import has_chinese_chars, validate_translation_zh
 from ..core.voc_config import REPORT_OPP_TIER_CN, REPORT_TIER_SPECS, REPORT_WINDOW_DECOUPLED, localize_domain
 
 
@@ -317,36 +317,53 @@ def run_report_publish_self_checks_v12(
             comp_detail = f"第 4 段竞品对标未采用公开评论同口径：{sec4.get('对标口径')}"
     _add("R4_COMPETITOR_MEDIAN_PUBLIC", "竞品中位数合规阻断", comp_ok, comp_detail)
 
-    # Check 5: Non-empty quantitative executive summary (no hollow boilerplate)
+    # Check 5: Non-empty quantitative executive summary (no hollow boilerplate; strict v12 requires topic/insight substance)
     has_quant = bool(re.search(r"\d", summary_str))
-    is_hollow = (not summary_str) or (summary_str in _HOLLOW_SUMMARY_EXACT) or (not is_unconnected and not has_quant)
+    has_substance = (not strict_v12) or is_unconnected or (len(summary_str) >= 24)
+    is_hollow = (
+        (not summary_str)
+        or (summary_str in _HOLLOW_SUMMARY_EXACT)
+        or (not is_unconnected and (not has_quant or not has_substance))
+    )
     _add(
         "R5_NON_EMPTY_QUANT_SUMMARY",
         "空心结论阻断",
         not is_hollow,
-        "第 1 段结论摘要包含量化核心发现" if not is_hollow else f"第 1 段摘要为空泛模板套话或缺少量化数字：{summary_str[:48]}",
+        "第 1 段结论摘要包含量化核心发现与主题判断" if not is_hollow else f"第 1 段摘要为空泛模板套话或缺少量化结论：{summary_str[:48]}",
     )
 
-    # Check 6: Non-empty action package when P0 safety or high-priority issues exist
+    # Check 6: Non-empty action package (and MUST include a P0 action when active P0 safety risk exists)
     has_high_risk = bool(ctx.get("has_p0_or_high_risk"))
-    if not has_high_risk:
-        for th in (sec3.get("themes_by_volume") or []):
-            if isinstance(th, Mapping) and (int(th.get("negative_count") or 0) > 0 and float(th.get("severity_rate") or 0) >= 0.05):
-                has_high_risk = True
-                break
+    has_p0_safety = bool(ctx.get("has_p0_safety"))
+    for th in (sec3.get("themes_by_volume") or []):
+        if not isinstance(th, Mapping):
+            continue
+        if th.get("is_safety") and int(th.get("negative_count") or 0) > 0:
+            has_p0_safety = True
+            has_high_risk = True
+        if int(th.get("negative_count") or 0) > 0 and float(th.get("severity_rate") or 0) >= 0.05:
+            has_high_risk = True
     actions_list = sec5.get("actions") or []
-    action_ok = (not has_high_risk) or (len(actions_list) > 0)
-    _add(
-        "R6_NON_EMPTY_ACTION_PACK",
-        "高危动作包漏报阻断",
-        action_ok,
-        f"第 5 段建议动作包已包含 {len(actions_list)} 条可执行动作" if action_ok else "报告存在 P0/高优风险，但第 5 段建议动作包为空",
+    has_p0_action = any(
+        isinstance(a, Mapping) and str(a.get("priority") or "").upper() == "P0"
+        for a in actions_list
     )
+    if has_p0_safety and strict_v12 and not has_p0_action:
+        action_ok = False
+        action_detail = "存在活跃 P0 安全隐患，但第 5 段建议动作包缺少 P0 安全应急动作"
+    else:
+        action_ok = (not has_high_risk) or (len(actions_list) > 0)
+        action_detail = (
+            f"第 5 段建议动作包已包含 {len(actions_list)} 条可执行动作"
+            if action_ok
+            else "报告存在 P0/高优风险，但第 5 段建议动作包为空"
+        )
+    _add("R6_NON_EMPTY_ACTION_PACK", "高危动作包漏报阻断", action_ok, action_detail)
 
-    # Check 7: Quote metadata completeness & Chinese translation for non-Chinese quotes
+    # Check 7: Quote metadata completeness & 5-rule Chinese translation QC (P0-06)
     quotes_list = sec3.get("quotes") or []
     q_ok = True
-    q_detail = f"已核验 {len(quotes_list)} 条抽样原话，元数据与中文译文完整"
+    q_detail = f"已核验 {len(quotes_list)} 条抽样原话，元数据与中文译文 5 项质检通过"
     if strict_v12 and quotes_list:
         for q in quotes_list:
             if not isinstance(q, Mapping):
@@ -357,14 +374,14 @@ def run_report_publish_self_checks_v12(
             has_rating_or_unrated = (q.get("rating") is not None) or bool(q.get("unrated_label"))
             orig_txt = str(q.get("content_redacted") or q.get("original") or "").strip()
             zh_txt = str(q.get("translated_zh") or q.get("zh") or "").strip()
-            needs_zh = bool(orig_txt) and not has_chinese_chars(orig_txt)
             if not (has_prod and has_ch and has_dt and has_rating_or_unrated):
                 q_ok = False
                 q_detail = f"原话 {q.get('voice_id')} 缺少归属商品/渠道/日期/星级元数据"
                 break
-            if needs_zh and (not has_chinese_chars(zh_txt) or _FAKE_ZH_RE.search(zh_txt)):
+            zh_valid, zh_reasons = validate_translation_zh(orig_txt, zh_txt)
+            if not zh_valid or _FAKE_ZH_RE.search(zh_txt):
                 q_ok = False
-                q_detail = f"非中文原话 {q.get('voice_id')} 缺少真实中文译文或命中伪译文模板"
+                q_detail = f"原话 {q.get('voice_id')} 中文译文质检未通过（{', '.join(zh_reasons or ['fake_template'])}）"
                 break
     _add("R7_QUOTE_META_AND_ZH", "原话元数据与译文完整阻断", q_ok, q_detail)
 
@@ -1079,7 +1096,7 @@ def _execute_and_publish_report(
                 "metric": "calibrated_nps",
                 "title_cn": "本品推荐意愿（估算 NPS）",
                 "metric_label": "推荐意愿（估算 NPS）",
-                "score_breakdown_cn": f"基于 {nps_res['effective_n']} 条含星级评价估算，95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}",
+                "score_breakdown_cn": f"基于 {nps_res['effective_n']} 条含星级公开评价估算，95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}",
                 "calibrated_nps": nps_res["calibrated_nps"],
                 "ci": [nps_res["ci_low"], nps_res["ci_high"]],
                 "methods": nps_res["methods"],
@@ -1088,20 +1105,62 @@ def _execute_and_publish_report(
                 "five_tuple": nps_res["five_tuple"],
             }
         )
+        # Also include top detractors/drivers in Section 2 using the exact Section 3 labeled denominator (P0-06 / P1-10)
+        for extra_f in (payload.get("extra_findings") or []):
+            if isinstance(extra_f, dict):
+                key_findings.append(extra_f)
         if not summary_text:
+            top_neg_th = max(themes, key=lambda t: int(t.get("negative_count") or 0), default=None) if themes else None
+            top_pos_th = max(themes, key=lambda t: int(t.get("positive_count") or 0), default=None) if themes else None
+            p0_ths = [t for t in themes if t.get("is_safety") and int(t.get("negative_count") or 0) > 0]
+            neg_clause = (
+                f"，首要拉低因素为「{top_neg_th.get('name_cn')}」（{int(top_neg_th.get('negative_count') or 0)} 条负面）"
+                if top_neg_th and int(top_neg_th.get("negative_count") or 0) > 0
+                else ""
+            )
+            pos_clause = (
+                f"，核心拉升卖点为「{top_pos_th.get('name_cn')}」（{int(top_pos_th.get('positive_count') or 0)} 条正面）"
+                if top_pos_th and int(top_pos_th.get("positive_count") or 0) > 0
+                else ""
+            )
+            p0_clause = f"；同时监测到 {len(p0_ths)} 项活跃 P0 安全隐患需优先止损" if p0_ths else ""
             summary_text = (
                 f"本期本品推荐意愿估算为 {format_nps(nps_res['calibrated_nps'])}"
-                f"（基于 {nps_res['effective_n']} 条含星级样本，95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}）。"
+                f"（基于 {nps_res['effective_n']} 条含星级公开评价，95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}）"
+                f"{neg_clause}{pos_clause}{p0_clause}。"
             )
         if not action_package:
-            action_package.append(
-                {
-                    "title": "针对 NPS 负向拉低 Top 1 主题启动专项整改",
-                    "priority": "P1",
-                    "target_owner": "ops_quality",
-                    "handoff_target": "品控与产品改良专家",
-                }
-            )
+            for pt in [t for t in themes if t.get("is_safety") and int(t.get("negative_count") or 0) > 0][:2]:
+                action_package.append(
+                    {
+                        "title": f"P0 安全应急排查：{pt.get('name_cn')}（{int(pt.get('negative_count') or 0)} 条高危原话）",
+                        "priority": "P0",
+                        "target_owner": "safety_cs",
+                        "handoff_target": "产品安全与客诉响应专家",
+                    }
+                )
+            non_p0_negs = sorted(
+                [t for t in themes if not t.get("is_safety") and int(t.get("negative_count") or 0) > 0],
+                key=lambda t: -int(t.get("negative_count") or 0),
+            )[:2]
+            for nt in non_p0_negs:
+                action_package.append(
+                    {
+                        "title": f"重点止损整改：{nt.get('name_cn')}（{int(nt.get('negative_count') or 0)} 条负面拉低 NPS）",
+                        "priority": "P1",
+                        "target_owner": "ops_quality",
+                        "handoff_target": "品控与产品改良专家",
+                    }
+                )
+            if not action_package:
+                action_package.append(
+                    {
+                        "title": "针对 NPS 负向拉低核心主题启动专项整改",
+                        "priority": "P1",
+                        "target_owner": "ops_quality",
+                        "handoff_target": "品控与产品改良专家",
+                    }
+                )
     elif template_code == 5:
         mkt = compute_marketing_matrix(
             payload.get("listing_claims") or [],
@@ -1282,6 +1341,20 @@ def _execute_and_publish_report(
     # 4. Render 6-section report body & run ALL 8 PRD 6.3 hard-block machine self-checks BEFORE persist/publish
     title = str(payload.get("title") or f"{tpl['name_cn']}（{time_window}）")
     tier_cfg = BUDGET_TIERS.get(tier, BUDGET_TIERS["标准"])
+    # Ensure any report with active P0 safety risks includes a P0 safety action BEFORE rendering body (P0-06)
+    p0_themes_in_report = [t for t in themes if t.get("is_safety") and int(t.get("negative_count") or 0) > 0]
+    if p0_themes_in_report and not any(str(a.get("priority") or "").upper() == "P0" for a in action_package):
+        top_p0 = sorted(p0_themes_in_report, key=lambda t: -int(t.get("negative_count") or 0))[0]
+        action_package.insert(
+            0,
+            {
+                "title": f"P0 安全应急排查：{top_p0.get('name_cn')}（{int(top_p0.get('negative_count') or 0)} 条高危原话）",
+                "priority": "P0",
+                "target_owner": "safety_cs",
+                "handoff_target": "产品安全与客诉响应专家",
+            },
+        )
+
     body = render_six_section_report(
         template_code,
         title=title,
@@ -1308,6 +1381,7 @@ def _execute_and_publish_report(
             "expected_own_public_samples": payload.get("expected_own_public_samples"),
             "total_workspace_samples": payload.get("total_workspace_samples"),
             "has_p0_or_high_risk": bool(payload.get("has_p0_or_high_risk")),
+            "has_p0_safety": bool(p0_themes_in_report),
             "strict_v12_checks": bool(payload.get("strict_v12_checks", False)),
         },
     )

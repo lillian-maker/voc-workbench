@@ -39,7 +39,9 @@ HEALTH_SCORE_CONFIG: Dict[str, Any] = {
 }
 
 # 【待定-03】 Unified 3-State Theme Polarity & Brand-Compliance Routing
+# Negative concentration formula (Scheme B — strict polar denominator): neg / (pos + neg) <= 25%.
 POLARITY_CONFIG: Dict[str, Any] = {
+    "within_neg_denominator_mode": "polar_only",     # 'polar_only' = neg/(pos+neg); 'all_mentions' = neg/total
     "pure_selling_point_max_within_neg_rate": 0.25,  # within-theme neg <= 25%
     "pure_selling_point_min_positive": 5,            # normal workspace >= 5
     "pure_selling_point_min_positive_small": 3,      # small-sample workspace (< 100 labeled) >= 3
@@ -47,6 +49,13 @@ POLARITY_CONFIG: Dict[str, Any] = {
     "polarized_min_total": 5,
     "polarized_min_pos_share": 0.30,
     "polarized_min_neg_share": 0.30,
+}
+
+# PRD v1.2 Unified Effect-Review Retest Schedule (§1.3 / §2.3 / §3.4 / §5.4: +7 / +21 / +30 days)
+RETEST_SCHEDULE_CONFIG: Dict[str, Any] = {
+    "offsets_days": (7, 21, 30),
+    "label": "+7/+21/+30d",
+    "label_cn": "+7 / +21 / +30 天",
 }
 
 # 【待定-04】 Report Tiers Decoupled from Time Window (Scheme A Recommended)
@@ -644,12 +653,18 @@ def classify_theme_polarity(
     pol_min_pos = float(POLARITY_CONFIG["polarized_min_pos_share"])
     pol_min_neg = float(POLARITY_CONFIG["polarized_min_neg_share"])
 
-    is_pure_advantage = bool(pos > neg and pos_neg_share_neg <= max_neg and pos >= min_pos)
+    neg_conc_denom_mode = str(POLARITY_CONFIG.get("within_neg_denominator_mode") or "polar_only")
+    effective_neg_conc = pos_neg_share_neg if neg_conc_denom_mode == "polar_only" else within_neg_rate
+
+    is_pure_advantage = bool(pos > neg and effective_neg_conc <= max_neg and pos >= min_pos)
+    # Any theme where positive > negative but negative concentration exceeds the 25% pure ceiling
+    # is classified as `polarized` (口碑分化 / 两极分化) — NEVER `weakness` ("差评占优")!
     is_polarized = bool(
         (not is_pure_advantage)
-        and total >= pol_min_total
-        and within_pos_rate >= pol_min_pos
-        and within_neg_rate >= pol_min_neg
+        and (
+            (total >= pol_min_total and within_pos_rate >= pol_min_pos and within_neg_rate >= pol_min_neg)
+            or (pos > neg and neg > 0 and effective_neg_conc > max_neg and total >= pol_min_total)
+        )
     )
 
     if is_pure_advantage:
@@ -658,7 +673,7 @@ def classify_theme_polarity(
     elif is_polarized:
         state = "polarized"
         label_cn = "两极分化"
-    elif neg > 0 and (neg >= pos or pos_neg_share_neg > max_neg):
+    elif neg > 0 and neg >= pos:
         state = "weakness"
         label_cn = "显著短板"
     elif pos > 0:
@@ -676,6 +691,7 @@ def classify_theme_polarity(
         "within_neg_rate_pct": round(within_neg_rate * 100.0, 1),
         "within_pos_rate_pct": round(within_pos_rate * 100.0, 1),
         "pos_neg_within_neg_pct": round(pos_neg_share_neg * 100.0, 1),
+        "effective_neg_conc_pct": round(effective_neg_conc * 100.0, 1),
     }
 
 

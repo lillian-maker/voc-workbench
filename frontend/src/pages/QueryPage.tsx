@@ -5,9 +5,11 @@ import {
   getProducts,
   getQueryQuota,
   getThemes,
+  getWorkbenchFilters,
   isPrivateSourceDomain,
   postRefreshFreshness,
   postSmartQuery,
+  ProductSummary,
   QueryAggregations,
   QueryFilters,
   QueryQuote,
@@ -55,14 +57,16 @@ function wilsonRangePct(k: number, n: number): [number, number] | null {
   return [Math.max(0, Math.round((center - half) * 1000) / 10), Math.min(100, Math.round((center + half) * 1000) / 10)];
 }
 
-function quotesToCsv(quotes: QueryQuote[]): string {
+function quotesToCsv(quotes: QueryQuote[], productById?: Map<string, ProductSummary>): string {
   const sentCn = (s?: string | null) =>
     s === 'negative' ? '负面' : s === 'positive' ? '正面' : s === 'neutral' ? '中性' : '';
-  const rows: string[][] = [['原话编号', '商品编号', '渠道', '站点', '语种', '星级', '日期', '主题', '情感', '脱敏原话', '中文对照']];
+  const rows: string[][] = [['原话编号', '商品名称', 'ASIN / SKU', '渠道', '站点', '语种', '星级', '日期', '主题', '情感', '脱敏原话', '中文对照']];
   for (const q of quotes) {
+    const prod = productById?.get(q.product_id);
     rows.push([
       q.voice_id,
-      q.product_id,
+      prod ? `${prod.is_own ? '【本品】' : '【竞品】'}${prod.title}` : '未命名商品',
+      prod?.sku ?? '',
       DOMAIN_CN[q.source_domain] ?? localizeDomainCn(q.source_domain),
       q.country_code ?? '',
       q.source_lang ? localizeLangCn(q.source_lang) : '',
@@ -236,7 +240,12 @@ export const QueryPage: React.FC<Props> = ({
   const lastAutoQuery = useRef<string | null>(null);
   const queryInputRef = useRef<HTMLInputElement>(null);
 
-  const [overviewRes, reloadOverview] = useResource(() => getOverview({ all: true }), [refreshVersion]);
+  const [filtersRes, reloadFilters] = useResource(() => getWorkbenchFilters(), [refreshVersion]);
+  const [overviewRes, reloadOverviewRaw] = useResource(() => getOverview({ all: true }), [refreshVersion]);
+  const reloadOverview = () => {
+    reloadFilters();
+    reloadOverviewRaw();
+  };
   const [productsRes] = useResource(() => getProducts(), [refreshVersion]);
   const themeQueryOpts = useMemo(() => {
     if (productSelection === SCOPE_OWN) return { product_scope: 'own' };
@@ -249,30 +258,33 @@ export const QueryPage: React.FC<Props> = ({
     [refreshVersion, productSelection]
   );
 
+  const filtersData = filtersRes.state === 'ready' ? filtersRes.data : null;
   const overviewData = overviewRes.state === 'ready' ? overviewRes.data : null;
-  const setupStage = overviewData?.setup_stage;
+  const filtersReady = Boolean(filtersData || overviewData);
+  const effectiveAvailableFilters = filtersData?.available_filters ?? overviewData?.available_filters;
+  const setupStage = filtersData?.setup_stage ?? overviewData?.setup_stage;
   const isFirstUse = setupStage === 'not_started' || setupStage === 'collecting';
-  const primaryProductId = overviewData?.primary_product_id ?? null;
-  const availableCountries = overviewData?.available_filters?.countries ?? [];
+  const primaryProductId = filtersData?.primary_product_id ?? overviewData?.primary_product_id ?? null;
+  const availableCountries = effectiveAvailableFilters?.countries ?? [];
   const availableSourceCounts = useMemo(() => {
     const map: Record<string, number> = {};
-    for (const s of overviewData?.available_filters?.sources ?? []) {
+    for (const s of effectiveAvailableFilters?.sources ?? []) {
       map[s.domain] = s.count;
     }
     return map;
-  }, [overviewData?.available_filters?.sources]);
+  }, [effectiveAvailableFilters?.sources]);
   const privateSourcesTotal = useMemo(
     () =>
-      (overviewData?.available_filters?.sources ?? [])
+      (effectiveAvailableFilters?.sources ?? [])
         .filter((s) => isPrivateSourceDomain(s.domain))
         .reduce((acc, s) => acc + s.count, 0),
-    [overviewData?.available_filters?.sources]
+    [effectiveAvailableFilters?.sources]
   );
   const connectedSourceCount = useMemo(() => {
-    const activeDomCount = (overviewData?.available_filters?.sources ?? []).filter((s) => s.count > 0).length;
-    return Math.max(activeDomCount, overviewData?.connected_sources_count ?? 0);
-  }, [overviewData]);
-  const dataFreshness = overviewData?.data_freshness;
+    const activeDomCount = (effectiveAvailableFilters?.sources ?? []).filter((s) => s.count > 0).length;
+    return Math.max(activeDomCount, filtersData?.connected_sources_count ?? overviewData?.connected_sources_count ?? 0);
+  }, [effectiveAvailableFilters?.sources, filtersData?.connected_sources_count, overviewData?.connected_sources_count]);
+  const dataFreshness = filtersData?.data_freshness ?? overviewData?.data_freshness;
   const liveFindings = useMemo<FindingItem[]>(
     () => (overviewData?.findings ? overviewData.findings.map(findingFromApi) : []),
     [overviewData?.findings]
@@ -554,7 +566,8 @@ export const QueryPage: React.FC<Props> = ({
 
   const handleExportCsv = () => {
     if (!liveQuotes || liveQuotes.length === 0) return;
-    const blob = new Blob(['\ufeff' + quotesToCsv(liveQuotes)], { type: 'text/csv;charset=utf-8;' });
+    const prodMap = new Map<string, ProductSummary>(allProducts.map((p) => [p.product_id, p]));
+    const blob = new Blob(['\ufeff' + quotesToCsv(liveQuotes, prodMap)], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -1034,7 +1047,7 @@ export const QueryPage: React.FC<Props> = ({
         </div>
       </div>
 
-      <DataLineageBar lineage={overviewData?.data_lineage} />
+      <DataLineageBar lineage={filtersData?.data_lineage ?? overviewData?.data_lineage} />
 
       {/* Effective Data Scope + Freshness Bar */}
       {!isFirstUse && (
@@ -1237,11 +1250,12 @@ export const QueryPage: React.FC<Props> = ({
               <select
                 className="slice-select"
                 aria-label="按站点筛选"
+                disabled={!filtersReady}
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
               >
-                <option value="">全部站点</option>
-                {(availableCountries.length ? availableCountries : ['US', 'DE', 'JP']).map((c) => (
+                <option value="">{filtersReady ? `全部站点（${availableCountries.length} 站）` : '站点加载中…'}</option>
+                {availableCountries.map((c) => (
                   <option key={c} value={c}>
                     {c} 站
                   </option>
@@ -1272,22 +1286,24 @@ export const QueryPage: React.FC<Props> = ({
               <select
                 className="slice-select"
                 aria-label="按渠道筛选"
+                disabled={!filtersReady}
                 value={sourceDomain}
                 onChange={(e) => setSourceDomain(e.target.value)}
               >
-                <option value="">全部已接入渠道</option>
-                {(['review', 'social', 'private_all', 'service_ticket', 'seller_feedback', 'return', 'buyer_message', 'order', 'fulfillment'] as const).map(
-                  (dom) => {
-                    const cnt = dom === 'private_all' ? privateSourcesTotal : availableSourceCounts[dom] ?? 0;
-                    const label = DOMAIN_CN[dom] ?? localizeDomainCn(dom);
-                    const hasData = overviewData ? cnt > 0 : true;
-                    return (
-                      <option key={dom} value={dom} disabled={!hasData && sourceDomain !== dom}>
-                        {overviewData ? (cnt > 0 ? `${label} (${cnt})` : `${label} (未接入)`) : label}
-                      </option>
-                    );
-                  }
-                )}
+                <option value="">{filtersReady ? '全部已接入渠道' : '渠道加载中…'}</option>
+                {filtersReady &&
+                  (['review', 'social', 'private_all', 'service_ticket', 'seller_feedback', 'return', 'buyer_message', 'order', 'fulfillment'] as const).map(
+                    (dom) => {
+                      const cnt = dom === 'private_all' ? privateSourcesTotal : availableSourceCounts[dom] ?? 0;
+                      const label = DOMAIN_CN[dom] ?? localizeDomainCn(dom);
+                      const hasData = cnt > 0;
+                      return (
+                        <option key={dom} value={dom} disabled={!hasData && sourceDomain !== dom}>
+                          {cnt > 0 ? `${label} (${cnt})` : `${label} (未接入)`}
+                        </option>
+                      );
+                    }
+                  )}
               </select>
             </label>
 

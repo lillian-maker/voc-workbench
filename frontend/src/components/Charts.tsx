@@ -115,7 +115,7 @@ export const HorizontalBarChart: React.FC<{
         {data.map((d, idx) => {
           const y = idx * rowH + 8;
           // Zero values render 0 bar width (never draw a misleading phantom bar for 0-count items)
-          const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 230);
+          const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 204);
           const fill = d.highlight ? 'var(--chart-blue-1)' : 'var(--chart-blue-3)';
           const safeLabel = String(d.label ?? '');
           return (
@@ -126,14 +126,14 @@ export const HorizontalBarChart: React.FC<{
               onClick={onRowClick ? () => onRowClick(d, idx) : undefined}
             >
               <title>{onRowClick ? `${safeLabel}：${d.displayValue ?? `${d.value}%`}（点击筛选或下钻）` : `${safeLabel}：${d.displayValue ?? `${d.value}%`}`}</title>
-              <text x={0} y={16} fontSize={12} fill={onRowClick ? 'var(--brand-primary)' : 'var(--ink-secondary)'} fontWeight={d.highlight ? 700 : 500}>
-                {safeLabel.length > 15 ? `${safeLabel.slice(0, 14)}…` : safeLabel}
+              <text x={0} y={16} fontSize={11.5} fill={onRowClick ? 'var(--brand-primary)' : 'var(--ink-secondary)'} fontWeight={d.highlight ? 700 : 500}>
+                {safeLabel.length > 20 ? `${safeLabel.slice(0, 19)}…` : safeLabel}
               </text>
-              <rect x={176} y={4} width={230} height={16} rx={4} fill="var(--bg-surface-hover)" />
+              <rect x={210} y={4} width={204} height={16} rx={4} fill="var(--bg-surface-hover)" />
               {barW > 0 && (
                 <>
                   <rect
-                    x={176}
+                    x={210}
                     y={4}
                     width={barW}
                     height={16}
@@ -144,11 +144,11 @@ export const HorizontalBarChart: React.FC<{
                   />
                   {!d.highlight && (
                     // Diagonal hatching gives non-highlighted bars a pattern, so emphasis does not rely on colour alone.
-                    <rect x={176} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
+                    <rect x={210} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
                   )}
                 </>
               )}
-              <text x={414} y={16} fontSize={11.5} fontWeight={600} fill="var(--ink-primary)">
+              <text x={422} y={16} fontSize={11.5} fontWeight={600} fill="var(--ink-primary)">
                 {d.displayValue ?? `${d.value}%`}
               </text>
             </g>
@@ -345,6 +345,7 @@ export const BeforeAfterEffectChart: React.FC<{
   controlLabel = '10 款竞品中位',
   unit = '',
 }) => {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const width = 580;
   const height = 226;
   const padL = 46;
@@ -386,6 +387,12 @@ export const BeforeAfterEffectChart: React.FC<{
   const interventionX = interventionIdx >= 0 ? mapX(interventionIdx) : null;
   const hasGaps = series.some((s) => s.treatment === null || (showControl && s.control === null));
   const hasSampleCounts = series.some((s) => s.ownSamples !== undefined);
+  const hasSmallSampleWeek = series.some(
+    (s) =>
+      (s.ownSamples !== undefined && s.ownSamples > 0 && s.ownSamples < 5) ||
+      (showControl && s.controlSamples !== undefined && s.controlSamples > 0 && s.controlSamples < 5)
+  );
+  const hoveredPoint = hoveredIdx !== null ? series[hoveredIdx] : null;
 
   const tPath = segmentedPath(tPts);
   const cPath = segmentedPath(cPts);
@@ -429,7 +436,50 @@ export const BeforeAfterEffectChart: React.FC<{
         {hasGaps && (
           <span style={{ color: 'var(--ink-muted)' }}>（空周按无样本留空，不插值补齐）</span>
         )}
+        {hasSmallSampleWeek && (
+          <span style={{ color: 'var(--status-warning)', fontWeight: 500 }} data-testid="effect-chart-small-sample-legend">
+            （标注 * 为单周样本 &lt; 5，波动仅供参考）
+          </span>
+        )}
       </div>
+      <div style={{ position: 'relative' }} onMouseLeave={() => setHoveredIdx(null)}>
+        {hoveredPoint && (
+          <div
+            role="tooltip"
+            data-testid="effect-chart-tooltip"
+            style={{
+              position: 'absolute',
+              top: 6,
+              right: 8,
+              zIndex: 4,
+              background: 'var(--bg-canvas)',
+              border: '1px solid var(--border-control)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '6px 10px',
+              fontSize: 11,
+              color: 'var(--ink-primary)',
+              boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)',
+              pointerEvents: 'none',
+            }}
+          >
+            <div style={{ fontWeight: 700, marginBottom: 2 }}>
+              {hoveredPoint.label}
+              {hoveredPoint.isIntervention ? ' · 专家落地' : ''}
+            </div>
+            <div>
+              {ownLabel}：{fmtCell(hoveredPoint.treatment, hoveredPoint.ownSamples)}
+              {hoveredPoint.ownSamples !== undefined && hoveredPoint.ownSamples > 0 && hoveredPoint.ownSamples < 5 ? '（小样本）' : ''}
+            </div>
+            {showControl && (
+              <div>
+                {controlLabel}：{fmtCell(hoveredPoint.control, hoveredPoint.controlSamples)}
+                {hoveredPoint.controlSamples !== undefined && hoveredPoint.controlSamples > 0 && hoveredPoint.controlSamples < 5
+                  ? '（小样本）'
+                  : ''}
+              </div>
+            )}
+          </div>
+        )}
       <svg
         viewBox={`0 0 ${width} ${height}`}
         style={{ width: '100%', height: 'auto', display: 'block' }}
@@ -499,10 +549,15 @@ export const BeforeAfterEffectChart: React.FC<{
                     textAnchor="middle"
                     fontSize={9}
                     fontWeight={500}
-                    fill="var(--ink-muted)"
+                    fill={
+                      p.controlSamples !== undefined && p.controlSamples > 0 && p.controlSamples < 5
+                        ? 'var(--status-warning)'
+                        : 'var(--ink-muted)'
+                    }
                   >
                     {p.control}
                     {unit}
+                    {p.controlSamples !== undefined && p.controlSamples > 0 && p.controlSamples < 5 ? '*' : ''}
                   </text>
                 </g>
               );
@@ -523,16 +578,33 @@ export const BeforeAfterEffectChart: React.FC<{
             Math.abs(p.y - cPt.y) < 22 &&
             p.y < height - padB - 24;
           const labelY = p.y !== null ? (labelBelow ? p.y + 16 : Math.max(12, p.y - 10)) : height - padB - 8;
+          const isSmallOwn = p.ownSamples !== undefined && p.ownSamples > 0 && p.ownSamples < 5;
           return (
-            <g key={p.label}>
+            <g
+              key={p.label}
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onFocus={() => setHoveredIdx(idx)}
+            >
               {p.y !== null ? (
                 <>
-                  <circle cx={p.x} cy={p.y} r={4} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2}>
+                  <circle cx={p.x} cy={p.y} r={hoveredIdx === idx ? 5.5 : 4} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2}>
                     <title>{`${p.label} ${ownLabel}：${fmtCell(p.treatment, p.ownSamples)}`}</title>
+                  </circle>
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={14}
+                    fill="transparent"
+                    style={{ cursor: 'pointer' }}
+                    data-testid={`effect-chart-point-${idx}`}
+                    onMouseEnter={() => setHoveredIdx(idx)}
+                  >
+                    <title>{`${p.label} ${ownLabel}：${fmtCell(p.treatment, p.ownSamples)}${showControl ? `；${controlLabel}：${fmtCell(p.control, p.controlSamples)}` : ''}`}</title>
                   </circle>
                   <text x={p.x} y={labelY} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--chart-blue-6)">
                     {p.treatment}
                     {unit}
+                    {isSmallOwn ? '*' : ''}
                   </text>
                 </>
               ) : (
@@ -544,7 +616,13 @@ export const BeforeAfterEffectChart: React.FC<{
                 {p.label}
               </text>
               {hasSampleCounts && (
-                <text x={p.x} y={height - 6} textAnchor="middle" fontSize={9} fill="var(--ink-muted)">
+                <text
+                  x={p.x}
+                  y={height - 6}
+                  textAnchor="middle"
+                  fontSize={9}
+                  fill={isSmallOwn ? 'var(--status-warning)' : 'var(--ink-muted)'}
+                >
                   {p.ownSamples ? `n=${p.ownSamples}` : 'n=0'}
                 </text>
               )}
@@ -552,6 +630,7 @@ export const BeforeAfterEffectChart: React.FC<{
           );
         })}
       </svg>
+      </div>
     </ChartFrame>
   );
 };

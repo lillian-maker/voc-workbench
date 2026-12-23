@@ -98,6 +98,7 @@ export const ConnectorsPage: React.FC<Props> = ({
   const [failure, setFailure] = useState<FailureKind | null>(null);
   const [datasets, setDatasets] = useState<UploadDataset[]>([]);
   const [uploads, setUploads] = useState<UploadRecord[]>([]);
+  const [hiddenCalibratedUploadsCount, setHiddenCalibratedUploadsCount] = useState<number>(0);
   const [uploadsFailure, setUploadsFailure] = useState<FailureKind | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [samplePreviewKey, setSamplePreviewKey] = useState<IsolatedSamplePreview['key'] | null>(null);
@@ -134,6 +135,7 @@ export const ConnectorsPage: React.FC<Props> = ({
       setUploadsFailure(null);
       setDatasets(u.data.datasets);
       setUploads(u.data.uploads);
+      setHiddenCalibratedUploadsCount(u.data.hidden_calibrated_uploads_count ?? 0);
     } else {
       setUploadsFailure(u.kind ?? 'network');
     }
@@ -730,7 +732,7 @@ export const ConnectorsPage: React.FC<Props> = ({
             headline: logi?.connected ? logi.headline : null,
             liveDetail: logi?.connected ? logi.detail : null,
             prereq: '前置条件：补齐生产批次表与 Amazon 退货报告，接入仓储履约时效后可追踪承运商破损',
-            required: '支持直接上传：生产批次表（D27）· Amazon 退货报告（D10）',
+            required: '支持直接上传：生产批次表 · Amazon 退货报告',
             sampleHint: '接入后按站点与承运商自动计算破损、漏发与批次相对风险 RR（未接入时不显示 0）。',
             onOpen: () => {
               setDatasetCode('D27');
@@ -995,6 +997,15 @@ export const ConnectorsPage: React.FC<Props> = ({
 
         <div className="stack-sm">
           <strong style={{ fontSize: 'var(--text-sm)' }}>上传记录</strong>
+          {hiddenCalibratedUploadsCount > 0 && (
+            <div
+              className="card-subtle"
+              data-testid="hidden-calibrated-uploads-note"
+              style={{ padding: '8px 12px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}
+            >
+              当前仅展示用户手动上传的真实文件；历史初始化演示基线表（{hiddenCalibratedUploadsCount} 份）已自动隔离，不参与当前真实统计。
+            </div>
+          )}
           {uploadsFailure ? (
             <FailureState kind={uploadsFailure} what="上传记录" onRetry={() => void load()} variant="inline" />
           ) : uploads.length === 0 ? (

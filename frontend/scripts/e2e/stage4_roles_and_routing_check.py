@@ -178,9 +178,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             cs_date_badge = "最近：2026-12-10" in cs_p0_card.inner_text()
             cs_ph = q_input.get_attribute("placeholder")
             runner.check(
-                "任务 1（客服视角）：提示优先关注工单滞后、高亮语种覆盖与最近反馈日期",
+                "任务 1（客服视角）：动态提示滞后私有渠道、高亮语种覆盖与最近反馈日期",
                 "客服视角" in cs_summary
-                and "优先关注退货原因 / 客服工单 / 买家消息" in cs_summary
+                and "优先关注" in cs_summary
+                and "Shopify" in cs_summary
+                and "Zendesk" in cs_summary
                 and cs_lang_highlighted
                 and cs_date_badge
                 and EXPECTED_PLACEHOLDERS["客服"] in (cs_ph or ""),
@@ -196,10 +198,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # ----------------------------------------------------------------
             matrix_strip = pg.locator(".overview-matrix-strip").inner_text()
             runner.check(
-                "任务 2：竞品领先条同口径数学自洽（本品负面 0.0% vs 10 款竞品中位 66.7%，领先约 66.7pp）",
-                "本品该主题负面占比 0.0%" in matrix_strip
+                "任务 2：竞品领先条公开评论同口径数学自洽（本品负面 0.0% vs 10 款竞品中位 66.7%，领先 +66.7pp）",
+                "公开评论同口径" in matrix_strip
+                and "本品负面提及 0.0%" in matrix_strip
                 and "10 款竞品中位 66.7%" in matrix_strip
-                and "领先约 66.7pp" in matrix_strip,
+                and "+66.7pp" in matrix_strip,
                 matrix_strip.replace("\n", " "),
             )
 

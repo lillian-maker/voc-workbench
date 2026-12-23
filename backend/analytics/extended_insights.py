@@ -43,18 +43,40 @@ _STOPWORDS = frozenset(
 )
 
 _DATASET_LABELS_CN: Dict[str, str] = {
-    "D09": "订单汇总（D09）",
-    "D10": "退货明细（D10）",
-    "D13": "广告搜索词（D13）",
-    "D14": "问卷 NPS（D14）",
-    "D16": "卖家反馈（D16）",
-    "D23": "商品能力标签（D23）",
-    "D24": "单品与退货成本（D24）",
-    "D27": "生产批次表（D27）",
-    "D34": "AI 搜索可见性（D34）",
+    "D01": "商品公开评论",
+    "D06": "站外社区公开讨论",
+    "D09": "订单汇总表",
+    "D10": "退货明细表",
+    "D13": "广告搜索词报表",
+    "D14": "售后问卷推荐分表",
+    "D16": "卖家反馈表",
+    "D18": "客服工单与售前咨询",
+    "D23": "商品能力标签表",
+    "D24": "单品与退货成本表",
+    "D27": "生产批次表",
+    "D34": "AI 搜索可见性采样表",
     "FULFILLMENT": "物流履约异常明细",
-    "LISTING_PACK": "多站点 Listing 与 A+ 卖点包",
+    "LISTING_PACK": "多站点详情页卖点包",
+    "MONITORED_PRODUCTS": "已监测商品档案",
 }
+
+
+def _human_dataset_label_cn(code: str) -> str:
+    up = str(code or "").strip().upper()
+    if up in _DATASET_LABELS_CN:
+        return _DATASET_LABELS_CN[up]
+    if "COMPETITOR" in up:
+        return "竞品公开评论"
+    if "OWN" in up or up.startswith("D01"):
+        return "本品公开评论"
+    if "REDDIT" in up or up.startswith("D06"):
+        return "站外社区公开讨论"
+    if "ZENDESK" in up or up.startswith("D18"):
+        return "客服工单记录"
+    prefix = up.split("_")[0]
+    if prefix in _DATASET_LABELS_CN:
+        return _DATASET_LABELS_CN[prefix]
+    return "业务数据源"
 
 _GENERIC_CONCEPT_MAP: Tuple[Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]], ...] = (
     (
@@ -215,7 +237,7 @@ def build_lineage_context(
             matched_domains.append("seller_feedback")
         entry = {
             "dataset_code": code,
-            "label_cn": _DATASET_LABELS_CN.get(code, code),
+            "label_cn": _human_dataset_label_cn(code),
             "rows": rows,
             "source_category": "calibrated_derived" if is_cal else "empirical_real",
             "domains": matched_domains,
@@ -575,9 +597,10 @@ def build_product_extended_diagnostics(
                     pos_themes[tid] += 1
                 elif sent == "negative":
                     neg_themes[tid] += 1
-        # PRD 5.3 B Tab 4: filter out generic emotional buckets (e.g. THM-ME-10) when picking concrete attribute strengths
+        # PRD 5.3 B Tab 4 / P2-07: strictly filter out generic emotional buckets (e.g. THM-ME-10)
+        # when picking concrete product attribute strengths per country.
         concrete_pos = [(tid, cnt) for tid, cnt in pos_themes.most_common() if tid not in GENERIC_EMOTION_THEMES]
-        top_pos_tid = concrete_pos[0][0] if concrete_pos else (pos_themes.most_common(1)[0][0] if pos_themes else None)
+        top_pos_tid = concrete_pos[0][0] if concrete_pos else None
         top_neg_tid = neg_themes.most_common(1)[0][0] if neg_themes else None
         country_comparison.append(
             {

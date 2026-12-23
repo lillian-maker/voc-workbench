@@ -101,7 +101,9 @@ class OverviewSetupStageTest(unittest.TestCase):
             self.assertEqual(st, 200, url)
             p = body["parsed"]
             self.assertEqual((p["platform"], p["site"], p["country_code"], p["sku"]), (plat, site, country, sku))
-            self.assertEqual(body["recommendations"]["confirmation_tag"], "【待确认】")
+            self.assertNotIn("confirmation_tag", body["recommendations"])
+            self.assertNotIn("【待确认】", str(body["recommendations"]))
+            self.assertNotIn("B6", str(body["recommendations"]))
 
         for bad in ("", "not-a-link", "https://www.amazon.com/s?k=warmer", "https://www.walmart.com/browse/baby", "https://example.com/about"):
             st, body = self.router.handle_request(

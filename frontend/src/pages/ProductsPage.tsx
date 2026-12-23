@@ -708,7 +708,7 @@ export const ProductsPage: React.FC<Props> = ({
       .sort((a, b) => (b.overall_pos_rate_pct ?? 0) - (a.overall_pos_rate_pct ?? 0))
       .slice(0, 6);
 
-    // Tab 2 right: Competitors + own product sorted by avg_rating DESC
+    // Tab 2 right: Competitors + own product sorted by neutral deterministic tie-breaker (matches backend rating_rank)
     const ownProducts = view.state === 'ready' ? view.data.own_products : [];
     const seenRankIds = new Set<string>();
     const ratingRankingRows = [p, ...ownProducts, ...competitors]
@@ -717,7 +717,18 @@ export const ProductsPage: React.FC<Props> = ({
         seenRankIds.add(c.product_id);
         return c.avg_rating !== null;
       })
-      .sort((a, b) => (b.avg_rating ?? 0) - (a.avg_rating ?? 0));
+      .sort((a, b) => {
+        const ra = a.avg_rating ?? -1;
+        const rb = b.avg_rating ?? -1;
+        if (rb !== ra) return rb - ra;
+        const na = a.nps_estimate ?? -999;
+        const nb = b.nps_estimate ?? -999;
+        if (nb !== na) return nb - na;
+        const sa = a.rated_samples ?? a.samples ?? 0;
+        const sb = b.rated_samples ?? b.samples ?? 0;
+        if (sb !== sa) return sb - sa;
+        return a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+      });
 
     const showCiInline = activeRole === '产品';
     const ratedTotal = d.nps?.samples ?? 0;
@@ -781,7 +792,11 @@ export const ProductsPage: React.FC<Props> = ({
               {ratedTotal > 0 ? `（${ratedTotal} 条含星级评分）` : ''} ·{' '}
               {p.is_own ? `全渠道可计数样本 ${countableTotal} 条` : `该竞品样本 ${countableTotal} 条（公开评论）`}
               {d.languages.length > 0
-                ? `（${d.languages.map((l) => `${l.lang_cn} ${l.samples}`).join(' / ')}，共 ${langTotal} 条）`
+                ? langTotal !== countableTotal
+                  ? ` · 全量有效声音语种分布（${d.languages.map((l) => `${l.lang_cn} ${l.samples}`).join(' / ')}，共 ${langTotal} 条${
+                      d.unlabeled_count && d.unlabeled_count > 0 ? `，含 ${d.unlabeled_count} 条待归类` : ''
+                    }）`
+                  : `（${d.languages.map((l) => `${l.lang_cn} ${l.samples}`).join(' / ')}，共 ${langTotal} 条）`
                 : ''}
             </p>
           </div>
@@ -1041,7 +1056,13 @@ export const ProductsPage: React.FC<Props> = ({
                                 </div>
                                 <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
                                   {p.is_own && t.comp_median_overall_neg_pct != null && delta != null
-                                    ? `竞品中位 ${fmtPct(t.comp_median_overall_neg_pct)}（${
+                                    ? `${
+                                        t.public_neg_rate_pct != null &&
+                                        t.public_total_countable != null &&
+                                        t.public_total_countable !== countableTotal
+                                          ? `公开同口径 ${fmtPct(t.public_neg_rate_pct)} vs `
+                                          : ''
+                                      }竞品中位 ${fmtPct(t.comp_median_overall_neg_pct)}（${
                                         delta > 0.05
                                           ? `落后 +${delta.toFixed(1)}pp`
                                           : delta < -0.05
@@ -1212,9 +1233,12 @@ export const ProductsPage: React.FC<Props> = ({
                           const posRate =
                             t.overall_pos_rate_pct ?? (t.positive_count / Math.max(1, countableTotal)) * 100;
                           const compNeg = t.comp_median_overall_neg_pct;
-                          const ownNeg =
-                            t.overall_neg_rate_pct ?? (t.negative_count / Math.max(1, countableTotal)) * 100;
-                          const leadNeg = compNeg != null ? Math.round((compNeg - ownNeg) * 10) / 10 : null;
+                          const ownNegComparable =
+                            t.public_neg_rate_pct ??
+                            t.overall_neg_rate_pct ??
+                            (t.negative_count / Math.max(1, countableTotal)) * 100;
+                          const leadNeg =
+                            compNeg != null ? Math.round((compNeg - ownNegComparable) * 10) / 10 : null;
                           return (
                             <tr key={`str-${t.theme_id}`}>
                               <td style={{ fontWeight: 600 }}>{t.positive_label || t.name}</td>
@@ -1228,7 +1252,9 @@ export const ProductsPage: React.FC<Props> = ({
                                 {compNeg != null ? fmtPct(compNeg) : '—'}
                                 {leadNeg != null && leadNeg > 0.05 && (
                                   <div style={{ fontSize: 11, color: 'var(--status-success)' }}>
-                                    {p.is_own ? `本品负面低 ${leadNeg.toFixed(1)}pp` : `该竞品负面低 ${leadNeg.toFixed(1)}pp`}
+                                    {p.is_own
+                                      ? `公开同口径负面低 ${leadNeg.toFixed(1)}pp`
+                                      : `该竞品负面低 ${leadNeg.toFixed(1)}pp`}
                                   </div>
                                 )}
                               </td>
@@ -1238,10 +1264,12 @@ export const ProductsPage: React.FC<Props> = ({
                                   const isPure =
                                     polState === 'pure_advantage' ||
                                     (polState === undefined && Boolean(t.is_pure_advantage));
+                                  const isWeak =
+                                    polState === 'weakness' && t.negative_count >= t.positive_count;
                                   const isPol =
                                     polState === 'polarized' ||
+                                    (polState === 'weakness' && t.positive_count > t.negative_count) ||
                                     (polState === undefined && Boolean(t.is_polarized));
-                                  const isWeak = polState === 'weakness';
                                   if (isPure) {
                                     return (
                                       <span className="badge badge-success">
@@ -1339,20 +1367,30 @@ export const ProductsPage: React.FC<Props> = ({
                     data={(() => {
                       const prefixCounts = new Map<string, number>();
                       for (const item of ratingRankingRows) {
-                        const key = item.title.trim().slice(0, 11).toLowerCase();
+                        const key = item.title.trim().slice(0, 12).toLowerCase();
                         prefixCounts.set(key, (prefixCounts.get(key) ?? 0) + 1);
                       }
+                      const usedLabels = new Set<string>();
                       return ratingRankingRows.map((c, idx) => {
-                        const key = c.title.trim().slice(0, 11).toLowerCase();
+                        const key = c.title.trim().slice(0, 12).toLowerCase();
                         const dupBrand = (prefixCounts.get(key) ?? 0) > 1;
-                        const modelSuffix = dupBrand ? ` (${c.sku.slice(-4)})` : '';
-                        const baseLabel = c.is_own
-                          ? `${c.title.slice(0, 10)}（本品）`
-                          : c.product_id === p.product_id
-                            ? `${c.title.slice(0, 9)}${modelSuffix}（当前）`
+                        const skuTail = (c.sku || c.product_id).slice(-4);
+                        const tokens = c.title.trim().split(/\s+/);
+                        const shortDist =
+                          dupBrand && tokens.length >= 2
+                            ? `${tokens.slice(0, 2).join(' ').slice(0, 11)}·${skuTail}`
                             : dupBrand
-                              ? `${c.title.slice(0, 9)}${modelSuffix}`
-                              : c.title;
+                              ? `${c.title.slice(0, 10)}·${skuTail}`
+                              : c.title.slice(0, 15);
+                        let baseLabel = c.is_own
+                          ? `${c.title.slice(0, 11)}（本品）`
+                          : c.product_id === p.product_id
+                            ? `${shortDist}（当前）`
+                            : shortDist;
+                        if (usedLabels.has(baseLabel)) {
+                          baseLabel = `${c.title.slice(0, 9)}·${skuTail}`;
+                        }
+                        usedLabels.add(baseLabel);
                         return {
                           label: `${idx + 1}. ${baseLabel}`,
                           value: c.avg_rating ?? 0,
@@ -2401,24 +2439,39 @@ export const ProductsPage: React.FC<Props> = ({
   const allProductsRaw: ProductSummary[] = [...v.own_products, ...v.competitor_products];
   const totalSamplesInSlice = allProductsRaw.reduce((acc, item) => acc + (item.samples || 0), 0);
 
-  // Compute canonical health rank descending map
+  // Neutral deterministic comparator matching backend health_rank / rating_rank (no is_own bias)
+  const compareByNeutralTieBreak = (a: ProductSummary, b: ProductSummary, primaryKey: RankSortKey, dir: 'desc' | 'asc'): number => {
+    const getVal = (item: ProductSummary, key: RankSortKey): number => {
+      if (key === 'health_score') return item.health_score ?? -999;
+      if (key === 'avg_rating') return item.avg_rating ?? -999;
+      if (key === 'samples') return item.samples ?? 0;
+      return item.nps_estimate ?? -999;
+    };
+    const primaryDiff = getVal(a, primaryKey) - getVal(b, primaryKey);
+    if (primaryDiff !== 0) return dir === 'desc' ? -primaryDiff : primaryDiff;
+    const ra = a.avg_rating ?? -999;
+    const rb = b.avg_rating ?? -999;
+    if (rb !== ra) return rb - ra;
+    const na = a.nps_estimate ?? -999;
+    const nb = b.nps_estimate ?? -999;
+    if (nb !== na) return nb - na;
+    const sa = a.rated_samples ?? a.samples ?? 0;
+    const sb = b.rated_samples ?? b.samples ?? 0;
+    if (sb !== sa) return sb - sa;
+    return a.title.toLowerCase().localeCompare(b.title.toLowerCase());
+  };
+
+  // Compute canonical health rank descending map (matches backend health_rank)
   const healthOrderIds = [...allProductsRaw]
-    .sort((a, b) => (b.health_score ?? -999) - (a.health_score ?? -999))
+    .sort((a, b) => compareByNeutralTieBreak(a, b, 'health_score', 'desc'))
     .map((x) => x.product_id);
   const rankMap = new Map<string, number>();
   healthOrderIds.forEach((pid, idx) => rankMap.set(pid, idx + 1));
 
-  // Interactive table sort (defaults to health_score DESC)
-  const sortedProducts = [...allProductsRaw].sort((a, b) => {
-    const getVal = (item: ProductSummary): number => {
-      if (rankSort.key === 'health_score') return item.health_score ?? -999;
-      if (rankSort.key === 'avg_rating') return item.avg_rating ?? -999;
-      if (rankSort.key === 'samples') return item.samples ?? 0;
-      return item.nps_estimate ?? -999;
-    };
-    const diff = getVal(a) - getVal(b);
-    return rankSort.dir === 'desc' ? -diff : diff;
-  });
+  // Interactive table sort (defaults to health_score DESC with neutral tie-breaker)
+  const sortedProducts = [...allProductsRaw].sort((a, b) =>
+    compareByNeutralTieBreak(a, b, rankSort.key, rankSort.dir)
+  );
 
   const toggleRankSort = (key: RankSortKey) => {
     setRankSort((prev) =>
@@ -2431,26 +2484,50 @@ export const ProductsPage: React.FC<Props> = ({
   const ownMatrixRow = ownProd ? v.matrix.rows.find((r) => r.product_id === ownProd.product_id) : undefined;
   const compMatrixRows = v.matrix.rows.filter((r) => !r.is_own);
 
-  // Derive selected own product's metrics per dimension so multi-own-product switching drives the bottom 1+10 matrix
+  // Derive selected own product's metrics per dimension (public-review apples-to-apples primary, all-channel reference secondary)
   const dimMetricsForOwn = (dim: MatrixDimension) => {
     const isPrimaryOwn = !ownProd || ownProd.product_id === v.own_products[0]?.product_id;
     const cell = ownMatrixRow?.cells[dim.theme_id];
-    const ownTotal = isPrimaryOwn
+    const allTotal = isPrimaryOwn
       ? dim.own_total_labels ?? ownMatrixRow?.samples ?? ownProd?.countable_samples ?? ownProd?.samples ?? 0
       : ownMatrixRow?.samples ?? ownProd?.countable_samples ?? ownProd?.samples ?? 0;
-    const ownNegCount = isPrimaryOwn ? dim.own_neg_count ?? 0 : cell?.negative_count ?? 0;
-    const ownPosCount = isPrimaryOwn ? dim.own_pos_count ?? 0 : cell?.positive_count ?? 0;
-    const ownSamples = isPrimaryOwn ? dim.own_samples ?? 0 : cell?.samples ?? 0;
-    const ownNegRate = isPrimaryOwn
+    const allNegCount = isPrimaryOwn ? dim.own_neg_count ?? 0 : cell?.negative_count ?? 0;
+    const allPosCount = isPrimaryOwn ? dim.own_pos_count ?? 0 : cell?.positive_count ?? 0;
+    const allSamples = isPrimaryOwn ? dim.own_samples ?? 0 : cell?.samples ?? 0;
+    const allNegRate = isPrimaryOwn
       ? dim.own_neg_rate_pct ?? 0
-      : ownTotal > 0
-        ? Math.round((ownNegCount / ownTotal) * 1000) / 10
+      : allTotal > 0
+        ? Math.round((allNegCount / allTotal) * 1000) / 10
         : 0;
-    const ownPosRate = isPrimaryOwn
+    const allPosRate = isPrimaryOwn
       ? dim.own_pos_rate_pct ?? 0
-      : ownTotal > 0
-        ? Math.round((ownPosCount / ownTotal) * 1000) / 10
+      : allTotal > 0
+        ? Math.round((allPosCount / allTotal) * 1000) / 10
         : 0;
+
+    // Public-review apples-to-apples figures (used alongside comp_median_neg/pos so own - comp == delta!)
+    const pubTotal = isPrimaryOwn
+      ? dim.own_public_total ?? cell?.public_total_countable
+      : cell?.public_total_countable;
+    const hasPubSplit = typeof pubTotal === 'number' && pubTotal > 0;
+    const pubNegCount = isPrimaryOwn
+      ? dim.own_public_neg_count ?? cell?.public_neg_count ?? allNegCount
+      : cell?.public_neg_count ?? allNegCount;
+    const pubPosCount = isPrimaryOwn
+      ? dim.own_public_pos_count ?? cell?.public_pos_count ?? allPosCount
+      : cell?.public_pos_count ?? allPosCount;
+    const ownTotal = hasPubSplit ? pubTotal : allTotal;
+    const ownNegCount = hasPubSplit ? pubNegCount : allNegCount;
+    const ownPosCount = hasPubSplit ? pubPosCount : allPosCount;
+    const ownSamples = allSamples;
+    const ownNegRate = hasPubSplit
+      ? (isPrimaryOwn ? dim.own_public_neg_rate_pct : cell?.public_neg_rate_pct) ??
+        Math.round((pubNegCount / Math.max(1, pubTotal)) * 1000) / 10
+      : allNegRate;
+    const ownPosRate = hasPubSplit
+      ? (isPrimaryOwn ? dim.own_public_pos_rate_pct : cell?.public_pos_rate_pct) ??
+        Math.round((pubPosCount / Math.max(1, pubTotal)) * 1000) / 10
+      : allPosRate;
     const deltaNeg =
       dim.comp_median_neg_rate_pct !== undefined
         ? Math.round((ownNegRate - dim.comp_median_neg_rate_pct) * 10) / 10
@@ -2459,7 +2536,23 @@ export const ProductsPage: React.FC<Props> = ({
       dim.comp_median_pos_rate_pct !== undefined
         ? Math.round((ownPosRate - dim.comp_median_pos_rate_pct) * 10) / 10
         : dim.delta_vs_comp_pos_pp;
-    return { ownTotal, ownNegCount, ownPosCount, ownSamples, ownNegRate, ownPosRate, deltaNeg, deltaPos, cell };
+    return {
+      ownTotal,
+      ownNegCount,
+      ownPosCount,
+      ownSamples,
+      ownNegRate,
+      ownPosRate,
+      deltaNeg,
+      deltaPos,
+      cell,
+      hasAllChannelDiff: hasPubSplit && allTotal !== pubTotal,
+      allTotal,
+      allNegCount,
+      allPosCount,
+      allNegRate,
+      allPosRate,
+    };
   };
 
   // Sort dimensions per active quick sort mode (P0 always #1 in safety_first; secondary sort strictly matches matrixMode)
@@ -2850,7 +2943,7 @@ export const ProductsPage: React.FC<Props> = ({
                       const isPos = matrixMode === 'positive';
                       const isMention = matrixMode === 'mention';
                       const dm = dimMetricsForOwn(dim);
-                      const ownTotalLabels = dm.ownTotal;
+                      const ownTotalLabels = isMention ? dm.allTotal : dm.ownTotal;
                       const ownMentionRate =
                         ownTotalLabels > 0 ? Math.round((dm.ownSamples / ownTotalLabels) * 1000) / 10 : 0;
                       const ownRate = isPos
@@ -2977,7 +3070,13 @@ export const ProductsPage: React.FC<Props> = ({
                                 <div className="mono" style={{ fontWeight: 700 }}>
                                   {fmtPct(ownRate)}（{ownNum}/{ownTotal}）
                                 </div>
-                                {withinRate !== undefined && (dim.own_samples ?? 0) > 0 && !isMention && (
+                                {dm.hasAllChannelDiff && !isMention && (
+                                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                                    全渠道参考 {fmtPct(isPos ? dm.allPosRate : dm.allNegRate)}（
+                                    {isPos ? dm.allPosCount : dm.allNegCount}/{dm.allTotal}）
+                                  </div>
+                                )}
+                                {!dm.hasAllChannelDiff && withinRate !== undefined && (dim.own_samples ?? 0) > 0 && !isMention && (
                                   <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
                                     主题内{isPos ? '好评' : '负面'}浓度 {fmtPct(withinRate)}（{ownNum}/{dim.own_samples}）
                                   </div>

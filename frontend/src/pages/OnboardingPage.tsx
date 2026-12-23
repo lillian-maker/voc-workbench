@@ -269,7 +269,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast, onDataMut
             {status.first_batch.map((item) => (
               <div key={item.product_id} className="card-subtle" style={{ padding: 10 }}>
                 <div className="muted">
-                  {item.is_own ? '本品（slot 0）' : `竞品 #${item.slot_index}`} · {item.platform}
+                  {item.is_own ? '本品' : `竞品 #${item.slot_index}`} · {item.platform_label ?? item.platform}
                 </div>
                 <strong style={{ display: 'block', marginTop: 2 }}>{item.title}</strong>
                 <div className="mono" style={{ color: 'var(--ink-muted)', fontSize: 11 }}>{item.sku}</div>
@@ -509,7 +509,10 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast, onDataMut
                 采集渠道范围（公开评论必选，私有渠道按店铺连接自动汇总）：
               </strong>
               <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                已连私有平台：{status?.connected_platforms?.length ? status.connected_platforms.join(' / ') : '暂未连接（可在数据源与设置补齐）'}
+                已连私有平台：
+                {status?.connected_platforms_cn?.length
+                  ? status.connected_platforms_cn.join(' / ')
+                  : '暂未连接（可在数据源与设置补齐）'}
               </span>
             </div>
             <div className="row" style={{ gap: 12, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>

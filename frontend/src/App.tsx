@@ -7,7 +7,9 @@ import { NavigateContext } from './a11y/navigate';
 import { clearAnnouncements } from './a11y/announce';
 import { pageKey } from './api/events';
 import {
+  getExpertAuth,
   postActionHandoff,
+  putExpertAuth,
   SavedReportSnippet,
 } from './api/client';
 import { failureToastMessage, OfflineBanner } from './components/StateView';
@@ -81,6 +83,41 @@ export const App: React.FC = () => {
     l3ProductMatrix: true,
     l4AutoEffectSync: true,
   });
+
+  const isSsoRoute = currentPath === '/sso';
+
+  useEffect(() => {
+    if (isSsoRoute) return;
+    let cancelled = false;
+    void getExpertAuth().then((res) => {
+      if (cancelled || !res.live || !res.data) return;
+      setAuthLevels({
+        l1Summary: Boolean(res.data.l1_summary),
+        l2QuotesMetrics: Boolean(res.data.l2_quotes_metrics),
+        l3ProductMatrix: Boolean(res.data.l3_product_matrix),
+        l4AutoEffectSync: Boolean(res.data.l4_auto_effect_sync),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSsoRoute]);
+
+  const updateAuthLevels = (next: ExpertAuthLevels) => {
+    const prev = authLevels;
+    setAuthLevels(next);
+    void putExpertAuth({
+      l1_summary: next.l1Summary,
+      l2_quotes_metrics: next.l2QuotesMetrics,
+      l3_product_matrix: next.l3ProductMatrix,
+      l4_auto_effect_sync: next.l4AutoEffectSync,
+    }).then((res) => {
+      if (!res.live || res.kind) {
+        setAuthLevels(prev);
+        showToast('未能保存授权设置，请稍后重试。');
+      }
+    });
+  };
   const [toast, setToast] = useState<ToastState | null>(null);
   const [overviewVersion, setOverviewVersion] = useState(0);
   const toastTimer = useRef<number | null>(null);
@@ -422,9 +459,9 @@ export const App: React.FC = () => {
         <ConnectExpertModal
           open={connectModalOpen}
           levels={authLevels}
-          onChange={setAuthLevels}
+          onChange={updateAuthLevels}
           onRevokeAll={() => {
-            setAuthLevels({
+            updateAuthLevels({
               l1Summary: false,
               l2QuotesMetrics: false,
               l3ProductMatrix: false,

@@ -66,13 +66,16 @@ def _parse_dt(ts: Optional[Union[str, datetime]]) -> datetime:
 
 
 def build_n9_retest_schedule(severity: str, launched_at: datetime) -> Dict[str, Any]:
-    """Compute N9 retest schedule: +7/+30d for P0, +30/+90d for normal (P1/P2/P3)."""
+    """Compute PRD v1.2 unified retest schedule (+7 / +21 / +30 days from voc_config)."""
+    from ..core.voc_config import RETEST_SCHEDULE_CONFIG
+
     sev = str(severity or "P2").upper()
-    offsets = (7, 30) if sev == "P0" else (30, 90)
+    offsets = tuple(RETEST_SCHEDULE_CONFIG["offsets_days"])
     return {
         "severity": sev,
         "offsets_days": list(offsets),
-        "label": "+7/+30d" if sev == "P0" else "+30/+90d",
+        "label": str(RETEST_SCHEDULE_CONFIG["label"]),
+        "label_cn": str(RETEST_SCHEDULE_CONFIG["label_cn"]),
         "retest_dates": [
             (launched_at + timedelta(days=d)).isoformat() for d in offsets
         ],
