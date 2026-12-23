@@ -1681,7 +1681,7 @@ class VocApiRouter:
                     if len(soc_theme_pos[tid]) > 0
                 ]
                 payload["template_deep_module"] = {
-                    "module_title": "站外社媒声量、品牌联想词与争议焦点拆解",
+                    "module_title": "站外社媒声量、高频讨论主题与争议焦点拆解",
                     "social_total_posts": len(social_voices),
                     "platform_distribution": [
                         {"platform": p, "count": c} for p, c in soc_by_plat.most_common()

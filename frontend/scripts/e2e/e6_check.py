@@ -73,7 +73,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # Switch back to template workspace; UI now shows live catalog price (45 点) and hides free badge
-            pg.get_by_role("button", name="新建深度报告").click()
+            pg.get_by_role("button", name="新建报告").click()
             pg.wait_for_timeout(600)
             body2 = pg.locator("main").inner_text()
             runner.check(
@@ -92,7 +92,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # Switch to template 4 (usd_cost_cap = 3.0) -> 全量 tier ($4.20) is disabled cleanly
-            pg.locator("[data-template-code='4']").get_by_role("button", name="竞品动态与情绪周报", exact=True).click()
+            pg.locator("[data-template-code='4']").first.click()
             pg.wait_for_timeout(400)
             full_tier_btn = pg.locator("button.card:has-text('全量')").first
             runner.check(

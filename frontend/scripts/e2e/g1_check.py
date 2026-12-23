@@ -44,7 +44,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             dlg.get_by_role("button", name="确认原因").click()
             pg.wait_for_timeout(600)
             step2_text = stepper.nth(1).inner_text()
-            runner.check("抽屉：点击确认原因后第 2 步变为已完成", "已完成" in step2_text, step2_text)
+            runner.check("抽屉：点击确认原因后第 2 步变为已完成", "已完成" in step2_text or "✓" in step2_text, step2_text)
 
             # 12-week trend chart + accessible 12-row table toggle
             runner.check("抽屉：包含近 12 周趋势图", "近 12 周" in dlg.inner_text())

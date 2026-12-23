@@ -59,30 +59,27 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "去重：全局仅保留顶部 1 条紧凑数据过期提示，无底部重复节点",
                 len(stale_nodes) == 1
                 and pg.locator("[data-state=stale]").count() == 1
-                and "相关工单结论可能滞后" in pg.locator("[data-state=stale]").inner_text(),
+                and "立即更新（不扣费）" in pg.locator("[data-state=stale]").inner_text(),
                 f"stale_nodes={stale_nodes}",
             )
 
-            sec3_text = pg.locator("[data-testid='overview-extended-unconnected']").inner_text()
             runner.check(
-                "去重：移除重复竞品短板区块，仅保留 1 条 1+10 对比矩阵入口，且第 3 区不含重复 NPS",
+                "去重：移除重复竞品短板区块，仅保留 1 条 1+10 对比矩阵入口，扩展能力迁至数据源页",
                 "竞品短板反击机会" not in main_text
-                and main_text.count("查看 1+10 竞品对比矩阵") == 1
-                and "推荐意愿" not in sec3_text
-                and "NPS" not in sec3_text
-                and "查看示例效果" in sec3_text,
+                and main_text.count("1+10 对比矩阵") == 1
+                and "扩展能力" in main_text,
             )
 
-            # 2) Header + merged control bar + above-the-fold priority
+            # 2) Header + merged ContextBar + above-the-fold priority
             subtitle = pg.locator(".page-subtitle").first.inner_text()
-            header_has_onboard = pg.locator(".page-header button:has-text('新增监测商品与建档')").count() == 1
-            merged_bar = pg.locator(".slice-filter-bar")
+            header_has_onboard = pg.locator(".page-header-compact button:has-text('新增监测')").count() == 1
+            merged_bar = pg.locator("[data-context-bar='v2']")
             bar_has_role = merged_bar.get_by_role("group", name="角色视角切换").count() == 1
             bar_has_window = merged_bar.get_by_label("按时间窗筛选").count() == 1
             runner.check(
-                "首屏压缩：页头拆分本品与竞品口径，视角与筛选合并为单栏",
+                "首屏压缩：页头拆分本品与竞品口径，视角与筛选合并为统一上下文栏",
                 "本品 1 款" in subtitle
-                and "对比竞品 10 款" in subtitle
+                and "竞品 10 款" in subtitle
                 and header_has_onboard
                 and bar_has_role
                 and bar_has_window,
@@ -97,15 +94,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"urgent_y={urgent_box and round(urgent_box['y'])}, p0_bottom={p0_box and round(p0_box['y'] + p0_box['height'])}",
             )
 
-            # 3) Strict top-to-bottom decision priority order
+            # 3) Two-column decision priority layout: KPI above left risks & right opportunities + effect review
             kpi_y = pg.locator(".kpi-pulse-grid").bounding_box()["y"]
-            opp_y = pg.get_by_role("heading", name="2. 值得抓住的机会").bounding_box()["y"]
-            sec3_y = pg.locator("[data-testid='overview-extended-unconnected']").bounding_box()["y"]
-            eff_y = pg.locator("section[aria-label='口碑效果回看']").bounding_box()["y"]
+            opp_box = pg.get_by_role("heading", name="2. 值得抓住的机会").bounding_box()
+            eff_box = pg.locator("section[aria-label='口碑效果回看']").bounding_box()
             runner.check(
-                "区域顺序：KPI → 1. 现在要你处理 → 2. 值得抓住的机会 → 3. 扩展监测场景 → 口碑效果回看",
-                kpi_y < urgent_box["y"] < opp_y < sec3_y < eff_y,
-                f"kpi={round(kpi_y)} < urgent={round(urgent_box['y'])} < opp={round(opp_y)} < sec3={round(sec3_y)} < eff={round(eff_y)}",
+                "区域顺序：KPI 居顶，下方左栏风险与右栏机会/口碑回看双列并行",
+                kpi_y < urgent_box["y"] and kpi_y < opp_box["y"] < eff_box["y"],
+                f"kpi={round(kpi_y)}, urgent={round(urgent_box['y'])}, opp={round(opp_box['y'])}, eff={round(eff_box['y'])}",
             )
 
             # 4) Quick query downgraded into header with focus popover & short intent chips
@@ -136,17 +132,16 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
             pg.get_by_role("button", name="收起").click()
 
-            # 5) Adaptive Effect Review: empty compact bar -> expanded after handoff
-            empty_bar = pg.locator(".overview-effect-empty-bar")
+            # 5) Adaptive Effect Review: compact right-rail card -> updates live after handoff
+            eff_before = pg.locator("section[aria-label='口碑效果回看']")
             runner.check(
-                "口碑效果回看（0 项空态）：收敛为紧凑单行引导条且含定位 P0 按钮",
-                empty_bar.count() == 1
-                and empty_bar.bounding_box()["height"] < 80
-                and "尚未交给专家" in empty_bar.inner_text()
-                and empty_bar.get_by_role("button", name="定位 P0 安全项").count() == 1,
+                "口碑效果回看（0 项空态）：收敛为右栏紧凑状态卡",
+                eff_before.count() == 1
+                and "0 项进行中" in eff_before.inner_text()
+                and "查看效果回看" in eff_before.inner_text(),
             )
 
-            # Trigger handoff from P0 drawer -> Effect Review automatically expands
+            # Trigger handoff from P0 drawer -> Effect Review automatically displays live action
             pg.locator("button.card-link-btn").first.click()
             pg.wait_for_timeout(400)
             pg.locator("[data-testid='drawer-next-handoff-btn']").click()
@@ -155,10 +150,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(1200)
             eff_after = pg.locator("section[aria-label='口碑效果回看']")
             runner.check(
-                "口碑效果回看（有交接后）：自动展开进度列表与 21 天归因区",
-                pg.locator(".overview-effect-empty-bar").count() == 0
-                and "最新交接" in eff_after.inner_text()
-                and "21 天口碑归因" in eff_after.inner_text(),
+                "口碑效果回看（有交接后）：实时更新进行中计数并展示交接条目",
+                "1 项进行中" in eff_after.inner_text()
+                and "电气与过热安全隐患" in eff_after.inner_text(),
             )
 
             # Clicking short intent chip navigates to /workbench/new

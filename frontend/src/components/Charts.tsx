@@ -367,6 +367,11 @@ export const BeforeAfterEffectChart: React.FC<{
     minV = Math.max(-100, Math.floor(rawMin / step) * step);
     maxV = Math.min(100, Math.max(0, Math.ceil(rawMax / step) * step));
     if (maxV - minV < step * 2) maxV = Math.min(100, minV + step * 3);
+  } else if (rawMin >= 45 && rawMax <= 100) {
+    // Adaptive zoom for high positive-rate curves (e.g. 60%-100%) to prevent flat-top visual distortion
+    step = 10;
+    minV = Math.max(0, Math.floor((rawMin - 10) / 10) * 10);
+    maxV = Math.min(100, Math.max(minV + 20, Math.ceil(rawMax / 10) * 10));
   } else {
     // Non-negative range (% rates): lock Y-axis to clean 0-based round-10/20/25 ticks
     step = rawMax <= 30 ? 10 : rawMax <= 80 ? 20 : 25;
@@ -530,18 +535,20 @@ export const BeforeAfterEffectChart: React.FC<{
               const cLabelY = placeBelow
                 ? Math.min(height - padB - 6, p.y + 14)
                 : Math.max(12, p.y - 8);
+              const isSmallCtrl = p.controlSamples !== undefined && p.controlSamples > 0 && p.controlSamples < 5;
               return (
-                <g key={`c-${p.label}`}>
+                <g key={`c-${p.label}`} opacity={isSmallCtrl ? 0.45 : 1}>
                   <rect
                     x={p.x - 3.5}
                     y={p.y - 3.5}
                     width={7}
                     height={7}
                     fill="var(--bg-canvas)"
-                    stroke="var(--chart-blue-3)"
+                    stroke={isSmallCtrl ? 'var(--ink-muted)' : 'var(--chart-blue-3)'}
                     strokeWidth={1.6}
+                    strokeDasharray={isSmallCtrl ? '2 1' : undefined}
                   >
-                    <title>{`${p.label} ${controlLabel}：${fmtCell(p.control, p.controlSamples)}`}</title>
+                    <title>{`${p.label} ${controlLabel}：${fmtCell(p.control, p.controlSamples)}${isSmallCtrl ? '（单周样本 < 5，仅供参考）' : ''}`}</title>
                   </rect>
                   <text
                     x={p.x}
@@ -549,15 +556,11 @@ export const BeforeAfterEffectChart: React.FC<{
                     textAnchor="middle"
                     fontSize={9}
                     fontWeight={500}
-                    fill={
-                      p.controlSamples !== undefined && p.controlSamples > 0 && p.controlSamples < 5
-                        ? 'var(--status-warning)'
-                        : 'var(--ink-muted)'
-                    }
+                    fill={isSmallCtrl ? 'var(--status-warning)' : 'var(--ink-muted)'}
                   >
                     {p.control}
                     {unit}
-                    {p.controlSamples !== undefined && p.controlSamples > 0 && p.controlSamples < 5 ? '*' : ''}
+                    {isSmallCtrl ? '*' : ''}
                   </text>
                 </g>
               );
@@ -587,8 +590,18 @@ export const BeforeAfterEffectChart: React.FC<{
             >
               {p.y !== null ? (
                 <>
-                  <circle cx={p.x} cy={p.y} r={hoveredIdx === idx ? 5.5 : 4} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2}>
-                    <title>{`${p.label} ${ownLabel}：${fmtCell(p.treatment, p.ownSamples)}`}</title>
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={hoveredIdx === idx ? 5.5 : 4}
+                    fill={isSmallOwn ? 'var(--bg-canvas)' : 'var(--chart-blue-1)'}
+                    fillOpacity={isSmallOwn ? 1 : 0.2}
+                    stroke={isSmallOwn ? 'var(--ink-muted)' : 'var(--chart-blue-1)'}
+                    strokeWidth={2}
+                    strokeDasharray={isSmallOwn ? '2 1' : undefined}
+                    opacity={isSmallOwn ? 0.5 : 1}
+                  >
+                    <title>{`${p.label} ${ownLabel}：${fmtCell(p.treatment, p.ownSamples)}${isSmallOwn ? '（单周样本 < 5，仅供参考）' : ''}`}</title>
                   </circle>
                   <circle
                     cx={p.x}
@@ -601,7 +614,15 @@ export const BeforeAfterEffectChart: React.FC<{
                   >
                     <title>{`${p.label} ${ownLabel}：${fmtCell(p.treatment, p.ownSamples)}${showControl ? `；${controlLabel}：${fmtCell(p.control, p.controlSamples)}` : ''}`}</title>
                   </circle>
-                  <text x={p.x} y={labelY} textAnchor="middle" fontSize={10} fontWeight={700} fill="var(--chart-blue-6)">
+                  <text
+                    x={p.x}
+                    y={labelY}
+                    textAnchor="middle"
+                    fontSize={10}
+                    fontWeight={isSmallOwn ? 500 : 700}
+                    fill={isSmallOwn ? 'var(--ink-muted)' : 'var(--chart-blue-6)'}
+                    opacity={isSmallOwn ? 0.65 : 1}
+                  >
                     {p.treatment}
                     {unit}
                     {isSmallOwn ? '*' : ''}

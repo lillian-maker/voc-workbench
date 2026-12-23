@@ -48,18 +48,21 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.goto(f"{base_url}/#/workbench")
             pg.wait_for_timeout(1500)
 
-            # Task 3.4: Header voice split strictly closes against own-only channel filter (38 + 10 = 48)
-            subtitle = pg.locator(".page-subtitle").first.inner_text()
+            # Task 3.4: Caliber popover + channel filter strictly own-only (38 + 10 = 48)
+            pg.locator("button[aria-label='查看总览口径与角色说明']").click()
+            pg.wait_for_timeout(150)
+            popover_txt = pg.locator(".info-popover-panel").first.inner_text()
+            pg.keyboard.press("Escape")
             channel_options = pg.get_by_label("按数据渠道筛选").locator("option").all_inner_texts()
             runner.check(
-                "口径 4：页头本品 48 条（公开评论 38 + 私有声音 10）与渠道下拉仅计本品完全闭合",
-                "已打标可计数 48 / 共 48 条有效声音（已打标：公开评论 38 + 私有声音 10）" in subtitle
-                and "对比竞品 10 款（公开评论 120 条）" in subtitle
+                "口径 4：ⓘ 弹层本品 48 条（38 条公开评论 + 10 条私有声音）与渠道下拉仅计本品完全闭合",
+                "38 条公开评论" in popover_txt
+                and "10 条私有声音" in popover_txt
                 and any("公开评论 (38)" in opt for opt in channel_options),
-                f"{subtitle} | {channel_options}",
+                f"{popover_txt[:100]} | {channel_options}",
             )
 
-            # Task 1 + Task 3.2: Risk card 4-layer zero repetition & explicit 21-day delta window
+            # Task 1 + Task 3.2: Compact Risk card zero repetition (advice moved into Drawer)
             urgent_sec = pg.locator("section", has=pg.locator("#urgent-heading"))
             p0_card = urgent_sec.locator("article").first
             p0_text = p0_card.inner_text()
@@ -75,55 +78,52 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 and "95% 区间" not in p1_text
                 and p1_text.count("暖芽便携恒温温奶器 Pro") == 0
                 and p1_text.count("密封渗漏与防水失效") == 1
-                and "发现 4 条负面原话" not in p1_text
-                and "[老板建议]" in p1_text,
+                and "发现 4 条负面原话" not in p1_text,
                 f"p0_h3={p0_h3}, p1_h3={p1_h3}, sku_cnt={p1_text.count('暖芽便携恒温温奶器 Pro')}, theme_cnt={p1_text.count('密封渗漏与防水失效')}",
             )
             runner.check(
-                "口径 2：P0 卡片明确标注「近 21 天环比 +9.09pp」并同屏展示公开同口径 2.63% (1 / 38) 与全渠道参考 4.17% (2 / 48)",
-                "2.63%" in p0_text
-                and "1 / 38 条公开评论" in p0_text
+                "口径 2：P0 卡片同屏展示公开同口径 2.6% (1/38) 与全渠道参考 4.17% (2/48)",
+                "2.6%" in p0_text
+                and "1/38 公开评论" in p0_text
                 and "4.17%" in p0_text
-                and "2 / 48" in p0_text
-                and "近 21 天环比 +9.09pp" in p0_text,
+                and "2/48" in p0_text,
                 p0_text.replace("\n", " ")[:220],
             )
 
-            # Confirm 95% CI still lives in FindingDrawer Tab 1 (expandable on Boss lens)
+            # Confirm 95% CI, 21d delta & role advice live in FindingDrawer Tab 1
             p0_card.locator("button.card-link-btn").click()
             pg.wait_for_timeout(400)
             pg.get_by_role("dialog").locator("[data-testid=drawer-stat-toggle]").click()
             pg.wait_for_timeout(150)
             dlg_text = pg.get_by_role("dialog").inner_text()
             runner.check(
-                "任务 1：95% 置信区间与近 21 天环比明细完整保留在原话抽屉中",
-                "95% 置信区间" in dlg_text and "近 21 天环比" in dlg_text,
+                "任务 1：95% 置信区间、近 21 天环比明细与老板建议完整保留在原话抽屉中",
+                "95% 置信区间" in dlg_text and "近 21 天环比" in dlg_text and "[老板建议]" in dlg_text,
             )
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)
 
-            # Task 3.1: Independent Section 1 (P0 + 3 regular = 4 visible, 1 remaining) & Section 2 (2 pure opportunities)
-            urgent_head = urgent_sec.locator(".section-heading").inner_text()
+            # Task 3.1: Independent Section 1 (Boss shows 1 P0 + 2 P1 = 3, expands to 5) & Section 2 (2 pure opportunities)
+            urgent_head = urgent_sec.locator(".overview-sec-head").inner_text()
             opp_sec = pg.locator("section", has=pg.get_by_role("heading", name="2. 值得抓住的机会"))
-            opp_head = opp_sec.locator(".section-heading").inner_text()
+            opp_head = opp_sec.locator(".overview-sec-head").inner_text()
             runner.check(
-                "口径 1：第 1 区 P0 独立置顶不挤占常规重点，展开其余 1 项低优风险（共 5 项），与第 2 区无总数冲突",
-                "展开其余 1 项低优风险（共 5 项）" in urgent_head
+                "口径 1：第 1 区 P0 独立置顶，查看全部 5 项按钮与第 2 区无总数冲突",
+                "查看全部 5 项" in urgent_head
                 and "共 8 项" not in urgent_head,
                 f"urgent={urgent_head} | opp={opp_head}",
             )
-            urgent_sec.get_by_role("button", name="展开其余 1 项低优风险（共 5 项）").click()
-            pg.wait_for_timeout(600)
+            urgent_sec.get_by_role("button", name="查看全部 5 项").click()
+            pg.wait_for_timeout(400)
             runner.check(
                 "口径 1：点击第 1 区展开只展开至 5 项风险，不干扰第 2 区 2 项纯净机会",
                 urgent_sec.locator("article").count() == 5 and opp_sec.locator("article").count() == 2,
                 f"urgent={urgent_sec.locator('article').count()}, opp={opp_sec.locator('article').count()}",
             )
 
-            # Task 2 + Task 3.3: Opportunity cards — positive labels (no negative stems) & 8/48 -> +7 quotes
+            # Task 2 + Task 3.3: Opportunity cards — positive labels (no negative stems) & public apples-to-apples + drawer 8 quotes
             opp_cards = opp_sec.locator("article")
             opp1_text = opp_cards.nth(0).inner_text()
-            opp2_text = opp_cards.nth(1).inner_text()
             opp2_h3 = opp_cards.nth(1).locator("h3").inner_text().strip()
             all_opp_text = opp_sec.inner_text()
             runner.check(
@@ -136,8 +136,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"opp2_h3={opp2_h3}",
             )
             runner.check(
-                "口径 3：便携性与收纳设计 8 / 48 原话闭环（1 条代表原话 + 其余 7 条原话 = 8 条）",
-                "8 / 48 条可计数样本" in opp1_text and "+ 其余 7 条原话（抽屉核验）" in opp1_text,
+                "口径 3：便携性与收纳设计公开同口径主显与全渠道参考 8/48 闭合",
+                "8/48" in opp1_text and "公开评论" in opp1_text,
                 opp1_text.replace("\n", " ")[:220],
             )
             opp_cards.nth(0).locator("button.card-link-btn").click()
@@ -149,11 +149,13 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)
 
-            # Task 4: Section 3 isolated when unconnected, isolated SamplePreviewModal on click
-            sec3 = pg.locator("[data-testid='overview-extended-unconnected']")
+            # Task 4: Extended capabilities moved to Connectors -> 扩展能力 tab (isolated SamplePreviewModal)
+            pg.goto(f"{base_url}/#/connectors?tab=extended")
+            pg.wait_for_selector("[data-testid='connectors-extensible-section']", timeout=8000)
+            sec3 = pg.locator("[data-testid='connectors-extensible-section']")
             sec3_collapsed = sec3.inner_text()
             runner.check(
-                "任务 4：第 3 区未接入态不暴露虚构指标数字，明确标示未接入与独立示例入口",
+                "任务 4：扩展能力未接入态在数据源页隔离展示且不暴露虚构指标数字",
                 "高频未解问题 4 项" not in sec3_collapsed
                 and "品类推荐位列第 2" not in sec3_collapsed
                 and "34.5%" not in sec3_collapsed
@@ -171,16 +173,19 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.keyboard.press("Escape")
             pg.wait_for_timeout(200)
 
-            # Task 5: Effect Review 3-state transitions (A empty -> B waiting launch -> C launched tracking)
+            # Return to Overview for Task 5: Effect Review 3-state transitions
+            pg.goto(f"{base_url}/#/workbench")
+            pg.wait_for_selector("section[aria-label='口碑效果回看']", timeout=8000)
+            pg.wait_for_timeout(350)
             eff = pg.locator("section[aria-label='口碑效果回看']")
             runner.check(
-                "任务 5（状态 A）：0 项交接时收敛为紧凑单行引导条",
-                pg.locator(".overview-effect-empty-bar").count() == 1
-                and "尚未交给专家" in eff.inner_text(),
+                "任务 5（状态 A）：0 项交接时收敛为右栏紧凑状态卡",
+                "0 项进行中" in eff.inner_text()
+                and "查看效果回看" in eff.inner_text(),
             )
 
-            # Trigger handoff via drawer -> State B (live action appears immediately, NO '还没有交给' contradiction!)
-            p0_card.locator("button.card-link-btn").click()
+            # Trigger handoff via drawer -> State B
+            pg.locator("section[data-section='urgent'] article").first.locator("button.card-link-btn").click()
             pg.wait_for_timeout(350)
             pg.locator("[data-testid='drawer-next-handoff-btn']").click()
             pg.wait_for_timeout(200)
@@ -188,16 +193,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(1200)
             eff_b = eff.inner_text()
             runner.check(
-                "任务 5（状态 B）：抽屉交接后左侧实时展示交接记录，彻底消除「累计 N 项 + 还没有交给」矛盾",
-                "累计 1 项" in eff_b
+                "任务 5（状态 B）：抽屉交接后实时展示交接记录，彻底消除「累计 N 项 + 还没有交给」矛盾",
+                "1 项进行中" in eff_b
                 and "电气与过热安全隐患" in eff_b
                 and "还没有交给 Sage App 专家的动作" not in eff_b
-                and "等待专家确认落地" in eff_b
-                and "已有 1 项交接等待专家在 Sage App 确认落地" in eff_b,
+                and "已派发 · 待专家接单" in eff_b,
                 eff_b.replace("\n", " ")[:240],
             )
 
-            # Simulate Sage App launch callback -> reload -> State C (active post-launch attribution)
+            # Simulate Sage App launch callback -> reload -> State C
             act_row = db.fetch_one("SELECT action_id FROM action_items ORDER BY created_at DESC LIMIT 1")
             req = urllib.request.Request(
                 f"{ep_origin}/api/v1/workbench/actions/{act_row['action_id']}/status",
@@ -211,7 +215,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             eff_c = pg.locator("section[aria-label='口碑效果回看']").inner_text()
             runner.check(
                 "任务 5（状态 C）：收到专家落地回传后切为已落地追踪归因态",
-                "已落地追踪 1 项" in eff_c and "查看专项归因与周度走势" in eff_c,
+                "已落地追踪 1 项" in eff_c,
                 eff_c.replace("\n", " ")[:220],
             )
 

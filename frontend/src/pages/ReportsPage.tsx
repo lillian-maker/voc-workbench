@@ -132,16 +132,26 @@ function metricLabel(name: string): string {
 
 function findingCardHeading(f: Record<string, unknown>, t: FiveTuple): string {
   const named = String(f.title_cn || f.name || '').trim();
-  const mLabel = String(f.metric_label || '').trim();
-  if (named && mLabel && !named.includes(mLabel)) return `${named} · ${mLabel}`;
+  const rawLabel = String(f.metric_label || '').trim();
+  if (named && rawLabel) {
+    const parts = rawLabel
+      .split('·')
+      .map((s) => s.trim())
+      .filter((part) => part && !named.includes(part));
+    return parts.length > 0 ? `${named} · ${parts.join(' · ')}` : named;
+  }
   if (named) return named;
-  if (mLabel) return mLabel;
+  if (rawLabel) return rawLabel;
   return metricLabel(t.metric_name);
 }
 
 function formatValue(name: string, v: number): string {
   if (name === 'calibrated_nps') return fmtNps(v);
   return `${(v * 100).toFixed(1)}%`;
+}
+
+function formatCiRange(name: string, low: number, high: number): string {
+  return `${formatValue(name, low)} – ${formatValue(name, high)}`;
 }
 
 function readHashParam(key: string): string | null {
@@ -264,6 +274,8 @@ export const ReportsPage: React.FC<Props> = ({
   const [includeUnconnectedPlan, setIncludeUnconnectedPlan] = useState(false);
   const [selectedSnippetIds, setSelectedSnippetIds] = useState<Record<string, boolean>>({});
   const [showAllReportQuotes, setShowAllReportQuotes] = useState(false);
+  const [showSelfChecks, setShowSelfChecks] = useState(false);
+  const [activeChapterId, setActiveChapterId] = useState<string>('rpt-sec-1');
   const [expandedReportQuotes, setExpandedReportQuotes] = useState<Record<string, boolean>>({});
   const [showSampleStructure, setShowSampleStructure] = useState(false);
   const [generating, setGenerating] = useState(false);
@@ -617,93 +629,104 @@ export const ReportsPage: React.FC<Props> = ({
   const renderBody = (body: ReportBody) => {
     const s = body.sections;
     const findings = s.关键发现与数据口径.findings.filter((f) => f.five_tuple);
-    const topThemes = s.重点主题与原话.themes_by_volume.slice(0, 5);
-    const riskThemes = s.重点主题与原话.themes_by_severity_rate.slice(0, 5);
+    const riskThemes = s.重点主题与原话.themes_by_severity_rate.slice(0, 6);
+    const volById = new Map(s.重点主题与原话.themes_by_volume.map((t) => [t.theme_id, t]));
+    const tableThemes =
+      riskThemes.length > 0
+        ? riskThemes.map((t) => ({
+            ...t,
+            volume: t.volume || volById.get(t.theme_id)?.volume || t.negative_count,
+          }))
+        : s.重点主题与原话.themes_by_volume.slice(0, 6);
     const bench = Object.entries(s.竞品与市场对照);
+    const quotesList = s.重点主题与原话.quotes ?? [];
+    const defaultQuoteCap = 3;
+    const displayedReportQuotes = showAllReportQuotes ? quotesList : quotesList.slice(0, defaultQuoteCap);
     return (
       <div className="stack-md">
-        <nav className="report-toc no-print" aria-label="报告六段目录">
+        <nav className="report-chapter-nav no-print" aria-label="报告六段目录">
           {REPORT_SECTIONS.map((sec) => (
             <button
               key={sec.id}
               type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ border: '1px solid var(--border-hairline)', fontSize: 12 }}
-              onClick={() => scrollToSection(sec.id)}
+              className={`btn btn-sm ${activeChapterId === sec.id ? 'btn-primary' : 'btn-ghost'}`}
+              style={{
+                border: activeChapterId === sec.id ? undefined : '1px solid var(--border-hairline)',
+                fontSize: 12,
+                padding: '3px 9px',
+              }}
+              onClick={() => {
+                setActiveChapterId(sec.id);
+                scrollToSection(sec.id);
+              }}
             >
               {sec.label}
             </button>
           ))}
         </nav>
 
-        <section id="rpt-sec-1" className="card-subtle">
+        <section id="rpt-sec-1" className="card-subtle" style={{ padding: '12px 14px' }}>
           <h3 className="report-section-title">1. 结论摘要</h3>
           <p className="report-text">{s.结论摘要.summary}</p>
         </section>
 
-        <section id="rpt-sec-2" className="card-subtle">
-          <h3 className="report-section-title">2. 关键发现与数据口径</h3>
+        <section id="rpt-sec-2" className="card-subtle" style={{ padding: '12px 14px' }}>
+          <h3 className="report-section-title">2. 关键发现</h3>
           {findings.length === 0 ? (
             <p className="muted report-text">本期没有可计数的发现。</p>
           ) : (
-            <div className="stack-sm">
-              {findings.map((f, i) => {
-                const t = f.five_tuple!;
-                const titleCn = String(f.title_cn || f.name || '').trim();
-                const metricLbl = String(f.metric_label || metricLabel(t.metric_name)).trim();
-                const breakdownCn = f.score_breakdown_cn ? String(f.score_breakdown_cn) : null;
-                const tierCn = f.tier_cn ? String(f.tier_cn) : null;
-                return (
-                  <div key={i} className="card stack-xs" style={{ padding: '10px 12px' }}>
-                    {(titleCn || tierCn || breakdownCn) && (
-                      <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                        <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                          {titleCn && (
-                            <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>
-                              {titleCn}
-                            </strong>
+            <div className="table-wrap">
+              <table className="data-table data-table-compact">
+                <thead>
+                  <tr>
+                    <th>指标</th>
+                    <th>数值</th>
+                    <th>分子 / 分母</th>
+                    <th>95% 置信区间</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {findings.map((f, i) => {
+                    const t = f.five_tuple!;
+                    const heading = findingCardHeading(f, t);
+                    const breakdownCn = f.score_breakdown_cn ? String(f.score_breakdown_cn) : null;
+                    const tierCn = f.tier_cn ? String(f.tier_cn) : null;
+                    return (
+                      <tr key={i}>
+                        <td>
+                          <div style={{ fontWeight: 600 }}>
+                            {heading}
+                            {tierCn && (
+                              <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 11 }}>
+                                {tierCn}
+                              </span>
+                            )}
+                          </div>
+                          {breakdownCn && (
+                            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>{breakdownCn}</div>
                           )}
-                          {tierCn && <span className="badge badge-info">{tierCn}</span>}
-                        </div>
-                        {breakdownCn && (
-                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                            {breakdownCn}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    <div className="tuple-strip">
-                      <div className="tuple-item">
-                        <span className="tuple-label">{metricLbl}</span>
-                        <span className="tuple-value">{formatValue(t.metric_name, t.value)}</span>
-                      </div>
-                      <div className="tuple-item">
-                        <span className="tuple-label">分子 / 分母</span>
-                        <span className="tuple-value">
+                        </td>
+                        <td className="mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                          {formatValue(t.metric_name, t.value)}
+                        </td>
+                        <td className="mono" style={{ whiteSpace: 'nowrap' }}>
                           {t.numerator} / {t.denominator}
-                        </span>
-                      </div>
-                      <div className="tuple-item">
-                        <span className="tuple-label">95% 置信区间</span>
-                        <span className="tuple-value">
-                          {formatValue(t.metric_name, t.ci_low)} – {formatValue(t.metric_name, t.ci_high)}
-                        </span>
-                      </div>
-                      <div className="tuple-item">
-                        <span className="tuple-label">统计窗口</span>
-                        <span className="tuple-value">{t.time_window ?? '全部时间'}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+                        </td>
+                        <td className="mono report-ci-cell">
+                          {formatCiRange(t.metric_name, t.ci_low, t.ci_high)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </section>
 
-        <section id="rpt-sec-3" className="card-subtle">
-          <div className="row-between" style={{ marginBottom: 6 }}>
-            <h3 className="report-section-title" style={{ margin: 0 }}>3. 重点主题与原话</h3>
+        <section id="rpt-sec-3" className="card-subtle" style={{ padding: '12px 14px' }}>
+          <div className="row-between" style={{ marginBottom: 8 }}>
+            <h3 className="report-section-title" style={{ margin: 0 }}>3. 主题与原话</h3>
             {primaryProductId && (
               <button
                 type="button"
@@ -714,50 +737,59 @@ export const ReportsPage: React.FC<Props> = ({
               </button>
             )}
           </div>
-          <div className="grid-2">
-            <div>
-              <div className="report-subtitle">按提及量</div>
-              {topThemes.length === 0 && <p className="muted report-text">暂无主题数据。</p>}
-              <ul className="report-list">
-                {topThemes.map((t) => (
-                  <li key={t.theme_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <span>
-                      {t.name_cn ?? '未命名主题'} · {t.volume} 条，差评 {t.negative_count} 条
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm no-print"
-                      style={{ fontSize: 11, padding: '2px 6px', minHeight: 24 }}
-                      onClick={() => handleInspectTheme(t.theme_id)}
-                    >
-                      核验原话 →
-                    </button>
-                  </li>
-                ))}
-              </ul>
+          {tableThemes.length === 0 ? (
+            <p className="muted report-text">暂无主题数据。</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="data-table data-table-compact">
+                <thead>
+                  <tr>
+                    <th>主题</th>
+                    <th>提及</th>
+                    <th>差评</th>
+                    <th>差评率</th>
+                    <th>95% 置信区间</th>
+                    <th className="no-print" style={{ width: 92 }}>操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tableThemes.map((t) => (
+                    <tr key={t.theme_id}>
+                      <td style={{ fontWeight: 600 }}>{t.name_cn ?? '未命名主题'}</td>
+                      <td className="mono">{t.volume}</td>
+                      <td className="mono">{t.negative_count}</td>
+                      <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                        {t.severity_rate !== undefined
+                          ? `${(t.severity_rate * 100).toFixed(1)}%`
+                          : '—'}
+                        {t.denominator ? `（${t.negative_count}/${t.denominator}）` : ''}
+                      </td>
+                      <td className="mono report-ci-cell">
+                        {t.ci_low !== undefined && t.ci_high !== undefined
+                          ? formatCiRange('severity_rate', t.ci_low, t.ci_high)
+                          : '—'}
+                      </td>
+                      <td className="no-print">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          style={{ fontSize: 11, padding: '2px 6px', minHeight: 24 }}
+                          onClick={() => handleInspectTheme(t.theme_id)}
+                        >
+                          核验 →
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            <div>
-              <div className="report-subtitle">按差评率（占同期去重已打标样本）</div>
-              <ul className="report-list">
-                {riskThemes.map((t) => (
-                  <li key={t.theme_id}>
-                    {t.name_cn ?? '未命名主题'} · {((t.severity_rate ?? 0) * 100).toFixed(1)}%
-                    {t.denominator
-                      ? `（${t.negative_count}/${t.denominator}）`
-                      : `（${t.negative_count}/${t.volume}）`}
-                    {t.ci_low !== undefined && t.ci_high !== undefined
-                      ? ` · 95% 置信区间 ${(t.ci_low * 100).toFixed(1)}%–${(t.ci_high * 100).toFixed(1)}%`
-                      : ''}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
+          )}
           {s.重点主题与原话.template_deep_module && (
             <div className="card stack-xs" data-testid="report-deep-module" style={{ marginTop: 10, padding: 12 }}>
               <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <strong style={{ fontSize: 'var(--text-sm)' }}>
-                  专项深度模块：{String(s.重点主题与原话.template_deep_module.module_title ?? '模板专项拆解')}
+                  专项深度模块：{String(s.重点主题与原话.template_deep_module.module_title ?? '模板专项拆解').replace(/品牌联想词/g, '高频讨论主题')}
                 </strong>
                 {typeof s.重点主题与原话.template_deep_module.social_total_posts === 'number' && (
                   <span className="badge badge-info">
@@ -768,7 +800,7 @@ export const ReportsPage: React.FC<Props> = ({
               {Array.isArray(s.重点主题与原话.template_deep_module.brand_association_keywords) &&
                 s.重点主题与原话.template_deep_module.brand_association_keywords.length > 0 && (
                   <div className="row" style={{ gap: 6, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
-                    <span style={{ color: 'var(--ink-muted)' }}>品牌高频联想词：</span>
+                    <span style={{ color: 'var(--ink-muted)' }}>高频讨论主题：</span>
                     {(
                       s.重点主题与原话.template_deep_module.brand_association_keywords as {
                         theme_id?: string;
@@ -945,26 +977,16 @@ export const ReportsPage: React.FC<Props> = ({
 
           <div className="row-between" style={{ marginTop: 10, marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
             <div className="report-subtitle" style={{ margin: 0 }}>
-              原话抽样（已脱敏，共 {s.重点主题与原话.quotes.length} 条）
+              原话抽样（共 {quotesList.length} 条{!showAllReportQuotes && quotesList.length > defaultQuoteCap ? `，默认显示 ${defaultQuoteCap} 条` : ''}）
             </div>
-            {s.重点主题与原话.quotes.length > 15 && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm no-print"
-                style={{ border: '1px solid var(--border-hairline)', fontSize: 11 }}
-                onClick={() => setShowAllReportQuotes((v) => !v)}
-              >
-                {showAllReportQuotes ? '收起至前 15 条' : `展开全部 ${s.重点主题与原话.quotes.length} 条原话`}
-              </button>
-            )}
           </div>
           <div className="stack-sm">
-            {(showAllReportQuotes ? s.重点主题与原话.quotes : s.重点主题与原话.quotes.slice(0, 15)).map((q) => {
+            {displayedReportQuotes.map((q) => {
               const isLongQuote =
-                (q.content_redacted?.length ?? 0) > 160 || (q.translated_zh?.length ?? 0) > 140;
+                (q.content_redacted?.length ?? 0) > 140 || (q.translated_zh?.length ?? 0) > 120;
               const isExpanded = Boolean(expandedReportQuotes[q.voice_id]);
               return (
-                <div key={q.voice_id} className="quote-card">
+                <div key={q.voice_id} className="quote-card" style={{ padding: '9px 12px' }}>
                   <div className="quote-meta">
                     <span>
                       {(q.product_label || q.product_title) && (
@@ -976,8 +998,7 @@ export const ReportsPage: React.FC<Props> = ({
                         </span>
                       )}
                       <strong>{q.source_domain_cn || q.platform_label || '公开评论'}</strong>
-                      {q.country_code ? ` · ${q.country_code} 站` : ''}
-                      {q.lang_cn ? ` · ${q.lang_cn}` : ''}
+                      {q.country_code ? ` · ${q.country_code}` : ''}
                       {q.theme_name ? ` · ${q.theme_name}` : ''}
                     </span>
                     <span>
@@ -985,13 +1006,13 @@ export const ReportsPage: React.FC<Props> = ({
                       {(q.occurred_at || '').slice(0, 10)}
                     </span>
                   </div>
-                  <p className={`quote-original${isLongQuote && !isExpanded ? ' quote-clamp-3' : ''}`}>
-                    {q.content_redacted}
-                  </p>
-                  {q.translated_zh && q.translated_zh !== q.content_redacted && (
-                    <p className={`quote-zh${isLongQuote && !isExpanded ? ' quote-clamp-3' : ''}`}>
-                      <span style={{ color: 'var(--ink-muted)', marginRight: 6 }}>[中文对照]</span>
+                  {q.translated_zh && q.translated_zh !== q.content_redacted ? (
+                    <p className={`quote-zh${isLongQuote && !isExpanded ? ' quote-clamp-2' : ''}`}>
                       {q.translated_zh}
+                    </p>
+                  ) : (
+                    <p className={`quote-original${isLongQuote && !isExpanded ? ' quote-clamp-2' : ''}`}>
+                      {q.content_redacted}
                     </p>
                   )}
                   {isLongQuote && (
@@ -999,7 +1020,7 @@ export const ReportsPage: React.FC<Props> = ({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm no-print"
-                        style={{ padding: '2px 6px', fontSize: 11, minHeight: 26 }}
+                        style={{ padding: '2px 6px', fontSize: 11, minHeight: 24 }}
                         onClick={() =>
                           setExpandedReportQuotes((prev) => ({
                             ...prev,
@@ -1014,6 +1035,17 @@ export const ReportsPage: React.FC<Props> = ({
                 </div>
               );
             })}
+            {quotesList.length > defaultQuoteCap && (
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm no-print"
+                  onClick={() => setShowAllReportQuotes((v) => !v)}
+                >
+                  {showAllReportQuotes ? `收起至前 ${defaultQuoteCap} 条` : `查看全部 ${quotesList.length} 条原话`}
+                </button>
+              </div>
+            )}
           </div>
         </section>
 
@@ -1066,29 +1098,13 @@ export const ReportsPage: React.FC<Props> = ({
           )}
         </section>
 
-        <section id="rpt-sec-6" className="card-subtle">
+        <section id="rpt-sec-6" className="card-subtle" style={{ padding: '12px 14px' }}>
           <h3 className="report-section-title">6. 口径与局限声明</h3>
           <ul className="report-list">
             {s.口径与局限声明.disclaimers.map((d) => (
               <li key={d}>{d}</li>
             ))}
           </ul>
-          {s.口径与局限声明.self_checks_v12 && s.口径与局限声明.self_checks_v12.length > 0 && (
-            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-hairline)' }} data-testid="report-self-checks-receipt">
-              <div className="row" style={{ gap: 6, marginBottom: 6 }}>
-                <span className="badge badge-success">
-                  发布前 {s.口径与局限声明.self_checks_v12.filter((c) => c.passed).length} / {s.口径与局限声明.self_checks_v12.length} 项机器自检已通过
-                </span>
-              </div>
-              <ul className="report-list" style={{ fontSize: 'var(--text-xs)' }}>
-                {s.口径与局限声明.self_checks_v12.map((chk) => (
-                  <li key={chk.id}>
-                    <strong>{chk.passed ? '✓' : '✗'} {chk.name_cn}</strong>：{chk.detail}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </section>
       </div>
     );
@@ -1101,174 +1117,129 @@ export const ReportsPage: React.FC<Props> = ({
     code === 8 ? '/connectors?focus=ai_visibility' : '/connectors?focus=extensible';
 
   return (
-    <div className="stack-lg">
-      <div className="page-header" style={{ marginBottom: 0 }}>
+    <div className="stack-md">
+      <div className="page-header-compact" style={{ marginBottom: 0 }}>
         <div>
-          <div className="row" style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onNavigate('/workbench')}>
-              ← 返回总览
-            </button>
-            {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
-          </div>
           <h1 className="page-title">报告中心</h1>
           <p className="page-subtitle">
-            8 类标准报告按 4 组管理，依据数据源就绪度与角色受众生成结构化分析，支持一键复制 Markdown 摘要及导出 CSV / PDF。
+            8 类标准报告{subscriptionName ? ` · 当前订阅：${subscriptionName}` : ''}
           </p>
         </div>
-        {/* Single clear toggle ONLY when user is reading a published report (zero duplicate buttons on cold start) */}
-        {canvasMode === 'reader' && (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setCanvasMode('workspace')}
-          >
-            新建深度报告
-          </button>
-        )}
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
+          {canvasMode === 'reader' ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => setCanvasMode('workspace')}
+            >
+              新建报告
+            </button>
+          ) : (
+            reports.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const target =
+                    (activeId && reports.find((r) => r.report_id === activeId)) ||
+                    (latestByCode.get(selectedCode) ?? [])[0] ||
+                    reports[0];
+                  if (target) {
+                    setActiveId(target.report_id);
+                    setSelectedCode(target.template_code);
+                    setCanvasMode('reader');
+                    window.history.replaceState(null, '', `#/reports?id=${target.report_id}`);
+                  }
+                }}
+              >
+                返回阅读
+              </button>
+            )
+          )}
+        </div>
       </div>
 
       <DataLineageBar
         lineage={templatesRes.state === 'ready' ? templatesRes.data.data_lineage : overviewData?.data_lineage}
       />
 
-      <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} role="group" aria-label="报告分组">
-          {(['全部', ...REPORT_GROUPS] as const).map((g) => (
-            <button
-              key={g}
-              type="button"
-              aria-pressed={group === g}
-              className={`btn btn-sm ${group === g ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setGroup(g)}
-            >
-              {g}
-            </button>
-          ))}
-        </div>
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          {subscriptionName && <span className="badge badge-neutral">当前订阅：{subscriptionName}</span>}
-          {savedSnippets.length > 0 && (
-            <span className="badge badge-info" data-testid="reports-saved-snippets-badge">
-              已收集查数素材 {savedSnippets.length} 条
-            </span>
-          )}
-        </div>
-      </div>
-
       {listState === 'failed' && (
         <FailureState kind={listFailure} what="报告列表" onRetry={() => void loadList()} variant="bar" />
       )}
 
-      <div className="overview-grid" style={{ gridTemplateColumns: '360px minmax(0, 1fr)' }}>
-        {/* Left Catalog: 8 templates with real readiness badges & role recommendations */}
+      {/* Narrow Left TOC (260px) + Wide Right Reader / Generator Canvas (Wireframe 06) */}
+      <div className="reports-layout">
         <section className="stack-sm" aria-label="报告目录">
+          <label className="slice-filter-group" aria-label="报告分组">
+            <span className="slice-filter-label">分组</span>
+            <select
+              className="slice-select"
+              style={{ flex: 1 }}
+              aria-label="按报告分组筛选"
+              value={group}
+              onChange={(e) => setGroup(e.target.value as '全部' | ReportGroup)}
+            >
+              {(['全部', ...REPORT_GROUPS] as const).map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          </label>
+
           {listState === 'loading' && <StateView kind="loading" skeletonRows={5} loadingLabel="正在读取报告…" />}
           {listState === 'ready' &&
             visibleCatalog.map((c) => {
               const list = latestByCode.get(c.code) ?? [];
+              const latest = list[0] ?? null;
               const rd = readinessOf(c.code);
-              const isRec = recommendedCodes.includes(c.code);
-              const isSelectedTpl = canvasMode === 'workspace' && selectedCode === c.code;
+              const isSelected =
+                canvasMode === 'reader'
+                  ? Boolean(latest && latest.report_id === activeId)
+                  : selectedCode === c.code;
               return (
-                <div
+                <button
                   key={c.code}
-                  className="card stack-xs"
+                  type="button"
+                  className={`report-toc-item ${isSelected ? 'is-selected' : ''}`}
                   data-template-code={c.code}
                   data-readiness={rd.status}
-                  style={{
-                    padding: 14,
-                    borderColor: isSelectedTpl ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
-                    background: isSelectedTpl ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                  aria-current={isSelected ? 'true' : undefined}
+                  onClick={() => {
+                    if (canvasMode === 'workspace') {
+                      openWorkspaceFor(c.code);
+                    } else if (latest) {
+                      setActiveId(latest.report_id);
+                      setSelectedCode(c.code);
+                      setCanvasMode('reader');
+                      setShowSelfChecks(false);
+                      setShowAllReportQuotes(false);
+                      window.history.replaceState(null, '', `#/reports?id=${latest.report_id}`);
+                    } else {
+                      openWorkspaceFor(c.code);
+                    }
                   }}
                 >
-                  <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
-                      <span className="badge badge-neutral">{c.group}</span>
-                      {isRec && <span className="badge badge-info">推荐 · {activeRole}</span>}
-                      {rd.isCalibrated && rd.status !== 'blocked' && (
-                        <span className="badge badge-warning">预览数据</span>
-                      )}
-                    </div>
-                    <span className={`badge ${readinessBadgeClass(rd.status)}`}>{rd.label}</span>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    {c.group} · {rd.label}
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{
-                      justifyContent: 'flex-start',
-                      textAlign: 'left',
-                      padding: '2px 0',
-                      fontWeight: 700,
-                      fontSize: 'var(--text-sm)',
-                      color: 'var(--ink-primary)',
-                      whiteSpace: 'normal',
-                    }}
-                    onClick={() => openWorkspaceFor(c.code)}
-                  >
+                  <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--ink-primary)', lineHeight: 1.35 }}>
                     {c.title}
-                  </button>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{c.scope}</div>
-
-                  {list.length > 0 ? (
-                    <div className="stack-xs" style={{ marginTop: 4 }}>
-                      {list.slice(0, 2).map((r) => {
-                        const selected = canvasMode === 'reader' && r.report_id === activeId;
-                        return (
-                          <button
-                            key={r.report_id}
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            aria-pressed={selected}
-                            style={{
-                              justifyContent: 'space-between',
-                              borderColor: selected ? 'var(--chart-blue-1)' : undefined,
-                              background: selected ? 'var(--bg-subtle-blue)' : undefined,
-                            }}
-                            onClick={() => {
-                              setActiveId(r.report_id);
-                              setCanvasMode('reader');
-                              window.history.replaceState(null, '', `#/reports?id=${r.report_id}`);
-                            }}
-                          >
-                            <span>查看第 {r.version} 版</span>
-                            <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{formatTime(r.created_at)}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="row-between" style={{ marginTop: 4, gap: 6 }}>
-                      <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                        {rd.status === 'blocked' ? '未接入所需数据源' : '点击配置并生成'}
-                      </span>
-                      {rd.status === 'blocked' ? (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          style={{ border: '1px solid var(--border-hairline)', fontSize: 11 }}
-                          onClick={() => openWorkspaceFor(c.code)}
-                        >
-                          查看示例结构
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          style={{ fontSize: 11 }}
-                          aria-label={`${rd.status === 'partial' ? '配置已有维度' : '配置生成'}：${c.title}`}
-                          onClick={() => openWorkspaceFor(c.code)}
-                        >
-                          {rd.status === 'partial' ? '配置已有维度' : '配置生成'}
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    {latest
+                      ? `第 ${latest.version} 版 · ${formatTime(latest.created_at).slice(5)}`
+                      : rd.status === 'blocked'
+                        ? '未生成 · 查看示例结构'
+                        : '未生成 · 点击配置'}
+                  </div>
+                </button>
               );
             })}
         </section>
 
-        {/* Right 65% Main Canvas: Template Workspace (cold start / configuring) OR Published Report Reader */}
+        {/* Right Main Canvas: Template Workspace (new/config) OR Published Report Reader */}
         <article className="card stack-md" aria-label={canvasMode === 'workspace' ? '报告模板工作台' : '报告正文'}>
           {canvasMode === 'workspace' ? (
             <div className="stack-md" data-testid="report-template-workspace">
@@ -1646,92 +1617,90 @@ export const ReportsPage: React.FC<Props> = ({
                   onAction={() => setCanvasMode('workspace')}
                 />
               )}
-              {detailState === 'ready' && detail && (
+              {detailState === 'ready' && detail && (() => {
+                const checks = detail.body.sections.口径与局限声明.self_checks_v12 ?? [];
+                const passedCnt = checks.filter((c) => c.passed).length;
+                return (
                 <>
-                  <div
-                    className="row-between"
-                    style={{
-                      alignItems: 'flex-start',
-                      borderBottom: '1px solid var(--border-hairline)',
-                      paddingBottom: 14,
-                      flexWrap: 'wrap',
-                      gap: 10,
-                    }}
-                  >
-                    <div>
-                      <div className="row" style={{ gap: 8, marginBottom: 6 }}>
-                        <span className="badge badge-info">{catalogItem(detail.template_code).group}</span>
+                  <div className="stack-xs" style={{ borderBottom: '1px solid var(--border-hairline)', paddingBottom: 10 }}>
+                    <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                         <span className="badge badge-neutral">
                           {detail.publish_status === 'published' ? '已发布' : '未发布'}
                         </span>
+                        {checks.length > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm no-print"
+                            data-testid="report-self-checks-toggle"
+                            aria-expanded={showSelfChecks}
+                            style={{
+                              padding: '2px 8px',
+                              fontSize: 11,
+                              minHeight: 24,
+                              border: '1px solid var(--status-success-border)',
+                              background: 'var(--status-success-bg)',
+                              color: 'var(--status-success)',
+                              fontWeight: 700,
+                            }}
+                            onClick={() => setShowSelfChecks((v) => !v)}
+                          >
+                            自检 {passedCnt}/{checks.length} 通过 {showSelfChecks ? '▴' : '▾'}
+                          </button>
+                        )}
                         {activeSummary && (
                           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                             生成于 {formatTime(activeSummary.created_at)}
                           </span>
                         )}
                       </div>
-                      <h2 style={{ margin: 0, fontSize: 'var(--text-lg)' }}>{detail.body.title}</h2>
+                      <div className="row no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyMarkdown}>
+                          复制摘要
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
+                          PDF
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
+                          CSV
+                        </button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyLink}>
+                          链接
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger-outline btn-sm"
+                          title="报告发布后 72 小时内如对数据口径或样本归类有疑问，可提交人工复核"
+                          onClick={() => {
+                            setAppealOpen(true);
+                            setAppealText('');
+                          }}
+                        >
+                          数据异议申诉
+                        </button>
+                      </div>
                     </div>
-                    <div className="row no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyMarkdown}>
-                        复制 Markdown 摘要
-                      </button>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
-                        导出 PDF
-                      </button>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
-                        导出 CSV
-                      </button>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyLink}>
-                        复制链接
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger-outline btn-sm"
-                        title="报告发布后 72 小时内如对数据口径或样本归类有疑问，可提交人工复核"
-                        onClick={() => {
-                          setAppealOpen(true);
-                          setAppealText('');
-                        }}
+                    <h2 style={{ margin: '4px 0 0', fontSize: 'var(--text-lg)' }}>{detail.body.title}</h2>
+                    {showSelfChecks && checks.length > 0 && (
+                      <div
+                        className="card-subtle"
+                        style={{ marginTop: 6, padding: '8px 12px', fontSize: 'var(--text-xs)' }}
+                        data-testid="report-self-checks-receipt"
                       >
-                        数据异议申诉
-                      </button>
-                    </div>
-                  </div>
-                  {/* Always-accessible Saved Query Snippets Entry Bar even in Reader mode */}
-                  <div
-                    className="card-subtle row-between no-print"
-                    data-testid="reports-saved-snippets-bar"
-                    style={{ padding: '8px 12px', gap: 8, flexWrap: 'wrap' }}
-                  >
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                      <strong>查数素材勾选池：</strong>
-                      {savedSnippets.length > 0
-                        ? `已存 ${savedSnippets.length} 条查数素材，可带入新报告配置`
-                        : '当前 0 条已存素材；可在「查数」保存原话片段后一键带入新报告'}
-                    </span>
-                    <div className="row" style={{ gap: 6 }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ color: 'var(--brand-primary)', minHeight: 24, padding: '2px 8px' }}
-                        onClick={() => onNavigate('/workbench/new')}
-                      >
-                        去查数收集素材 →
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ minHeight: 24, padding: '2px 8px' }}
-                        onClick={() => setCanvasMode('workspace')}
-                      >
-                        {savedSnippets.length > 0 ? '勾选并生成新报告' : '打开报告配置'}
-                      </button>
-                    </div>
+                        <ul className="report-list" style={{ margin: 0 }}>
+                          {checks.map((chk) => (
+                            <li key={chk.id}>
+                              <strong>{chk.passed ? '✓' : '✗'} {chk.name_cn}</strong>：{chk.detail}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                   {renderBody(detail.body)}
                 </>
-              )}
+                );
+              })()}
             </>
           )}
         </article>

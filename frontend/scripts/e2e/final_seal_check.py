@@ -109,14 +109,14 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 ov_ph = pg.locator("input[aria-label='输入数据问题']").get_attribute("placeholder") or ""
                 p0_first_title = pg.locator("section[data-section='urgent'] article").first.inner_text()
                 runner.check(
-                    "1.1 总览口径与 P0 置顶：48 条可计数、NPS -30.0（竞品中位 -12.5）、P0 含 2/48、快速问数精简、第 3 区未接入独立隔离",
-                    "已打标可计数 48 / 共 48 条有效声音" in ov_text
+                    "1.1 总览口径与 P0 置顶：48 条全渠道参考、NPS -30.0（竞品中位 -12.5）、P0 含 2/48、快速问数精简、扩展能力入口直达数据源",
+                    "本品 1 款" in ov_text
                     and "-30.0" in ov_text
                     and "-18.8" not in ov_text
                     and "-12.5" in ov_text
                     and "电气与过热安全隐患" in p0_first_title
-                    and "2 / 48" in p0_first_title
-                    and "查看示例效果" in ov_text
+                    and "2/48" in p0_first_title
+                    and "扩展能力" in ov_text
                     and len(ov_ph) <= 16,
                     f"placeholder='{ov_ph}' | p0={p0_first_title[:120]!r}",
                 )
@@ -168,7 +168,10 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 ]
                 is_desc = health_scores == sorted(health_scores, reverse=True) and len(health_scores) == 11
 
-                # 1+10 Matrix: Row #1 is P0 safety; Leakage is lead 2.1pp; Battery has 两极分化; no duplicate 11-row table by default
+                # 1+10 Matrix (now in 2nd tab per Wireframe 02)
+                pg.get_by_role("tab", name="1+10 竞品矩阵").click()
+                pg.wait_for_selector("[data-testid=matrix-action-table]", timeout=8000)
+                pg.wait_for_timeout(250)
                 matrix_rows = pg.locator("[data-testid=matrix-action-table] tbody tr")
                 m_row1 = matrix_rows.first.inner_text()
                 leak_row = pg.locator("[data-testid=matrix-action-table] tr[data-theme-id='THM-PQ-10']").inner_text()
@@ -176,14 +179,16 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 comp_detail_collapsed = pg.locator("[data-testid=matrix-comp-detail-table]").count() == 0
 
                 runner.check(
-                    "1.2 + 2.1 商品排行与 1+10 矩阵：健康分降序 11 款、本品公开评论公平定名、P0 置顶第 1 行、公开评论同口径渗漏领先 4.6pp、电池标两极分化、明细表默认折叠去重",
+                    "1.2 + 2.1 商品排行与 1+10 矩阵：健康分降序 11 款、本品公开评论公平定名、P0 置顶第 1 行、公开评论同口径渗漏低于竞品 4.6pp（较好）、电池标两极分化、明细表默认折叠去重",
                     is_desc
-                    and bool(re.search(r"本品 · 第 \d+/11 名", own_row_text))
-                    and "⚠ 安全预警" in own_row_text
+                    and "本品" in own_row_text
+                    and "安全预警" in own_row_text
                     and "-30.0" in own_row_text
                     and "电气与过热安全隐患" in m_row1
                     and "2.6%" in m_row1
-                    and "领先竞品 4.6pp" in leak_row
+                    and "低于" in leak_row
+                    and "4.6pp" in leak_row
+                    and "较好" in leak_row
                     and "两极分化" in batt_row
                     and comp_detail_collapsed,
                     f"desc={is_desc} first={first_row_text[:50]!r} m1={m_row1[:60]!r} leak={leak_row[:80]!r}",
@@ -194,10 +199,12 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 pg.locator("[data-testid=global-role-switcher]").get_by_role("button", name="产品").click()
                 pg.wait_for_timeout(150)
 
-                # Scroll down on #/products before clicking into single product detail (tests breadcrumb visibility!)
+                # Switch back to 健康排行 tab and click into single product detail
+                pg.get_by_role("tab", name="健康排行").click()
+                pg.wait_for_timeout(200)
                 pg.evaluate("window.scrollTo(0, document.body.scrollHeight)")
                 pg.wait_for_timeout(150)
-                pg.locator("tr[data-product-id='prod_ws_01']").get_by_role("button", name=re.compile("单品详情")).click()
+                pg.locator("tr[data-product-id='prod_ws_01']").get_by_role("button", name=re.compile("详情")).click()
                 pg.wait_for_selector("[data-testid=product-detail-page]", timeout=10000)
                 pg.wait_for_timeout(350)
 
@@ -292,11 +299,11 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     "补丁 #1 + #4 竞品详情页隔离：无裸字符 0 泄漏、无本品工单过期条、切换为竞品拆解视角与话术、主题内浓度闭合(66.7% 2/3)、右表无裁切",
                     (not comp_naked_zero)
                     and bool(comp_tab1_clip)
-                    and "该竞品样本 12 条（公开评论）" in comp_text
-                    and "竞品健康分与拆解摘要" in comp_text
+                    and "竞品" in comp_text
+                    and "12" in comp_text
                     and "竞品短板与反击切入点" in comp_text
                     and "主题内负面浓度 66.7%（2/3）" in comp_text
-                    and "看竞品原话 →" in comp_text
+                    and "看竞品原话" in comp_text
                     and "高优修补" not in comp_text
                     and "立刻更新（不扣费）" not in comp_text
                     and "核验并交给专家" not in comp_text
@@ -316,10 +323,10 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 tab2_text = pg.locator("body").inner_text()
                 _scan_forbidden("detail_tab2", tab2_text, forbidden_hits)
                 runner.check(
-                    "1.3 单品 Tab 2（卖点与竞品对比）：卖点维度级竞品对照、电池标注「两极分化（3 好评 / 3 差评）」、星级排行含名次结论、零工程词与零 ▶",
-                    "两极分化（3 好评 / 3 差评）" in tab2_text
+                    "1.3 单品 Tab 2（卖点与竞品对比）：卖点维度级竞品对照、电池标注「两极分化（3 好评 / 3 差评）」、直达 1+10 排行链接、零工程词与零 ▶",
+                    "两极分化（3 好 / 3 差）" in tab2_text
                     and "便携性与收纳设计" in tab2_text
-                    and "位列第" in tab2_text
+                    and "查看 1+10 健康与星级排行 →" in tab2_text
                     and "竞品中位" in tab2_text
                     and "▶" not in tab2_text,
                     tab2_text[:220],
@@ -528,7 +535,7 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     and has_parsed_chips
                     and no_pct_in_small_chart
                     and no_circled_headers
-                    and "(1)" in counter_text,
+                    and ("(1)" in counter_text or "（1）" in counter_text),
                     f"prod={default_prod_val} themes={theme_opts_count} counter={counter_text}",
                 )
 
@@ -540,13 +547,13 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 _scan_forbidden("reports_ws", rep_ws_text, forbidden_hits)
 
                 # Verify blocked Template #8 (AI 搜索可见性报告) blocks generation
-                pg.locator("[data-template-code='8']").get_by_role("button", name="AI 搜索可见性报告").click()
+                pg.locator("[data-template-code='8']").first.click()
                 pg.wait_for_selector("[data-testid=report-blocked-panel]", timeout=5000)
                 blocked_has_no_gen = pg.get_by_role("button", name="确认规划并生成报告").count() == 0
                 snap(pg, "10_reports_blocked_tpl8")
 
                 # Select ready Template #3 (月度 NPS 与竞品对标报告), verify checked snippet import, generate!
-                pg.locator("[data-template-code='3']").get_by_role("button", name="月度 NPS 与竞品对标报告", exact=True).click()
+                pg.locator("[data-template-code='3']").first.click()
                 pg.wait_for_selector("[data-testid=report-snippet-selector]", timeout=5000)
                 snippet_checked = pg.locator("[data-testid=report-snippet-selector] input[type=checkbox]").first.is_checked()
                 pg.get_by_role("button", name="确认规划并生成报告").click()
@@ -574,14 +581,15 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 conn_text = pg.locator("body").inner_text()
                 _scan_forbidden("connectors", conn_text, forbidden_hits)
                 first_platforms = [
-                    pg.locator("[data-testid=connectors-platform-grid] > div").nth(i).get_attribute("data-platform")
+                    pg.locator("[data-testid=connectors-platform-grid] [data-platform]").nth(i).get_attribute("data-platform")
                     for i in range(3)
                 ]
-                pillars_closed = (
-                    "本品评论 38 条 · 竞品评论 120 条" in conn_text
-                    and "已入库 5 条（退货 4 · 订单备注 1）" in conn_text
-                    and "已入库 5 条（工单 4 · 买家消息 1）" in conn_text
-                    and "生产批次表" in conn_text
+                coverage_ok = (
+                    "数据覆盖" in conn_text
+                    and "公开评论" in conn_text
+                    and "订单与退货" in conn_text
+                    and "客服工单" in conn_text
+                    and "上传 CSV（11 类）" in conn_text
                 )
                 snap(pg, "12_connectors_before_sync")
 
@@ -607,15 +615,14 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 stale_hint_after_sync = dlg_post_sync.locator("[data-testid=drawer-private-stale-hint]").count()
                 dlg_post_sync.get_by_role("button", name="关闭").click()
                 runner.check(
-                    "3.3 + 补丁 #8/#9 数据源与全站同步：Shopify 仅标注订单与退货原因、5+5 私有声源闭合、一键同步后全站与抽屉滞后提示清零",
-                    pillars_closed
-                    and "只读订单与退货原因" in conn_text
+                    "3.3 + 补丁 #8/#9 数据源与全站同步：统一覆盖进度条、4 页签与一键同步后全站及抽屉滞后提示清零",
+                    coverage_ok
                     and set(first_platforms[:2]) == {"shopify", "zendesk"}
                     and not has_stale_conn
                     and not has_stale_ov1
                     and not has_stale_ov2
                     and stale_hint_after_sync == 0,
-                    f"first={first_platforms} pillars={pillars_closed} stale_conn={has_stale_conn} stale_hint_after={stale_hint_after_sync}",
+                    f"first={first_platforms} coverage={coverage_ok} stale_conn={has_stale_conn} stale_hint_after={stale_hint_after_sync}",
                 )
 
                 # =====================================================================

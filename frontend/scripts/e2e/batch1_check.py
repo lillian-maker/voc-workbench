@@ -97,10 +97,10 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "总览：展示 4 格经营健康脉搏条并移除写邮件诱导快捷词",
                 pulse_tiles.count() == 4
-                and "本品综合星级" in main_text
-                and "安全预警" in main_text
-                and "综合估算 NPS" in main_text
-                and "改良闭环进度" in main_text
+                and "星级" in main_text
+                and "P0 安全预警" in main_text
+                and "估算 NPS" in main_text
+                and "改良闭环" in main_text
                 and "帮我写一封德国站致歉邮件" not in main_text,
             )
 
@@ -137,12 +137,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(800)
 
             # Expand remaining urgent findings toggle
-            expand_btn = pg.get_by_role("button", name="展开其余", exact=False)
+            expand_btn = pg.get_by_role("button", name="查看全部", exact=False)
             if expand_btn.count() > 0:
-                before_cards = pg.locator("article.finding-card-compact").count()
+                before_cards = pg.locator("article.risk-row-card").count()
                 expand_btn.first.click()
                 pg.wait_for_timeout(800)
-                after_cards = pg.locator("article.finding-card-compact").count()
+                after_cards = pg.locator("article.risk-row-card").count()
                 runner.check(
                     "总览：支持展开其余风险发现",
                     after_cards > before_cards,
@@ -165,7 +165,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             step2_after_reload = pg.get_by_role("dialog").locator(".drawer-stepper li").nth(1).inner_text()
             runner.check(
                 "抽屉：点击「确认原因」后刷新页面仍持久保留第 2 步已完成",
-                "已完成" in step2_after_reload,
+                "已完成" in step2_after_reload or "✓" in step2_after_reload,
                 step2_after_reload,
             )
             pg.keyboard.press("Escape")
@@ -174,6 +174,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # 3) Products page: 1+10 matrix median benchmark, relative delta, 3-mode toggle, and product detail return_rate
             pg.get_by_role("navigation", name="主导航").get_by_role("button", name="商品").click()
             pg.wait_for_timeout(1500)
+            pg.get_by_role("tab", name="1+10 竞品矩阵").click()
+            pg.wait_for_timeout(300)
             pg.locator("[data-testid=toggle-comp-matrix-details]").click()
             pg.wait_for_timeout(200)
             prod_text = pg.locator("main").inner_text()
@@ -182,7 +184,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "商品矩阵：展示竞品中位数基准行与本品相对差值标签",
                 median_row.count() == 1
                 and "10 款竞品中位基准" in median_row.inner_text()
-                and ("落后竞品" in prod_text or "领先竞品" in prod_text),
+                and ("高于" in prod_text or "低于" in prod_text),
                 f"median_rows={median_row.count()}",
             )
 
@@ -194,7 +196,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             mention_text = pg.locator("main").inner_text()
             runner.check(
                 "商品矩阵：支持短板 / 卖点 / 热度三模式切换",
-                "公开评论同口径 · 好评提及率" in pos_text and "公开评论同口径 · 总提及率" in mention_text,
+                "好评提及率" in pos_text and "总提及率" in mention_text,
             )
 
             # Product detail shows honest return count without dividing by total voices when orders table is empty

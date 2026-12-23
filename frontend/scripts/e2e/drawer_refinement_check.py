@@ -193,7 +193,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 next_btn_enabled = not dlg.locator("[data-testid=drawer-next-handoff-btn]").is_disabled()
                 runner.check(
                     "任务 1.2（确认原因与两步预览交接）：恢复确认原因后第 2 步变为已确认，底部按钮引导先预览交接包",
-                    "已确认（已完成）" in step2_confirmed
+                    ("已确认" in step2_confirmed or "✓" in step2_confirmed)
                     and next_btn_enabled
                     and "下一步：预览交接包（附 2 条原话）→" in next_btn_text,
                     f"step2={step2_confirmed} | btn={next_btn_text}",
@@ -215,9 +215,10 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 runner.check(
                     "任务 6.1（交接成功四处同步）：提交后总览 KPI 4、P0 卡片状态与底部回看区即时联动",
                     pkg_visible
-                    and "1 项进行中" in kpi4_text
-                    and "已交接 · 进行中" in p0_after
-                    and "累计 1 项" in eff_text,
+                    and "1 项" in kpi4_text
+                    and "已交接" in p0_after
+                    and ("1 项进行中" in eff_text or "累计交接 1 项" in eff_text),
+                    f"kpi4={kpi4_text[:60]!r} eff={eff_text[:80]!r}",
                 )
 
                 # Reopen P0 -> Step 3 已交接 + Anti-dup in 交接任务包
@@ -330,11 +331,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg_audit.wait_for_selector("section[data-section='urgent'] article", timeout=10000)
                 pg_audit.get_by_role("group", name="角色视角切换").get_by_role("button", name="老板").click()
                 pg_audit.wait_for_timeout(200)
-                exp_u = pg_audit.locator("section[data-section='urgent'] button:has-text('展开其余')")
+                exp_u = pg_audit.locator("section[data-section='urgent'] button:has-text('查看全部')")
                 if exp_u.count() > 0:
                     exp_u.first.click()
                     pg_audit.wait_for_timeout(250)
-                exp_o = pg_audit.locator("section[data-section='opportunity'] button:has-text('展开其余')")
+                exp_o = pg_audit.locator("section[data-section='opportunity'] button:has-text('全部')")
                 if exp_o.count() > 0:
                     exp_o.first.click()
                     pg_audit.wait_for_timeout(250)

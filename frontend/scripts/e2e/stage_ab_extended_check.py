@@ -236,7 +236,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             # 1) Default formal workspace MUST run 100% pure real data (NO customer-facing mixed toggle bar!)
             pg.goto(f"{base_url}/#/workbench")
-            pg.wait_for_selector('[data-testid="overview-extended-live"]', timeout=10000)
+            pg.wait_for_selector('[data-context-bar="v2"]', timeout=10000)
             runner.check(
                 "正式工作区默认隐藏推算切换黄条（100% 纯真实数据模式）",
                 pg.locator('[data-testid="data-lineage-bar"]').count() == 0,
@@ -245,15 +245,21 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "默认纯真实模式下隐藏 D24 推算经营损失",
                 pg.locator('[data-testid="overview-financial-loss"]').count() == 0,
             )
+            # Extended capabilities moved from Overview to Connectors -> 扩展能力 tab (Wireframe 01/08)
+            pg.goto(f"{base_url}/#/connectors?tab=extended")
+            pg.wait_for_selector('[data-testid="connectors-extensible-section"]', timeout=10000)
+            ext_real_txt = pg.locator('[data-testid="connectors-extensible-section"]').inner_text()
             runner.check(
                 "默认纯真实模式下物流与 AI 回退为未接入，真实售前问答保持已接入",
-                pg.locator('[data-testid="ext-card-logistics"]').get_attribute("data-connected") == "false"
-                and pg.locator('[data-testid="ext-card-ai_visibility"]').get_attribute("data-connected") == "false"
-                and pg.locator('[data-testid="ext-card-qa"]').get_attribute("data-connected") == "true",
+                "已接入 1 / 3 项" in ext_real_txt
+                and "物流与包装破损" in ext_real_txt
+                and "站内问答与售前顾虑" in ext_real_txt
+                and "AI 搜索口碑可见度" in ext_real_txt,
+                ext_real_txt[:180],
             )
 
             # Isolated WarmSprout sample preview modal opens cleanly without polluting real metrics
-            pg.locator('[data-testid="ext-preview-logistics"]').click()
+            pg.locator('[data-testid="connectors-extensible-section"] button:has-text("查看示例效果")').first.click()
             pg.wait_for_selector('[role="dialog"]', timeout=5000)
             modal_txt = pg.locator('[role="dialog"]').inner_text()
             runner.check(
@@ -281,14 +287,9 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
             runner.check("内部预览模式老板视角展示 D24 经营损失估算条", pg.locator('[data-testid="overview-financial-loss"]').is_visible())
 
-            logi_card = pg.locator('[data-testid="ext-card-logistics"]')
-            qa_card = pg.locator('[data-testid="ext-card-qa"]')
-            ai_card = pg.locator('[data-testid="ext-card-ai_visibility"]')
             runner.check(
-                "内部预览模式 3 项扩展场景全部解锁",
-                logi_card.get_attribute("data-connected") == "true"
-                and qa_card.get_attribute("data-connected") == "true"
-                and ai_card.get_attribute("data-connected") == "true",
+                "内部预览模式总览上下文栏显示 3/3 扩展能力已解锁",
+                "扩展能力 3/3" in pg.locator('[data-context-bar="v2"]').inner_text(),
             )
 
             # Switch to Ops lens -> Ads pain callout visible
@@ -310,7 +311,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # 3) Connectors page dynamic unlock (preview mode)
-            pg.goto(f"{base_url}/#/connectors?debug_preview=calibrated")
+            pg.goto(f"{base_url}/#/connectors?tab=extended&debug_preview=calibrated")
             pg.wait_for_selector('[data-testid="connectors-extensible-section"]', timeout=8000)
             conn_ext_text = pg.locator('[data-testid="connectors-extensible-section"]').inner_text()
             runner.check("数据源页在预览模式下动态展示已接入 3 / 3 项扩展监测能力", "已接入 3 / 3 项" in conn_ext_text)

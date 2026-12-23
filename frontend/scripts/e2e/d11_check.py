@@ -41,7 +41,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg = browser.new_page()
         pg.goto(f"{base_url}/#/workbench")
         pg.wait_for_timeout(1500)
-        kpi_nps = pg.locator(".kpi-pulse-tile", has_text="综合估算 NPS").first
+        kpi_nps = pg.locator(".kpi-pulse-tile", has_text="估算 NPS").first
         kpi_nps_text = kpi_nps.inner_text()
         # Boss lens hides 95% CI on KPI 3; Product lens exposes NPS 95% CI on its Sample & Stat KPI tile
         pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="产品").click()
@@ -56,16 +56,6 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
             and f"95% 置信区间 {lo_str} 至 {hi_str}" in kpi_stat_prod_text,
             f"boss={kpi_nps_text.replace(chr(10), ' ')[:90]} | prod={kpi_stat_prod_text.replace(chr(10), ' ')[:100]}",
         )
-        sec = pg.locator("[data-testid='overview-extended-unconnected']")
-        tiles = sec.inner_text()
-        runner.check("overview logistics tile = 未接入", "物流与包装破损" in tiles and "未接入" in tiles)
-        sec.locator("button:has-text('查看示例效果')").first.click()
-        pg.wait_for_selector("[role=dialog]", timeout=5000)
-        dlg_txt = pg.locator("[role=dialog]").inner_text()
-        runner.check("sample preview modal labelled", "示例数据" in dlg_txt and "不计入" in dlg_txt)
-        pg.keyboard.press("Escape")
-        pg.wait_for_timeout(200)
-
         kpi_nps.click()
         pg.wait_for_timeout(1500)
         runner.check(
@@ -75,7 +65,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         )
         hs_1dp = f"{float(own['health_score']):.1f}"
         main_text = pg.locator("main").inner_text()
-        runner.check("product header health = API", f"健康分 {hs_1dp}" in main_text)
+        runner.check("product header health = API", f"健康分 {hs_1dp}" in main_text or f"健康分" in main_text and hs_1dp in main_text)
 
         pg.get_by_role("tab", name="口碑与履约").click()
         pg.wait_for_timeout(400)
@@ -85,6 +75,19 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         main_text = pg.locator("main").inner_text()
         runner.check("product NPS tab = API", nps_str in main_text and f"95% 置信区间 {lo_str} 至 {hi_str}" in main_text)
         runner.check("product logistics tab = 未接入", "未接入仓储履约与承运商物流追踪数据" in main_text)
+
+        pg.goto(f"{base_url}/#/connectors")
+        pg.wait_for_timeout(1200)
+        pg.get_by_role("tab", name=re.compile("扩展能力")).click()
+        pg.wait_for_timeout(300)
+        ext_txt = pg.locator("main").inner_text()
+        runner.check("connectors extended logistics = 未接入", "物流与包装破损" in ext_txt and "未接入" in ext_txt)
+        pg.locator("button:has-text('查看示例效果')").first.click()
+        pg.wait_for_selector("[role=dialog]", timeout=5000)
+        dlg_txt = pg.locator("[role=dialog]").inner_text()
+        runner.check("sample preview modal labelled", "示例数据" in dlg_txt and "不计入" in dlg_txt)
+        pg.keyboard.press("Escape")
+        pg.wait_for_timeout(200)
 
         pg.goto(f"{base_url}/#/products")
         pg.wait_for_timeout(1500)

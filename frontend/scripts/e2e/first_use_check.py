@@ -117,14 +117,14 @@ def run(
                 "WarmSprout · 客户声音总览" in m
                 and "1. 现在要你处理" in m
                 and "还没有接入" not in m
-                and "切换视角" in m,
+                and "视角" in m,
             )
             pg.locator("button.card-link-btn").first.click()
             pg.wait_for_timeout(500)
             runner.check("已接入：卡片照常打开交接抽屉", pg.get_by_role("dialog").count() == 1)
             pg.goto(f"{base_url}/#/connectors")
             pg.wait_for_timeout(1500)
-            runner.check("已接入：连接页仍写公开评论已同步", "公开评论已同步" in pg.locator("main").inner_text())
+            runner.check("已接入：连接页显示公开评论真实条数", "公开评论 " in pg.locator("main").inner_text() and "添加商品后自动采集" not in pg.locator("main").inner_text())
             browser.close()
 
     runner.check("页面无脚本错误", not errs, errs)

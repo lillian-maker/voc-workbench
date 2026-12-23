@@ -107,6 +107,9 @@ class Checker:
         ]
         for route, selector, label in dialogs:
             self.open(page, route, 1500)
+            if route == "#/products" and "matrix-cell" in selector:
+                page.get_by_role("tab", name="1+10 竞品矩阵").click()
+                page.wait_for_timeout(300)
             trigger = page.locator(selector).first
             if trigger.count() == 0:
                 self.results["axe"].append({"mode": mode, "page": f"{route} {label}", "skipped": "触发按钮不存在"})
@@ -132,6 +135,9 @@ class Checker:
     # ------------------------------------------------------------------ keyboard
     def dialog_keyboard(self, page: Page, route: str, selector: str, label: str) -> None:
         self.open(page, route, 1500)
+        if route == "#/products" and "matrix-cell" in selector:
+            page.get_by_role("tab", name="1+10 竞品矩阵").click()
+            page.wait_for_timeout(300)
         trigger = page.locator(selector).first
         if trigger.count() == 0:
             self.check("keyboard", f"{label}：触发按钮存在", False, selector)
@@ -317,6 +323,8 @@ class Checker:
             route.fulfill(response=resp, json=data)
 
         self.with_route(page, products, insufficient, lambda: self.open(page, "#/products", 800))
+        page.get_by_role("tab", name="1+10 竞品矩阵").click()
+        page.wait_for_timeout(300)
         cell = page.locator("button.matrix-cell-insufficient").first
         self.check("states", "样本不足格：降级显示 + 原话入口", cell.count() > 0 and "样本不足" in cell.inner_text() and "看原话" in cell.inner_text())
         if cell.count():

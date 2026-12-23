@@ -126,7 +126,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             q_init = pg.locator("main").inner_text()
             runner.check(
                 "查数页：解耦报告规划墙，专注原话与多维检索",
-                "智能查数与原话实验室" in q_init and "5 关规划卡" not in q_init,
+                "查数" in q_init and "立即查数" in q_init and "5 关规划卡" not in q_init,
             )
             pg.get_by_label("按站点筛选").select_option("DE")
             pg.get_by_label("按星级筛选").select_option("1")
@@ -136,8 +136,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "查数页：多维筛选（DE + 1 星）命中原话并支持 CSV 导出与直达报告",
                 "DE 站" in q_res
-                and "导出当前原话 CSV" in q_res
-                and "去报告中心 →" in q_res,
+                and "导出 CSV" in q_res
+                and "报告素材" in q_res,
             )
 
             # 4) Reports Center: template workspace + 6-section TOC
@@ -181,12 +181,13 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(1200)
             c_text = pg.locator("main").inner_text()
             runner.check(
-                "数据源与设置：顶部展示数据覆盖与能力解锁概览面板（4 大类声源）",
-                "数据覆盖与能力解锁概览" in c_text
-                and "公开评论与多语口碑" in c_text
-                and "订单与退货原因" in c_text
-                and "客服工单与反馈通道" in c_text
-                and "广告搜索词" in c_text,
+                "数据源与设置：顶部展示统一数据覆盖进度条与 4 个页签",
+                "数据覆盖" in c_text
+                and "公开评论" in c_text
+                and "订单与退货" in c_text
+                and "客服工单" in c_text
+                and "广告搜索词" in c_text
+                and "上传 CSV" in c_text,
             )
 
             browser.close()

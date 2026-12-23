@@ -17,6 +17,7 @@ import { ExpertAuthLevels, UNIFIED_EXPERT_OPTIONS } from './ConnectExpertModal';
 import { Dialog } from './Dialog';
 import { InlineLabelCorrector } from './InlineLabelCorrector';
 import { LabelFeedback } from './LabelFeedback';
+import { MetricCompare } from './MetricCompare';
 import { formatAge } from './StateView';
 
 export interface HandoffSubmitOptions {
@@ -536,109 +537,105 @@ export const FindingDrawer: React.FC<Props> = ({
   const firstQuote = finding.quotes[0];
   const firstQuoteChecked = firstQuote ? selectedQuoteIds.includes(firstQuote.id) : false;
 
+  // Split full product title and ASIN cleanly so product title clamps to 1 line and ASIN NEVER truncates
+  const skuParts = (finding.sku || '').split('·').map((s) => s.trim()).filter(Boolean);
+  const extractedAsin =
+    skuParts.find((part) => /^B0[A-Z0-9]{6,}$/i.test(part) || /^[A-Z0-9_-]{6,}$/.test(part)) ||
+    (skuParts.length > 1 ? skuParts[skuParts.length - 1] : finding.sku || '');
+  const displayProductName =
+    finding.productTitle ||
+    (skuParts.length > 1 ? skuParts.slice(0, -1).join(' · ') : finding.sku || '');
+  const hasPublicCaliber =
+    !finding.insufficientSample &&
+    finding.ownPublicRatePct !== null &&
+    finding.ownPublicRatePct !== undefined &&
+    finding.ownPublicNumerator !== null &&
+    finding.ownPublicNumerator !== undefined &&
+    finding.ownPublicDenominator !== null &&
+    finding.ownPublicDenominator !== undefined &&
+    finding.ownPublicDenominator > 0;
+  const sourceBreakdownText =
+    sources.length > 0 ? sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ') : null;
+
   return (
     <Dialog variant="drawer" onClose={onClose} labelledBy="finding-drawer-title">
-      <div className="drawer-header">
+      <div className="drawer-header drawer-header--compact" data-testid="drawer-header">
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="row" style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-            {finding.isSafety ? (
-              <span className="badge badge-danger">安全置顶 · P0</span>
-            ) : (
-              <span className={`badge ${finding.layer === 'urgent' ? 'badge-warning' : finding.isDifferentiatedAdvantage ? 'badge-success' : 'badge-info'}`}>
-                {isOpportunity
-                  ? `机会 · ${finding.sellingPointBadgeCn ?? finding.opportunityType ?? finding.category}`
-                  : finding.category.startsWith(finding.priority)
+          <div className="row-between" style={{ gap: 6, flexWrap: 'nowrap', marginBottom: 2 }}>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+              {finding.isSafety ? (
+                <span className="badge badge-danger">P0 安全</span>
+              ) : isOpportunity ? (
+                <span className={`badge ${finding.isDifferentiatedAdvantage ? 'badge-success' : 'badge-info'}`}>
+                  机会 · {finding.sellingPointBadgeCn ?? finding.opportunityType ?? finding.category}
+                </span>
+              ) : (
+                <span className="badge badge-warning">
+                  {finding.category.startsWith(finding.priority)
                     ? finding.category
-                    : `${finding.priority} · ${finding.category}`}
-              </span>
-            )}
-            <span
-              className="badge badge-neutral"
-              title={finding.sku}
-              style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    : `${finding.priority} 风险`}
+                </span>
+              )}
+              {rejectedCause && !isActiveHandedOff ? (
+                <span className="badge badge-warning">已标记判断有误</span>
+              ) : confirmedCause && !isActiveHandedOff ? (
+                <span className="badge badge-success">已确认原因</span>
+              ) : (
+                finding.actionStatusLabel && <span className="badge badge-info">{finding.actionStatusLabel}</span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ flexShrink: 0, border: '1px solid var(--border-hairline)', padding: '2px 8px' }}
+              onClick={onClose}
+              aria-label="关闭发现详情（Esc）"
             >
-              {finding.sku}
-            </span>
-            {rejectedCause && !isActiveHandedOff ? (
-              <span className="badge badge-warning">已标记判断有误</span>
-            ) : (
-              finding.actionStatusLabel && <span className="badge badge-info">{finding.actionStatusLabel}</span>
-            )}
+              ✕ 关闭
+            </button>
           </div>
-          <h2 id="finding-drawer-title" style={{ margin: 0, fontSize: 'var(--text-lg)', lineHeight: 1.4 }}>
+
+          <h2 id="finding-drawer-title" className="drawer-title-text">
             {finding.title}
           </h2>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }} data-testid="drawer-header-subtitle">
-            {(() => {
-              const hasPublicCaliber =
-                !finding.insufficientSample &&
-                finding.ownPublicRatePct !== null &&
-                finding.ownPublicRatePct !== undefined &&
-                finding.ownPublicNumerator !== null &&
-                finding.ownPublicNumerator !== undefined &&
-                finding.ownPublicDenominator !== null &&
-                finding.ownPublicDenominator !== undefined &&
-                finding.ownPublicDenominator > 0;
-              const showPubHeader =
-                hasPublicCaliber &&
-                (finding.competitorMedianRatePct !== null && finding.competitorMedianRatePct !== undefined ||
-                  finding.ownPublicDenominator !== finding.metric.denominator);
-              if (showPubHeader) {
-                const delta =
-                  finding.competitorMedianRatePct !== null && finding.competitorMedianRatePct !== undefined
-                    ? Math.round((finding.ownPublicRatePct! - finding.competitorMedianRatePct) * 10) / 10
-                    : null;
-                const cmpLabel =
-                  delta === null
-                    ? ''
-                    : Math.abs(delta) <= 0.05
-                      ? '（与竞品中位持平）'
-                      : isOpportunity
-                        ? delta > 0
-                          ? `（高于竞品 ${Math.abs(delta).toFixed(1)}pp · 较好）`
-                          : `（低于竞品 ${Math.abs(delta).toFixed(1)}pp · 较差）`
-                        : delta > 0
-                          ? `（高于竞品 ${Math.abs(delta).toFixed(1)}pp · 较差）`
-                          : `（低于竞品 ${Math.abs(delta).toFixed(1)}pp · 较好）`;
-                return (
-                  <>
-                    {`${finding.metric.rateLabel}（公开同口径） ${finding.ownPublicRatePct!.toFixed(2)}% · ${finding.ownPublicNumerator} / ${finding.ownPublicDenominator} 条公开评论`}
-                    {finding.competitorMedianRatePct !== null && finding.competitorMedianRatePct !== undefined
-                      ? ` · ${finding.competitorCount ? `${finding.competitorCount} 款` : ''}竞品中位 ${finding.competitorMedianRatePct.toFixed(2)}%${cmpLabel}`
-                      : ''}
-                    {finding.ownPublicDenominator !== finding.metric.denominator
-                      ? ` · 全渠道参考 ${finding.metric.rate}（${finding.metric.numerator}/${finding.metric.denominator}）`
-                      : ''}
-                    {sources.length > 0 ? ` · ${sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ')}` : ''}
-                  </>
-                );
-              }
-              return (
-                <>
-                  {finding.insufficientSample ? '样本不足' : `${finding.metric.rateLabel} ${finding.metric.rate}`} ·{' '}
-                  {finding.metric.numerator} / {finding.metric.denominator} 条可计数样本
-                  {sources.length > 0 ? ` · ${sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ')}` : ''}
-                  {cleanedPriorityReason ? ` · ${cleanedPriorityReason}` : ''}
-                </>
-              );
-            })()}
+          {displayProductName && (
+            <div className="drawer-product-line" title={displayProductName}>
+              {displayProductName}
+            </div>
+          )}
+          {extractedAsin && (
+            <div className="drawer-asin-line" data-testid="drawer-asin">
+              {extractedAsin}
+            </div>
+          )}
+
+          <div style={{ marginTop: 6 }} data-testid="drawer-header-subtitle">
+            <MetricCompare
+              variant="row"
+              higherIsBetter={isOpportunity}
+              insufficient={finding.insufficientSample}
+              dangerAccent={finding.isSafety}
+              ratePct={hasPublicCaliber ? finding.ownPublicRatePct : finding.metric.ratePct}
+              rateText={finding.metric.rate}
+              rateLabel={isOpportunity ? '好评提及率' : finding.metric.rateLabel}
+              numerator={hasPublicCaliber ? finding.ownPublicNumerator! : finding.metric.numerator}
+              denominator={hasPublicCaliber ? finding.ownPublicDenominator! : finding.metric.denominator}
+              denominatorUnit={hasPublicCaliber ? '公开评论' : '可计数样本'}
+              compMedianPct={finding.competitorMedianRatePct}
+              allChannelRatePct={hasPublicCaliber ? finding.metric.ratePct : null}
+              allChannelRateText={hasPublicCaliber ? finding.metric.rate : undefined}
+              allChannelNumerator={hasPublicCaliber ? finding.metric.numerator : undefined}
+              allChannelDenominator={hasPublicCaliber ? finding.metric.denominator : undefined}
+              extraRefText={sourceBreakdownText || cleanedPriorityReason || null}
+            />
           </div>
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          style={{ flexShrink: 0, marginRight: 4, border: '1px solid var(--border-hairline)' }}
-          onClick={onClose}
-          aria-label="关闭发现详情（Esc）"
-        >
-          关闭
-        </button>
       </div>
 
-      {/* Pinned 4-step lifecycle progress bar + unnumbered 3-view tabs */}
-      <div className="drawer-subbar">
+      {/* Pinned compact 4-step lifecycle progress strip + unnumbered 3-view tabs */}
+      <div className="drawer-subbar drawer-subbar--compact">
         <nav aria-label="发现处理 4 步进度">
-          <ol className="drawer-stepper">
+          <ol className="drawer-stepper drawer-stepper--compact">
             {WORKFLOW_STEPS.map((s) => {
               const isStep2Rejected = s.step === 2 && rejectedCause && !isActiveHandedOff && !isClosedImproved;
               const done =
@@ -646,30 +643,20 @@ export const FindingDrawer: React.FC<Props> = ({
                 (s.step === 2 && (confirmedCause || currentStep >= 3) && !isStep2Rejected) ||
                 (s.step === 3 && (currentStep >= 4 || isClosedImproved)) ||
                 (s.step === 4 && isClosedImproved);
-              // PRD v1.3 P2-01: Keep clear active focus on the step corresponding to the viewed tab even after step 1/2 are done
               const tabFocusStep =
                 activeTab === 'handoff' ? 3 : activeTab === 'quotes' ? 2 : confirmedCause ? 2 : 1;
               const isLifecycleActive = !done && (isStep2Rejected || s.step === currentStep);
               const isCurrentViewFocus = s.step === tabFocusStep;
               const active = isLifecycleActive || isCurrentViewFocus;
-              let stateText = '待进行';
+              let stateText = '';
               if (isStep2Rejected) {
                 stateText = '已标记有误';
               } else if (done) {
-                stateText =
-                  s.step === 2
-                    ? isCurrentViewFocus
-                      ? '已确认（已完成）· 查看中'
-                      : '已确认（已完成）'
-                    : s.step === 4
-                      ? '口碑已改善'
-                      : isCurrentViewFocus
-                        ? '已完成 · 查看中'
-                        : '已完成';
+                stateText = s.step === 4 ? '已改善' : '✓';
               } else if (s.step === 3 && isActiveHandedOff) {
-                stateText = finding.actionStatusLabel ? `已交接 · ${finding.actionStatusLabel}` : '已交接';
+                stateText = finding.actionStatusLabel ? `已交接` : '已交接';
               } else if (active) {
-                stateText = s.step === 4 && finding.actionStatusLabel ? finding.actionStatusLabel : '当前步骤';
+                stateText = '当前步骤';
               }
               return (
                 <li
@@ -678,12 +665,14 @@ export const FindingDrawer: React.FC<Props> = ({
                   aria-current={isCurrentViewFocus || isLifecycleActive ? 'step' : undefined}
                 >
                   <span className="drawer-step-label">{s.label}</span>
-                  <span
-                    className="drawer-step-state"
-                    style={isStep2Rejected ? { color: 'var(--status-warning)', fontWeight: 600 } : undefined}
-                  >
-                    {stateText}
-                  </span>
+                  {stateText && (
+                    <span
+                      className="drawer-step-state"
+                      style={isStep2Rejected ? { color: 'var(--status-warning)', fontWeight: 600 } : undefined}
+                    >
+                      {stateText}
+                    </span>
+                  )}
                 </li>
               );
             })}
@@ -704,6 +693,7 @@ export const FindingDrawer: React.FC<Props> = ({
               aria-controls="drawer-tabpanel"
               tabIndex={activeTab === t.key ? 0 : -1}
               className={`tab-btn ${activeTab === t.key ? 'active' : ''}`}
+              style={{ padding: '6px 12px' }}
               onClick={() => switchTab(t.key)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
             >
@@ -749,6 +739,17 @@ export const FindingDrawer: React.FC<Props> = ({
 
         {activeTab === 'summary' && (
           <>
+            {effectiveRoleActionText && (
+              <div
+                className="card-subtle"
+                style={{ padding: '8px 12px', fontSize: 'var(--text-xs)', borderLeft: '3px solid var(--brand-primary)' }}
+                data-testid="drawer-role-advice"
+              >
+                <strong style={{ color: 'var(--chart-blue-6)' }}>[{activeRole}建议] </strong>
+                <span style={{ color: 'var(--ink-secondary)' }}>{effectiveRoleActionText}</span>
+              </div>
+            )}
+
             {subIssues.length > 0 && (
               <div className="card-subtle stack-xs" style={{ padding: 12 }} data-testid="drawer-sub-issues">
                 <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
@@ -1091,9 +1092,9 @@ export const FindingDrawer: React.FC<Props> = ({
                           </span>
                           {renderQuoteRatingAndDate(q)}
                         </div>
-                        <p className={`quote-original ${!isExpanded && isLong ? 'quote-clamp-3' : ''}`}>{q.original}</p>
+                        <p className={`quote-original ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>{q.original}</p>
                         {showTranslation && zhText && (
-                          <p className={`quote-zh ${!isExpanded && isLong ? 'quote-clamp-3' : ''}`}>{zhText}</p>
+                          <p className={`quote-zh ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>{zhText}</p>
                         )}
                         {isLong && (
                           <button

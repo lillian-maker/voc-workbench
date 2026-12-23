@@ -171,7 +171,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 # ================================================================
                 pg.get_by_role("navigation", name="主导航").get_by_role("button", name="总览").click()
                 pg.wait_for_selector(".overview-matrix-strip", timeout=8000)
-                pg.get_by_role("button", name="查看 1+10 竞品对比矩阵 →").click()
+                pg.get_by_role("button", name="1+10 对比矩阵 →").click()
                 pg.wait_for_selector("[data-testid=matrix-action-table]", timeout=8000)
                 pg.wait_for_timeout(400)
 
@@ -184,11 +184,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pos_clean = all(bad not in non_safety_pos_rows for bad in ("异常", "失效", "隐患", "渗漏", "故障"))
 
                 # Sort by lead_max and open unified FindingDrawer for leading non-safety opportunity row
-                pg.get_by_role("group", name="矩阵维度排序方式").get_by_role("button", name="领先最大").click()
+                pg.locator("select[aria-label='矩阵维度排序方式']").select_option("lead_max")
                 pg.wait_for_timeout(200)
                 opp_matrix_handoff = pg.locator(
                     "[data-testid=matrix-action-table] tbody tr:not([data-theme-id='THM-PQ-01'])"
-                ).first.get_by_role("button", name="核验并交给专家 →")
+                ).first.get_by_role("button", name="核验 →")
                 opp_matrix_handoff.click()
                 pg.wait_for_selector("[role=dialog]", timeout=5000)
                 m_dlg = pg.get_by_role("dialog")
@@ -253,7 +253,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.wait_for_selector("[data-testid=query-4part-answer]", timeout=10000)
                 pg.wait_for_timeout(350)
                 q_ans = pg.locator("[data-testid=query-4part-answer]").inner_text()
-                q_scope = pg.locator("[data-testid=query-effective-scope]").inner_text()
+                q_role_active = (
+                    pg.locator("[data-testid=global-role-switcher]")
+                    .get_by_role("button", name="产品")
+                    .get_attribute("aria-pressed")
+                    == "true"
+                )
 
                 # Open Drawer from Query result to verify unified handoff
                 pg.locator("[data-testid=query-handoff-drawer-btn]").click()
@@ -274,10 +279,10 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
                 runner.check(
                     "旅程 3.1（查数闭环与写作边界承接）：自动承接产品视角、输出结论/口径/原话/下一步行动，并提炼客户声音依据承接写作指令",
-                    "产品视角" in q_scope
+                    q_role_active
                     and "结论摘要" in q_ans
-                    and "统计口径与情感概览" in q_ans
-                    and pg.locator("[data-testid=query-action-bar]").count() == 1
+                    and "主题分布" in q_ans
+                    and pg.locator("[data-testid=query-sticky-summary-bar]").count() == 1
                     and q_drawer_opened
                     and "携带上述原话交给 Sage App 专家执行" in exec_boundary_text,
                 )
@@ -293,20 +298,20 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     == "true"
                 )
                 pg.get_by_label("附带待接入场景说明（与已验证数据隔离）").check()
-                pg.locator("[data-template-code='3']").get_by_role("button", name="月度 NPS 与竞品对标报告", exact=True).click()
+                pg.locator("[data-template-code='3']").first.click()
                 pg.get_by_role("button", name="确认规划并生成报告").click()
                 pg.wait_for_url(re.compile(r"#/reports\?id=rpt_"), timeout=20000)
                 pg.wait_for_timeout(800)
                 rpt_body = pg.locator("article[aria-label='报告正文']").inner_text()
                 runner.check(
-                    "旅程 3.2（角色化报告生成与素材承接）：继承产品缺陷排查版、写入查数素材与待接入规划、采用 95% 置信区间且支持复制 Markdown 摘要",
+                    "旅程 3.2（角色化报告生成与素材承接）：继承产品缺陷排查版、写入查数素材与待接入规划、采用 95% 置信区间且支持复制摘要",
                     prod_rpt_selected
                     and "【产品缺陷排查版】" in rpt_body
                     and "95% 置信区间" in rpt_body
                     and "稳定区间" not in rpt_body
                     and "查数引用素材：温控与渗漏负面原话" in rpt_body
                     and "待接入场景规划" in rpt_body
-                    and "复制 Markdown 摘要" in rpt_body,
+                    and "复制摘要" in rpt_body,
                 )
 
                 # ================================================================
@@ -330,7 +335,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.get_by_role("navigation", name="主导航").get_by_role("button", name="总览").click()
                 pg.wait_for_selector("section[data-section='urgent'] article", timeout=8000)
                 pg.wait_for_timeout(450)
-                ov_stale_gone = pg.locator(".stale-banner-compact").count() == 0
+                ov_stale_gone = pg.locator("[data-state=stale]").count() == 0
                 ch_opts_synced = [
                     o.inner_text().strip()
                     for o in pg.get_by_label("按数据渠道筛选").locator("option").all()

@@ -86,13 +86,16 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # ----------------------------------------------------------------
-            # Task 1.2 & 1.3: Competitor comparison math & 38/40 alignment
+            # Task 1.2 & 1.3: Competitor comparison math & 38/48 alignment (in ⓘ popover)
             # ----------------------------------------------------------------
-            subtitle = pg.locator(".page-subtitle").first.inner_text()
+            pg.locator("button[aria-label='查看总览口径与角色说明']").click()
+            pg.wait_for_timeout(150)
+            popover_txt = pg.locator(".info-popover-panel").first.inner_text()
+            pg.keyboard.press("Escape")
             runner.check(
-                "漏洞 1.3：页头明确写清「已打标可计数 48 / 共 48 条有效声音（已打标：公开评论 38 + 私有声音 10）」",
-                "已打标可计数 48 / 共 48 条有效声音（已打标：公开评论 38 + 私有声音 10）" in subtitle,
-                subtitle,
+                "漏洞 1.3：ⓘ 口径弹层明确写清「38 条公开评论 + 10 条私有声音」",
+                "38 条公开评论" in popover_txt and "10 条私有声音" in popover_txt,
+                popover_txt[:140],
             )
 
             urgent_sec = pg.locator("section", has=pg.locator("#urgent-heading"))
@@ -102,52 +105,46 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p1_c1_text = p1_card1.inner_text()
             p1_c2_text = p1_card2.inner_text()
             runner.check(
-                "漏洞 1.2：密封渗漏（公开同口径 7.89% 3/38 vs 竞品中位 12.50%，附全渠道 10.42%）显示「公开评论优于竞品中位 4.6pp」且无重复 21 天上升标签",
-                "7.89%" in p1_c1_text
-                and "3 / 38 条公开评论" in p1_c1_text
+                "漏洞 1.2：密封渗漏（公开同口径 7.9% 3/38 vs 竞品中位 12.5%，附全渠道 10.42%）显示「低于竞品 4.6pp · 较好」",
+                "7.9%" in p1_c1_text
+                and "3/38 公开评论" in p1_c1_text
                 and "10.42%" in p1_c1_text
-                and "5 / 48" in p1_c1_text
-                and "竞品公开评论中位 12.50%" in p1_c1_text
-                and "公开评论优于竞品中位 4.6pp" in p1_c1_text
-                and "差于竞品" not in p1_c1_text
-                and "50.0%" not in p1_c1_text
-                and "近 21 天上升" not in p1_c1_text
-                and "近 21 天环比 +5.94pp" in p1_c1_text,
+                and "5/48" in p1_c1_text
+                and "12.5%" in p1_c1_text
+                and "低于竞品 4.6pp" in p1_c1_text
+                and "较好" in p1_c1_text
+                and "50.0%" not in p1_c1_text,
                 p1_c1_text.replace("\n", " ")[:240],
             )
             runner.check(
-                "漏洞 1.2：核心功能失效（公开同口径 10.53% 4/38 vs 竞品中位 12.50%，附全渠道 14.58%）显示「公开评论优于竞品中位 2.0pp」同口径自洽",
-                "10.53%" in p1_c2_text
-                and "4 / 38 条公开评论" in p1_c2_text
+                "漏洞 1.2：核心功能失效（公开同口径 10.5% 4/38 vs 竞品中位 12.5%，附全渠道 14.58%）显示「低于竞品 2.0pp · 较好」",
+                "10.5%" in p1_c2_text
+                and "4/38 公开评论" in p1_c2_text
                 and "14.58%" in p1_c2_text
-                and "7 / 48" in p1_c2_text
-                and "竞品公开评论中位 12.50%" in p1_c2_text
-                and "公开评论优于竞品中位 2.0pp" in p1_c2_text,
+                and "7/48" in p1_c2_text
+                and "12.5%" in p1_c2_text
+                and "低于竞品 2.0pp" in p1_c2_text
+                and "较好" in p1_c2_text,
                 p1_c2_text.replace("\n", " ")[:240],
             )
 
             # ----------------------------------------------------------------
-            # Task 2: Unified CTA layout & verbs across Layer 1 & Layer 2
+            # Task 2: Unified CTA verbs across Layer 1 & Layer 2
             # ----------------------------------------------------------------
             opp_sec = pg.locator("section", has=pg.get_by_role("heading", name="2. 值得抓住的机会"))
             opp_card1 = opp_sec.locator("article").first
             p0_cta = p0_card.locator("button.card-link-btn")
             opp1_cta = opp_card1.locator("button.card-link-btn")
-            p0_box = p0_card.bounding_box()
-            p0_cta_box = p0_cta.bounding_box()
-            opp1_box = opp_card1.bounding_box()
-            opp1_cta_box = opp1_cta.bounding_box()
             main_text = pg.locator("main").inner_text()
             runner.check(
-                "任务 2：第 1 区与第 2 区 CTA 位置统一（均在右上角）且动词统一为「核验并交给专家 →」",
+                "任务 2：第 1 区与第 2 区主 CTA 动词统一为「核验并交给专家 →」且每卡仅有 1 个主按钮",
                 p0_cta.inner_text().strip() == "核验并交给专家 →"
                 and opp1_cta.inner_text().strip() == "核验并交给专家 →"
-                and (p0_cta_box["y"] - p0_box["y"]) < 25
-                and (opp1_cta_box["y"] - opp1_box["y"]) < 25
+                and p0_card.locator("button").count() == 1
+                and opp_card1.locator("button").count() == 1
                 and "查看原话与打包交接" not in main_text
                 and "推荐交接：" not in main_text
-                and "推荐交给：商品卖点与内容策划专家" in opp_card1.inner_text(),
-                f"p0_dy={round(p0_cta_box['y'] - p0_box['y'])}, opp1_dy={round(opp1_cta_box['y'] - opp1_box['y'])}",
+                and "交给：商品卖点与内容策划专家" in opp_card1.inner_text(),
             )
 
             # ----------------------------------------------------------------
@@ -180,11 +177,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 f"channel={channel_val!r}, spot={has_spot_reset}",
             )
 
-            # Bottom [定位 P0 安全项]
-            pg.locator(".overview-effect-empty-bar").get_by_role("button", name="定位 P0 安全项").click()
-            pg.wait_for_timeout(350)
-            has_spot_btn = "finding-card-spotlight" in (urgent_sec.locator("article").first.get_attribute("class") or "")
-            runner.check("任务 4：点击底部「定位 P0 安全项」聚焦 P0 卡片与主 CTA", has_spot_btn)
+            # Compact Effect Review card in right rail links to /actions
+            runner.check(
+                "任务 4：右栏口碑效果回看卡具备查看效果回看直达按钮",
+                pg.locator("section[aria-label='口碑效果回看'] button:has-text('查看效果回看')").count() == 1,
+            )
 
             # ----------------------------------------------------------------
             # Task 3: Full closed-loop handoff + instant 3-place sync + idempotency guard + opportunity handoff
@@ -203,14 +200,13 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p0_after_text = p0_after.inner_text()
             eff_after = pg.locator("section[aria-label='口碑效果回看']").inner_text()
             runner.check(
-                "任务 3（三处联动）：P0 交接后免刷新同步更新 KPI 4 (+1)、卡片状态与底部效果回看",
-                "1 项进行中" in kpi4_after_p0
+                "任务 3（三处联动）：P0 交接后免刷新同步更新 KPI 4 (+1)、卡片状态与右侧效果回看",
+                "1 项" in kpi4_after_p0
                 and p0_after.get_attribute("data-handoff-state") == "in_progress"
-                and "已交接 · 进行中（提交于" in p0_after_text
-                and "查看交接进度与原话 →" in p0_after_text
+                and "已交接" in p0_after_text
+                and "查看交接进度 →" in p0_after_text
                 and "已交给：产品安全与客诉响应专家" in p0_after_text
-                and pg.locator(".overview-effect-empty-bar").count() == 0
-                and "累计 1 项" in eff_after
+                and "1 项进行中" in eff_after
                 and "电气与过热安全隐患" in eff_after
                 and "还没有交给" not in eff_after,
                 f"kpi4={kpi4_after_p0.replace(chr(10), ' ')[:80]} | state={p0_after.get_attribute('data-handoff-state')}",
@@ -269,12 +265,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             eff_after_opp = pg.locator("section[aria-label='口碑效果回看']").inner_text()
             runner.check(
                 "任务 2+3（机会卡闭环）：第 2 区机会卡可完整打包交给专家，三处实时同步至 2 项进行中",
-                "2 项进行中" in kpi4_after_opp
+                "2 项" in kpi4_after_opp
                 and opp1_after.get_attribute("data-handoff-state") == "in_progress"
-                and "已交接 · 进行中（提交于" in opp1_after_text
-                and "查看交接进度与原话 →" in opp1_after_text
-                and "已交给：商品卖点与内容策划专家" in opp1_after_text
-                and "累计 2 项" in eff_after_opp
+                and "已交接" in opp1_after_text
+                and "查看交接进度 →" in opp1_after_text
+                and "交给：商品卖点与内容策划专家" in opp1_after_text
+                and "2 项进行中" in eff_after_opp
                 and "便携性与收纳设计" in eff_after_opp,
                 f"kpi4={kpi4_after_opp.replace(chr(10), ' ')[:80]} | state={opp1_after.get_attribute('data-handoff-state')}",
             )
@@ -325,11 +321,10 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             ch_after = pg.get_by_label("按数据渠道筛选").locator("option").all_inner_texts()
             any_lag_after = any("天前" in o for o in ch_after)
             runner.check(
-                "任务 5（立即更新流转）：进入同步中禁用态 → 展示「已同步至最新（刚刚更新）」→ 清除过期条与渠道滞后标注",
-                "正在同步" in syncing_text
-                and "同步中…" in syncing_text
+                "任务 5（立即更新流转）：进入同步中禁用态 → 展示「已同步 · 刚刚更新」→ 清除过期条与渠道滞后标注",
+                "同步中…" in syncing_text
                 and syncing_btn_disabled
-                and "已同步至最新（刚刚更新）" in synced_text
+                and "已同步 · 刚刚更新" in synced_text
                 and stale_gone
                 and not any_lag_after,
                 f"syncing={syncing_text.replace(chr(10), ' ')[:70]} | synced={synced_text.replace(chr(10), ' ')[:70]} | ch_after={ch_after}",

@@ -37,7 +37,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="总览").click()
         pg.wait_for_timeout(1500)
         m = pg.locator("main").inner_text()
-        runner.check("总览：三层聚焦与真实统计", "1. 现在要你处理" in m and "已打标可计数" in m and "扩展监测场景" in m, m[:80])
+        runner.check("总览：三层聚焦与真实统计", "1. 现在要你处理" in m and "2. 值得抓住的机会" in m and "扩展能力" in m, m[:80])
         pg.locator("button.card-link-btn:has-text('核验并交给专家')").first.click()
         pg.wait_for_timeout(500)
         pg.locator("[data-testid='drawer-next-handoff-btn']").click()
@@ -50,6 +50,8 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         # 3 商品
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="商品").click()
         pg.wait_for_timeout(1500)
+        pg.get_by_role("tab", name="1+10 竞品矩阵").click()
+        pg.wait_for_timeout(300)
         pg.locator("button.matrix-cell-btn").first.click()
         pg.wait_for_timeout(400)
         runner.check("商品：矩阵单元格打开原话", pg.get_by_role("dialog").count() == 1)
@@ -61,7 +63,7 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         # 4 查数
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="查数").click()
         pg.wait_for_timeout(1800)
-        before = re.search(r"剩余：(\d+)", pg.locator("main").inner_text())
+        before = re.search(r"今日剩余\s*(\d+)\s*/", pg.locator("main").inner_text())
         req = urllib.request.Request(
             f"{api_url}/api/v1/workbench/query/quota",
             headers={"Authorization": f"Bearer {DEV_TOKEN}"},
@@ -76,20 +78,20 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         pg.get_by_label("输入查数问题").press("Enter")
         pg.wait_for_timeout(2000)
         m = pg.locator("main").inner_text()
-        after = re.search(r"剩余：(\d+)", m)
+        after = re.search(r"今日剩余\s*(\d+)\s*/", m)
         runner.check(
             "查数：返回原话且剩余次数减 1",
-            bool(before and after and int(after.group(1)) == int(before.group(1)) - 1 and "即时查数结果" in m),
+            bool(before and after and int(after.group(1)) == int(before.group(1)) - 1 and "命中" in m),
             f"{before and before.group(1)} -> {after and after.group(1)}",
         )
 
         # 5 报告（在报告中心右侧工作台直接配置并生成）
         pg.get_by_role("navigation", name="主导航").get_by_role("button", name="报告").click()
         pg.wait_for_timeout(1200)
-        if pg.get_by_role("button", name="新建深度报告").count() > 0:
-            pg.get_by_role("button", name="新建深度报告").first.click()
+        if pg.get_by_role("button", name="新建报告").count() > 0:
+            pg.get_by_role("button", name="新建报告").first.click()
             pg.wait_for_timeout(300)
-        pg.locator("[data-template-code='1']").get_by_role("button", name="新品机会清单", exact=True).click()
+        pg.locator("[data-template-code='1']").first.click()
         pg.wait_for_timeout(300)
         pg.get_by_role("button", name="确认规划并生成报告").click()
         try:

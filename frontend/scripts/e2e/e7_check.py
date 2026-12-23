@@ -48,6 +48,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             pg.goto(f"{base_url}/#/products")
             pg.wait_for_timeout(1500)
+            pg.get_by_role("tab", name="1+10 竞品矩阵").click()
+            pg.wait_for_timeout(300)
             pg.locator("button.matrix-cell-btn").first.click()
             pg.wait_for_timeout(500)
             dlg = pg.get_by_role("dialog")

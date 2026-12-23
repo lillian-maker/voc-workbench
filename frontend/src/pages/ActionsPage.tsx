@@ -228,6 +228,21 @@ export const ActionsPage: React.FC<Props> = ({
   const activeStage = activeAction ? lifecycleStageFor(activeAction.status) : 1;
   const activeEvalDef = EVAL_MODES.find((m) => m.key === evalMode) ?? EVAL_MODES[0];
 
+  const kanbanBuckets = useMemo(() => {
+    const stage1 = liveActions.filter((a) => a.status === 'pending_handoff');
+    const stage2 = liveActions.filter((a) => a.status === 'app_in_progress');
+    const stage3 = liveActions.filter((a) => a.status === 'launched_waiting');
+    const stage4 = liveActions.filter((a) =>
+      ['improved', 'ineffective', 'uncertain', 'relapsed', 'closed'].includes(a.status)
+    );
+    return [
+      { key: 'stage1', title: '已交给专家', items: stage1, emptyCta: true },
+      { key: 'stage2', title: '专家已确认方案', items: stage2, emptyCta: false },
+      { key: 'stage3', title: '改良已落地', items: stage3, emptyCta: false },
+      { key: 'stage4', title: '+7 / +21 / +30 天复检', items: stage4, emptyCta: false },
+    ];
+  }, [liveActions]);
+
   const workspaceSeries = useMemo(
     () =>
       (attribution?.series ?? []).map((pt) => ({
@@ -242,21 +257,16 @@ export const ActionsPage: React.FC<Props> = ({
   );
 
   return (
-    <div className="stack-lg">
-      <div className="page-header" style={{ marginBottom: 0 }}>
+    <div className="stack-md">
+      <div className="page-header-compact" style={{ marginBottom: 0 }}>
         <div>
-          <div className="row" style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => navigate('/workbench')}>
-              ← 返回总览
-            </button>
-            {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
-          </div>
-          <h1 className="page-title">效果回看（执行同步 · 专项归因 · 周期复检）</h1>
-          <p className="page-subtitle">
-            完整追踪「已交给专家 → 专家已确认方案 → 改良已落地 → +7/+21/+30 天口碑归因复检」4 阶段闭环，按 10 款竞品中位口径校验净改善。
-          </p>
+          <h1 className="page-title">效果回看</h1>
+          <p className="page-subtitle">只读同步 Sage App 专家进度 · 不在工作台审批或发文</p>
         </div>
-        <span className="badge badge-neutral">只读同步 · 不在工作台审批或发文</span>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
+          <span className="badge badge-neutral">累计 {liveActions.length} 项 · 已落地 {launchedCount} 项</span>
+        </div>
       </div>
 
       {!l4AutoEffectSync && (
@@ -265,7 +275,7 @@ export const ActionsPage: React.FC<Props> = ({
           role="status"
           data-testid="l4-auth-off-warning"
           style={{
-            padding: '10px 14px',
+            padding: '8px 12px',
             borderLeft: '4px solid var(--status-warning)',
             background: 'var(--status-warning-bg)',
             fontSize: 'var(--text-xs)',
@@ -295,77 +305,136 @@ export const ActionsPage: React.FC<Props> = ({
         />
       ) : (
         <>
-          <section className="stack-md" aria-label="按具体交接动作回看效果">
-            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <h2 className="section-title">已交给 Sage App 专家的动作与专项归因</h2>
-                <span className="badge badge-info">累计 {liveActions.length} 项</span>
-                {liveActions.length > 0 && (
-                  <span className="badge badge-neutral">已落地追踪 {launchedCount} 项</span>
-                )}
-              </div>
-
-              {/* Clean empty state: hide all 7 filter/method controls & vague CTA when 0 actions exist */}
-              {liveActions.length > 0 && (
-                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-testid="actions-toolbar-controls">
-                  <div className="segmented" role="group" aria-label="按阶段筛选交接动作">
-                    {(
-                      [
-                        { k: 'all', l: '全部' },
-                        { k: 'in_progress', l: '待落地' },
-                        { k: 'launched', l: '21天追踪中' },
-                        { k: 'closed', l: '已复检闭环' },
-                      ] as const
-                    ).map((st) => (
-                      <button
-                        key={st.k}
-                        type="button"
-                        aria-pressed={statusFilter === st.k}
-                        className={`segmented-btn ${statusFilter === st.k ? 'active' : ''}`}
-                        style={{ fontSize: 12, padding: '4px 10px' }}
-                        onClick={() => setStatusFilter(st.k)}
-                      >
-                        {st.l}
-                      </button>
-                    ))}
+          {/* PRIMARY BLOCK: 4-Stage Kanban Board (Wireframe 07) */}
+          <section className="stack-sm" aria-label="4 阶段效果回看看板" data-testid="actions-kanban-board">
+            {actionsRes.state === 'loading' ? (
+              <StateView kind="loading" skeletonRows={3} loadingLabel="正在读取交接动作与专项归因…" />
+            ) : (
+              <div className="kanban-4col">
+                {kanbanBuckets.map((col) => (
+                  <div key={col.key} className="kanban-col" data-kanban-stage={col.key}>
+                    <div className="row-between">
+                      <strong style={{ fontSize: 'var(--text-sm)' }}>{col.title}</strong>
+                      <span className={`badge ${col.items.length > 0 ? 'badge-info' : 'badge-neutral'}`}>
+                        {col.items.length}
+                      </span>
+                    </div>
+                    {col.items.length === 0 ? (
+                      <div className="kanban-col-empty">
+                        {col.emptyCta ? (
+                          <>
+                            <span>暂无动作</span>
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => navigate('/workbench')}
+                            >
+                              从总览 P0 发起交接 →
+                            </button>
+                          </>
+                        ) : (
+                          <span>空</span>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="stack-xs">
+                        {col.items.map((a) => {
+                          const selected = activeAction?.action_id === a.action_id;
+                          const isRelapsed = Number(a.is_relapsed) === 1;
+                          const baseRate = a.action_attribution?.before_rate_pct ?? a.baseline_snapshot?.baseline_rate_pct;
+                          return (
+                            <button
+                              key={a.action_id}
+                              type="button"
+                              aria-pressed={selected}
+                              data-testid="action-list-card"
+                              data-action-id={a.action_id}
+                              className="card card-clickable card-button"
+                              style={{
+                                padding: '8px 10px',
+                                borderColor: selected
+                                  ? 'var(--brand-primary)'
+                                  : isRelapsed
+                                    ? 'var(--status-danger-border)'
+                                    : 'var(--border-hairline)',
+                                background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
+                              }}
+                              onClick={() => {
+                                setStatusFilter('all');
+                                setSelectedActionId(a.action_id);
+                              }}
+                            >
+                              <div className="row-between" style={{ marginBottom: 3, gap: 4 }}>
+                                <span className={`badge ${a.severity === 'P0' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: 10 }}>
+                                  {a.severity}
+                                </span>
+                                <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{formatTime(a.created_at).slice(5)}</span>
+                              </div>
+                              <div style={{ fontWeight: 700, fontSize: 'var(--text-xs)', lineHeight: 1.35 }}>{a.title}</div>
+                              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                                {extractExpertLabel(a)}
+                                {baseRate != null ? ` · 基线 ${baseRate.toFixed(1)}%` : ''}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                  <div className="segmented" role="group" aria-label="归因视角">
-                    {EVAL_MODES.map((m) => (
-                      <button
-                        key={m.key}
-                        type="button"
-                        title={m.tip}
-                        aria-pressed={evalMode === m.key}
-                        className={`segmented-btn ${evalMode === m.key ? 'active' : ''}`}
-                        style={{ fontSize: 12, padding: '4px 10px' }}
-                        onClick={() => setEvalMode(m.key)}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {liveActions.length > 0 && (
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }} data-testid="actions-eval-mode-tip">
-                当前归因口径说明（{activeEvalDef.label}）：{activeEvalDef.tip}
+                ))}
               </div>
             )}
+          </section>
 
-            {actionsRes.state === 'loading' ? (
-              <StateView kind="loading" skeletonRows={4} loadingLabel="正在读取交接动作与专项归因…" />
-            ) : liveActions.length === 0 ? (
-              <StateView
-                kind="empty"
-                variant="inline"
-                title="还没有交给 Sage App 专家的动作"
-                message="在总览、商品矩阵、查数或报告中点击「核验并交给专家」后，系统会冻结当下基线，并在本页逐项回看改前/改后口碑变化。"
-                actionLabel="回到总览定位 P0 安全项 →"
-                onAction={() => navigate('/workbench')}
-              />
-            ) : filteredActions.length === 0 ? (
+          {/* ACTIVE ACTION DETAIL PANEL (only when real actions exist) */}
+          {liveActions.length > 0 && (
+          <section className="stack-sm" aria-label="按具体交接动作回看效果">
+            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <strong style={{ fontSize: 'var(--text-sm)' }}>选中动作专项归因</strong>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-testid="actions-toolbar-controls">
+                <div className="segmented" role="group" aria-label="按阶段筛选交接动作">
+                  {(
+                    [
+                      { k: 'all', l: '全部' },
+                      { k: 'in_progress', l: '待落地' },
+                      { k: 'launched', l: '21天追踪中' },
+                      { k: 'closed', l: '已复检闭环' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.k}
+                      type="button"
+                      aria-pressed={statusFilter === st.k}
+                      className={`segmented-btn ${statusFilter === st.k ? 'active' : ''}`}
+                      style={{ fontSize: 12, padding: '3px 9px' }}
+                      onClick={() => setStatusFilter(st.k)}
+                    >
+                      {st.l}
+                    </button>
+                  ))}
+                </div>
+                <div className="segmented" role="group" aria-label="归因视角">
+                  {EVAL_MODES.map((m) => (
+                    <button
+                      key={m.key}
+                      type="button"
+                      title={m.tip}
+                      aria-pressed={evalMode === m.key}
+                      className={`segmented-btn ${evalMode === m.key ? 'active' : ''}`}
+                      style={{ fontSize: 12, padding: '3px 9px' }}
+                      onClick={() => setEvalMode(m.key)}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }} data-testid="actions-eval-mode-tip">
+              {activeEvalDef.label}：{activeEvalDef.tip}
+            </div>
+
+            {filteredActions.length === 0 ? (
               <StateView
                 kind="empty"
                 variant="inline"
@@ -375,68 +444,7 @@ export const ActionsPage: React.FC<Props> = ({
                 onAction={() => setStatusFilter('all')}
               />
             ) : (
-              <div className="action-master-detail">
-                {/* Left Master List */}
-                <div className="stack-sm" role="group" aria-label="已交接动作列表">
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                    共 {filteredActions.length} 项交接 · 反弹重开 {actionsData?.relapsed_count ?? 0} 项（点击切换专项归因）
-                  </div>
-                  {filteredActions.map((a) => {
-                    const selected = activeAction?.action_id === a.action_id;
-                    const isRelapsed = Number(a.is_relapsed) === 1;
-                    const delta = a.action_attribution?.net_delta_pp;
-                    const cardStatusLabel = isRelapsed ? '反弹重开' : formatActionStatusLabel(a.status, a.status_cn);
-                    const expertLabel = extractExpertLabel(a);
-                    const baseRate = a.action_attribution?.before_rate_pct ?? a.baseline_snapshot?.baseline_rate_pct;
-                    return (
-                      <button
-                        key={a.action_id}
-                        type="button"
-                        aria-pressed={selected}
-                        data-testid="action-list-card"
-                        data-action-id={a.action_id}
-                        className="card card-clickable card-button"
-                        style={{
-                          padding: 12,
-                          borderColor: selected
-                            ? 'var(--chart-blue-1)'
-                            : isRelapsed
-                              ? 'var(--status-danger-border)'
-                              : 'var(--border-hairline)',
-                          background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
-                        }}
-                        onClick={() => setSelectedActionId(a.action_id)}
-                      >
-                        <div className="row-between" style={{ marginBottom: 4, gap: 6 }}>
-                          <div className="row" style={{ gap: 6 }}>
-                            <span className={`badge ${a.severity === 'P0' ? 'badge-danger' : a.severity === 'P1' ? 'badge-warning' : 'badge-neutral'}`}>
-                              {a.severity}
-                            </span>
-                            <span className={`badge ${isRelapsed ? 'badge-danger' : a.status === 'improved' ? 'badge-success' : 'badge-info'}`}>
-                              {cardStatusLabel}
-                            </span>
-                          </div>
-                          <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{formatTime(a.created_at)}</span>
-                        </div>
-                        <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', lineHeight: 1.4 }}>{a.title}</div>
-                        <div className="row-between" style={{ marginTop: 4, fontSize: 11, color: 'var(--ink-muted)' }}>
-                          <span>
-                            {expertLabel}
-                            {baseRate !== null && baseRate !== undefined ? ` · 基线 ${baseRate.toFixed(1)}%` : ''}
-                          </span>
-                          {delta !== null && delta !== undefined && (
-                            <strong style={{ color: delta <= 0 ? 'var(--status-success)' : 'var(--status-danger)' }}>
-                              净变化 {delta > 0 ? '+' : ''}
-                              {delta.toFixed(1)}pp
-                            </strong>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Right Detail Panel */}
+              <div className="stack-md">
                 {activeAction && activeAttr && (
                   <div className="card stack-md" aria-label="选中动作专项归因">
                     <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -723,9 +731,10 @@ export const ActionsPage: React.FC<Props> = ({
               </div>
             )}
           </section>
+          )}
 
-          {/* Workspace overall reputation curve — unified full-site caliber (Median + aligned NPS) */}
-          <section className="card stack-sm" aria-label="本工作区整体口碑走势" data-testid="actions-reputation-curve">
+          {/* SECONDARY BLOCK: Workspace overall reputation curve (demoted below 4-stage Kanban) */}
+          <section className="card stack-sm" aria-label="本工作区整体口碑走势" data-testid="actions-reputation-curve" style={{ padding: '12px 14px' }}>
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
               <div>
                 <strong style={{ fontSize: 'var(--text-sm)' }}>
