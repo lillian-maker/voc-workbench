@@ -575,14 +575,19 @@ export const ActionsPage: React.FC<Props> = ({
 
                     <div className="grid-3">
                       <div className="card-subtle">
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>改前冻结基线</div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>改前冻结基线（公开同口径）</div>
                         <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--ink-primary)', marginTop: 4 }}>
                           {activeAttr.before_rate_pct !== null ? `${activeAttr.before_rate_pct.toFixed(1)}%` : '—'}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
-                          样本 {activeAttr.before_samples} 条
+                          公开样本 {activeAttr.before_samples} 条
                           {activeAction.baseline_snapshot?.baseline_avg_rating != null
                             ? ` · 基线星级 ${activeAction.baseline_snapshot.baseline_avg_rating.toFixed(2)}★`
+                            : ''}
+                          {activeAction.baseline_snapshot?.baseline_all_channel_rate_pct != null &&
+                          activeAction.baseline_snapshot?.baseline_all_channel_samples !==
+                            activeAction.baseline_snapshot?.baseline_public_samples
+                            ? ` · 全渠道参考 ${activeAction.baseline_snapshot.baseline_all_channel_rate_pct.toFixed(2)}%（${activeAction.baseline_snapshot.baseline_all_channel_numerator ?? 0}/${activeAction.baseline_snapshot.baseline_all_channel_samples ?? 0}）`
                             : ''}
                         </div>
                       </div>

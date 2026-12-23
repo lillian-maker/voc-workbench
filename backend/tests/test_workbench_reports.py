@@ -52,11 +52,12 @@ class WorkbenchReportsTest(unittest.TestCase):
                 self.assertEqual(st_gen == 200, tier["available"], (tpl["template_code"], tier))
 
     def test_generation_uses_real_workspace_sample(self) -> None:
-        # Full tier covers all monitored competitors (up to 10); standard tier caps competitors at 3
+        # Stage 1-4 (Scheme A): ALL tiers compute competitor median across all valid competitors (up to 10)
+        # while Standard tier displays up to 3 competitor details.
         st_std, res_std = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 3, "tier": "标准"})
         self.assertEqual(st_std, 200)
-        self.assertLessEqual(res_std["body"]["sections"]["竞品与市场对照"]["有效对标竞品数"], 3)
-        self.assertEqual(res_std["body"]["sections"]["竞品与市场对照"]["档位竞品上限"], 3)
+        self.assertEqual(res_std["body"]["sections"]["竞品与市场对照"]["有效对标竞品数"], 10)
+        self.assertLessEqual(res_std["body"]["sections"]["竞品与市场对照"]["本档展开竞品明细数"], 3)
 
         st, res = self._req("POST", "/api/v1/workbench/reports/generate", {"template_code": 3, "tier": "全量"})
         self.assertEqual(st, 200)

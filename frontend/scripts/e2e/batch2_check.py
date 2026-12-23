@@ -47,7 +47,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             ov_text = pg.locator("main").inner_text()
             runner.check(
                 "总览：展示竞品短板反击机会或排序依据",
-                "竞品短板反击" in ov_text or "一星差评占比高" in ov_text or "高频负面集中" in ov_text,
+                "竞品短板反击" in ov_text
+                or "纯净差异化优势" in ov_text
+                or "纯净正向" in ov_text
+                or "一星差评占比高" in ov_text
+                or "高频负面集中" in ov_text,
             )
 
             pg.locator("button.card-link-btn").first.click()

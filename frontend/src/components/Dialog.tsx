@@ -1,4 +1,19 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+
+let openDialogCount = 0;
+
+function setAppRootInert(inert: boolean): void {
+  const root = document.getElementById('root');
+  if (!root) return;
+  if (inert) {
+    root.setAttribute('aria-hidden', 'true');
+    root.setAttribute('inert', '');
+  } else {
+    root.removeAttribute('aria-hidden');
+    root.removeAttribute('inert');
+  }
+}
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -39,6 +54,8 @@ export const Dialog: React.FC<DialogProps> = ({
 
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    openDialogCount += 1;
+    if (openDialogCount === 1) setAppRootInert(true);
     const panel = panelRef.current;
     if (panel) {
       const target = initialFocusRef?.current ?? focusableIn(panel)[0] ?? panel;
@@ -75,6 +92,8 @@ export const Dialog: React.FC<DialogProps> = ({
 
     return () => {
       document.removeEventListener('keydown', onKeyDown, true);
+      openDialogCount = Math.max(0, openDialogCount - 1);
+      if (openDialogCount === 0) setAppRootInert(false);
       if (opener && opener.isConnected) {
         opener.focus();
       } else {
@@ -85,7 +104,7 @@ export const Dialog: React.FC<DialogProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  return (
+  const overlay = (
     <div className={variant === 'drawer' ? 'overlay' : 'modal-overlay'} onClick={() => onCloseRef.current()}>
       <div
         ref={panelRef}
@@ -101,4 +120,6 @@ export const Dialog: React.FC<DialogProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(overlay, document.body) : overlay;
 };

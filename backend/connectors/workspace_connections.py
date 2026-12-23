@@ -118,18 +118,38 @@ PLATFORM_CATALOG: Tuple[Dict[str, Any], ...] = (
 )
 
 DATASETS: Dict[str, Dict[str, Any]] = {
-    "D09": {"name_cn": "Amazon 订单报告", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
-    "D10": {"name_cn": "Amazon 退货报告", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
-    "D16": {"name_cn": "Amazon 卖家反馈", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
-    "D13": {"name_cn": "Amazon 广告搜索词报告", "group": "amazon", "adapter": SellerUploadAdapter},
-    "D27": {"name_cn": "生产批次表", "group": "seller", "adapter": SellerUploadAdapter},
-    "D14": {"name_cn": "问卷推荐分表", "group": "seller", "adapter": SellerUploadAdapter},
-    "D23": {"name_cn": "商品能力标签表", "group": "seller", "adapter": SellerUploadAdapter},
-    "D24": {"name_cn": "单品与退货成本表", "group": "seller", "adapter": SellerUploadAdapter},
-    "FULFILLMENT": {"name_cn": "物流履约异常表", "group": "seller", "adapter": SellerUploadAdapter},
-    "LISTING_PACK": {"name_cn": "详情页卖点宣称表", "group": "seller", "adapter": SellerUploadAdapter},
-    "D34": {"name_cn": "AI 搜索可见性采样表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D09": {"slug": "amazon_orders", "name_cn": "Amazon 订单报告", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
+    "D10": {"slug": "amazon_returns", "name_cn": "Amazon 退货报告", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
+    "D16": {"slug": "amazon_seller_feedback", "name_cn": "Amazon 卖家反馈", "group": "amazon", "adapter": AmazonCsvTransitionAdapter},
+    "D13": {"slug": "amazon_ads_terms", "name_cn": "Amazon 广告搜索词报告", "group": "amazon", "adapter": SellerUploadAdapter},
+    "D27": {"slug": "production_batches", "name_cn": "生产批次表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D14": {"slug": "survey_nps", "name_cn": "问卷推荐分表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D23": {"slug": "product_capabilities", "name_cn": "商品能力标签表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D24": {"slug": "product_costs", "name_cn": "单品与退货成本表", "group": "seller", "adapter": SellerUploadAdapter},
+    "FULFILLMENT": {"slug": "logistics_events", "name_cn": "物流履约异常表", "group": "seller", "adapter": SellerUploadAdapter},
+    "LISTING_PACK": {"slug": "listing_claims", "name_cn": "详情页卖点宣称表", "group": "seller", "adapter": SellerUploadAdapter},
+    "D34": {"slug": "ai_visibility_samples", "name_cn": "AI 搜索可见性采样表", "group": "seller", "adapter": SellerUploadAdapter},
 }
+
+_SLUG_TO_INTERNAL_CODE: Dict[str, str] = {
+    str(meta["slug"]).lower(): code for code, meta in DATASETS.items()
+}
+
+
+def _resolve_upload_dataset_code(raw: Any) -> Optional[str]:
+    """Accept both seller-facing semantic slugs (`amazon_returns`) and legacy internal codes (`D10`)."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return None
+    up = txt.upper()
+    if up in DATASETS:
+        return up
+    return _SLUG_TO_INTERNAL_CODE.get(txt.lower())
+
+
+def _public_upload_slug(internal_code: str) -> str:
+    meta = DATASETS.get(str(internal_code or "").upper())
+    return str(meta["slug"]) if meta else "seller_table"
 
 _RECORD_DOMAIN = {"order": "order", "return": "return", "feedback": "seller_feedback"}
 
@@ -648,7 +668,7 @@ def disconnect_connection(
 def _dataset_view(code: str) -> Dict[str, Any]:
     meta = DATASETS[code]
     return {
-        "dataset_code": code,
+        "dataset_code": meta["slug"],
         "name_cn": meta["name_cn"],
         "group": meta["group"],
         "required_columns": list(meta["adapter"].REQUIRED_COLUMNS[code]),
@@ -697,7 +717,7 @@ def list_uploads(
         "uploads": [
             {
                 "upload_id": r["upload_id"],
-                "dataset_code": r["dataset_code"],
+                "dataset_code": _public_upload_slug(str(r["dataset_code"])),
                 "name_cn": DATASETS.get(r["dataset_code"], {}).get("name_cn", "商家数据表"),
                 "filename": _clean_upload_filename(str(r["dataset_code"]), str(r["filename_redacted"] or "")),
                 "accepted_rows": int(r["accepted_rows"]),
@@ -726,8 +746,8 @@ def import_upload(
 ) -> Tuple[int, Dict[str, Any]]:
     if role not in WRITE_ROLES:
         return 403, {"error": "forbidden", "message": "Only workspace admins can upload data"}
-    code = str(params.get("dataset_code") or "").strip().upper()
-    if code not in DATASETS:
+    code = _resolve_upload_dataset_code(params.get("dataset_code"))
+    if not code or code not in DATASETS:
         return 400, {"error": "bad_request", "message": "Unsupported dataset_code"}
     csv_text = params.get("csv_text")
     if not isinstance(csv_text, str) or not csv_text.strip():

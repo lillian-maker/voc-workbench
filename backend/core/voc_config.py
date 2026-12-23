@@ -669,7 +669,7 @@ def classify_theme_polarity(
 
     if is_pure_advantage:
         state = "pure_advantage"
-        label_cn = "纯净差异化优势"
+        label_cn = "纯净正向"
     elif is_polarized:
         state = "polarized"
         label_cn = "两极分化"
@@ -692,6 +692,61 @@ def classify_theme_polarity(
         "within_pos_rate_pct": round(within_pos_rate * 100.0, 1),
         "pos_neg_within_neg_pct": round(pos_neg_share_neg * 100.0, 1),
         "effective_neg_conc_pct": round(effective_neg_conc * 100.0, 1),
+    }
+
+
+def classify_selling_point_advantage(
+    polarity_state: str,
+    delta_vs_comp_pos_pp: Optional[float],
+    *,
+    fallback_label_cn: str = "纯净正向",
+) -> Dict[str, Any]:
+    """Single source of truth separating polarity (`纯净正向`) from competitor differentiation (`差异化`).
+
+    `差异化` is ONLY permitted when polarity is `pure_advantage` AND own public positive rate
+    strictly exceeds competitor public positive median (`delta_vs_comp_pos_pp > 0`).
+    """
+    if polarity_state != "pure_advantage":
+        return {"is_differentiated": False, "label_cn": fallback_label_cn}
+    if delta_vs_comp_pos_pp is not None and float(delta_vs_comp_pos_pp) > 0.05:
+        return {"is_differentiated": True, "label_cn": "纯净差异化优势"}
+    if delta_vs_comp_pos_pp is not None:
+        return {"is_differentiated": False, "label_cn": "纯净正向 · 未领先竞品"}
+    return {"is_differentiated": False, "label_cn": "纯净正向"}
+
+
+def compute_comparison_delta(
+    own_pct: Optional[float],
+    comp_median_pct: Optional[float],
+    *,
+    higher_is_better: bool = False,
+    flat_threshold_pp: float = 0.05,
+) -> Dict[str, Any]:
+    """Single backend formula for `own - comp_median = delta_pp` and sign-free quality wording."""
+    if own_pct is None or comp_median_pct is None:
+        return {
+            "delta_pp": None,
+            "direction": "unknown",
+            "quality": "neutral",
+            "text_cn": None,
+        }
+    delta = round(float(own_pct) - float(comp_median_pct), 1)
+    if abs(delta) <= flat_threshold_pp:
+        return {
+            "delta_pp": 0.0,
+            "direction": "flat",
+            "quality": "neutral",
+            "text_cn": "与竞品中位持平",
+        }
+    is_higher = delta > 0
+    is_good = is_higher if higher_is_better else (not is_higher)
+    dir_cn = "高于竞品" if is_higher else "低于竞品"
+    qual_cn = "较好" if is_good else "较差"
+    return {
+        "delta_pp": delta,
+        "direction": "higher" if is_higher else "lower",
+        "quality": "good" if is_good else "bad",
+        "text_cn": f"{dir_cn} {abs(delta):.1f}pp（{qual_cn}）",
     }
 
 

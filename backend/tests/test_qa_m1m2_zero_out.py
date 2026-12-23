@@ -357,7 +357,19 @@ class TestApiContractsAndGates(unittest.TestCase):
             body={"product_id": "prod_ws_01", "theme_id": "THM-PQ-01", "title": "去重分母验证", "severity": "P0"},
         )
         self.assertIn(st, (200, 201), res)
-        self.assertEqual(res["baseline_snapshot"]["baseline_samples"], cnt_unique)
+        cnt_pub_unique = self.db.fetch_one(
+            """
+            SELECT COUNT(DISTINCT vl.voice_id) AS c
+            FROM label_results vl
+            JOIN voices v ON v.voice_id = vl.voice_id
+            WHERE vl.tenant_id = ? AND v.product_id = 'prod_ws_01' AND v.source_domain = 'review' AND vl.is_countable = 1
+            """,
+            (self.tenant_id,),
+        )["c"]
+        # Stage 1-6: primary baseline uses public-review deduplicated voices; all-channel deduplicated is stored alongside
+        self.assertEqual(res["baseline_snapshot"]["baseline_samples"], cnt_pub_unique)
+        self.assertEqual(res["baseline_snapshot"]["baseline_public_samples"], cnt_pub_unique)
+        self.assertEqual(res["baseline_snapshot"]["baseline_all_channel_samples"], cnt_unique)
 
     def test_paginated_finding_quotes_and_lightweight_filters(self) -> None:
         st_f, flt = self.router.handle_request("GET", "/api/v1/workbench/filters", headers=self.headers)

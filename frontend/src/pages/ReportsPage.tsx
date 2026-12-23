@@ -484,6 +484,7 @@ export const ReportsPage: React.FC<Props> = ({
   const openWorkspaceFor = (code: number) => {
     setUserPickedTemplate(true);
     setSelectedCode(code);
+    if (code === 4 && !windowDays) setWindowDays('30');
     setShowSampleStructure(false);
     if (!tierAvailable(code, budgetTier)) setBudgetTier('标准');
     setCanvasMode('workspace');
@@ -881,7 +882,7 @@ export const ReportsPage: React.FC<Props> = ({
               {Array.isArray(s.重点主题与原话.template_deep_module.selling_points) &&
                 s.重点主题与原话.template_deep_module.selling_points.length > 0 && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                    <strong>纯净差异化卖点矩阵：</strong>
+                    <strong>纯净正向卖点矩阵：</strong>
                     {(
                       s.重点主题与原话.template_deep_module.selling_points as {
                         theme_name?: string;
@@ -889,14 +890,16 @@ export const ReportsPage: React.FC<Props> = ({
                         own_pos_count?: number;
                         own_pub_labeled_n?: number;
                         comp_median_pos_pct?: number | null;
+                        selling_point_badge_cn?: string;
+                        comparison_text_cn?: string | null;
                       }[]
                     )
                       .filter((sp) => Boolean(sp.theme_name))
                       .map(
                         (sp) =>
-                          `${sp.theme_name}（本品好评 ${sp.own_pos_rate_pct ?? 0}% · ${sp.own_pos_count ?? 0}/${sp.own_pub_labeled_n ?? 0}${
+                          `${sp.theme_name}${sp.selling_point_badge_cn ? `［${sp.selling_point_badge_cn}］` : ''}（本品好评 ${sp.own_pos_rate_pct ?? 0}% · ${sp.own_pos_count ?? 0}/${sp.own_pub_labeled_n ?? 0}${
                             sp.comp_median_pos_pct != null ? ` vs 竞品中位 ${sp.comp_median_pos_pct}%` : ''
-                          }）`
+                          }${sp.comparison_text_cn ? ` · ${sp.comparison_text_cn}` : ''}）`
                       )
                       .join(' · ')}
                   </div>
@@ -996,7 +999,7 @@ export const ReportsPage: React.FC<Props> = ({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm no-print"
-                        style={{ padding: '2px 6px', fontSize: 11, minHeight: 22 }}
+                        style={{ padding: '2px 6px', fontSize: 11, minHeight: 26 }}
                         onClick={() =>
                           setExpandedReportQuotes((prev) => ({
                             ...prev,

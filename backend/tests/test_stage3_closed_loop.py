@@ -192,7 +192,10 @@ class Stage3ClosedLoopTests(unittest.TestCase):
             },
         )
         self.assertEqual(st_opp, 201)
-        self.assertAlmostEqual(r_opp["baseline_snapshot"]["baseline_rate_pct"], 6.25)
+        # Stage 1-6: primary frozen baseline is public-review caliber (3/38 = 7.89%); all-channel (3/48 = 6.25%) stored alongside
+        self.assertAlmostEqual(r_opp["baseline_snapshot"]["baseline_rate_pct"], 7.89)
+        self.assertAlmostEqual(r_opp["baseline_snapshot"]["baseline_public_rate_pct"], 7.89)
+        self.assertAlmostEqual(r_opp["baseline_snapshot"]["baseline_all_channel_rate_pct"], 6.25)
         st_urg, _ = self._post(
             "/api/v1/workbench/actions/handoff",
             {

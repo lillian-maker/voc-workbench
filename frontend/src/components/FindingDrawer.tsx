@@ -544,8 +544,12 @@ export const FindingDrawer: React.FC<Props> = ({
             {finding.isSafety ? (
               <span className="badge badge-danger">安全置顶 · P0</span>
             ) : (
-              <span className={`badge ${finding.layer === 'urgent' ? 'badge-warning' : 'badge-info'}`}>
-                {isOpportunity ? `机会 · ${finding.opportunityType ?? finding.category}` : `${finding.priority} · ${finding.category}`}
+              <span className={`badge ${finding.layer === 'urgent' ? 'badge-warning' : finding.isDifferentiatedAdvantage ? 'badge-success' : 'badge-info'}`}>
+                {isOpportunity
+                  ? `机会 · ${finding.sellingPointBadgeCn ?? finding.opportunityType ?? finding.category}`
+                  : finding.category.startsWith(finding.priority)
+                    ? finding.category
+                    : `${finding.priority} · ${finding.category}`}
               </span>
             )}
             <span
@@ -566,27 +570,46 @@ export const FindingDrawer: React.FC<Props> = ({
           </h2>
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }} data-testid="drawer-header-subtitle">
             {(() => {
-              const showPubHeader =
-                !isOpportunity &&
+              const hasPublicCaliber =
                 !finding.insufficientSample &&
-                finding.competitorMedianRatePct !== null &&
-                finding.competitorMedianRatePct !== undefined &&
                 finding.ownPublicRatePct !== null &&
                 finding.ownPublicRatePct !== undefined &&
                 finding.ownPublicNumerator !== null &&
                 finding.ownPublicNumerator !== undefined &&
                 finding.ownPublicDenominator !== null &&
                 finding.ownPublicDenominator !== undefined &&
-                finding.ownPublicDenominator > 0 &&
-                finding.ownPublicDenominator !== finding.metric.denominator;
+                finding.ownPublicDenominator > 0;
+              const showPubHeader =
+                hasPublicCaliber &&
+                (finding.competitorMedianRatePct !== null && finding.competitorMedianRatePct !== undefined ||
+                  finding.ownPublicDenominator !== finding.metric.denominator);
               if (showPubHeader) {
+                const delta =
+                  finding.competitorMedianRatePct !== null && finding.competitorMedianRatePct !== undefined
+                    ? Math.round((finding.ownPublicRatePct! - finding.competitorMedianRatePct) * 10) / 10
+                    : null;
+                const cmpLabel =
+                  delta === null
+                    ? ''
+                    : Math.abs(delta) <= 0.05
+                      ? '（与竞品中位持平）'
+                      : isOpportunity
+                        ? delta > 0
+                          ? `（高于竞品 ${Math.abs(delta).toFixed(1)}pp · 较好）`
+                          : `（低于竞品 ${Math.abs(delta).toFixed(1)}pp · 较差）`
+                        : delta > 0
+                          ? `（高于竞品 ${Math.abs(delta).toFixed(1)}pp · 较差）`
+                          : `（低于竞品 ${Math.abs(delta).toFixed(1)}pp · 较好）`;
                 return (
                   <>
                     {`${finding.metric.rateLabel}（公开同口径） ${finding.ownPublicRatePct!.toFixed(2)}% · ${finding.ownPublicNumerator} / ${finding.ownPublicDenominator} 条公开评论`}
-                    {` · 竞品中位 ${finding.competitorMedianRatePct!.toFixed(2)}%`}
-                    {` · 全渠道 ${finding.metric.rate}（${finding.metric.numerator}/${finding.metric.denominator}）`}
+                    {finding.competitorMedianRatePct !== null && finding.competitorMedianRatePct !== undefined
+                      ? ` · ${finding.competitorCount ? `${finding.competitorCount} 款` : ''}竞品中位 ${finding.competitorMedianRatePct.toFixed(2)}%${cmpLabel}`
+                      : ''}
+                    {finding.ownPublicDenominator !== finding.metric.denominator
+                      ? ` · 全渠道参考 ${finding.metric.rate}（${finding.metric.numerator}/${finding.metric.denominator}）`
+                      : ''}
                     {sources.length > 0 ? ` · ${sources.map((s) => `${s.labelCn} ${s.count}`).join(' / ')}` : ''}
-                    {cleanedPriorityReason ? ` · ${cleanedPriorityReason}` : ''}
                   </>
                 );
               }
@@ -643,7 +666,7 @@ export const FindingDrawer: React.FC<Props> = ({
                       : isCurrentViewFocus
                         ? '已完成 · 查看中'
                         : '已完成';
-              } else if (s.step === 3 && (isActiveHandedOff || currentStep === 3)) {
+              } else if (s.step === 3 && isActiveHandedOff) {
                 stateText = finding.actionStatusLabel ? `已交接 · ${finding.actionStatusLabel}` : '已交接';
               } else if (active) {
                 stateText = s.step === 4 && finding.actionStatusLabel ? finding.actionStatusLabel : '当前步骤';
@@ -1140,7 +1163,7 @@ export const FindingDrawer: React.FC<Props> = ({
             {compPainQuotes.length > 0 && (
               <section aria-label="竞品短板对照原话">
                 <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--status-warning)', marginBottom: 8 }}>
-                  竞品短板原话（竞品中位负面率 {finding.competitorPainRatePct?.toFixed(1)}% · 可用于主图对比反击）
+                  竞品痛点对照原话（可供主图对比参考）
                 </div>
                 <div className="stack-sm">
                   {compPainQuotes.map((q) => (
@@ -1337,8 +1360,38 @@ export const FindingDrawer: React.FC<Props> = ({
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>
                   <div>
                     <strong>冻结指标：</strong>
-                    {finding.insufficientSample ? '样本不足' : finding.metric.rate}（{finding.metric.numerator} /{' '}
-                    {finding.metric.denominator} 条可计数样本 · 95% 置信区间 {finding.metric.range95}）
+                    {(() => {
+                      const hasPub =
+                        !finding.insufficientSample &&
+                        finding.ownPublicRatePct !== null &&
+                        finding.ownPublicRatePct !== undefined &&
+                        finding.ownPublicNumerator !== null &&
+                        finding.ownPublicNumerator !== undefined &&
+                        finding.ownPublicDenominator !== null &&
+                        finding.ownPublicDenominator !== undefined &&
+                        finding.ownPublicDenominator > 0;
+                      if (hasPub) {
+                        const pubCiText = finding.ownPublicCiPct
+                          ? `${finding.ownPublicCiPct[0].toFixed(2)}% – ${finding.ownPublicCiPct[1].toFixed(2)}%`
+                          : finding.metric.range95;
+                        return (
+                          <>
+                            {`${finding.ownPublicRatePct!.toFixed(2)}%（公开同口径 ${finding.ownPublicNumerator} / ${finding.ownPublicDenominator} 条 · 95% 置信区间 ${pubCiText}）`}
+                            {finding.ownPublicDenominator !== finding.metric.denominator && (
+                              <span style={{ display: 'block', color: 'var(--ink-muted)', marginTop: 2 }}>
+                                全渠道同步冻结：{finding.metric.rate}（{finding.metric.numerator} / {finding.metric.denominator} 条可计数样本）
+                              </span>
+                            )}
+                          </>
+                        );
+                      }
+                      return (
+                        <>
+                          {finding.insufficientSample ? '样本不足' : finding.metric.rate}（{finding.metric.numerator} /{' '}
+                          {finding.metric.denominator} 条可计数样本 · 95% 置信区间 {finding.metric.range95}）
+                        </>
+                      );
+                    })()}
                   </div>
                   <div>
                     <strong>[{activeRole}视角建议动作]：</strong>

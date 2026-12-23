@@ -786,7 +786,10 @@ export const OverviewPage: React.FC<Props> = ({
       [...nonSafetyUrgent].sort((a, b) => (b.metric.deltaPp ?? -999) - (a.metric.deltaPp ?? -999))[0] ??
       allUrgentSorted[0] ??
       null;
-    const topOpp = [...allOppSorted].sort((a, b) => (b.metric.ratePct ?? 0) - (a.metric.ratePct ?? 0))[0] ?? null;
+    const topOpp =
+      [...allOppSorted].sort(
+        (a, b) => (b.ownPublicRatePct ?? b.metric.ratePct ?? 0) - (a.ownPublicRatePct ?? a.metric.ratePct ?? 0)
+      )[0] ?? null;
 
     // CS role: own private channels breakdown + stale count + multilingual 1-star highlight
     const sources = stats?.available_filters?.sources ?? [];
@@ -1023,7 +1026,11 @@ export const OverviewPage: React.FC<Props> = ({
             </div>
             <span className="kpi-pulse-sub">
               {roleKpiMetrics.topOpp
-                ? `最高正面提及 ${roleKpiMetrics.topOpp.metric.rate}（${roleKpiMetrics.topOpp.title}）`
+                ? `最高公开好评 ${
+                    roleKpiMetrics.topOpp.ownPublicRatePct != null
+                      ? `${roleKpiMetrics.topOpp.ownPublicRatePct.toFixed(2)}%`
+                      : roleKpiMetrics.topOpp.metric.rate
+                  }（${roleKpiMetrics.topOpp.title}）`
                 : '卖点反击机会已置顶展示'}
             </span>
           </button>
@@ -1085,7 +1092,11 @@ export const OverviewPage: React.FC<Props> = ({
             </div>
             <span className="kpi-pulse-sub">
               {fast
-                ? `${fast.title}（${fast.metric.rate} · ${fast.metric.numerator} 条）· 点击定位`
+                ? `${fast.title}（${
+                    fast.ownPublicRatePct != null && fast.ownPublicNumerator != null
+                      ? `${fast.ownPublicRatePct.toFixed(2)}% · ${fast.ownPublicNumerator} 条公开评论`
+                      : `${fast.metric.rate} · ${fast.metric.numerator} 条`
+                  }）· 点击定位`
                 : '暂无升温风险'}
             </span>
           </button>
@@ -1099,7 +1110,12 @@ export const OverviewPage: React.FC<Props> = ({
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">{allOppSorted.length} 项</strong>
               {roleKpiMetrics.topOpp && (
-                <span className="badge badge-success">最高正面 {roleKpiMetrics.topOpp.metric.rate}</span>
+                <span className="badge badge-success">
+                  最高公开好评{' '}
+                  {roleKpiMetrics.topOpp.ownPublicRatePct != null
+                    ? `${roleKpiMetrics.topOpp.ownPublicRatePct.toFixed(2)}%`
+                    : roleKpiMetrics.topOpp.metric.rate}
+                </span>
               )}
             </div>
             <span className="kpi-pulse-sub">
@@ -1384,8 +1400,8 @@ export const OverviewPage: React.FC<Props> = ({
                 <span className="badge badge-warning">{item.priority} 风险</span>
               )
             ) : (
-              <span className={`badge ${item.opportunityType === '竞品短板反击' ? 'badge-success' : 'badge-info'}`}>
-                机会 · {item.opportunityType ?? item.category}
+              <span className={`badge ${item.isDifferentiatedAdvantage ? 'badge-success' : 'badge-info'}`}>
+                机会 · {item.sellingPointBadgeCn ?? item.opportunityType ?? item.category}
               </span>
             )}
 
@@ -1564,33 +1580,74 @@ export const OverviewPage: React.FC<Props> = ({
             );
           })()
         ) : (
-          <>
-            <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-base)', fontWeight: 700, lineHeight: 1.45 }}>
-              {item.title}
-            </h3>
-            <div className="finding-metric-inline" style={{ marginBottom: 8 }} title={metricTooltip}>
-              <span className="finding-metric-big" style={{ color: 'var(--chart-blue-1)' }}>
-                {item.insufficientSample ? '样本不足' : item.metric.rate}
-              </span>
-              <span className="finding-metric-meta">
-                {item.metric.rateLabel} · {item.metric.numerator} / {item.metric.denominator} 条可计数样本
-                {isProductRole && countableShort && `（${countableShort}）`}
-                {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${item.metric.range95}`}
-                {!item.insufficientSample && !isOpsRole && !isCsRole && (
-                  <>
-                    {' · '}
-                    {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
-                    {item.metric.delta}
-                  </>
+          (() => {
+            const usePubOpp =
+              !item.insufficientSample &&
+              item.ownPublicRatePct !== null &&
+              item.ownPublicRatePct !== undefined &&
+              item.ownPublicNumerator !== null &&
+              item.ownPublicNumerator !== undefined &&
+              item.ownPublicDenominator !== null &&
+              item.ownPublicDenominator !== undefined &&
+              item.ownPublicDenominator > 0;
+            const oppPrimaryRate = item.insufficientSample
+              ? '样本不足'
+              : usePubOpp
+                ? `${item.ownPublicRatePct!.toFixed(2)}%`
+                : item.metric.rate;
+            const oppPrimaryCi =
+              usePubOpp && item.ownPublicCiPct
+                ? `${item.ownPublicCiPct[0].toFixed(2)}% – ${item.ownPublicCiPct[1].toFixed(2)}%`
+                : item.metric.range95;
+            const oppCompMed = item.competitorMedianRatePct;
+            const oppDelta =
+              usePubOpp && oppCompMed !== null && oppCompMed !== undefined
+                ? Math.round((item.ownPublicRatePct! - oppCompMed) * 10) / 10
+                : null;
+            const oppCmpText =
+              oppDelta === null
+                ? ''
+                : Math.abs(oppDelta) <= 0.05
+                  ? '（与竞品中位持平）'
+                  : oppDelta > 0
+                    ? `（高于竞品 ${Math.abs(oppDelta).toFixed(1)}pp · 较好）`
+                    : `（低于竞品 ${Math.abs(oppDelta).toFixed(1)}pp · 较差）`;
+            return (
+              <>
+                <h3 style={{ margin: '0 0 6px', fontSize: 'var(--text-base)', fontWeight: 700, lineHeight: 1.45 }}>
+                  {item.title}
+                </h3>
+                <div className="finding-metric-inline" style={{ marginBottom: 4 }} title={metricTooltip}>
+                  <span className="finding-metric-big" style={{ color: 'var(--chart-blue-1)' }}>
+                    {oppPrimaryRate}
+                  </span>
+                  <span className="finding-metric-meta">
+                    {usePubOpp
+                      ? `本品公开好评 · ${item.ownPublicNumerator} / ${item.ownPublicDenominator} 条公开评论`
+                      : `${item.metric.rateLabel} · ${item.metric.numerator} / ${item.metric.denominator} 条可计数样本`}
+                    {!item.insufficientSample && isProductRole && ` · 95% 置信区间 ${oppPrimaryCi}`}
+                    {!isCsRole && oppCompMed !== null && oppCompMed !== undefined
+                      ? ` · ${item.competitorCount ? `${item.competitorCount} 款` : ''}竞品好评中位 ${oppCompMed.toFixed(2)}%${oppCmpText}`
+                      : ''}
+                    {!item.insufficientSample && !isOpsRole && !isCsRole && (
+                      <>
+                        {' · '}
+                        {item.metric.deltaWindowLabel ? `${item.metric.deltaWindowLabel} ` : ''}
+                        {item.metric.delta}
+                      </>
+                    )}
+                    {isCsRole && channelComposition && ` · 渠道构成：${channelComposition}`}
+                  </span>
+                </div>
+                {usePubOpp && item.ownPublicDenominator !== item.metric.denominator && (
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginBottom: 8 }}>
+                    全渠道参考：{item.metric.rate}（{item.metric.numerator} / {item.metric.denominator} 条可计数样本）
+                    {isProductRole && countableShort ? `（${countableShort}）` : ''}
+                  </div>
                 )}
-                {isCsRole
-                  ? channelComposition && ` · 渠道构成：${channelComposition}`
-                  : item.competitorPainRatePct !== null &&
-                    item.competitorPainRatePct !== undefined &&
-                    ` · 同期 ${item.competitorCount ?? ''} 款竞品该主题负面占比中位 ${item.competitorPainRatePct.toFixed(1)}%`}
-              </span>
-            </div>
-          </>
+              </>
+            );
+          })()
         )}
 
         {/* Layer 3: Representative quote (Boss concise Chinese-only with on-demand expand; 4-line clamp) */}

@@ -132,7 +132,7 @@ const QuoteCard: React.FC<{ q: ProductQuote }> = ({ q }) => {
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            style={{ padding: '2px 6px', fontSize: 11, minHeight: 22 }}
+            style={{ padding: '2px 6px', fontSize: 11, minHeight: 26 }}
             onClick={() => setExpanded((prev) => !prev)}
           >
             {expanded ? '收起全文' : '展开全文'}
@@ -1325,9 +1325,22 @@ export const ProductsPage: React.FC<Props> = ({
                                     (polState === 'weakness' && t.positive_count > t.negative_count) ||
                                     (polState === undefined && Boolean(t.is_polarized));
                                   if (isPure) {
+                                    const isDiff =
+                                      t.is_differentiated_advantage !== undefined
+                                        ? Boolean(t.is_differentiated_advantage)
+                                        : deltaPos != null && deltaPos > 0.05;
+                                    const badgeText =
+                                      t.selling_point_badge_cn ??
+                                      (p.is_own
+                                        ? isDiff
+                                          ? '纯净差异化优势'
+                                          : deltaPos != null
+                                            ? '纯净正向 · 未领先竞品'
+                                            : '纯净正向'
+                                        : '稳定好评卖点');
                                     return (
-                                      <span className="badge badge-success">
-                                        {p.is_own ? '纯净差异化优势' : '稳定好评卖点'}
+                                      <span className={`badge ${isDiff || !p.is_own ? 'badge-success' : 'badge-info'}`}>
+                                        {p.is_own ? badgeText : '稳定好评卖点'}
                                       </span>
                                     );
                                   }
@@ -2498,7 +2511,7 @@ export const ProductsPage: React.FC<Props> = ({
     const getVal = (item: ProductSummary, key: RankSortKey): number => {
       if (key === 'health_score') return item.health_score ?? -999;
       if (key === 'avg_rating') return item.avg_rating ?? -999;
-      if (key === 'samples') return item.samples ?? 0;
+      if (key === 'samples') return item.public_review_countable_samples ?? item.countable_samples ?? item.samples ?? 0;
       return item.nps_estimate ?? -999;
     };
     const primaryDiff = getVal(a, primaryKey) - getVal(b, primaryKey);
@@ -2865,7 +2878,18 @@ export const ProductsPage: React.FC<Props> = ({
                         {fmtHealth(p.health_score)}
                       </td>
                       <td className="mono">{fmtRating(p.avg_rating)}</td>
-                      <td className="mono">{p.countable_samples ?? p.samples}</td>
+                      <td
+                        className="mono"
+                        title={
+                          p.countable_samples &&
+                          p.public_review_countable_samples &&
+                          p.countable_samples !== p.public_review_countable_samples
+                            ? `公开已打标 ${p.public_review_countable_samples} 条（与竞品同口径）；全渠道已打标 ${p.countable_samples} 条`
+                            : undefined
+                        }
+                      >
+                        {p.public_review_countable_samples ?? p.countable_samples ?? p.samples}
+                      </td>
                       <td className="mono">{fmtNps(p.nps_estimate)}</td>
                       <td style={{ minWidth: 168 }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>

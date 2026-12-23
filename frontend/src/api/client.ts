@@ -22,7 +22,7 @@ export function isPrivateSourceDomain(domain?: string | null): boolean {
 }
 
 export interface DataLineageDataset {
-  dataset_code: string;
+  dataset_code?: string;
   label_cn: string;
   rows: number;
   source_category: 'calibrated_derived' | 'empirical_real';
@@ -35,7 +35,7 @@ export interface DataLineageMeta {
   debug_preview_active?: boolean;
   production_mode?: boolean;
   calibrated_domains: string[];
-  calibrated_codes: string[];
+  calibrated_codes?: string[];
   calibrated_datasets: DataLineageDataset[];
   real_datasets: DataLineageDataset[];
   empirical_voices_count: number;
@@ -279,6 +279,12 @@ export interface BaselineSnapshot {
   baseline_rate_pct: number | null;
   baseline_avg_rating: number | null;
   baseline_samples: number;
+  baseline_public_rate_pct?: number | null;
+  baseline_public_numerator?: number | null;
+  baseline_public_samples?: number | null;
+  baseline_all_channel_rate_pct?: number | null;
+  baseline_all_channel_numerator?: number | null;
+  baseline_all_channel_samples?: number | null;
   quote_ids?: string[];
   confirmed_cause_note?: string | null;
 }
@@ -1169,6 +1175,8 @@ export interface OverviewFinding {
   counter_quotes_exempt?: boolean;
   polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
   polarity_label_cn?: string;
+  is_differentiated_advantage?: boolean;
+  selling_point_badge_cn?: string;
   within_neg_rate_pct?: number;
   listing_compliant?: boolean;
   opportunity_score?: number;
@@ -1494,6 +1502,7 @@ export interface ProductSummary {
   top_strength: string | null;
   safety_alerts: number;
   safety_voice_count?: number;
+  public_review_countable_samples?: number;
   open_actions: number;
 }
 
@@ -1543,6 +1552,8 @@ export interface MatrixCell {
   mention_rate_pct?: number;
   delta_vs_comp_neg_pp?: number;
   delta_vs_comp_pos_pp?: number;
+  is_differentiated_advantage?: boolean;
+  selling_point_badge_cn?: string;
   ci_pct?: [number, number];
   tone?: 'ok' | 'warn' | 'bad';
   insufficient?: boolean;
@@ -1571,6 +1582,8 @@ export interface MatrixDimension {
   polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
   polarity_label_cn?: string;
   is_pure_advantage?: boolean;
+  is_differentiated_advantage?: boolean;
+  selling_point_badge_cn?: string;
   is_polarized?: boolean;
   has_competitor_data?: boolean;
   comp_nonzero_count?: number;
@@ -1636,6 +1649,8 @@ export interface ProductThemeRow {
   polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
   polarity_label_cn?: string;
   is_pure_advantage?: boolean;
+  is_differentiated_advantage?: boolean;
+  selling_point_badge_cn?: string;
   is_polarized?: boolean;
   samples: number;
   total_countable?: number;

@@ -237,9 +237,15 @@ def run_report_publish_self_checks_v12(
                     mixed_fail = True
                     mixed_detail = f"第 2 段分母 {den_v} 混入了竞品样本（应为本品 {exp_n}）"
                     break
-                if den_v > exp_n and not str(ft.get("caliber") or "").startswith("workspace_"):
+                caliber_s = str(ft.get("caliber") or "")
+                max_own_n = (
+                    int(ctx["expected_own_public_samples"])
+                    if caliber_s == "own_rated_public_reviews" and ctx.get("expected_own_public_samples")
+                    else exp_n
+                )
+                if den_v > max_own_n and not caliber_s.startswith("workspace_"):
                     mixed_fail = True
-                    mixed_detail = f"第 2 段分母 {den_v} 超过本品样本上限 {exp_n}"
+                    mixed_detail = f"第 2 段分母 {den_v} 超过本品样本上限 {max_own_n}"
                     break
     _add("R1_NO_OWN_COMP_MIX", "本品/竞品混算阻断", not mixed_fail, mixed_detail)
 
@@ -362,21 +368,49 @@ def run_report_publish_self_checks_v12(
             comp_detail = f"第 4 段竞品对标未采用公开评论同口径：{sec4.get('对标口径')}"
     _add("R4_COMPETITOR_MEDIAN_PUBLIC", "竞品中位数合规阻断", comp_ok, comp_detail)
 
-    # Check 5: Non-empty quantitative executive summary (strict v12 NEVER exempts "暂无结论" / "尚未接入")
+    # Check 5: Non-empty quantitative executive summary with concrete named topic/opportunity/site/competitor (Stage 1-14)
     has_quant = bool(re.search(r"\d", summary_str))
     has_substance = (not strict_v12) or is_unconnected or (len(summary_str) >= 24)
     has_empty_conclusion = strict_v12 and ("暂无结论" in summary_str or "所需数据源尚未接入" in summary_str)
+    has_concrete_subject = True
+    if strict_v12 and not is_unconnected:
+        concrete_tokens: List[str] = []
+        for f in findings_list:
+            if isinstance(f, Mapping):
+                for fk in ("name", "title_cn", "metric_label"):
+                    fv = str(f.get(fk) or "").strip()
+                    if fv and fv != "核心指标":
+                        concrete_tokens.append(fv)
+        for th in (sec3.get("themes_by_volume") or [])[:10]:
+            if isinstance(th, Mapping) and th.get("name_cn"):
+                concrete_tokens.append(str(th["name_cn"]))
+        dm = sec3.get("template_deep_module") if isinstance(sec3.get("template_deep_module"), Mapping) else {}
+        for lk in ("selling_points", "controversy_topics", "quality_themes", "competitor_rankings", "sites"):
+            for item_dm in (dm.get(lk) or []):
+                if isinstance(item_dm, Mapping):
+                    for kk in ("theme_name", "title", "country_code"):
+                        if item_dm.get(kk):
+                            concrete_tokens.append(str(item_dm[kk]))
+        has_quoted_topic = bool(re.search(r"「[^」]{2,}」", summary_str))
+        has_named_entity = any(tok in summary_str for tok in concrete_tokens if len(tok) >= 2)
+        has_concrete_subject = has_quoted_topic or has_named_entity
     is_hollow = (
         (not summary_str)
         or (summary_str in _HOLLOW_SUMMARY_EXACT)
         or has_empty_conclusion
-        or (not is_unconnected and (not has_quant or not has_substance))
+        or (not is_unconnected and (not has_quant or not has_substance or not has_concrete_subject))
     )
     _add(
         "R5_NON_EMPTY_QUANT_SUMMARY",
         "空心结论阻断",
         not is_hollow,
-        "第 1 段结论摘要包含量化核心发现与主题判断" if not is_hollow else f"第 1 段摘要为空泛模板套话或缺少量化结论：{summary_str[:48]}",
+        "第 1 段结论摘要包含具体主题/机会名称与量化核心发现"
+        if not is_hollow
+        else (
+            f"第 1 段摘要缺少具体主题、机会或对标对象名称：{summary_str[:48]}"
+            if (strict_v12 and not is_unconnected and has_quant and has_substance and not has_concrete_subject)
+            else f"第 1 段摘要为空泛模板套话或缺少量化结论：{summary_str[:48]}"
+        ),
     )
 
     # Check 6: Non-empty action package (and MUST include a P0 action when active P0 safety risk exists)
@@ -1090,10 +1124,12 @@ def _execute_and_publish_report(
             comp_w = float(raw_c.get("competitor_weakness", opp["dissatisfaction_rate"]))
             mkt_g = float(raw_c.get("market_growth", 0.5))
             feas = float(raw_c.get("feasibility", 0.7))
+            dissat_n = int(round(float(ft.get("numerator") or 0)))
+            tot_n = int(round(float(ft.get("denominator") or 0)))
             breakdown_cn = (
                 f"综合机会分 {opp['composite_score']:.1f}（{tier_cn}）· "
-                f"需求缺口 {opp['demand_gap'] * 100:.0f}% / 不满率 {opp['dissatisfaction_rate'] * 100:.1f}% / "
-                f"竞品短板 {comp_w * 100:.1f}% / 增长 {mkt_g * 100:.0f}% / 可行性 {feas * 100:.0f}%"
+                f"主题内不满 {dissat_n}/{tot_n} 条（{opp['dissatisfaction_rate'] * 100:.1f}%，分母为本品+竞品该主题去重提及条数）· "
+                f"需求缺口 {opp['demand_gap'] * 100:.0f}% / 竞品短板 {comp_w * 100:.1f}% / 增长 {mkt_g * 100:.0f}% / 可行性 {feas * 100:.0f}%"
             )
             key_findings.append(
                 {
@@ -1101,7 +1137,7 @@ def _execute_and_publish_report(
                     "opportunity_id": opp["opportunity_id"],
                     "name": opp["name"],
                     "title_cn": f"#{opp['rank']} {opp['name']}（{tier_cn}）",
-                    "metric_label": f"{opp['name']} · 不满占比",
+                    "metric_label": f"{opp['name']} · 主题内不满占比（本品+竞品去重提及）",
                     "score_breakdown_cn": breakdown_cn,
                     "composite_score": opp["composite_score"],
                     "tier": opp["tier"],
@@ -1120,10 +1156,22 @@ def _execute_and_publish_report(
                     }
                 )
         if not summary_text:
-            summary_text = (
-                f"共识别 {len(opp_res['opportunities'])} 个新品改良与差异化机会，"
-                f"其中 {opp_res['n1_expansion_count']} 个具备跨站点扩张潜质。"
+            top3 = opp_res["opportunities"][:3]
+            top3_str = "、".join(
+                f"「{o['name']}」（综合 {o['composite_score']:.1f} 分，主题内不满 {o['dissatisfaction_rate'] * 100:.1f}% · "
+                f"{int(round(float(o['five_tuple'].get('numerator') or 0)))}/{int(round(float(o['five_tuple'].get('denominator') or 0)))} 条）"
+                for o in top3
             )
+            if top3_str:
+                summary_text = (
+                    f"共识别 {len(opp_res['opportunities'])} 个新品改良与差异化机会（分母为本品与竞品该主题去重提及条数），"
+                    f"其中 {opp_res['n1_expansion_count']} 个具备跨站点扩张潜质；排名前三为：{top3_str}。"
+                )
+            else:
+                summary_text = (
+                    f"共识别 {len(opp_res['opportunities'])} 个新品改良与差异化机会，"
+                    f"其中 {opp_res['n1_expansion_count']} 个具备跨站点扩张潜质。"
+                )
     elif template_code == 3:
         nps_res = compute_calibrated_nps(
             star_counts=payload.get("star_counts") or {5: 60, 4: 20, 3: 10, 2: 5, 1: 5},

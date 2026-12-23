@@ -351,7 +351,7 @@ def validate_translation_zh(
             reasons.append("missing_chinese")
         if "\\n" in zh:
             reasons.append("literal_newline")
-        if zh.rstrip().endswith(("…", "……", "...")) and not orig.rstrip().endswith(("..", "...", "…")):
+        if zh.rstrip().endswith(("…", "……", "...")) and not orig.rstrip().endswith(("...", "…")):
             reasons.append("pseudo_truncated")
         if len(orig_clean) >= 400 and len(zh_clean) < max(40, int(len(orig_clean) * 0.18)):
             reasons.append("suspiciously_short_summary")

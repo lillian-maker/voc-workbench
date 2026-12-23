@@ -175,3 +175,70 @@ def list_datasets() -> List[Dict[str, object]]:
         }
         for s in DATASET_REGISTRY
     ]
+
+
+_PUBLIC_DATASET_SLUGS: Dict[str, str] = {
+    "D01": "amazon_public_reviews",
+    "D02": "walmart_public_reviews",
+    "D03": "shopify_public_reviews",
+    "D06": "reddit_social_discussions",
+    "D08": "amazon_public_qa",
+    "D09": "store_orders_summary",
+    "D10": "store_returns_detail",
+    "D11": "shopify_store_reviews",
+    "D13": "store_ads_search_terms",
+    "D16": "amazon_seller_feedback",
+    "D17": "amazon_buyer_messages",
+    "D18": "support_tickets_and_qa",
+    "D26": "brand_ads_search_terms",
+    "D34": "ai_search_visibility",
+}
+
+_PUBLIC_OWNER_CN: Dict[str, str] = {
+    "DIH": "公开数据采集",
+    "workbench_connector": "平台只读连接器",
+    "seller_upload": "商家 CSV 上传",
+    "ad_growth": "广告数据同步",
+    "workbench_n10": "AI 搜索监测",
+}
+
+_PUBLIC_STATUS_CN: Dict[str, str] = {
+    "implemented": "已支持",
+    "csv_fallback": "支持 CSV 导入",
+    "pending_dih": "公开采集接入中",
+    "not_collected_in_test": "暂不采集",
+    "snapshot_degraded": "支持报表导入",
+}
+
+_PUBLIC_DESCRIPTION_CN: Dict[str, str] = {
+    "D01": "添加监测商品后自动采集本品与竞品的公开商品评论与商品属性。",
+    "D02": "支持链接解析与商品建档，公开评论采集通道接入中。",
+    "D03": "支持独立站商品评论脱敏同步。",
+    "D06": "采集站外社区公开讨论，无需店铺授权。",
+    "D08": "当前优先基于自家客服售前咨询识别高频购买顾虑。",
+    "D09": "支持后台导出订单汇总 CSV 脱敏上传或通过独立站只读同步。",
+    "D10": "支持后台导出退货原因 CSV 脱敏上传或通过独立站只读同步。",
+    "D11": "支持独立站评论只读同步并在入库前自动脱敏。",
+    "D13": "支持广告搜索词报表导入，对照评论痛点识别转化预期差。",
+    "D16": "支持卖家反馈 CSV 脱敏上传与分析。",
+    "D17": "支持专属邮件转发中继与客服工具只读同步，不保存买家联系信息。",
+    "D18": "覆盖自家售前咨询与售后客服工单，入库前自动脱敏。",
+    "D26": "支持品牌广告搜索词报表导入与转化分析。",
+    "D34": "配置主流 AI 平台固定提问跑测后监测品牌提及与引用位次。",
+}
+
+
+def list_public_datasets() -> List[Dict[str, object]]:
+    """Seller-facing dataset catalog with zero internal codes (D01-D34, DIH, module paths)."""
+    return [
+        {
+            "dataset_key": _PUBLIC_DATASET_SLUGS.get(s.dataset_code, s.category),
+            "name_cn": s.name_cn.replace("（5 个端点）", "").replace("（AD-Growth / Amazon Ads）", "").replace("（N10）", ""),
+            "category": s.category,
+            "owner_label_cn": _PUBLIC_OWNER_CN.get(s.owner_system, "工作台数据接入"),
+            "status": s.status,
+            "status_cn": _PUBLIC_STATUS_CN.get(s.status, "接入中"),
+            "description_cn": _PUBLIC_DESCRIPTION_CN.get(s.dataset_code, s.name_cn),
+        }
+        for s in DATASET_REGISTRY
+    ]

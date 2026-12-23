@@ -376,7 +376,7 @@ class PrdV12FoundationTests(unittest.TestCase):
                 "title": "月度 NPS 与竞品对标报告",
                 "template_code": 3,
                 "sections": {
-                    "结论摘要": {"summary": "本品公开评论 38 条，综合估算 NPS 为 -26.3，首要风险负面提及率 14.58%。"},
+                    "结论摘要": {"summary": "本品公开评论 38 条，综合估算 NPS 为 -26.3，首要风险「核心功能失效与故障」负面提及率 14.58%。"},
                     "关键发现与数据口径": {
                         "own_total_samples": 48,
                         "own_unique_labeled_samples": 48,

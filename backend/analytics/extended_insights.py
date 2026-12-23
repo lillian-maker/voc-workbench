@@ -279,19 +279,37 @@ def build_lineage_context(
 
 
 def serialize_lineage_for_api(ctx: Mapping[str, Any]) -> Dict[str, Any]:
-    """Return JSON-serializable lineage metadata for frontend display."""
-    return {
+    """Return JSON-serializable lineage metadata for frontend display without leaking internal dataset codes."""
+    debug_active = bool(ctx.get("debug_preview_active"))
+
+    def _clean_ds_list(items: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+        cleaned: List[Dict[str, Any]] = []
+        for ds in items:
+            entry: Dict[str, Any] = {
+                "label_cn": str(ds.get("label_cn") or "业务数据源"),
+                "rows": int(ds.get("rows") or 0),
+                "source_category": str(ds.get("source_category") or "empirical_real"),
+                "domains": list(ds.get("domains") or []),
+            }
+            if debug_active and ds.get("dataset_code"):
+                entry["dataset_code"] = str(ds["dataset_code"])
+            cleaned.append(entry)
+        return cleaned
+
+    out: Dict[str, Any] = {
         "has_calibrated_derived": bool(ctx.get("has_calibrated_derived")),
         "active_mode": str(ctx.get("active_mode") or "real_only"),
-        "debug_preview_active": bool(ctx.get("debug_preview_active")),
+        "debug_preview_active": debug_active,
         "calibrated_domains": sorted(ctx.get("calibrated_domains") or ()),
-        "calibrated_codes": sorted(ctx.get("calibrated_codes") or ()),
-        "calibrated_datasets": list(ctx.get("calibrated_datasets") or []),
-        "real_datasets": list(ctx.get("real_datasets") or []),
+        "calibrated_datasets": _clean_ds_list(ctx.get("calibrated_datasets") or ()),
+        "real_datasets": _clean_ds_list(ctx.get("real_datasets") or ()),
         "empirical_voices_count": int(ctx.get("empirical_voices_count") or 0),
         "calibrated_voices_count": int(ctx.get("calibrated_voices_count") or 0),
         "notice_cn": ctx.get("notice_cn"),
     }
+    if debug_active:
+        out["calibrated_codes"] = sorted(ctx.get("calibrated_codes") or ())
+    return out
 
 
 def apply_data_mode_to_voices(

@@ -61,6 +61,8 @@ export interface FindingItem {
   counterQuotesExempt?: boolean;
   polarityState?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
   polarityLabelCn?: string;
+  isDifferentiatedAdvantage?: boolean;
+  sellingPointBadgeCn?: string;
   withinNegRatePct?: number;
   listingCompliant?: boolean;
   opportunityScore?: number;
@@ -87,6 +89,7 @@ export interface FindingItem {
   subIssues?: { label: string; count: number }[];
   competitorCount?: number | null;
   competitorMedianRatePct?: number | null;
+  deltaVsCompPp?: number | null;
   competitorPainRatePct?: number | null;
   competitorPainQuotes?: OriginalQuote[];
   totalQuotesCount?: number;

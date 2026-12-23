@@ -106,7 +106,7 @@ export const ConnectorsPage: React.FC<Props> = ({
   const [disconnectTarget, setDisconnectTarget] = useState<PlatformConnection | null>(null);
   const [deleteData, setDeleteData] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
-  const [datasetCode, setDatasetCode] = useState('D10');
+  const [datasetCode, setDatasetCode] = useState('amazon_returns');
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
@@ -134,6 +134,9 @@ export const ConnectorsPage: React.FC<Props> = ({
     if (u.data && !u.kind) {
       setUploadsFailure(null);
       setDatasets(u.data.datasets);
+      if (u.data.datasets.length > 0 && !u.data.datasets.some((d) => d.dataset_code === datasetCode)) {
+        setDatasetCode(u.data.datasets[0].dataset_code);
+      }
       setUploads(u.data.uploads);
       setHiddenCalibratedUploadsCount(u.data.hidden_calibrated_uploads_count ?? 0);
     } else {

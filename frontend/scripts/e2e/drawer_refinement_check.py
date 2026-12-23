@@ -103,7 +103,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     and "电池续航" not in sub_text
                     and "安全风险置顶" not in header_sub_text
                     and "硬件/人身安全置顶" not in header_sub_text
-                    and "公开评论差于竞品中位 +2.6pp" in header_sub_text,
+                    and ("高于竞品 2.6pp" in header_sub_text or "公开评论差于竞品中位 +2.6pp" in header_sub_text),
                     f"sub={sub_text.replace(chr(10), ' ')} | subtitle={header_sub_text}",
                 )
 
