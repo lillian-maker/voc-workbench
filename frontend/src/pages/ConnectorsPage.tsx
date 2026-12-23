@@ -352,11 +352,11 @@ export const ConnectorsPage: React.FC<Props> = ({
     .filter((p) => p.platform === 'amazon_ads')
     .reduce((acc, p) => acc + (p.structured_rows || 0), 0);
 
-  // Unified 7-source coverage items (merges old 2/4 core + 1/3 extended into ONE single coverage bar — Wireframe 08)
+  // Unified 7-source coverage items — strictly maps 7 independent data sources (NEVER double-count Zendesk subset as Q&A!)
   const unifiedCoverageItems = [
-    { key: 'public_reviews', label: '公开评论', ready: publicReviewTotal > 0 || socialCount > 0 },
+    { key: 'public_reviews', label: '公开评论', ready: publicReviewTotal > 0 },
+    { key: 'social_reddit', label: '社区讨论（Reddit）', ready: socialCount > 0 },
     { key: 'tickets', label: '客服工单', ready: supportTotal > 0 },
-    { key: 'qa', label: '站内售前问答', ready: Boolean(extendedScenarios?.qa?.connected) },
     { key: 'orders_returns', label: '订单与退货', ready: ownedCommerceTotal > 0 },
     { key: 'ads', label: '广告搜索词', ready: adsRows > 0 },
     { key: 'logistics', label: '物流与破损', ready: Boolean(extendedScenarios?.logistics?.connected) },
@@ -1002,10 +1002,10 @@ export const ConnectorsPage: React.FC<Props> = ({
                             {item.key === 'logistics' && (
                               <button
                                 type="button"
-                                className="btn btn-ghost btn-sm"
+                                className="btn btn-secondary btn-sm"
                                 onClick={() => setSamplePreviewKey('logistics')}
                               >
-                                查看示例效果
+                                查看示例效果 →
                               </button>
                             )}
                           </div>

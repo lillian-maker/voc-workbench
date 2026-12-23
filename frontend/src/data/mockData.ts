@@ -59,7 +59,7 @@ export interface FindingItem {
   isBrandCompliance?: boolean;
   shortName?: string;
   counterQuotesExempt?: boolean;
-  polarityState?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
+  polarityState?: 'pure_advantage' | 'watch_positive' | 'polarized' | 'weakness' | 'neutral';
   polarityLabelCn?: string;
   isDifferentiatedAdvantage?: boolean;
   sellingPointBadgeCn?: string;

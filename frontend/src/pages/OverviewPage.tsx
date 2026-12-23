@@ -9,7 +9,7 @@ import {
   ROLES,
 } from '../data/mockData';
 import { findingFromApi } from '../data/findings';
-import { fmtNps } from '../data/format';
+import { fmtNps, formatLocalDateTime } from '../data/format';
 import {
   getOverview,
   getProducts,
@@ -29,6 +29,7 @@ import { LENS_KEY, trackEvent } from '../api/events';
 import { clearAnnouncements } from '../a11y/announce';
 import { ContextBar, hasActiveContextFilters } from '../components/ContextBar';
 import { DataLineageBar } from '../components/DataLineageBar';
+import { ExpandableQuoteText } from '../components/ExpandableQuoteText';
 import { InfoPopover } from '../components/InfoPopover';
 import { LiveActionList } from '../components/LiveActionList';
 import { formatComparisonDelta, MetricCompare } from '../components/MetricCompare';
@@ -47,7 +48,7 @@ interface Props {
 
 function fmtShortTime(iso?: string | null): string {
   if (!iso) return '刚刚';
-  return iso.replace('T', ' ').slice(5, 16);
+  return formatLocalDateTime(iso, { short: true }) || '刚刚';
 }
 
 function compactSourceName(name: string): string {
@@ -285,6 +286,14 @@ export const OverviewPage: React.FC<Props> = ({
     return [...activeFindings.filter((f) => f.layer === 'urgent')].sort((a, b) => {
       if (a.isSafety && !b.isSafety) return -1;
       if (!a.isSafety && b.isSafety) return 1;
+      if (role === '老板') {
+        const pr = priRank(a.priority) - priRank(b.priority);
+        if (pr !== 0) return pr;
+        const aPub = a.ownPublicNumerator ?? a.metric.numerator;
+        const bPub = b.ownPublicNumerator ?? b.metric.numerator;
+        if (bPub !== aPub) return bPub - aPub;
+        if (b.metric.numerator !== a.metric.numerator) return b.metric.numerator - a.metric.numerator;
+      }
       if (role === '产品') {
         const pr = priRank(a.priority) - priRank(b.priority);
         if (pr !== 0) return pr;
@@ -342,9 +351,18 @@ export const OverviewPage: React.FC<Props> = ({
   const allOppSorted = useMemo(() => {
     const rawOpps = activeFindings.filter((f) => f.layer === 'opportunity');
     const opsFiltered = role === '运营' ? rawOpps.filter((f) => f.listingCompliant !== false) : rawOpps;
-    return [...opsFiltered].sort((a, b) => {
-      if (a.roleOrder[role] !== b.roleOrder[role]) return a.roleOrder[role] - b.roleOrder[role];
-      return (b.opportunityScore ?? 0) - (a.opportunityScore ?? 0);
+    // P0-1: Exclude items that lag below competitor median ("观察（低于竞品）· 较差") from Overview opportunity focus rail
+    const nonLagging = opsFiltered.filter((f) => {
+      if (f.competitorMedianRatePct === null || f.competitorMedianRatePct === undefined) return true;
+      const ownPos = f.ownPublicRatePct ?? f.metric.ratePct;
+      const cmp = formatComparisonDelta(ownPos, f.competitorMedianRatePct, { higherIsBetter: true });
+      return !cmp?.isWorse;
+    });
+    return [...nonLagging].sort((a, b) => {
+      if ((b.opportunityScore ?? 0) !== (a.opportunityScore ?? 0)) {
+        return (b.opportunityScore ?? 0) - (a.opportunityScore ?? 0);
+      }
+      return a.roleOrder[role] - b.roleOrder[role];
     });
   }, [activeFindings, role]);
 
@@ -1168,7 +1186,14 @@ export const OverviewPage: React.FC<Props> = ({
           </button>
         </div>
 
-        {quoteLine && <div className="risk-row-quote">“{quoteLine}”</div>}
+        {quoteLine && (
+          <ExpandableQuoteText
+            text={quoteLine}
+            lines={2}
+            collapseThreshold={WORKBENCH_CONFIG.quoteCollapseChars.compactRow}
+            className="risk-row-quote"
+          />
+        )}
       </article>
     );
   };
@@ -1250,7 +1275,14 @@ export const OverviewPage: React.FC<Props> = ({
           extraRefText={extraRef}
         />
 
-        {quoteLine && <div className="opp-compact-quote">“{quoteLine}”</div>}
+        {quoteLine && (
+          <ExpandableQuoteText
+            text={quoteLine}
+            lines={3}
+            collapseThreshold={WORKBENCH_CONFIG.quoteCollapseChars.compactCard}
+            className="opp-compact-quote"
+          />
+        )}
 
         <div className="opp-compact-footer">
           <span className="opp-compact-who" title={cardFooterTarget(item)}>

@@ -28,6 +28,7 @@ from ..core.voc_config import (
     REGULAR_RISK_CONFIG,
     localize_carrier,
     localize_factory,
+    theme_risk_name,
 )
 from .applications import compute_calibrated_nps, compute_logistics_and_batch_rr, compute_marketing_matrix
 from .sound_base import wilson_ci
@@ -439,7 +440,8 @@ def build_extended_scenarios(
         ),
     }
 
-    # 2. Pre-purchase Q&A (source_domain='qa' OR service_ticket with journey_node='pre_purchase_qa')
+    # 2. Pre-purchase Q&A: ONLY true independent Q&A channel (`source_domain='qa'`) marks `connected=True`;
+    # pre-purchase Zendesk tickets are reported as supplementary context without double-counting Zendesk as a second source.
     public_qa = [v for v in eff_voices if str(v.get("source_domain") or "").lower() == "qa"]
     ticket_qa = [
         v
@@ -448,23 +450,32 @@ def build_extended_scenarios(
         and str(v.get("journey_node") or "").lower() in ("pre_purchase_qa", "pre_purchase", "qa")
     ]
     total_qa = len(public_qa) + len(ticket_qa)
-    qa_connected = total_qa > 0
-    qa_is_cal = ("qa" in cal_domains and len(public_qa) > 0 and len(ticket_qa) == 0)
+    qa_connected = len(public_qa) > 0
+    qa_is_cal = ("qa" in cal_domains and len(public_qa) > 0)
     qa_obj = {
         "connected": qa_connected,
+        "public_qa_connected": qa_connected,
         "is_calibrated": bool(qa_connected and qa_is_cal),
         "total_questions": total_qa,
         "public_qa_count": len(public_qa),
         "pre_purchase_ticket_count": len(ticket_qa),
-        "headline": f"已收集 {total_qa} 条售前问答" if qa_connected else "未接入",
+        "headline": (
+            f"已接入 {len(public_qa)} 条站内公开问答"
+            if qa_connected
+            else (f"未接入（已从客服工单识别 {len(ticket_qa)} 条售前咨询）" if ticket_qa else "未接入")
+        ),
         "detail": (
             (
-                f"其中自家客服售前工单 {len(ticket_qa)} 条"
-                + (f" + 站内公开问答 {len(public_qa)} 条" if public_qa else "（站内竞品 Q&A 暂未采集）")
-                + "；可直达查数页或报告 #5 查看售前顾虑与卖点缺口。"
+                f"已接入站内公开问答 {len(public_qa)} 条"
+                + (f"（另含客服工单售前咨询 {len(ticket_qa)} 条）" if ticket_qa else "")
+                + "；可直达查数页或《卖点矩阵与 Listing 优化包》查看售前顾虑与卖点缺口。"
             )
             if qa_connected
-            else "接入站内问答或标有售前咨询的客服工单后自动聚合高频顾虑"
+            else (
+                f"站内独立问答源尚未接入；当前已从客服工单中辅助识别 {len(ticket_qa)} 条售前咨询，可前往查数页查看或结合《卖点矩阵与 Listing 优化包》补齐 FAQ。"
+                if ticket_qa
+                else "接入站内商品问答源后自动聚合高频下单前顾虑"
+            )
         ),
     }
 
@@ -526,7 +537,7 @@ def build_extended_scenarios(
         ),
         "detail": (
             " · ".join(f"{p['label']} {p['rate_pct']:.1f}%" for p in platform_rates[:4])
-            + "（30 问 × 4 平台 × 3 轮多数决，完整明细见报告 #8）"
+            + "（30 问 × 4 平台 × 3 轮多数决，完整明细见《AI 搜索口碑可见度报告》）"
             if ai_connected and platform_rates
             else "配置主流 AI 平台固定提问跑测后自动监测品牌提及与引用位次"
         ),
@@ -616,8 +627,12 @@ def build_product_extended_diagnostics(
                 elif sent == "negative":
                     neg_themes[tid] += 1
         # PRD 5.3 B Tab 4 / P2-07: strictly filter out generic emotional buckets (e.g. THM-ME-10)
-        # when picking concrete product attribute strengths per country.
-        concrete_pos = [(tid, cnt) for tid, cnt in pos_themes.most_common() if tid not in GENERIC_EMOTION_THEMES]
+        # AND negative-dominated themes when picking concrete product attribute strengths per country.
+        concrete_pos = [
+            (tid, cnt)
+            for tid, cnt in pos_themes.most_common()
+            if tid not in GENERIC_EMOTION_THEMES and cnt >= neg_themes.get(tid, 0)
+        ]
         top_pos_tid = concrete_pos[0][0] if concrete_pos else None
         top_neg_tid = neg_themes.most_common(1)[0][0] if neg_themes else None
         country_comparison.append(
@@ -636,7 +651,7 @@ def build_product_extended_diagnostics(
                 ),
                 "top_positive_count": pos_themes[top_pos_tid] if top_pos_tid else 0,
                 "top_negative_theme": (
-                    str(_CORE_THEMES_BY_ID.get(top_neg_tid, {}).get("name_cn") or top_neg_tid)
+                    theme_risk_name(top_neg_tid, str(_CORE_THEMES_BY_ID.get(top_neg_tid, {}).get("name_cn") or top_neg_tid))
                     if top_neg_tid
                     else None
                 ),
@@ -766,11 +781,86 @@ def build_product_extended_diagnostics(
             over_promises.sort(key=lambda x: (-x["negative_rate_pct"], -x["mentions"]))
             listing_gaps.sort(key=lambda x: (-x["positive_rate_pct"], -x["mentions"]))
 
+    # Empirical real-review Listing selling-point pain diagnostics when no calibrated/uploaded listing pack is active
+    # (100% real multi-country reviews matched against core product capability concepts from product title/category)
+    empirical_listing_derived = False
+    if not listing_claims and len(reviews_only) >= 15:
+        prod_title_low = f"{product.get('title') or ''} {product.get('category') or ''}".lower()
+        empirical_specs = (
+            ("wash_clean_spray", "清洗洁净与喷淋冲刷", "Automatic Wash & High-Pressure Spray Cleaning", ("wash", "clean", "spray", "washer", "bottle"), ("THM-PQ-05",), ("clean", "wash", "spray", "residue", "spotless", "film", "dirty", "sauber", "propre", "清洗", "干净", "残渍")),
+            ("dry_hepa", "烘干除湿与无菌存放", "HEPA Sterile Drying & Storage", ("dry", "dryer", "steril", "hepa", "washer"), ("THM-PQ-05", "THM-ME-03"), ("dry", "wet", "droplet", "moisture", "condensation", "hepa", "trock", "séch", "烘干", "水珠", "潮湿")),
+            ("steam_sterilize", "高温蒸汽消毒与安全材质", "Steam Sterilization & Baby-Safe Materials", ("steril", "steam", "bottle", "baby", "warmer"), ("THM-PQ-03", "THM-PQ-01"), ("steril", "steam", "smell", "odor", "plastic", "heat", "dampf", "vapeur", "消毒", "蒸汽", "异味")),
+            ("countertop_fit", "台面尺寸与配件空间适配", "Countertop Footprint & Bottle/Pump Compatibility", ("washer", "steril", "bottle", "warmer", "compact", "pro"), ("THM-UD-06", "THM-UD-08"), ("fit", "size", "counter", "cabinet", "tall", "space", "compact", "pump", "platz", "尺寸", "空间", "适配")),
+            ("rapid_time_saver", "快速清洗与省时解放双手", "Rapid Cycle & Daily Time Saver", ("washer", "steril", "bottle", "pro", "warmer"), ("THM-UD-03", "THM-UD-01", "THM-UD-04"), ("rapid", "quick", "fast", "minute", "19", "time", "easy", "simple", "schnell", "rapide", "省时", "快洗", "操作")),
+            ("durability_build", "整机耐用性与长期可靠性", "Long-Term Durability & Build Quality", ("washer", "steril", "bottle", "pro", "warmer"), ("THM-PQ-06", "THM-PQ-10"), ("broke", "crack", "leak", "last", "month", "year", "rust", "deteriorat", "durable", "耐用", "开裂", "漏水")),
+        )
+        matched_specs = [sp for sp in empirical_specs if any(t in prod_title_low for t in sp[3])] or list(empirical_specs[:4])
+        for cc, c_revs in sorted(by_country.items(), key=lambda kv: -len(kv[1])):
+            if len(c_revs) < 10:
+                continue
+            for sp_key, sp_cn, sp_en, _, thm_ids, kw_list in matched_specs:
+                mentions = pos_m = neg_m = 0
+                for v in c_revs:
+                    vid = str(v["voice_id"])
+                    txt = str(v.get("content_redacted") or "").lower()
+                    v_lbs = lbls_by_vid.get(vid, [])
+                    hit_lbls = [lb for lb in v_lbs if str(lb["theme_id"]) in thm_ids]
+                    hit_kw = any(k in txt for k in kw_list)
+                    if not hit_lbls and not hit_kw:
+                        continue
+                    mentions += 1
+                    if hit_lbls:
+                        sents = {str(lb.get("sentiment") or "").lower() for lb in hit_lbls}
+                        if "negative" in sents:
+                            neg_m += 1
+                        elif "positive" in sents:
+                            pos_m += 1
+                    elif v.get("rating") is not None:
+                        rv = float(v["rating"])
+                        if rv <= 2.5:
+                            neg_m += 1
+                        elif rv >= 4.0:
+                            pos_m += 1
+                if mentions < 3:
+                    continue
+                neg_pct_cell = round((neg_m / mentions) * 100.0, 1)
+                pos_pct_cell = round((pos_m / mentions) * 100.0, 1)
+                men_pct_cell = round((mentions / len(c_revs)) * 100.0, 1)
+                primary_tid = thm_ids[0]
+                cell_obj = {
+                    "country_code": cc,
+                    "selling_point_key": sp_key,
+                    "selling_point_label": sp_en,
+                    "selling_point_cn": sp_cn,
+                    "theme_id": primary_tid,
+                    "mentions": mentions,
+                    "negative_mentions": neg_m,
+                    "positive_mentions": pos_m,
+                    "total_reviews": len(c_revs),
+                    "mention_rate_pct": men_pct_cell,
+                    "positive_rate_pct": pos_pct_cell,
+                    "negative_rate_pct": neg_pct_cell,
+                    "listing_prominence": 0.85,
+                    "handoff_target": "商品卖点与内容策划专家",
+                }
+                if neg_pct_cell >= 15.0 and neg_m >= 2:
+                    over_promises.append(cell_obj)
+                elif pos_pct_cell >= 70.0 and pos_m >= 3:
+                    listing_gaps.append(cell_obj)
+        over_promises.sort(key=lambda x: (-x["negative_rate_pct"], -x["mentions"]))
+        listing_gaps.sort(key=lambda x: (-x["positive_rate_pct"], -x["mentions"]))
+        empirical_listing_derived = bool(over_promises or listing_gaps)
+
     listing_diagnostics = {
-        "available": bool(listing_claims and (over_promises or listing_gaps)),
-        "over_promises": over_promises[:8],
-        "listing_gaps": listing_gaps[:8],
-        "is_calibrated": bool(lp_is_cal or d23_is_cal),
+        "available": bool((listing_claims and (over_promises or listing_gaps)) or empirical_listing_derived),
+        "over_promises": over_promises[:12],
+        "listing_gaps": listing_gaps[:12],
+        "is_calibrated": bool((not empirical_listing_derived) and (lp_is_cal or d23_is_cal)),
+        "source_note_cn": (
+            "基于各站点真实公开评论与商品核心卖点维度自动诊断（上传多站点详情页五点表后可进一步对照文案凸显度）"
+            if empirical_listing_derived
+            else None
+        ),
     }
 
     # ---- 3. Production Batch RR Anomalies (D27 + fulfillment/return) ----

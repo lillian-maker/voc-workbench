@@ -91,20 +91,20 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     f"steps={step_texts} | tabs={tab_texts}",
                 )
 
-                # Task 2: Strict sub-issue filtering (zero positive leak in P0) + deduplicated P0 header subtitle
-                sub_text = dlg.locator("[data-testid=drawer-sub-issues]").inner_text()
+                # Task 2: Strict sub-issue filtering (zero positive leak in P0; P1-7 <5 voices suppresses sub-clusters) + deduplicated P0 header subtitle
+                sub_box_p0 = dlg.locator("[data-testid=drawer-sub-issues]")
+                sub_text = sub_box_p0.inner_text() if sub_box_p0.count() > 0 else ""
+                dlg_full_p0 = dlg.inner_text()
                 header_sub_text = dlg.locator("[data-testid=drawer-header-subtitle]").inner_text()
                 runner.check(
-                    "任务 2.1（子问题防串台 + 副标题去重）：P0 仅显示「电气发烫 / 过热冒烟」，且副标题无重复「安全风险置顶 / 硬件/人身安全置顶」",
-                    "高频具体子问题拆解" in sub_text
-                    and "电气发烫 / 过热冒烟" in sub_text
-                    and "便携小巧" not in sub_text
-                    and "夜奶" not in sub_text
-                    and "电池续航" not in sub_text
+                    "任务 2.1（子问题防串台 + 小样本不拆子簇 + 副标题去重）：2 条 P0 按 PRD 门槛隐藏子簇且无好评词条泄露，副标题无重复置顶词",
+                    sub_box_p0.count() == 0
+                    and "便携小巧" not in dlg_full_p0
+                    and "夜奶" not in dlg_full_p0
                     and "安全风险置顶" not in header_sub_text
                     and "硬件/人身安全置顶" not in header_sub_text
                     and ("高于竞品 2.6pp" in header_sub_text or "公开评论差于竞品中位 +2.6pp" in header_sub_text),
-                    f"sub={sub_text.replace(chr(10), ' ')} | subtitle={header_sub_text}",
+                    f"sub_cnt={sub_box_p0.count()} | subtitle={header_sub_text}",
                 )
 
                 # Task 3: Trend chart Y-axis zero floor + clean ticks + weekly denominator subtitle + 3-col table
@@ -358,7 +358,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                         if any(b in sub_full for b in blocked):
                             all_clean = False
                         if sec_name == "urgent" and "电气与过热" in title:
-                            if tags != ["电气发烫 / 过热冒烟 · 2 条"]:
+                            # Dirty cross-theme/positive tags must be stripped; 2-voice P0 has 0 qualifying sub-clusters
+                            if tags != []:
                                 all_clean = False
                         audit_log.append(f"[{sec_name}] {title}: {tags}")
                         pg_audit.keyboard.press("Escape")

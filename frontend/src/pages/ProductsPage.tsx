@@ -710,21 +710,41 @@ export const ProductsPage: React.FC<Props> = ({
     const panelId = 'product-tab-panel';
     const viewInsufficient = (tab: ProductTab) => () => setActiveTab(tab);
 
-    // Tab 1: P0 safety always pinned row #1, then negative_count DESC
+    // Tab 1: P0 safety always pinned first, then public negative rate DESC (matching header badge)
     const issues = d.themes
       .filter((t) => t.negative_count > 0)
       .sort((a, b) => {
         if (a.is_safety && !b.is_safety) return -1;
         if (!a.is_safety && b.is_safety) return 1;
+        const rateA = a.public_neg_rate_pct ?? a.overall_neg_rate_pct ?? 0;
+        const rateB = b.public_neg_rate_pct ?? b.overall_neg_rate_pct ?? 0;
+        if (Math.abs(rateB - rateA) > 1e-6) return rateB - rateA;
         return b.negative_count - a.negative_count;
       });
 
-    // Tab 2: Positive concrete selling points ordered by public apples-to-apples positive rate DESC (PRD v1.3 P1-09)
-    const allPosThemes = d.themes.filter((t) => t.positive_count > 0 && !t.is_safety);
+    // Tab 2: Positive concrete selling points (exclude negative-dominated themes & weakness polarity)
+    const allPosThemes = d.themes.filter(
+      (t) =>
+        t.positive_count > 0 &&
+        !t.is_safety &&
+        t.polarity_state !== 'weakness' &&
+        t.positive_count >= t.negative_count
+    );
     const concretePosThemes = allPosThemes.filter((t) => !t.is_generic_emotion);
     const strengths = (concretePosThemes.length > 0 ? concretePosThemes : allPosThemes)
-      .sort((a, b) => (b.public_pos_rate_pct ?? b.overall_pos_rate_pct ?? 0) - (a.public_pos_rate_pct ?? a.overall_pos_rate_pct ?? 0))
-      .slice(0, 6);
+      .sort((a, b) => {
+        const aLead =
+          a.polarity_state === 'pure_advantage' &&
+          a.comp_median_overall_pos_pct != null &&
+          (a.public_pos_rate_pct ?? a.overall_pos_rate_pct ?? 0) > a.comp_median_overall_pos_pct;
+        const bLead =
+          b.polarity_state === 'pure_advantage' &&
+          b.comp_median_overall_pos_pct != null &&
+          (b.public_pos_rate_pct ?? b.overall_pos_rate_pct ?? 0) > b.comp_median_overall_pos_pct;
+        if (aLead !== bLead) return aLead ? -1 : 1;
+        return (b.public_pos_rate_pct ?? b.overall_pos_rate_pct ?? 0) - (a.public_pos_rate_pct ?? a.overall_pos_rate_pct ?? 0);
+      })
+      .slice(0, 8);
 
     const showCiInline = activeRole === '产品';
     const ratedTotal = d.nps?.samples ?? 0;
@@ -991,10 +1011,10 @@ export const ProductsPage: React.FC<Props> = ({
                     <table className="data-table data-table-compact" data-testid="detail-issues-table">
                       <thead>
                         <tr>
-                          <th style={{ width: '27%' }}>主题与高频子问题</th>
-                          <th style={{ width: '44%' }}>比较（公开评论同口径）</th>
-                          <th style={{ width: '15%' }}>{p.is_own ? '风险分级' : '短板定级'}</th>
-                          <th style={{ width: '14%' }}>行动</th>
+                          <th style={{ width: '25%' }}>主题与高频子问题</th>
+                          <th style={{ width: '49%' }}>比较（公开评论同口径）</th>
+                          <th style={{ width: '13%' }}>{p.is_own ? '风险分级' : '短板定级'}</th>
+                          <th style={{ width: '13%' }}>行动</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -1276,11 +1296,10 @@ export const ProductsPage: React.FC<Props> = ({
                                   const isPure =
                                     polState === 'pure_advantage' ||
                                     (polState === undefined && Boolean(t.is_pure_advantage));
-                                  const isWeak =
-                                    polState === 'weakness' && t.negative_count >= t.positive_count;
+                                  const isWatchPos = polState === 'watch_positive';
+                                  const isWeak = polState === 'weakness';
                                   const isPol =
                                     polState === 'polarized' ||
-                                    (polState === 'weakness' && t.positive_count > t.negative_count) ||
                                     (polState === undefined && Boolean(t.is_polarized));
                                   if (isPure) {
                                     const isDiff =
@@ -1295,6 +1314,16 @@ export const ProductsPage: React.FC<Props> = ({
                                     return (
                                       <span className={`badge ${isDiff || !p.is_own ? 'badge-success' : 'badge-neutral'}`}>
                                         {badgeText}
+                                      </span>
+                                    );
+                                  }
+                                  if (isWatchPos) {
+                                    const leads = Boolean(cmp?.isBetter);
+                                    return (
+                                      <span className={`badge ${leads ? 'badge-info' : 'badge-neutral'}`}>
+                                        {leads
+                                          ? `好评占优 · 领先竞品（${t.positive_count} 好 / ${t.negative_count} 差）`
+                                          : `正面占优 · 待稳固（${t.positive_count} 好 / ${t.negative_count} 差）`}
                                       </span>
                                     );
                                   }
@@ -1320,32 +1349,45 @@ export const ProductsPage: React.FC<Props> = ({
                                 })()}
                               </td>
                               <td style={{ whiteSpace: 'nowrap' }}>
-                                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                                  <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm"
-                                    style={{ border: '1px solid var(--border-hairline)', padding: '3px 8px', fontSize: 12 }}
-                                    onClick={() => {
-                                      setQuoteThemeFilter(t.theme_id);
-                                      setQuoteSentFilter('positive');
-                                      setQuoteRatingFilter('');
-                                      setQuotePage(1);
-                                      setActiveTab('原话明细库');
-                                    }}
-                                  >
-                                    看好评原话
-                                  </button>
-                                  {p.is_own && (t.polarity_state === 'pure_advantage' || t.is_pure_advantage) && (
-                                    <button
-                                      type="button"
-                                      className="btn btn-secondary btn-sm"
-                                      style={{ padding: '3px 8px', fontSize: 12 }}
-                                      onClick={() => openDrawerForProductTheme(d, t, 'opportunity')}
-                                    >
-                                      交给专家 →
-                                    </button>
-                                  )}
-                                </div>
+                                {(() => {
+                                  const polState = t.polarity_state;
+                                  const isPure =
+                                    polState === 'pure_advantage' ||
+                                    (polState === undefined && Boolean(t.is_pure_advantage));
+                                  const isWatchPos = polState === 'watch_positive';
+                                  const canHandoffAdvantage =
+                                    p.is_own &&
+                                    ((isPure && !cmp?.isWorse) || (isWatchPos && Boolean(cmp?.isBetter)));
+                                  return (
+                                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        style={{ border: '1px solid var(--border-hairline)', padding: '3px 8px', fontSize: 12 }}
+                                        onClick={() => {
+                                          setQuoteThemeFilter(t.theme_id);
+                                          setQuoteSentFilter('positive');
+                                          setQuoteRatingFilter('');
+                                          setQuotePage(1);
+                                          setActiveTab('原话明细库');
+                                        }}
+                                      >
+                                        看好评原话
+                                      </button>
+                                      {canHandoffAdvantage && (
+                                        <button
+                                          type="button"
+                                          className="btn btn-secondary btn-sm"
+                                          style={{ padding: '3px 8px', fontSize: 12 }}
+                                          data-testid={`detail-strength-handoff-${t.theme_id}`}
+                                          onClick={() => openDrawerForProductTheme(d, t, 'opportunity')}
+                                        >
+                                          交给专家 →
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
                               </td>
                             </tr>
                           );
@@ -1367,7 +1409,8 @@ export const ProductsPage: React.FC<Props> = ({
                       )}
                     </div>
                     <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                      对照多站点详情页卖点宣称与真实买家评论提及率，识别预期落差与可放大卖点
+                      {ed.listing_diagnostics.source_note_cn ||
+                        '对照多站点详情页卖点宣称与真实买家评论提及率，识别预期落差与可放大卖点'}
                     </span>
                   </div>
                   <div className="grid-2">
@@ -1533,6 +1576,114 @@ export const ProductsPage: React.FC<Props> = ({
                   </div>
                 </div>
               )}
+
+              {/* Compact 1+10 Competitor Star & Core Reputation Ranking (full width, 0 clipping at 1280px) */}
+              {p.is_own &&
+                view.state === 'ready' &&
+                view.data.competitor_products.length > 0 &&
+                (() => {
+                  const rankedList = [...view.data.own_products, ...view.data.competitor_products].sort((a, b) => {
+                    const ra = a.avg_rating ?? -1;
+                    const rb = b.avg_rating ?? -1;
+                    if (Math.abs(rb - ra) > 1e-6) return rb - ra;
+                    const ha = a.health_score ?? -1;
+                    const hb = b.health_score ?? -1;
+                    if (Math.abs(hb - ha) > 1e-6) return hb - ha;
+                    return (b.nps_estimate ?? -999) - (a.nps_estimate ?? -999);
+                  });
+                  return (
+                    <div className="card stack-sm" style={{ minWidth: 0 }} data-testid="detail-tab2-comp-ranking">
+                      <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <div>
+                          <h3 className="section-title">1+10 竞品星级与核心口碑排行（公开评论同口径）</h3>
+                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
+                            按公开评论平均星级从高到低排序 · 完整保留品牌与型号后缀 · 点击任意竞品可下钻拆解
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onNavigate(buildRouteWithContext('/products?section=matrix', filters))}
+                        >
+                          进入 1+10 竞品矩阵 →
+                        </button>
+                      </div>
+                      <div className="table-wrap">
+                        <table className="data-table data-table-compact">
+                          <thead>
+                            <tr>
+                              <th style={{ width: '6%' }}>排名</th>
+                              <th style={{ width: '32%' }}>商品（品牌与型号）</th>
+                              <th style={{ width: '10%' }}>平均星级</th>
+                              <th style={{ width: '10%' }}>估算 NPS</th>
+                              <th style={{ width: '9%' }}>健康分</th>
+                              <th style={{ width: '11%' }}>公开样本</th>
+                              <th style={{ width: '14%' }}>首要关注</th>
+                              <th style={{ width: '8%' }}>操作</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {rankedList.map((item, idx) => (
+                              <tr
+                                key={`tab2-comp-${item.product_id}`}
+                                style={item.is_own ? { background: 'var(--bg-subtle-blue)', fontWeight: 600 } : undefined}
+                              >
+                                <td className="mono">#{idx + 1}</td>
+                                <td>
+                                  <div style={{ fontWeight: 600, overflowWrap: 'break-word' }}>
+                                    {item.title}
+                                    {item.is_own && (
+                                      <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 11 }}>
+                                        本品
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                    {item.sku}
+                                  </div>
+                                </td>
+                                <td className="mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                  {fmtRating(item.avg_rating)}
+                                </td>
+                                <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                                  {fmtNps(item.nps_estimate)}
+                                </td>
+                                <td className="mono" style={{ fontWeight: 700, color: 'var(--chart-blue-1)', whiteSpace: 'nowrap' }}>
+                                  {fmtHealth(item.health_score)}
+                                </td>
+                                <td className="mono" style={{ whiteSpace: 'nowrap' }}>
+                                  {item.public_review_countable_samples ?? item.countable_samples ?? item.samples} 条
+                                </td>
+                                <td style={{ fontSize: 'var(--text-xs)' }}>
+                                  {item.safety_alerts > 0 && (
+                                    <span className="badge badge-danger" style={{ fontSize: 11, marginRight: 4 }}>
+                                      安全 {item.safety_alerts}
+                                    </span>
+                                  )}
+                                  <span>{item.top_regular_issue ?? item.top_issue ?? '暂无'}</span>
+                                </td>
+                                <td style={{ whiteSpace: 'nowrap' }}>
+                                  {item.product_id === p.product_id ? (
+                                    <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>当前</span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm"
+                                      style={{ border: '1px solid var(--border-hairline)', padding: '2px 7px', fontSize: 12 }}
+                                      onClick={() => onNavigate(buildRouteWithContext(`/products/${item.product_id}`, filters))}
+                                    >
+                                      拆解 →
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
 
               {/* D13 Ad Search Terms x Review Pain-Point Cross Diagnostics */}
               {p.is_own && ed?.ads_pain_cross?.available && (
@@ -2028,7 +2179,7 @@ export const ProductsPage: React.FC<Props> = ({
                           )}
                         </div>
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                          与报告 #3《月度 NPS 与竞品对标报告》同口径
+                          与《月度 NPS 与竞品对标报告》同口径
                         </span>
                       </div>
                       <div className="tuple-strip">
@@ -2466,18 +2617,12 @@ export const ProductsPage: React.FC<Props> = ({
     const allNegCount = isPrimaryOwn ? dim.own_neg_count ?? 0 : cell?.negative_count ?? 0;
     const allPosCount = isPrimaryOwn ? dim.own_pos_count ?? 0 : cell?.positive_count ?? 0;
     const allSamples = isPrimaryOwn ? dim.own_samples ?? 0 : cell?.samples ?? 0;
-    const allNegRate = isPrimaryOwn
-      ? dim.own_neg_rate_pct ?? 0
-      : allTotal > 0
-        ? Math.round((allNegCount / allTotal) * 1000) / 10
-        : 0;
-    const allPosRate = isPrimaryOwn
-      ? dim.own_pos_rate_pct ?? 0
-      : allTotal > 0
-        ? Math.round((allPosCount / allTotal) * 1000) / 10
-        : 0;
+    const allNegRate =
+      allTotal > 0 ? (allNegCount / allTotal) * 100 : isPrimaryOwn ? dim.own_neg_rate_pct ?? 0 : 0;
+    const allPosRate =
+      allTotal > 0 ? (allPosCount / allTotal) * 100 : isPrimaryOwn ? dim.own_pos_rate_pct ?? 0 : 0;
 
-    // Public-review apples-to-apples figures (used alongside comp_median_neg/pos so own - comp == delta!)
+    // Public-review apples-to-apples figures (unrounded ratios prevent 2.44755% -> 2.45 -> 2.5% double-rounding)
     const pubTotal = isPrimaryOwn
       ? dim.own_public_total ?? cell?.public_total_countable
       : cell?.public_total_countable;
@@ -2492,21 +2637,15 @@ export const ProductsPage: React.FC<Props> = ({
     const ownNegCount = hasPubSplit ? pubNegCount : allNegCount;
     const ownPosCount = hasPubSplit ? pubPosCount : allPosCount;
     const ownSamples = allSamples;
-    const ownNegRate = hasPubSplit
-      ? (isPrimaryOwn ? dim.own_public_neg_rate_pct : cell?.public_neg_rate_pct) ??
-        Math.round((pubNegCount / Math.max(1, pubTotal)) * 1000) / 10
-      : allNegRate;
-    const ownPosRate = hasPubSplit
-      ? (isPrimaryOwn ? dim.own_public_pos_rate_pct : cell?.public_pos_rate_pct) ??
-        Math.round((pubPosCount / Math.max(1, pubTotal)) * 1000) / 10
-      : allPosRate;
+    const ownNegRate = hasPubSplit ? (pubNegCount / Math.max(1, pubTotal)) * 100 : allNegRate;
+    const ownPosRate = hasPubSplit ? (pubPosCount / Math.max(1, pubTotal)) * 100 : allPosRate;
     const deltaNeg =
       dim.comp_median_neg_rate_pct !== undefined
-        ? Math.round((ownNegRate - dim.comp_median_neg_rate_pct) * 10) / 10
+        ? Math.round((Math.round(ownNegRate * 10) / 10 - Math.round(dim.comp_median_neg_rate_pct * 10) / 10) * 10) / 10
         : dim.delta_vs_comp_neg_pp;
     const deltaPos =
       dim.comp_median_pos_rate_pct !== undefined
-        ? Math.round((ownPosRate - dim.comp_median_pos_rate_pct) * 10) / 10
+        ? Math.round((Math.round(ownPosRate * 10) / 10 - Math.round(dim.comp_median_pos_rate_pct * 10) / 10) * 10) / 10
         : dim.delta_vs_comp_pos_pp;
     return {
       ownTotal,
@@ -2678,9 +2817,45 @@ export const ProductsPage: React.FC<Props> = ({
         role="tabpanel"
         aria-labelledby={productsViewTab === 'ranking' ? 'products-tab-ranking' : 'products-tab-matrix'}
       >
-        {/* TAB 1: 商品健康排行 (Wireframe 02 — removes duplicate 本品定位 strip; highlights own row directly) */}
+        {/* TAB 1: 商品健康排行 */}
         {productsViewTab === 'ranking' && (
           <section className="stack-sm">
+            {ownProd && (
+              <div
+                className="card-subtle row-between"
+                style={{ padding: '10px 14px', gap: 12, flexWrap: 'wrap', borderLeft: '3px solid var(--brand-primary)' }}
+                data-testid="own-position-strip"
+              >
+                <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="badge badge-info">本品定位</span>
+                  <strong style={{ fontSize: 'var(--text-sm)' }}>{ownProd.title}</strong>
+                  <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-1)', fontWeight: 700 }}>
+                    健康分第 {ownProd.health_rank ?? rankMap.get(ownProd.product_id) ?? 1} / {sortedProducts.length} 名（{fmtHealth(ownProd.health_score)} 分）
+                  </span>
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                    星级 {fmtRating(ownProd.avg_rating)} · 估算 NPS {fmtNps(ownProd.nps_estimate)}
+                    {ownProd.safety_alerts > 0 ? ` · P0 安全 ${ownProd.safety_alerts} 项（封顶 ≤ 69）` : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => onNavigate(buildRouteWithContext(`/products/${ownProd.product_id}`, filters))}
+                >
+                  进入本品诊断 →
+                </button>
+              </div>
+            )}
+            <div
+              style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', padding: '0 2px' }}
+              data-testid="ranking-weight-subtitle"
+            >
+              当前生效健康分权重：
+              {ownProd?.health_weight_note_cn ||
+                (ownProd?.health_has_return_data
+                  ? '基础口碑 45% + 负面控制 35% + 安全保障 12% + 退货控制 8%（存在 P0 安全风险时封顶 ≤ 69）'
+                  : '基础口碑 49.5% + 负面控制 38.5% + 安全保障 12%（无退货数据已等比回补，存在 P0 安全风险时封顶 ≤ 69）')}
+            </div>
             {sortedProducts.length === 0 ? (
               <StateView
                 kind="empty"

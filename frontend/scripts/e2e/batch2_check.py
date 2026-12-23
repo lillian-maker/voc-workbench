@@ -59,13 +59,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             dlg = pg.get_by_role("dialog")
             tab_labels = dlg.locator("[role='tab']").all_inner_texts()
             dlg_text = dlg.inner_text()
+            # PRD P1-7 strict sub-cluster threshold: themes < 5 voices suppress sub-issues; >= 5 voice themes display them.
+            sub_ok = "高频具体子问题拆解" in dlg_text or dlg.locator("[data-testid='drawer-sub-issues']").count() == 0
             runner.check(
-                "抽屉：升级为 3 页签并展示高频子问题拆解",
+                "抽屉：升级为 3 页签并遵循子问题展示门槛",
                 len(tab_labels) == 3
                 and tab_labels[0] == "概览与趋势"
                 and tab_labels[1].startswith("原话核验")
                 and tab_labels[2] == "交接任务包"
-                and "高频具体子问题拆解" in dlg_text,
+                and sub_ok,
                 tab_labels,
             )
 

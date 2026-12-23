@@ -167,7 +167,9 @@ class ExtendedInsightsAndLineageTest(unittest.TestCase):
         self.assertFalse(ov_def["data_lineage"]["debug_preview_active"])
         self.assertFalse(ov_def["extended_scenarios"]["logistics"]["connected"])
         self.assertFalse(ov_def["extended_scenarios"]["ai_visibility"]["connected"])
-        self.assertTrue(ov_def["extended_scenarios"]["qa"]["connected"])
+        # Zendesk pre-purchase tickets MUST NOT double-count as an independent connected Q&A channel
+        self.assertFalse(ov_def["extended_scenarios"]["qa"]["connected"])
+        self.assertEqual(ov_def["extended_scenarios"]["qa"]["pre_purchase_ticket_count"], 1)
         self.assertIsNone(ov_def["financial_loss"])
         self.assertFalse(ov_def["ads_pain_cross"]["available"])
 
@@ -181,7 +183,8 @@ class ExtendedInsightsAndLineageTest(unittest.TestCase):
         self.assertTrue(ov_f["data_lineage"]["debug_preview_active"])
         self.assertTrue(ov_f["extended_scenarios"]["logistics"]["connected"])
         self.assertTrue(ov_f["extended_scenarios"]["logistics"]["is_calibrated"])
-        self.assertTrue(ov_f["extended_scenarios"]["qa"]["connected"])
+        self.assertFalse(ov_f["extended_scenarios"]["qa"]["connected"])
+        self.assertEqual(ov_f["extended_scenarios"]["qa"]["pre_purchase_ticket_count"], 1)
         self.assertFalse(ov_f["extended_scenarios"]["qa"]["is_calibrated"])
         self.assertTrue(ov_f["extended_scenarios"]["ai_visibility"]["connected"])
         self.assertEqual(ov_f["extended_scenarios"]["ai_visibility"]["visibility_rate_pct"], 100.0)

@@ -126,6 +126,7 @@ export interface ListingDiagnosticsMeta {
   over_promises: ListingDiagnosticCell[];
   listing_gaps: ListingDiagnosticCell[];
   is_calibrated: boolean;
+  source_note_cn?: string | null;
 }
 
 export interface BatchAnomalyRow {
@@ -876,6 +877,8 @@ export interface AttributionPoint {
   control: number | null;
   own_samples: number;
   control_samples: number;
+  control_small_sample?: boolean;
+  control_pooled?: boolean;
   isIntervention?: boolean;
 }
 
@@ -1173,7 +1176,7 @@ export interface OverviewFinding {
   positive_label?: string;
   is_brand_compliance?: boolean;
   counter_quotes_exempt?: boolean;
-  polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
+  polarity_state?: 'pure_advantage' | 'watch_positive' | 'polarized' | 'weakness' | 'neutral';
   polarity_label_cn?: string;
   is_differentiated_advantage?: boolean;
   selling_point_badge_cn?: string;
@@ -1579,7 +1582,7 @@ export interface MatrixDimension {
   neutral_label?: string;
   is_safety?: boolean;
   is_brand_compliance?: boolean;
-  polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
+  polarity_state?: 'pure_advantage' | 'watch_positive' | 'polarized' | 'weakness' | 'neutral';
   polarity_label_cn?: string;
   is_pure_advantage?: boolean;
   is_differentiated_advantage?: boolean;
@@ -1646,7 +1649,7 @@ export interface ProductThemeRow {
   is_safety?: boolean;
   is_brand_compliance?: boolean;
   is_generic_emotion?: boolean;
-  polarity_state?: 'pure_advantage' | 'polarized' | 'weakness' | 'neutral';
+  polarity_state?: 'pure_advantage' | 'watch_positive' | 'polarized' | 'weakness' | 'neutral';
   polarity_label_cn?: string;
   is_pure_advantage?: boolean;
   is_differentiated_advantage?: boolean;

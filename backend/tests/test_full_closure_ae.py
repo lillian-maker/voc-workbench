@@ -164,7 +164,11 @@ class FullClosureBackendTest(unittest.TestCase):
                         self.assertNotIn(stem, lbl, f"Urgent finding {item['finding_id']} leaked positive sub-issue: {lbl}")
                 if item["theme_id"] == "THM-PQ-01":
                     p0_found = True
-                    self.assertEqual(labels, ["电气发烫 / 过热冒烟"])
+                    # Strict PRD sub-cluster threshold: only themes with >= 5 voices emit sub-clusters (demo P0 has <5)
+                    if int(item.get("numerator") or 0) >= 5:
+                        self.assertEqual(labels, ["电气发烫 / 过热冒烟"])
+                    else:
+                        self.assertEqual(labels, [])
             elif item["layer"] == "opportunity":
                 for lbl in labels:
                     for stem in negative_stems:

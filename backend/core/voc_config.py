@@ -102,6 +102,14 @@ DEFAULT_OPPORTUNITY_EXPAND_COUNT: Dict[str, int] = {
 # P0 guarantees at least this many regular non-P0 focus risks remain visible below pinned P0s
 MIN_REGULAR_RISKS_BELOW_P0: int = 3
 
+# Effect-Review Weekly Competitor Guardrail (prevents 1-2 review/SKU median snapping to 100%)
+EFFECT_WEEKLY_CONFIG: Dict[str, int] = {
+    "min_own_samples_per_week": 5,
+    "min_per_comp_samples_per_week": 3,
+    "min_comp_products_for_weekly_median": 3,
+    "min_weekly_control_samples": 15,
+}
+
 # Regular Theme Risk Grading & Batch RR Guardrails (PRD 6.4 #6)
 REGULAR_RISK_CONFIG: Dict[str, Any] = {
     "high_priority_min_neg_rate_pct": 5.0,
@@ -612,6 +620,106 @@ def theme_benefit_name(theme_id: str, fallback: str = "") -> str:
     return f"{cleaned}优势表现" if cleaned else "体验优势亮点"
 
 
+# Explicit negative/risk labels for neutral-phrased themes when displayed inside negative-rate rankings/tables
+THEME_RISK_LABELS: Dict[str, str] = {
+    "THM-VP-01": "性价比不及预期与价格偏高",
+    "THM-VP-02": "售价偏高与定价敏感",
+    "THM-VP-03": "优惠活动与折扣体验落差",
+    "THM-VP-04": "耗材与后续使用成本偏高",
+    "THM-VP-07": "竞品价格对比偏弱",
+    "THM-UD-04": "交互控件与界面操作不便",
+    "THM-UD-07": "日常清洁与维护繁琐",
+    "THM-UD-08": "便携性与收纳设计不便",
+    "THM-UD-09": "外观设计与质感争议",
+    "THM-LP-01": "配送时效延迟与履约慢",
+    "THM-LP-08": "开箱体验与包装质感不佳",
+    "THM-CS-06": "换货与补发效率偏慢",
+    "THM-CS-10": "售后关怀与服务体验落差",
+    "THM-ME-10": "整体体验未达预期",
+}
+
+
+def theme_risk_name(theme_id: str, fallback: Optional[str] = None) -> str:
+    """Return canonical negative/risk-oriented theme name for negative-rate tables & diagnostics."""
+    mapped = THEME_RISK_LABELS.get(str(theme_id))
+    if mapped:
+        return mapped
+    return str(fallback or theme_id)
+
+
+def summarize_private_channel_voices(
+    voices: Sequence[Mapping[str, Any]],
+    labels: Sequence[Mapping[str, Any]],
+    *,
+    own_product_ids: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Single shared backend counter for own private after-sales voices (Actions & Reports 100% closed).
+
+    Voice-level priority rule on countable labels (excludes rule-fallback labels):
+    - Any voice with >= 1 countable negative label -> `negative`
+    - Else if >= 1 countable positive label -> `positive`
+    - Else if >= 1 countable label -> `neutral`
+    - Else -> `unlabeled`
+    """
+    from collections import Counter
+
+    own_set = {str(p) for p in own_product_ids} if own_product_ids is not None else None
+    priv_voices = [
+        v
+        for v in voices
+        if str(v.get("source_domain") or "review").lower() not in PUBLIC_SOURCE_DOMAINS
+        and (own_set is None or str(v.get("product_id") or "") in own_set)
+    ]
+    priv_vids = {str(v["voice_id"]) for v in priv_voices}
+
+    sents_by_vid: Dict[str, set] = {}
+    for lb in labels:
+        if int(lb.get("is_countable") or 0) != 1 or str(lb.get("label_method") or "") == "rule":
+            continue
+        vid = str(lb.get("voice_id") or "")
+        if vid not in priv_vids:
+            continue
+        sents_by_vid.setdefault(vid, set()).add(str(lb.get("sentiment") or "neutral").lower())
+
+    neg_n = pos_n = neu_n = unlab_n = 0
+    for vid in priv_vids:
+        sents = sents_by_vid.get(vid)
+        if not sents:
+            unlab_n += 1
+        elif "negative" in sents:
+            neg_n += 1
+        elif "positive" in sents:
+            pos_n += 1
+        else:
+            neu_n += 1
+
+    labeled_n = neg_n + pos_n + neu_n
+    total_n = len(priv_voices)
+    neg_rate_pct = round((neg_n / labeled_n) * 100.0, 1) if labeled_n > 0 else None
+
+    dom_counts: Counter = Counter(str(v.get("source_domain") or "service_ticket").lower() for v in priv_voices)
+    channels_cn = "、".join(localize_domain(d) for d, _ in dom_counts.most_common()) or "私有售后渠道"
+    other_n = neu_n + unlab_n
+    rate_clause = f" / {neg_rate_pct:.1f}%" if neg_rate_pct is not None else ""
+    note_cn = (
+        f"本品{channels_cn}共 {total_n} 条（已打标 {labeled_n} 条，其中负面 {neg_n} 条{rate_clause}；"
+        f"正面 {pos_n} 条；中性 {neu_n} 条；待归类 {unlab_n} 条），单独追踪改前与改后，不混入公开评论竞品对标曲线"
+    )
+    return {
+        "samples": total_n,
+        "total_records": total_n,
+        "labeled_count": labeled_n,
+        "unlabeled_count": unlab_n,
+        "negative_count": neg_n,
+        "positive_count": pos_n,
+        "neutral_count": neu_n,
+        "neutral_or_unlabeled_count": other_n,
+        "negative_rate_pct": neg_rate_pct,
+        "channels_label_cn": channels_cn,
+        "note_cn": note_cn,
+    }
+
+
 # ============================================================================
 # Unified Shared 3-State Polarity State Machine (PRD 3.2 #6 & 【待定-03】)
 # ============================================================================
@@ -623,13 +731,14 @@ def classify_theme_polarity(
     *,
     workspace_labeled_total: int = 200,
 ) -> Dict[str, Any]:
-    """Single shared 3-state polarity classifier used by Overview, Brand KPI 1, Matrix, and Tab 2.
+    """Single shared 3-state polarity classifier used by Overview, Brand KPI 1, Matrix, Tab 1/2, and Reports.
 
-    States:
-    - `pure_advantage`: pos > neg AND within_neg_rate <= 25% AND pos >= min_pos (5 normal / 3 small-sample)
-    - `polarized`: total >= 5 AND pos_share >= 30% AND neg_share >= 30%
-    - `weakness`: neg > 0 and neg >= pos (or fails pure_advantage due to high negative concentration)
-    - `neutral`: insufficient or balanced without meeting polarized/pure thresholds
+    Strict PRD v1.2/v1.3 rules (single source of truth):
+    - `pure_advantage`: pos > neg AND effective_neg_conc <= 25% AND pos >= min_pos (5 normal / 3 small-sample)
+    - `polarized`: NOT pure_advantage AND total >= 5 AND within_pos_rate >= 30% AND within_neg_rate >= 30%
+    - `weakness`: neg > 0 and neg >= pos
+    - `watch_positive`: pos > neg (not pure_advantage and not polarized, e.g. 25% < neg_conc < 30%)
+    - `neutral`: insufficient or neutral-only
     """
     pos = max(0, int(pos_count))
     neg = max(0, int(neg_count))
@@ -657,14 +766,13 @@ def classify_theme_polarity(
     effective_neg_conc = pos_neg_share_neg if neg_conc_denom_mode == "polar_only" else within_neg_rate
 
     is_pure_advantage = bool(pos > neg and effective_neg_conc <= max_neg and pos >= min_pos)
-    # Any theme where positive > negative but negative concentration exceeds the 25% pure ceiling
-    # is classified as `polarized` (口碑分化 / 两极分化) — NEVER `weakness` ("差评占优")!
+    # Strict PRD rule: ONLY classify as `polarized` (两极分化) when BOTH pos_share >= 30% AND neg_share >= 30%
+    # (never lower the polarized floor to 25%, so 21.3% / 28.6% themes are NEVER mis-tagged as polarized).
     is_polarized = bool(
         (not is_pure_advantage)
-        and (
-            (total >= pol_min_total and within_pos_rate >= pol_min_pos and within_neg_rate >= pol_min_neg)
-            or (pos > neg and neg > 0 and effective_neg_conc > max_neg and total >= pol_min_total)
-        )
+        and total >= pol_min_total
+        and within_pos_rate >= pol_min_pos
+        and within_neg_rate >= pol_min_neg
     )
 
     if is_pure_advantage:
@@ -678,7 +786,7 @@ def classify_theme_polarity(
         label_cn = "显著短板"
     elif pos > 0:
         state = "watch_positive"
-        label_cn = "正向待积累"
+        label_cn = "正面占优 · 待稳固" if pos >= min_pos else "正向待积累"
     else:
         state = "neutral"
         label_cn = "中性观察"
@@ -730,7 +838,10 @@ def compute_comparison_delta(
             "quality": "neutral",
             "text_cn": None,
         }
-    delta = round(float(own_pct) - float(comp_median_pct), 1)
+    # Compute delta strictly from 1-decimal displayed values so own_1d - comp_1d == delta_pp with 0.0pp drift
+    own_1d = round(float(own_pct), 1)
+    comp_1d = round(float(comp_median_pct), 1)
+    delta = round(own_1d - comp_1d, 1)
     if abs(delta) <= flat_threshold_pp:
         return {
             "delta_pp": 0.0,

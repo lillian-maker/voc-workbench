@@ -42,6 +42,15 @@ export const WORKBENCH_CONFIG = {
   minRegularRisksBelowP0: 3,
   maxVisibleSitePills: 3,
   quoteCollapseLines: 4,
+  quoteCollapseChars: {
+    compactRow: 88,
+    compactCard: 76,
+    fullCard: 160,
+  },
+  effectWeeklyConfig: {
+    minOwnSamplesPerWeek: 5,
+    minControlSamplesPerWeek: 15,
+  },
 } as const;
 
 export const REPORT_TIER_DETAILS: Record<
@@ -184,7 +193,7 @@ export const ISOLATED_SAMPLE_PREVIEWS: Record<IsolatedSamplePreview['key'], Isol
     highlights: [
       { label: '跨平台综合可见率', value: '62.5%（75 / 120 问）', note: '覆盖 ChatGPT / Perplexity / Gemini / Google AI 四大入口' },
       { label: '引用来源拆解', value: '社区讨论 41% · 评测媒体 34% · 电商评论 25%', note: '识别哪些站外真实内容在直接影响 AI 推荐排序' },
-      { label: '一键交接路径', value: '品牌增长与详情页专家', note: '配合报告 #8 定位低可见问题群组并补齐权威口碑内容' },
+      { label: '一键交接路径', value: '品牌增长与详情页专家', note: '配合《AI 搜索口碑可见度报告》定位低可见问题群组并补齐权威口碑内容' },
     ],
     connectHint: '前往「数据源与设置」上传 AI 搜索可见性采样表或配置定期跑测后即可点亮。',
   },
@@ -194,7 +203,7 @@ export const ISOLATED_SAMPLE_PREVIEWS: Record<IsolatedSamplePreview['key'], Isol
     badge: 'WarmSprout 示例效果 · 不计入真实统计',
     summary: '上传单品成本、逆向退货成本与质保成本表后，系统按真实退货与质保单数严格闭合测算各痛点的直接经营损失。',
     highlights: [
-      { label: '估算直接损失总计', value: '约 $2,840（退货 42 单 · 质保 11 单）', note: '各痛点分摊之和与总损失 100% 闭合，非硬件类不均摊质保费' },
+      { label: '估算直接损失总计', value: '约 $2,840（退货 42 单 × $38 + 质保 11 单 × $113 = $2,839）', note: '各痛点分摊之和与总损失闭合误差 < $1，非硬件类不均摊质保费' },
       { label: '头号止损优先项', value: '核心功能故障（占直接损失 48%）', note: '直接支撑老板视角按投入产出排序研发与品控资源' },
     ],
     connectHint: '前往「数据源与设置」上传「退货明细」与「单品成本与质保表」后自动计算。',
@@ -216,7 +225,7 @@ export const ISOLATED_SAMPLE_PREVIEWS: Record<IsolatedSamplePreview['key'], Isol
     badge: 'WarmSprout 示例效果 · 不计入真实统计',
     summary: '上传售后问卷明细后，将公开评论星级估算 NPS 与真实问卷直出 NPS 透明融合，公示公式与双源区间。',
     highlights: [
-      { label: '双轨透明对账', value: '星级估算 +32.0 · 问卷直出 +44.5 → 综合 +38.2', note: '综合值透明落在双源区间内，同步联动报告 #3' },
+      { label: '双轨透明对账', value: '星级估算 +32.0 · 问卷直出 +44.5 → 综合 +38.2', note: '综合值透明落在双源区间内，同步联动《月度 NPS 与竞品对标报告》' },
     ],
     connectHint: '前往「数据源与设置」上传售后问卷 NPS 明细表即可点亮。',
   },

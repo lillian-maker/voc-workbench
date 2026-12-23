@@ -10,6 +10,7 @@ import {
 } from '../api/client';
 import { DOMAIN_LABELS_CN, localizeDomainCn } from '../config/workbenchConfig';
 import { FeedbackType, postEvent, trackEvent } from '../api/events';
+import { formatLocalDateTime } from '../data/format';
 import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
 import { filterSubIssuesForFinding } from '../data/subIssueFilter';
 import { TrendLineChart } from './Charts';
@@ -95,7 +96,7 @@ function adaptRoleNoteForExpert(rawNote: string, defaultExpert: string, effectiv
 
 function fmtSubmittedAt(iso?: string | null): string {
   if (!iso) return '刚刚';
-  return iso.replace('T', ' ').slice(5, 16);
+  return formatLocalDateTime(iso, { short: true });
 }
 
 function isPrivateQuote(q: OriginalQuote): boolean {
@@ -1445,7 +1446,11 @@ export const FindingDrawer: React.FC<Props> = ({
                     data-testid="drawer-private-stale-hint"
                     style={{ fontSize: 11, color: 'var(--status-warning)', fontWeight: 500 }}
                   >
-                    注：随包私有工单/退货数据同步于 {stalePrivateAgeText}，建议更新数据源后再派单。
+                    注：随包
+                    {stalePrivateSources.length > 0
+                      ? stalePrivateSources.map((s) => s.name_cn).join('、')
+                      : '私有渠道'}
+                    数据同步于 {stalePrivateAgeText}，建议更新数据源后再派单。
                   </div>
                 )}
               </div>

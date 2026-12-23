@@ -413,29 +413,34 @@ def run_report_publish_self_checks_v12(
         ),
     )
 
-    # Check 6: Non-empty action package (and MUST include a P0 action when active P0 safety risk exists)
+    # Check 6: Non-empty action package (and MUST include ALL active P0 safety themes when present)
     has_high_risk = bool(ctx.get("has_p0_or_high_risk"))
     has_p0_safety = bool(ctx.get("has_p0_safety"))
+    active_p0_themes: List[Mapping[str, Any]] = []
     for th in (sec3.get("themes_by_volume") or []):
         if not isinstance(th, Mapping):
             continue
         if th.get("is_safety") and int(th.get("negative_count") or 0) > 0:
             has_p0_safety = True
             has_high_risk = True
+            active_p0_themes.append(th)
         if int(th.get("negative_count") or 0) > 0 and float(th.get("severity_rate") or 0) >= 0.05:
             has_high_risk = True
     actions_list = sec5.get("actions") or []
-    has_p0_action = any(
-        isinstance(a, Mapping) and str(a.get("priority") or "").upper() == "P0"
-        for a in actions_list
-    )
-    if has_p0_safety and strict_v12 and not has_p0_action:
+    p0_actions = [
+        a for a in actions_list
+        if isinstance(a, Mapping) and str(a.get("priority") or "").upper() == "P0"
+    ]
+    if has_p0_safety and strict_v12 and len(p0_actions) < max(1, len(active_p0_themes)):
         action_ok = False
-        action_detail = "存在活跃 P0 安全隐患，但第 5 段建议动作包缺少 P0 安全应急动作"
+        action_detail = (
+            f"存在 {max(1, len(active_p0_themes))} 项活跃 P0 安全隐患，但第 5 段仅生成 {len(p0_actions)} 条 P0 应急动作（禁止漏报）"
+        )
     else:
         action_ok = (not has_high_risk) or (len(actions_list) > 0)
         action_detail = (
             f"第 5 段建议动作包已包含 {len(actions_list)} 条可执行动作"
+            + (f"（含全部 {len(p0_actions)} 项活跃 P0 应急动作）" if p0_actions else "")
             if action_ok
             else "报告存在 P0/高优风险，但第 5 段建议动作包为空"
         )
@@ -920,6 +925,7 @@ def render_six_section_report(
     template_deep_module: Optional[Mapping[str, Any]] = None,
     tier_label: Optional[str] = None,
     time_window: Optional[str] = None,
+    nps_disclaimer: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Render the mandatory six-section report body without leaking internal template codes."""
     safe_quotes = _sanitize_quotes(quotes, max_quotes=max_quotes)
@@ -940,7 +946,7 @@ def render_six_section_report(
         else:
             disclaimers.append(f"分析档位：{tier_spec['label_cn']}（{tier_spec.get('scope_note_cn', '')}）")
     if template_code == 3:
-        disclaimers.append(NPS_MANDATORY_DISCLAIMER)
+        disclaimers.append(nps_disclaimer or NPS_MANDATORY_DISCLAIMER)
     if template_code == 8:
         disclaimers.append(f"归因口径：{N10_ATTRIBUTION_LABEL}")
     if extra_disclaimers:
@@ -1191,8 +1197,15 @@ def _execute_and_publish_report(
                 "metric": "calibrated_nps",
                 "title_cn": "本品推荐意愿（估算 NPS）",
                 "metric_label": "推荐意愿（估算 NPS）",
-                "score_breakdown_cn": f"基于 {nps_res['effective_n']} 条含星级公开评价估算，95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}",
+                "score_breakdown_cn": (
+                    f"基于 {nps_res['effective_n']} 条含星级公开评价估算（推荐 {nps_res['promoters_count']} 人 − 贬损 {nps_res['detractors_count']} 人 = 净差值 {nps_res['net_promoters']:+d}），"
+                    f"95% 置信区间 {format_nps(nps_res['ci_low'])} 至 {format_nps(nps_res['ci_high'])}"
+                ),
                 "calibrated_nps": nps_res["calibrated_nps"],
+                "promoters_count": nps_res["promoters_count"],
+                "passives_count": nps_res["passives_count"],
+                "detractors_count": nps_res["detractors_count"],
+                "net_promoters": nps_res["net_promoters"],
                 "ci": [nps_res["ci_low"], nps_res["ci_high"]],
                 "methods": nps_res["methods"],
                 "period_comparison": nps_res["period_comparison"],
@@ -1238,11 +1251,16 @@ def _execute_and_publish_report(
                 f"{neg_clause}{pos_clause}{p0_clause}。"
             )
         if not action_package:
-            for pt in [t for t in themes if t.get("is_safety") and int(t.get("negative_count") or 0) > 0][:2]:
+            sorted_p0_t3 = sorted(
+                [t for t in themes if t.get("is_safety") and int(t.get("negative_count") or 0) > 0],
+                key=lambda t: -int(t.get("negative_count") or 0),
+            )
+            for pt in sorted_p0_t3:
                 action_package.append(
                     {
                         "title": f"P0 安全应急排查：{pt.get('name_cn')}（{int(pt.get('negative_count') or 0)} 条高危原话）",
                         "priority": "P0",
+                        "theme_id": pt.get("theme_id"),
                         "target_owner": "safety_cs",
                         "handoff_target": "产品安全与客诉响应专家",
                     }
@@ -1488,19 +1506,43 @@ def _execute_and_publish_report(
     # 4. Render 6-section report body & run ALL 8 PRD 6.3 hard-block machine self-checks BEFORE persist/publish
     title = str(payload.get("title") or f"{tpl['name_cn']}（{time_window}）")
     tier_cfg = BUDGET_TIERS.get(tier, BUDGET_TIERS["标准"])
-    # Ensure any report with active P0 safety risks includes a P0 safety action BEFORE rendering body (P0-06)
-    p0_themes_in_report = [t for t in themes if t.get("is_safety") and int(t.get("negative_count") or 0) > 0]
-    if p0_themes_in_report and not any(str(a.get("priority") or "").upper() == "P0" for a in action_package):
-        top_p0 = sorted(p0_themes_in_report, key=lambda t: -int(t.get("negative_count") or 0))[0]
-        action_package.insert(
-            0,
-            {
-                "title": f"P0 安全应急排查：{top_p0.get('name_cn')}（{int(top_p0.get('negative_count') or 0)} 条高危原话）",
-                "priority": "P0",
-                "target_owner": "safety_cs",
-                "handoff_target": "产品安全与客诉响应专家",
-            },
+    # Ensure EVERY active P0 safety theme in report has a pinned P0 action BEFORE rendering body (zero P0 omission)
+    p0_themes_in_report = sorted(
+        [t for t in themes if t.get("is_safety") and int(t.get("negative_count") or 0) > 0],
+        key=lambda t: -int(t.get("negative_count") or 0),
+    )
+    if p0_themes_in_report:
+        existing_p0_tids = {
+            str(a.get("theme_id") or "")
+            for a in action_package
+            if str(a.get("priority") or "").upper() == "P0" and a.get("theme_id")
+        }
+        existing_p0_titles = " ".join(
+            str(a.get("title") or "")
+            for a in action_package
+            if str(a.get("priority") or "").upper() == "P0"
         )
+        missing_p0_actions: List[Dict[str, Any]] = []
+        for pt in p0_themes_in_report:
+            pt_tid = str(pt.get("theme_id") or "")
+            pt_name = str(pt.get("name_cn") or pt_tid)
+            if (pt_tid and pt_tid in existing_p0_tids) or (pt_name and pt_name in existing_p0_titles):
+                continue
+            missing_p0_actions.append(
+                {
+                    "title": f"P0 安全应急排查：{pt_name}（{int(pt.get('negative_count') or 0)} 条高危原话）",
+                    "priority": "P0",
+                    "theme_id": pt_tid or None,
+                    "target_owner": "safety_cs",
+                    "handoff_target": "产品安全与客诉响应专家",
+                }
+            )
+        if missing_p0_actions:
+            # Insert missing P0s right after any existing leading P0s
+            insert_at = 0
+            while insert_at < len(action_package) and str(action_package[insert_at].get("priority") or "").upper() == "P0":
+                insert_at += 1
+            action_package[insert_at:insert_at] = missing_p0_actions
 
     body = render_six_section_report(
         template_code,
@@ -1519,6 +1561,7 @@ def _execute_and_publish_report(
         template_deep_module=payload.get("template_deep_module"),
         tier_label=tier_cfg["label_cn"],
         time_window=time_window,
+        nps_disclaimer=nps_disclaimer,
     )
 
     v12_check = run_report_publish_self_checks_v12(

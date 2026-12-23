@@ -47,7 +47,10 @@ export function formatComparisonDelta(
   const decimals = opts.decimals ?? 1;
   const flatThreshold = opts.flatThreshold ?? 0.05;
   const factor = Math.pow(10, decimals);
-  const delta = Math.round((ownValue - compMedianValue) * factor) / factor;
+  // Compute delta strictly from displayed rounded values so own_1d - comp_1d == delta with 0.0pp drift
+  const ownRounded = Math.round((ownValue + Number.EPSILON) * factor) / factor;
+  const compRounded = Math.round((compMedianValue + Number.EPSILON) * factor) / factor;
+  const delta = Math.round((ownRounded - compRounded) * factor) / factor;
   const absVal = Math.abs(delta);
   const absText = `${absVal.toFixed(decimals)}${unit}`;
 
@@ -136,15 +139,27 @@ export const MetricCompare: React.FC<MetricCompareProps> = ({
   dangerAccent = false,
   titleTooltip,
 }) => {
+  // Avoid double-rounding (e.g. 21/858 = 2.44755% -> backend 2.45 -> 2.5%) when exact numerator/denominator match ratePct
+  const effectiveRatePct = (() => {
+    if (ratePct === null || ratePct === undefined) return ratePct;
+    if (denominator > 0 && numerator >= 0) {
+      const exact = (numerator / denominator) * 100;
+      if (Math.abs(exact - ratePct) <= 0.06) {
+        return exact;
+      }
+    }
+    return ratePct;
+  })();
+
   const mainDisplay = insufficient
     ? '样本不足'
-    : ratePct !== null && ratePct !== undefined
-      ? `${ratePct.toFixed(1)}%`
+    : effectiveRatePct !== null && effectiveRatePct !== undefined
+      ? `${(Math.round((effectiveRatePct + Number.EPSILON) * 10) / 10).toFixed(1)}%`
       : rateText || '—';
 
   const cmp =
-    !insufficient && !hideComp && ratePct !== null && ratePct !== undefined
-      ? formatComparisonDelta(ratePct, compMedianPct, { higherIsBetter })
+    !insufficient && !hideComp && effectiveRatePct !== null && effectiveRatePct !== undefined
+      ? formatComparisonDelta(effectiveRatePct, compMedianPct, { higherIsBetter })
       : null;
 
   const hasDistinctAllChannel =

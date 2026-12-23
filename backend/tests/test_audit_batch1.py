@@ -293,11 +293,11 @@ class AuditBatch1Test(unittest.TestCase):
                     self.assertIn("mention_rate_pct", own_cell)
                     self.assertEqual(
                         own_cell["delta_vs_comp_neg_pp"],
-                        round(own_cell["negative_rate_pct"] - med[tid]["negative_rate_pct"], 1),
+                        round(round(own_cell["negative_rate_pct"], 1) - round(med[tid]["negative_rate_pct"], 1), 1),
                     )
                     self.assertEqual(
                         own_cell["delta_vs_comp_pos_pp"],
-                        round(own_cell["positive_rate_pct"] - med[tid]["positive_rate_pct"], 1),
+                        round(round(own_cell["positive_rate_pct"], 1) - round(med[tid]["positive_rate_pct"], 1), 1),
                     )
             else:
                 self.assertTrue(med[tid]["insufficient"])

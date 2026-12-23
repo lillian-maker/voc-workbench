@@ -537,7 +537,12 @@ def compute_marketing_matrix(
 # ============================================================================
 
 NPS_MANDATORY_DISCLAIMER = (
-    "口径声明：本 NPS 为基于公开星级代理、情感模型与调研锚点加权校准的估算值，"
+    "口径声明：本 NPS 为基于含星级公开评论的估算值（公式：5★ 推荐者占比 − 1–3★ 贬损者占比，未接入售后调研问卷锚点），"
+    "非全量标准问卷实测值，仅供趋势对标与改进优先级参考。"
+)
+
+NPS_SURVEY_CALIBRATED_DISCLAIMER = (
+    "口径声明：本 NPS 为基于公开星级代理、情感模型与已接入售后调研锚点加权校准的估算值，"
     "非全量标准问卷实测值，仅供趋势对标与改进优先级参考。"
 )
 
@@ -663,6 +668,12 @@ def compute_calibrated_nps(
         ci_override=(ci_low, ci_high),
     )
 
+    promoters_int = int(round(s5)) if star_total > 0 else int(round(pos))
+    passives_int = int(round(s4)) if star_total > 0 else int(round(neu))
+    detractors_int = int(round(s1 + s2 + s3)) if star_total > 0 else int(round(neg))
+    net_promoters_int = promoters_int - detractors_int
+    disclaimer_cn = NPS_SURVEY_CALIBRATED_DISCLAIMER if survey_nps is not None else NPS_MANDATORY_DISCLAIMER
+
     return {
         "calibrated_nps": calibrated_nps,
         "ci_low": ci_low,
@@ -676,9 +687,13 @@ def compute_calibrated_nps(
         "formula_cn": formula_cn,
         "method_spread": round(max(method_values) - min(method_values), 2),
         "effective_n": int(effective_n),
+        "promoters_count": promoters_int,
+        "passives_count": passives_int,
+        "detractors_count": detractors_int,
+        "net_promoters": net_promoters_int,
         "period_comparison": period_comparison,
         "theme_waterfall": waterfall,
-        "estimate_disclaimer": NPS_MANDATORY_DISCLAIMER,
+        "estimate_disclaimer": disclaimer_cn,
         "five_tuple": five_tuple,
     }
 

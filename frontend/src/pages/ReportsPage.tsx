@@ -21,7 +21,7 @@ import { parseHashSearchParams } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data/reportCatalog';
 import { findingFromApi } from '../data/findings';
-import { fmtNps } from '../data/format';
+import { fmtNps, formatLocalDateTime } from '../data/format';
 import { FindingItem, RolePerspective, ROLES } from '../data/mockData';
 import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
@@ -133,21 +133,38 @@ function metricLabel(name: string): string {
 function findingCardHeading(f: Record<string, unknown>, t: FiveTuple): string {
   const named = String(f.title_cn || f.name || '').trim();
   const rawLabel = String(f.metric_label || '').trim();
-  if (named && rawLabel) {
+  if (named) {
+    if (!rawLabel || named.includes(rawLabel) || rawLabel.includes(named)) return named;
+    // Skip redundant metric_label suffixes when title_cn already expresses rate/ratio/NPS/score
+    if (/(占比|比率|NPS|推荐意愿|隐患|缺陷|诉求|分)/.test(named)) return named;
     const parts = rawLabel
       .split('·')
       .map((s) => s.trim())
       .filter((part) => part && !named.includes(part));
     return parts.length > 0 ? `${named} · ${parts.join(' · ')}` : named;
   }
-  if (named) return named;
   if (rawLabel) return rawLabel;
   return metricLabel(t.metric_name);
 }
 
 function formatValue(name: string, v: number): string {
   if (name === 'calibrated_nps') return fmtNps(v);
-  return `${(v * 100).toFixed(1)}%`;
+  const pct = Math.round((v * 100 + Number.EPSILON) * 10) / 10;
+  return `${pct.toFixed(1)}%`;
+}
+
+function formatFindingRatioCell(f: Record<string, unknown>, t: FiveTuple): { main: string; sub?: string } {
+  if (t.metric_name === 'calibrated_nps') {
+    const netNum = Math.round(Number(t.numerator));
+    const netStr = `${netNum >= 0 ? '+' : ''}${netNum}`;
+    const prom = typeof f.promoters_count === 'number' ? f.promoters_count : null;
+    const det = typeof f.detractors_count === 'number' ? f.detractors_count : null;
+    return {
+      main: `净推荐差值 ${netStr} / ${t.denominator}`,
+      sub: prom !== null && det !== null ? `推荐 ${prom} 人 − 贬损 ${det} 人` : '推荐者 − 贬损者净差值',
+    };
+  }
+  return { main: `${t.numerator} / ${t.denominator}` };
 }
 
 function formatCiRange(name: string, low: number, high: number): string {
@@ -160,8 +177,7 @@ function readHashParam(key: string): string | null {
 }
 
 function formatTime(ts: string | null | undefined): string {
-  if (!ts) return '';
-  return ts.replace('T', ' ').slice(0, 16);
+  return formatLocalDateTime(ts);
 }
 
 function reportToCsv(body: ReportBody): string {
@@ -173,9 +189,10 @@ function reportToCsv(body: ReportBody): string {
     if (t) {
       const heading = findingCardHeading(f, t);
       const breakdown = f.score_breakdown_cn ? `；${String(f.score_breakdown_cn)}` : '';
+      const ratio = formatFindingRatioCell(f, t);
       rows.push([
         '关键发现',
-        `${heading} ${formatValue(t.metric_name, t.value)}（${t.numerator}/${t.denominator}，95% 置信区间 ${formatValue(t.metric_name, t.ci_low)}–${formatValue(t.metric_name, t.ci_high)}）${breakdown}`,
+        `${heading} ${formatValue(t.metric_name, t.value)}（${ratio.main}${ratio.sub ? `，${ratio.sub}` : ''}，95% 置信区间 ${formatValue(t.metric_name, t.ci_low)}–${formatValue(t.metric_name, t.ci_high)}）${breakdown}`,
       ]);
     }
   });
@@ -710,7 +727,19 @@ export const ReportsPage: React.FC<Props> = ({
                           {formatValue(t.metric_name, t.value)}
                         </td>
                         <td className="mono" style={{ whiteSpace: 'nowrap' }}>
-                          {t.numerator} / {t.denominator}
+                          {(() => {
+                            const ratio = formatFindingRatioCell(f, t);
+                            return (
+                              <div>
+                                <div>{ratio.main}</div>
+                                {ratio.sub && (
+                                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontFamily: 'var(--font-sans)' }}>
+                                    {ratio.sub}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
                         </td>
                         <td className="mono report-ci-cell">
                           {formatCiRange(t.metric_name, t.ci_low, t.ci_high)}

@@ -284,24 +284,36 @@ export const TrendLineChart: React.FC<{
         })}
         <path d={areaD} fill="var(--chart-blue-5)" opacity={0.22} />
         <path d={pathD} fill="none" stroke="var(--chart-blue-1)" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" />
-        {pts.map((p) => (
-          <g key={p.label}>
-            <circle cx={p.x} cy={p.y} r={3.8} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2}>
-              <title>
-                {hasDetails && p.denominator !== undefined
-                  ? `${p.label} 当周：${p.numerator} / ${p.denominator} 条（${p.v}${unit}）`
-                  : `${p.label}：${p.v}${unit}`}
-              </title>
-            </circle>
-            <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={10} fontWeight={600} fill="var(--chart-blue-6)">
-              {p.v}
-              {unit}
-            </text>
-            <text x={p.x} y={height - 8} textAnchor="middle" fontSize={10} fill="var(--ink-muted)">
-              {p.label}
-            </text>
-          </g>
-        ))}
+        {pts.map((p, idx) => {
+          const prevV = idx > 0 ? pts[idx - 1].v : null;
+          const nextV = idx < pts.length - 1 ? pts[idx + 1].v : null;
+          // Sparse zero-label anti-collision: suppress redundant interior 0 labels on dense 12-week series
+          const isZeroRunInterior =
+            pts.length >= 6 && p.v === 0 && idx > 0 && idx < pts.length - 1 && prevV === 0 && nextV === 0;
+          const showXTick = pts.length <= 8 || idx === 0 || idx === pts.length - 1 || idx % 2 === 0;
+          return (
+            <g key={p.label}>
+              <circle cx={p.x} cy={p.y} r={3.8} fill="var(--bg-canvas)" stroke="var(--chart-blue-1)" strokeWidth={2}>
+                <title>
+                  {hasDetails && p.denominator !== undefined
+                    ? `${p.label} 当周：${p.numerator} / ${p.denominator} 条（${p.v}${unit}）`
+                    : `${p.label}：${p.v}${unit}`}
+                </title>
+              </circle>
+              {!isZeroRunInterior && (
+                <text x={p.x} y={p.y - 8} textAnchor="middle" fontSize={10} fontWeight={600} fill="var(--chart-blue-6)">
+                  {unit === '%' ? p.v.toFixed(1) : p.v}
+                  {unit}
+                </text>
+              )}
+              {showXTick && (
+                <text x={p.x} y={height - 8} textAnchor="middle" fontSize={10} fill="var(--ink-muted)">
+                  {p.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
       </svg>
     </ChartFrame>
   );
@@ -328,6 +340,8 @@ export const BeforeAfterEffectChart: React.FC<{
     control: number | null;
     ownSamples?: number;
     controlSamples?: number;
+    controlSmallSample?: boolean;
+    controlPooled?: boolean;
     isIntervention?: boolean;
   }[];
   showControl?: boolean;
@@ -395,16 +409,20 @@ export const BeforeAfterEffectChart: React.FC<{
   const hasSmallSampleWeek = series.some(
     (s) =>
       (s.ownSamples !== undefined && s.ownSamples > 0 && s.ownSamples < 5) ||
-      (showControl && s.controlSamples !== undefined && s.controlSamples > 0 && s.controlSamples < 5)
+      (showControl &&
+        (Boolean(s.controlSmallSample) ||
+          (s.controlSamples !== undefined && s.controlSamples > 0 && s.controlSamples < 5)))
   );
+  const hasPooledControlWeek = showControl && series.some((s) => Boolean(s.controlPooled));
   const hoveredPoint = hoveredIdx !== null ? series[hoveredIdx] : null;
 
   const tPath = segmentedPath(tPts);
   const cPath = segmentedPath(cPts);
 
+  const fmtVal = (v: number) => (unit === '%' ? v.toFixed(1) : String(v));
   const fmtCell = (v: number | null, n?: number) => {
     if (v === null || v === undefined) return '无样本';
-    return n !== undefined ? `${v}${unit}（n=${n}）` : `${v}${unit}`;
+    return n !== undefined ? `${fmtVal(v)}${unit}（n=${n}）` : `${fmtVal(v)}${unit}`;
   };
   const columns = showControl ? ['时间点', ownLabel, controlLabel, '备注'] : ['时间点', ownLabel, '备注'];
   const rows = series.map((s) =>
@@ -443,7 +461,9 @@ export const BeforeAfterEffectChart: React.FC<{
         )}
         {hasSmallSampleWeek && (
           <span style={{ color: 'var(--status-warning)', fontWeight: 500 }} data-testid="effect-chart-small-sample-legend">
-            （标注 * 为单周样本 &lt; 5，波动仅供参考）
+            {hasPooledControlWeek
+              ? '（标注 * 为单周样本偏少或竞品周合算值，波动仅供参考）'
+              : '（标注 * 为单周样本 < 5，波动仅供参考）'}
           </span>
         )}
       </div>
@@ -478,9 +498,14 @@ export const BeforeAfterEffectChart: React.FC<{
             {showControl && (
               <div>
                 {controlLabel}：{fmtCell(hoveredPoint.control, hoveredPoint.controlSamples)}
-                {hoveredPoint.controlSamples !== undefined && hoveredPoint.controlSamples > 0 && hoveredPoint.controlSamples < 5
-                  ? '（小样本）'
-                  : ''}
+                {hoveredPoint.controlPooled
+                  ? '（单周稀疏·竞品合算）'
+                  : hoveredPoint.controlSmallSample ||
+                      (hoveredPoint.controlSamples !== undefined &&
+                        hoveredPoint.controlSamples > 0 &&
+                        hoveredPoint.controlSamples < 5)
+                    ? '（小样本）'
+                    : ''}
               </div>
             )}
           </div>
@@ -535,9 +560,18 @@ export const BeforeAfterEffectChart: React.FC<{
               const cLabelY = placeBelow
                 ? Math.min(height - padB - 6, p.y + 14)
                 : Math.max(12, p.y - 8);
-              const isSmallCtrl = p.controlSamples !== undefined && p.controlSamples > 0 && p.controlSamples < 5;
+              const isSmallCtrl =
+                Boolean(p.controlSmallSample) ||
+                (p.controlSamples !== undefined && p.controlSamples > 0 && p.controlSamples < 5);
+              // Sparse 0-axis anti-collision: hide interior redundant 0% control labels (especially if own is also 0%)
+              const prevC = idx > 0 ? cPts[idx - 1].control : null;
+              const nextC = idx < cPts.length - 1 ? cPts[idx + 1].control : null;
+              const hideZeroCtrlLabel =
+                p.control === 0 &&
+                ((tPt?.treatment === 0 && Math.abs((ownY ?? -99) - p.y) < 16) ||
+                  (idx > 0 && idx < cPts.length - 1 && prevC === 0 && nextC === 0));
               return (
-                <g key={`c-${p.label}`} opacity={isSmallCtrl ? 0.45 : 1}>
+                <g key={`c-${p.label}`} opacity={isSmallCtrl ? 0.58 : 1}>
                   <rect
                     x={p.x - 3.5}
                     y={p.y - 3.5}
@@ -548,20 +582,22 @@ export const BeforeAfterEffectChart: React.FC<{
                     strokeWidth={1.6}
                     strokeDasharray={isSmallCtrl ? '2 1' : undefined}
                   >
-                    <title>{`${p.label} ${controlLabel}：${fmtCell(p.control, p.controlSamples)}${isSmallCtrl ? '（单周样本 < 5，仅供参考）' : ''}`}</title>
+                    <title>{`${p.label} ${controlLabel}：${fmtCell(p.control, p.controlSamples)}${p.controlPooled ? '（单周稀疏·竞品合算）' : isSmallCtrl ? '（单周样本偏少，仅供参考）' : ''}`}</title>
                   </rect>
-                  <text
-                    x={p.x}
-                    y={cLabelY}
-                    textAnchor="middle"
-                    fontSize={9}
-                    fontWeight={500}
-                    fill={isSmallCtrl ? 'var(--status-warning)' : 'var(--ink-muted)'}
-                  >
-                    {p.control}
-                    {unit}
-                    {isSmallCtrl ? '*' : ''}
-                  </text>
+                  {!hideZeroCtrlLabel && (
+                    <text
+                      x={p.x}
+                      y={cLabelY}
+                      textAnchor="middle"
+                      fontSize={9}
+                      fontWeight={500}
+                      fill={isSmallCtrl ? 'var(--status-warning)' : 'var(--ink-muted)'}
+                    >
+                      {fmtVal(p.control)}
+                      {unit}
+                      {isSmallCtrl ? '*' : ''}
+                    </text>
+                  )}
                 </g>
               );
             })}
@@ -582,6 +618,11 @@ export const BeforeAfterEffectChart: React.FC<{
             p.y < height - padB - 24;
           const labelY = p.y !== null ? (labelBelow ? p.y + 16 : Math.max(12, p.y - 10)) : height - padB - 8;
           const isSmallOwn = p.ownSamples !== undefined && p.ownSamples > 0 && p.ownSamples < 5;
+          // Sparse 0-axis anti-collision for treatment series: keep first, last, non-zero, and transition neighbors
+          const prevT = idx > 0 ? tPts[idx - 1].treatment : null;
+          const nextT = idx < tPts.length - 1 ? tPts[idx + 1].treatment : null;
+          const hideZeroOwnLabel =
+            p.treatment === 0 && idx > 0 && idx < tPts.length - 1 && prevT === 0 && nextT === 0;
           return (
             <g
               key={p.label}
@@ -614,19 +655,21 @@ export const BeforeAfterEffectChart: React.FC<{
                   >
                     <title>{`${p.label} ${ownLabel}：${fmtCell(p.treatment, p.ownSamples)}${showControl ? `；${controlLabel}：${fmtCell(p.control, p.controlSamples)}` : ''}`}</title>
                   </circle>
-                  <text
-                    x={p.x}
-                    y={labelY}
-                    textAnchor="middle"
-                    fontSize={10}
-                    fontWeight={isSmallOwn ? 500 : 700}
-                    fill={isSmallOwn ? 'var(--ink-muted)' : 'var(--chart-blue-6)'}
-                    opacity={isSmallOwn ? 0.65 : 1}
-                  >
-                    {p.treatment}
-                    {unit}
-                    {isSmallOwn ? '*' : ''}
-                  </text>
+                  {!hideZeroOwnLabel && (
+                    <text
+                      x={p.x}
+                      y={labelY}
+                      textAnchor="middle"
+                      fontSize={10}
+                      fontWeight={isSmallOwn ? 500 : 700}
+                      fill={isSmallOwn ? 'var(--ink-muted)' : 'var(--chart-blue-6)'}
+                      opacity={isSmallOwn ? 0.65 : 1}
+                    >
+                      {fmtVal(p.treatment!)}
+                      {unit}
+                      {isSmallOwn ? '*' : ''}
+                    </text>
+                  )}
                 </>
               ) : (
                 <text x={p.x} y={height - padB - 8} textAnchor="middle" fontSize={9} fill="var(--ink-muted)">

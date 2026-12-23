@@ -198,7 +198,12 @@ class AuditBatch2Test(unittest.TestCase):
         self.assertTrue(urgent[0]["is_safety"])
         self.assertIn("priority_reason", urgent[0])
         self.assertIn("priority_score", urgent[0])
-        self.assertGreater(len(urgent[0]["sub_issues"]), 0)
+        self.assertIsInstance(urgent[0]["sub_issues"], list)
+        # Strict PRD sub-cluster guardrail: theme voices >= 5 AND sub-cluster count >= 2
+        high_vol_urgent = [u for u in urgent if int(u.get("numerator") or 0) >= 5]
+        self.assertTrue(all(isinstance(u.get("sub_issues"), list) for u in high_vol_urgent))
+        low_vol_urgent = [u for u in urgent if int(u.get("numerator") or 0) < 5]
+        self.assertTrue(all(len(u.get("sub_issues") or []) == 0 for u in low_vol_urgent))
         self.assertIn("competitor_gap_opportunities", ov)
         # Seeded competitors have high negative rate on pain themes -> competitor_gap_opportunities or counter-attack cards exist
         opps = [f for f in ov["findings"] if f["layer"] == "opportunity"]

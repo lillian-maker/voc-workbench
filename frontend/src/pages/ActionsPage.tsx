@@ -12,7 +12,7 @@ import { useResource } from '../api/useResource';
 import { BeforeAfterEffectChart } from '../components/Charts';
 import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
 import { findingFromApi } from '../data/findings';
-import { fmtNps } from '../data/format';
+import { fmtNps, formatLocalDateTime } from '../data/format';
 import { EFFECT_REVIEW_ITEMS, FindingItem, RolePerspective } from '../data/mockData';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
 import { useNavigate } from '../a11y/navigate';
@@ -63,7 +63,7 @@ function lifecycleStageFor(status: string): number {
 }
 
 function formatTime(value: string | null | undefined): string {
-  return value ? value.replace('T', ' ').slice(0, 16) : '';
+  return formatLocalDateTime(value);
 }
 
 function formatActionStatusLabel(status: string, fallbackCn: string): string {
@@ -251,6 +251,8 @@ export const ActionsPage: React.FC<Props> = ({
         control: pt.control,
         ownSamples: pt.own_samples,
         controlSamples: pt.control_samples,
+        controlSmallSample: pt.control_small_sample,
+        controlPooled: pt.control_pooled,
         isIntervention: pt.isIntervention,
       })),
     [attribution?.series]
@@ -261,7 +263,9 @@ export const ActionsPage: React.FC<Props> = ({
       <div className="page-header-compact" style={{ marginBottom: 0 }}>
         <div>
           <h1 className="page-title">效果回看</h1>
-          <p className="page-subtitle">只读同步 Sage App 专家进度 · 不在工作台审批或发文</p>
+          <p className="page-subtitle">
+            追踪 Sage App 专家改良进度与 21 天口碑归因（接通自动回传前支持过渡期状态同步登记 · 不在工作台审批或发文）
+          </p>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
@@ -508,7 +512,7 @@ export const ActionsPage: React.FC<Props> = ({
                         data-testid="action-lifecycle-controls"
                       >
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                          <strong>节点推进（回传后同步刷新总览与卡片状态）：</strong>
+                          <strong>过渡期状态同步登记（待 Sage App 回传接管 · 登记后同步刷新总览与卡片）：</strong>
                         </span>
                         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                           {activeAction.status === 'pending_handoff' && (
@@ -657,9 +661,18 @@ export const ActionsPage: React.FC<Props> = ({
                       <BeforeAfterEffectChart
                         title={`${activeAttr.metric_label} · 专项周度走势（公开评论同口径）`}
                         ownLabel="本品公开评论负面率"
-                        controlLabel="10 款竞品公开评论中位"
+                        controlLabel="10 款竞品公开评论对照"
                         unit="%"
-                        series={activeAttr.series}
+                        series={activeAttr.series.map((pt) => ({
+                          label: pt.label,
+                          treatment: pt.treatment,
+                          control: pt.control,
+                          ownSamples: pt.own_samples,
+                          controlSamples: pt.control_samples,
+                          controlSmallSample: pt.control_small_sample,
+                          controlPooled: pt.control_pooled,
+                          isIntervention: pt.isIntervention,
+                        }))}
                         showControl={evalMode === 'deduct_comp'}
                       />
                     )}
