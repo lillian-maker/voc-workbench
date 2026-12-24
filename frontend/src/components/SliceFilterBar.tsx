@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { AvailableFilters, isPrivateSourceDomain, SliceFilters, StaleDomainInfo } from '../api/client';
 import { localizeDomainCn, WORKBENCH_CONFIG } from '../config/workbenchConfig';
 import { formatAge } from './StateView';
+import { SageBadge, SageButton, SageCheckbox, SageSegmentedControl, SageSelect, SageSelectOption } from './ui';
 
 interface Props {
   filters: SliceFilters;
@@ -19,12 +20,12 @@ interface Props {
   compact?: boolean;
 }
 
-const WINDOWS: { value: number | null; label: string }[] = [
-  { value: null, label: '全部时间' },
-  { value: 30, label: '近 30 天' },
-  { value: 90, label: '近 90 天' },
-  { value: 180, label: '近 180 天' },
-];
+const WINDOW_ITEMS = [
+  { value: '', label: '全部时间' },
+  { value: '30', label: '近 30 天' },
+  { value: '90', label: '近 90 天' },
+  { value: '180', label: '近 180 天' },
+] as const;
 
 export function hasActiveSliceFilters(f: SliceFilters): boolean {
   return Boolean(f.window_days || f.country || f.source_domain || f.include_vine);
@@ -58,6 +59,43 @@ export const SliceFilterBar: React.FC<Props> = ({
     .filter((h): h is number => typeof h === 'number');
   const privateMaxStaleHours = privateStaleHours.length > 0 ? Math.max(...privateStaleHours) : null;
 
+  const countryOptions = useMemo<SageSelectOption[]>(() => {
+    const allLabel =
+      countries.length > WORKBENCH_CONFIG.maxVisibleSitePills
+        ? `全部站点（共 ${countries.length} 站）`
+        : `全部站点 (${countries.join(' / ')})`;
+    return [{ value: '', label: allLabel }, ...countries.map((c) => ({ value: c, label: `${c} 站` }))];
+  }, [countries]);
+
+  const sourceOptions = useMemo<SageSelectOption[]>(() => {
+    const out: SageSelectOption[] = [{ value: '', label: '全部渠道' }];
+    for (const ps of publicSources) {
+      out.push({
+        value: ps.domain,
+        label: `${ps.label_cn || localizeDomainCn(ps.domain)} (${ps.count})${
+          staleDomains?.[ps.domain] ? ` · ${formatAge(staleDomains[ps.domain].age_hours)}` : ''
+        }`,
+      });
+    }
+    if (privateTotal > 0) {
+      out.push({
+        value: 'private_all',
+        label: `全部私有渠道 (${privateTotal})${
+          privateMaxStaleHours !== null ? ` · ${formatAge(privateMaxStaleHours)}` : ''
+        }`,
+      });
+    }
+    for (const s of privateSources) {
+      const staleInfo = staleDomains?.[s.domain];
+      const lagSuffix = staleInfo ? ` · ${formatAge(staleInfo.age_hours)}` : '';
+      out.push({
+        value: s.domain,
+        label: `${s.label_cn || localizeDomainCn(s.domain)} (${s.count})${lagSuffix}`,
+      });
+    }
+    return out;
+  }, [publicSources, privateSources, privateTotal, privateMaxStaleHours, staleDomains]);
+
   const selectedSourceObj = filters.source_domain
     ? sources.find((s) => s.domain === filters.source_domain) ?? null
     : null;
@@ -70,7 +108,6 @@ export const SliceFilterBar: React.FC<Props> = ({
         ? { age_hours: staleDomains[filters.source_domain].age_hours, isPrivateAll: false }
         : null;
 
-  // Positive-semantics binding: checked [x] means Vine is EXCLUDED (default); unchecked [ ] means Vine is INCLUDED.
   const excludeVine = !filters.include_vine;
   const vineLabel = excludeVine
     ? vineCount > 0
@@ -95,134 +132,62 @@ export const SliceFilterBar: React.FC<Props> = ({
         )}
 
         {compact ? (
-          <label className="slice-filter-group">
-            <span className="slice-filter-label">时间窗</span>
-            <select
-              className="slice-select"
-              aria-label="按时间窗筛选"
-              value={filters.window_days ? String(filters.window_days) : ''}
-              onChange={(e) =>
-                onChange({ ...filters, window_days: e.target.value ? Number(e.target.value) : null })
-              }
-            >
-              {WINDOWS.map((w) => (
-                <option key={w.label} value={w.value ?? ''}>
-                  {w.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SageSelect
+            ariaLabel="按时间窗筛选"
+            value={filters.window_days ? String(filters.window_days) : ''}
+            options={WINDOW_ITEMS}
+            onChange={(val) => onChange({ ...filters, window_days: val ? Number(val) : null })}
+          />
         ) : (
-          <div className="slice-filter-group">
-            <span className="slice-filter-label">时间窗</span>
-            <div className="segmented" role="group" aria-label="按时间窗筛选">
-              {WINDOWS.map((w) => {
-                const selected = (filters.window_days ?? null) === w.value;
-                return (
-                  <button
-                    key={w.label}
-                    type="button"
-                    aria-pressed={selected}
-                    className={`segmented-btn ${selected ? 'active' : ''}`}
-                    onClick={() => onChange({ ...filters, window_days: w.value })}
-                  >
-                    {w.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <SageSegmentedControl
+            ariaLabel="按时间窗筛选"
+            value={filters.window_days ? String(filters.window_days) : ''}
+            options={WINDOW_ITEMS}
+            onChange={(val) => onChange({ ...filters, window_days: val ? Number(val) : null })}
+          />
         )}
 
         {countries.length > 0 && (
-          <label className="slice-filter-group">
-            <span className="slice-filter-label">站点</span>
-            <select
-              className="slice-select"
-              aria-label="按站点筛选"
-              value={filters.country ?? ''}
-              onChange={(e) => onChange({ ...filters, country: e.target.value || null })}
-            >
-              <option value="">
-                {countries.length > WORKBENCH_CONFIG.maxVisibleSitePills
-                  ? `全部站点（共 ${countries.length} 站）`
-                  : `全部站点 (${countries.join(' / ')})`}
-              </option>
-              {countries.map((c) => (
-                <option key={c} value={c}>
-                  {c} 站
-                </option>
-              ))}
-            </select>
-          </label>
+          <SageSelect
+            ariaLabel="按站点筛选"
+            value={filters.country ?? ''}
+            options={countryOptions}
+            onChange={(val) => onChange({ ...filters, country: val || null })}
+          />
         )}
 
         {sources.length > 0 && (
-          <label className="slice-filter-group">
-            <span className="slice-filter-label">渠道</span>
-            <select
-              className="slice-select"
-              aria-label="按数据渠道筛选"
-              value={filters.source_domain ?? ''}
-              onChange={(e) => onChange({ ...filters, source_domain: e.target.value || null })}
-            >
-              <option value="">全部渠道</option>
-              {publicSources.map((ps) => (
-                <option key={ps.domain} value={ps.domain}>
-                  {ps.label_cn || localizeDomainCn(ps.domain)} ({ps.count})
-                  {staleDomains?.[ps.domain]
-                    ? ` · ${formatAge(staleDomains[ps.domain].age_hours)}`
-                    : ''}
-                </option>
-              ))}
-              {privateTotal > 0 && (
-                <option value="private_all">
-                  全部私有渠道 ({privateTotal})
-                  {privateMaxStaleHours !== null ? ` · ${formatAge(privateMaxStaleHours)}` : ''}
-                </option>
-              )}
-              {privateSources.map((s) => {
-                const staleInfo = staleDomains?.[s.domain];
-                const lagSuffix = staleInfo ? ` · ${formatAge(staleInfo.age_hours)}` : '';
-                return (
-                  <option key={s.domain} value={s.domain}>
-                    {s.label_cn || localizeDomainCn(s.domain)} ({s.count}){lagSuffix}
-                  </option>
-                );
-              })}
-            </select>
-          </label>
+          <SageSelect
+            ariaLabel="按数据渠道筛选"
+            value={filters.source_domain ?? ''}
+            options={sourceOptions}
+            onChange={(val) => onChange({ ...filters, source_domain: val || null })}
+          />
         )}
 
-        <label
-          className={`check-label slice-vine-toggle ${highlightVine ? 'slice-vine-toggle--focus' : ''}`}
+        <SageCheckbox
+          className="slice-vine-toggle"
+          checked={excludeVine}
+          highlighted={highlightVine}
+          ariaLabel="排除 Vine 赠品评价"
           title="默认勾选：排除 Amazon Vine 赠品评价以避免拉高星级与推荐意愿；取消勾选可纳入对比"
-        >
-          <input
-            type="checkbox"
-            aria-label="排除 Vine 赠品评价"
-            checked={excludeVine}
-            onChange={(e) => onChange({ ...filters, include_vine: !e.target.checked })}
-            style={{ accentColor: 'var(--chart-blue-1)' }}
-          />
-          <span>{vineLabel}</span>
-        </label>
+          label={vineLabel}
+          onChange={(checked) => onChange({ ...filters, include_vine: !checked })}
+        />
 
         {active && (
           <div className="row slice-active-status" style={{ marginLeft: 'auto', gap: 8 }}>
             {hitSummary && (
-              <span className="badge badge-info" data-testid="slice-hit-summary">
+              <SageBadge variant="verified" data-testid="slice-hit-summary">
                 {hitSummary}
-              </span>
+              </SageBadge>
             )}
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ border: '1px solid var(--border-hairline)' }}
+            <SageButton
+              variant="inline-link"
               onClick={() => onChange({ window_days: null, country: null, source_domain: null, include_vine: false })}
             >
               重置筛选
-            </button>
+            </SageButton>
           </div>
         )}
       </div>
@@ -239,14 +204,14 @@ export const SliceFilterBar: React.FC<Props> = ({
               : `当前所选渠道「${selectedSourceObj?.label_cn ?? filters.source_domain}」数据更新于 ${formatAge(selectedStaleInfo.age_hours)}，相关结论可能滞后。`}
           </span>
           {onSyncFreshness && (
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
+            <SageButton
+              variant="inline-link"
+              tone="amber"
               disabled={syncingFreshness}
               onClick={onSyncFreshness}
             >
               {syncingFreshness ? '同步中…' : '点此立即同步最新工单'}
-            </button>
+            </SageButton>
           )}
         </div>
       )}

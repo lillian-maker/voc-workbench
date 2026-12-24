@@ -45,15 +45,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             # 1) Deduplication checks
             stale_nodes = pg.evaluate(
-                """() => {
-                    const out = [];
-                    const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-                    let n;
-                    while ((n = w.nextNode())) {
-                        if (n.textContent.includes('数据过期')) out.push(n.textContent.trim());
-                    }
-                    return out;
-                }"""
+                """() => [...document.querySelectorAll('[data-state=stale]')].map(el => el.innerText.trim())"""
             )
             runner.check(
                 "去重：全局仅保留顶部 1 条紧凑数据过期提示，无底部重复节点",
@@ -79,7 +71,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "首屏压缩：页头拆分本品与竞品口径，视角与筛选合并为统一上下文栏",
                 "本品 1 款" in subtitle
-                and "竞品 10 款" in subtitle
+                and "10 款竞品" in subtitle
                 and header_has_onboard
                 and bar_has_role
                 and bar_has_window,

@@ -1,5 +1,8 @@
 import React from 'react';
 import { RolePerspective, ROLES } from '../data/mockData';
+import { SageSegmentedControl } from './ui/SageSegmentedControl';
+
+const ROLE_OPTIONS = ROLES.map((r) => ({ value: r, label: r }));
 
 interface Props {
   activeRole: RolePerspective;
@@ -12,24 +15,11 @@ interface Props {
  * switch perspectives anywhere without losing context across route transitions.
  */
 export const RoleLensSwitcher: React.FC<Props> = ({ activeRole, onChange }) => (
-  <div
-    className="row"
-    style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}
-    data-testid="global-role-switcher"
-  >
-    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 500 }}>视角</span>
-    <div className="segmented" role="group" aria-label="视角切换">
-      {ROLES.map((role) => (
-        <button
-          key={role}
-          type="button"
-          className={`segmented-btn ${activeRole === role ? 'active' : ''}`}
-          aria-pressed={activeRole === role}
-          onClick={() => onChange(role)}
-        >
-          {role}
-        </button>
-      ))}
-    </div>
-  </div>
+  <SageSegmentedControl
+    options={ROLE_OPTIONS}
+    value={activeRole}
+    onChange={onChange}
+    ariaLabel="视角切换"
+    dataTestId="global-role-switcher"
+  />
 );

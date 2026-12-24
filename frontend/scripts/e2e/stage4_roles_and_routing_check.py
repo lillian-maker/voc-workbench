@@ -17,7 +17,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_option_texts, sage_select, sage_set_checked, sage_value
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -104,7 +104,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # Product lens
             role_group.get_by_role("button", name="产品").click()
             pg.wait_for_timeout(350)
-            prod_kpi_stat = pg.locator(".kpi-pulse-tile", has_text="可计数样本与统计口径").first.inner_text()
+            prod_kpi_stat = pg.locator(".kpi-pulse-tile", has_text="可计数样本").first.inner_text()
             prod_cards = urgent_sec.locator("article")
             prod_p0_h3 = prod_cards.nth(0).locator("h3").inner_text().strip()
             prod_p1_h3 = prod_cards.nth(1).locator("h3").inner_text().strip()
@@ -112,7 +112,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             prod_ph = q_input.get_attribute("placeholder")
             runner.check(
                 "任务 1（产品视角）：P0 仍置顶 + 硬件故障优先 + 显式展开 95% 置信区间",
-                "95% 置信区间" in prod_kpi_stat
+                ("95% 置信区间" in prod_kpi_stat or "95% 区间" in prod_kpi_stat)
                 and "95% 置信区间" in prod_p1_text
                 and prod_p0_h3 == "电气与过热安全隐患"
                 and prod_p1_h3 == "核心功能失效与故障"
@@ -139,7 +139,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             role_group.get_by_role("button", name="运营").click()
             pg.wait_for_timeout(350)
             ops_kpi1 = pg.locator(".kpi-pulse-tile").nth(0).inner_text()
-            ops_vine_focus = pg.locator(".slice-vine-toggle--focus").count() == 1
+            ops_vine_focus = pg.locator(".slice-vine-toggle.is-highlighted, .slice-vine-toggle--focus").count() == 1
             ops_ph = q_input.get_attribute("placeholder")
             runner.check(
                 "任务 1（运营视角）：突出近 30 天星级波动、高亮 Vine 过滤开关与专属问数占位词",
@@ -170,7 +170,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # ----------------------------------------------------------------
             # Task 2: Competitor-lead summary bar mathematical rigor
             # ----------------------------------------------------------------
-            matrix_strip = pg.locator(".overview-matrix-strip").inner_text()
+            matrix_strip = pg.locator(".overview-matrix-bar").inner_text()
             runner.check(
                 "任务 2：竞品领先条公开同口径高于/低于+较好/较差一致（无领先-/落后+）",
                 ("低于竞品 16.7pp" in matrix_strip or "高于竞品" in matrix_strip)
@@ -182,7 +182,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # ----------------------------------------------------------------
             # Task 3: Filter active-state feedback & Vine toggle
             # ----------------------------------------------------------------
-            pg.get_by_label("按站点筛选").select_option("DE")
+            sage_select(pg, "按站点筛选", "DE")
             pg.wait_for_timeout(800)
             hit_summary = pg.locator("[data-testid=slice-hit-summary]").inner_text()
             has_reset = pg.get_by_role("button", name="重置筛选").count() == 1
@@ -200,7 +200,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             # Vine interactive toggle (checked by default = exclude Vine; unchecking includes Vine)
             vine_cb = pg.get_by_label("排除 Vine 赠品评价")
-            vine_cb.uncheck()
+            sage_set_checked(vine_cb, False)
             pg.wait_for_timeout(600)
             runner.check(
                 "任务 3.3：Vine 开关默认已勾选排除，取消勾选后触发命中摘要与重置",
@@ -211,12 +211,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(600)
 
             # Selecting stale channel keeps stale pill visible in ContextBar
-            pg.get_by_label("按数据渠道筛选").select_option("service_ticket")
+            sage_select(pg, "按数据渠道筛选", "service_ticket")
             pg.wait_for_timeout(700)
             stale_bar_txt = pg.locator("[data-state=stale]").inner_text()
             runner.check(
                 "任务 3.2：选中滞后渠道「客服工单」时上下文栏保留过期状态与一键同步入口",
-                "数据过期" in stale_bar_txt and "立即更新（不扣费）" in stale_bar_txt,
+                "更新于" in stale_bar_txt and "立即更新（不扣费）" in stale_bar_txt,
                 stale_bar_txt.replace("\n", " "),
             )
             pg.get_by_role("button", name="重置筛选").click()
@@ -226,15 +226,15 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # Task 4.2: All 5 Cross-Page Context Pass-Through Routes
             # ----------------------------------------------------------------
             # Route 1: Overview -> Single product detail carrying active filters (DE + 30d)
-            pg.get_by_label("按时间窗筛选").select_option("30")
+            sage_select(pg, "按时间窗筛选", "30")
             pg.wait_for_timeout(400)
-            pg.get_by_label("按站点筛选").select_option("DE")
+            sage_select(pg, "按站点筛选", "DE")
             pg.wait_for_timeout(600)
             pg.locator(".kpi-pulse-tile").nth(0).click()
             pg.wait_for_timeout(1200)
             prod_detail_url = pg.url
             prod_detail_text = pg.locator("main").inner_text()
-            prod_country_val = pg.get_by_label("按站点筛选").input_value()
+            prod_country_val = sage_value(pg, "按站点筛选")
             runner.check(
                 "任务 4.2（总览→单品）：点击 KPI 1 直达本品详情并继承时间窗/站点筛选",
                 "#/products/prod_ws_01?" in prod_detail_url
@@ -263,7 +263,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(1200)
             pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="品牌").click()
             pg.wait_for_timeout(400)
-            pg.get_by_label("按站点筛选").select_option("DE")
+            sage_select(pg, "按站点筛选", "DE")
             pg.wait_for_timeout(600)
             pg.get_by_label("输入数据问题").fill("德站口碑原话")
             pg.get_by_label("输入数据问题").press("Enter")
@@ -281,7 +281,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "#/workbench/new?" in q_url
                 and "country=DE" in q_url
                 and q_brand_active
-                and pg.get_by_label("按站点筛选").input_value() == "DE"
+                and sage_value(pg, "按站点筛选") == "DE"
                 and "命中" in q_main,
                 f"brand={q_brand_active} | url={q_url}",
             )
@@ -348,7 +348,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(1200)
             synced_ok = pg.locator("[data-testid=freshness-synced-bar]").count() == 1
             stale_gone = pg.locator("[data-state=stale]").count() == 0
-            ch_opts = pg.get_by_label("按数据渠道筛选").locator("option").all_inner_texts()
+            ch_opts = sage_option_texts(pg, "按数据渠道筛选")
             runner.check(
                 "任务 5（冒烟·过期刷新）：立即更新后清除过期告警与渠道「· 7 天前」标记",
                 synced_ok and stale_gone and all("天前" not in o for o in ch_opts),

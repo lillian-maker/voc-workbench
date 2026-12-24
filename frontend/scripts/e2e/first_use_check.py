@@ -117,7 +117,7 @@ def run(
                 "WarmSprout · 客户声音总览" in m
                 and "1. 现在要你处理" in m
                 and "还没有接入" not in m
-                and "视角" in m,
+                and pg.get_by_role("group", name="角色视角切换").count() == 1,
             )
             pg.locator("button.card-link-btn").first.click()
             pg.wait_for_timeout(500)

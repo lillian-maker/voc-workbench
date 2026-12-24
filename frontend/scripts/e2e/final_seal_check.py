@@ -32,7 +32,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_option_texts, sage_select
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -229,7 +229,7 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 issue_row1 = pg.locator("[data-testid=detail-issues-table] tbody tr").first.inner_text()
                 batt_issue_row = pg.locator("[data-testid=detail-issues-table] tr[data-theme-id='THM-PQ-07']").inner_text()
                 # Own-product channel filter must show 公开评论 (38), NOT 158
-                channel_opts = " ".join(pg.locator("select[aria-label='按数据渠道筛选'] option").all_inner_texts())
+                channel_opts = " ".join(sage_option_texts(pg, "按数据渠道筛选"))
                 # Patch Bug #2: Verify right table 4th column [行动] has zero horizontal clipping
                 tab1_clip = pg.evaluate("""() => {
                     const wrap = document.querySelector('[data-testid="detail-issues-table-wrap"]');
@@ -354,11 +354,11 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 pg.locator("input[aria-label='按关键词检索原话']").fill("")
 
                 # Filter to 5-star reviews: verify ZERO negative stems like 电池续航与充电异常
-                pg.locator("select[aria-label='按星级筛选单品原话']").select_option("5")
+                sage_select(pg, "按星级筛选单品原话", "5")
                 pg.wait_for_timeout(200)
                 five_star_text = pg.locator("#product-tab-panel").inner_text()
                 no_neg_on_5star = "电池续航与充电异常" not in five_star_text and "电池续航与充电表现" in five_star_text
-                pg.locator("select[aria-label='按星级筛选单品原话']").select_option("")
+                sage_select(pg, "按星级筛选单品原话", "")
 
                 runner.check(
                     "2.3 + 4.1 单品 Tab 3（原话明细库）：48 条全归类、Zendesk 充电口发烫命中 P0 安全、5★ 好评采用正向卖点名无负向词根",
@@ -410,7 +410,7 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 dlg_text = dlg.inner_text()
                 _scan_forbidden("drawer_handoff", dlg_text, forbidden_hits)
                 note_ph = dlg.locator("textarea#cause-note-input").get_attribute("placeholder") or ""
-                expert_opts = " ".join(dlg.locator("select[aria-label='选择目标 Sage App 专家'] option").all_inner_texts())
+                expert_opts = " ".join(sage_option_texts(dlg, "选择目标 Sage App 专家"))
                 has_quote_preview = dlg.locator("[data-testid=handoff-selected-quotes-summary]").count() == 1
                 no_mark_verified_btn = dlg.get_by_role("button", name="标记已核实").count() == 0
                 stale_hint_before = dlg.locator("[data-testid=drawer-private-stale-hint]").inner_text() if dlg.locator("[data-testid=drawer-private-stale-hint]").count() > 0 else ""
@@ -478,16 +478,16 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                     if (m := re.search(r"\((\d+)(?:\s*条)?\)", txt))
                 )
                 # Switch product to __all__ and verify theme counts dynamically re-aggregate to 168
-                pg.locator("[data-testid=query-product-select]").select_option("__all__")
+                sage_select(pg, pg.locator("[data-testid=query-product-select]"), "__all__")
                 pg.wait_for_timeout(350)
-                all_theme_texts = pg.locator("[data-testid=query-theme-select] option").all_inner_texts()
+                all_theme_texts = sage_option_texts(pg, pg.locator("[data-testid=query-theme-select]"))
                 all_theme_sum = sum(
                     int(m.group(1))
                     for txt in all_theme_texts[1:]
                     if (m := re.search(r"\((\d+)(?:\s*条)?\)", txt))
                 )
                 # Switch back to __own__
-                pg.locator("[data-testid=query-product-select]").select_option("__own__")
+                sage_select(pg, pg.locator("[data-testid=query-product-select]"), "__own__")
                 pg.wait_for_timeout(300)
 
                 # Patch Bug #3: Run "本品全部 1 星差评" and verify P0 pinned != most frequent theme!

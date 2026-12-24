@@ -14,7 +14,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_select
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -126,12 +126,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             # Global site slice filter (DE) — supports both custom SageSelect listbox and native select
             subtitle_before = pg.locator(".page-subtitle").first.inner_text()
-            site_ctrl = pg.get_by_label("按站点筛选").first
-            if site_ctrl.get_attribute("aria-haspopup") == "listbox":
-                site_ctrl.click()
-                pg.get_by_role("option", name="DE 站").click()
-            else:
-                site_ctrl.select_option("DE")
+            sage_select(pg, "按站点筛选", "DE")
             pg.wait_for_timeout(800)
             subtitle_de = pg.locator(".page-subtitle").first.inner_text()
             runner.check(

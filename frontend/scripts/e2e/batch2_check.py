@@ -16,7 +16,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_select
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -76,8 +76,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(300)
             dlg.get_by_role("button", name="人工纠正标签").first.click()
             pg.wait_for_timeout(500)
-            dlg.get_by_label("选择正确主题").first.select_option("THM-PQ-09")
-            dlg.get_by_label("选择情感极性").first.select_option("positive")
+            sage_select(dlg, "选择正确主题", "THM-PQ-09")
+            sage_select(dlg, "选择情感极性", "positive")
             dlg.get_by_role("button", name="保存并重算指标").first.click()
             pg.wait_for_timeout(800)
             human_rows = db.fetch_all("SELECT label_id FROM label_results WHERE label_method = 'human' AND is_countable = 1")
@@ -130,8 +130,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "查数页：解耦报告规划墙，专注原话与多维检索",
                 "查数" in q_init and "立即查数" in q_init and "5 关规划卡" not in q_init,
             )
-            pg.get_by_label("按站点筛选").select_option("DE")
-            pg.get_by_label("按星级筛选").select_option("1")
+            sage_select(pg, "按站点筛选", "DE")
+            sage_select(pg, "按星级筛选", "1")
             pg.get_by_role("button", name="立即查数").click()
             pg.wait_for_timeout(1200)
             q_res = pg.locator("main").inner_text()
@@ -171,7 +171,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
             pg.get_by_role("tab", name="原话明细库").click()
             pg.wait_for_timeout(400)
-            pg.get_by_label("按情感筛选单品原话").select_option("negative")
+            sage_select(pg, "按情感筛选单品原话", "negative")
             pg.wait_for_timeout(200)
             runner.check(
                 "单品原话明细库：支持多维筛选与逐条人工纠错",

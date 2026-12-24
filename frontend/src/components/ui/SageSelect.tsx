@@ -142,6 +142,7 @@ export const SageSelect: React.FC<SageSelectProps> = ({
         aria-controls={open ? listboxId : undefined}
         aria-label={triggerAccessibleLabel}
         data-testid={dataTestId}
+        data-value={value}
         onClick={() => setOpen((prev) => !prev)}
         onKeyDown={handleKeyDown}
       >
@@ -183,6 +184,7 @@ export const SageSelect: React.FC<SageSelectProps> = ({
               <div
                 key={opt.value || '__all__'}
                 role="option"
+                data-value={opt.value}
                 aria-selected={isSelected}
                 aria-disabled={opt.disabled || undefined}
                 className={`sage-select-option ${isSelected ? 'is-selected' : ''} ${

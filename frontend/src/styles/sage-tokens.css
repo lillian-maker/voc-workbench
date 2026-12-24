@@ -15,6 +15,7 @@
   --primary-soft: #EFF5FA;
   --sage-steel-soft: rgba(57, 99, 151, 0.10);
   --chart-secondary: #7396BB;
+  --chart-comp-line: #7396BB;
   --chart-tertiary: #A7BFD8;
 
   /* 中性画布与表面 */
@@ -27,6 +28,7 @@
   --surface-track: #EEF2F6;
   --surface-track-alt: #F1F5F9;
   --surface-elevated: #F1F3F5;
+  --table-row-own-bg: rgba(239, 245, 250, 0.6);
 
   /* 文字层级 */
   --foreground: #17202B;
@@ -52,6 +54,7 @@
   --signal-risk-bg: rgba(141, 57, 55, 0.09);
   --signal-risk-border: rgba(141, 57, 55, 0.22);
   --signal-risk-card-border: rgba(141, 57, 55, 0.20);
+  --border-p0-card: rgba(141, 57, 55, 0.22);
   --signal-risk-kpi-border: rgba(141, 57, 55, 0.22);
 
   --signal-stale: #8A5A12;

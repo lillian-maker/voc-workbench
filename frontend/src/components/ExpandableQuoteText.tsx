@@ -13,6 +13,8 @@ export interface ExpandableQuoteTextProps {
   quoted?: boolean;
   /** Optional multilingual original quote shown above the Chinese translation in Product lens. */
   originalText?: string | null;
+  /** Optional compact footer meta displayed on the left of the inline toggle row. */
+  footerMeta?: React.ReactNode;
 }
 
 /**
@@ -27,38 +29,50 @@ export const ExpandableQuoteText: React.FC<ExpandableQuoteTextProps> = ({
   className = '',
   quoted = true,
   originalText = null,
+  footerMeta = null,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const cleaned = text.trim();
   if (!cleaned) return null;
-  const cleanedOrig = originalText && originalText.trim() && originalText.trim() !== cleaned ? originalText.trim() : null;
+  const cleanedOrig =
+    originalText && originalText.trim() && originalText.trim() !== cleaned
+      ? originalText.trim()
+      : null;
   const isLong =
     cleaned.length > collapseThreshold ||
     cleaned.includes('\n') ||
     Boolean(cleanedOrig && cleanedOrig.length > collapseThreshold);
   const displayText = quoted ? `“${cleaned}”` : cleaned;
   const clampClass = !expanded && isLong ? `quote-clamp-${lines}` : '';
+  const showFooter = Boolean(footerMeta) || isLong;
 
   return (
     <div className={`expandable-quote-wrap ${className}`.trim()}>
-      {cleanedOrig && (
-        <span className={`expandable-quote-orig ${clampClass}`.trim()}>
-          “{cleanedOrig}”
-        </span>
-      )}
-      <span className={`expandable-quote-text ${clampClass}`.trim()}>{displayText}</span>
-      {isLong && (
-        <SageButton
-          variant="inline-link"
-          className="expandable-quote-toggle"
-          aria-expanded={expanded}
-          onClick={(e) => {
-            e.stopPropagation();
-            setExpanded((prev) => !prev);
-          }}
-        >
-          {expanded ? '收起' : '展开全文'}
-        </SageButton>
+      <div className="expandable-quote-body">
+        {cleanedOrig && (
+          <span className={`expandable-quote-orig ${clampClass}`.trim()}>
+            “{cleanedOrig}”
+          </span>
+        )}
+        <span className={`expandable-quote-text ${clampClass}`.trim()}>{displayText}</span>
+      </div>
+      {showFooter && (
+        <div className="expandable-quote-footer">
+          <span className="expandable-quote-meta">{footerMeta}</span>
+          {isLong && (
+            <SageButton
+              variant="inline-link"
+              className="expandable-quote-toggle"
+              aria-expanded={expanded}
+              onClick={(e) => {
+                e.stopPropagation();
+                setExpanded((prev) => !prev);
+              }}
+            >
+              {expanded ? '收起' : '展开全文'}
+            </SageButton>
+          )}
+        </div>
       )}
     </div>
   );

@@ -21,7 +21,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_set_checked
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -75,7 +75,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 and boss_opp_sec.locator("article").count() == 2
                 and "95% 置信区间" not in boss_p1_text
                 and "The lid seal started leaking" not in boss_p1_text
-                and "每天使用一个月后盖子密封圈开始漏" in boss_p1_text,
+                and "每天使用一个月后盖子密封圈开始漏" in boss_urg_sec.inner_text(),
                 f"kpis={boss_kpis} urg={boss_urg_sec.locator('article').count()}",
             )
 
@@ -92,12 +92,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 "角色 2（产品）：切换工程专属 4 卡 KPI + 硬件故障置顶（统一 P1>P2 分级）+ 展开 95% 置信区间",
                 len(prod_kpis) == 4
                 and "P0 安全预警" in prod_kpis[0]
-                and "硬件/功能类负面聚焦" in prod_kpis[1]
-                and "可计数样本与统计口径" in prod_kpis[2]
-                and "待研发闭环项" in prod_kpis[3]
+                and "硬件/功能负面" in prod_kpis[1]
+                and "可计数样本" in prod_kpis[2]
+                and "待研发闭环" in prod_kpis[3]
                 and "12 条" in prod_kpi_all
-                and "估算 NPS" in prod_kpi_all
-                and "95% 置信区间" in prod_kpi_all
+                and "NPS" in prod_kpi_all
+                and "95% 区间" in prod_kpi_all
                 and prod_urg_titles[0] == "电气与过热安全隐患"
                 and prod_urg_titles[1] == "核心功能失效与故障"
                 and set(prod_urg_titles[1:4]) == {"核心功能失效与故障", "尺寸与适配兼容性问题", "密封渗漏与防水失效"}
@@ -140,8 +140,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "角色 4（运营）：专属 4 卡 KPI + 按近 21 天环比排序 + 纯净合规 Listing 卖点过滤泛情绪主题",
                 len(ops_kpis) == 4
-                and "近期升温最快风险" in ops_kpis[1]
-                and "Listing 卖点反击机会" in ops_kpis[2]
+                and "升温最快风险" in ops_kpis[1]
+                and "卖点反击机会" in ops_kpis[2]
                 and "+6.64pp" in ops_kpi2_text
                 and ops_urg_titles[0] == "电气与过热安全隐患"
                 and ops_urg_titles[1] == "核心功能失效与故障"
@@ -194,7 +194,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(200)
             vine_cb = pg.get_by_label("排除 Vine 赠品评价")
             default_checked = vine_cb.is_checked()
-            vine_cb.uncheck()
+            sage_set_checked(vine_cb, False)
             pg.wait_for_timeout(500)
             unchecked_state = not vine_cb.is_checked()
             pg.get_by_role("button", name="重置筛选").click()

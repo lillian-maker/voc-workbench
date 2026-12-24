@@ -34,7 +34,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_select, sage_set_checked
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -149,7 +149,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.get_by_role("button", name=re.compile("Sage App 专家")).first.click()
                 pg.wait_for_selector("[role=dialog]", timeout=5000)
                 exp_dlg = pg.get_by_role("dialog")
-                exp_dlg.get_by_label(re.compile("^L4 ")).uncheck()
+                sage_set_checked(exp_dlg.get_by_label(re.compile("^L4 ")), False)
                 pg.wait_for_timeout(200)
                 impact_text = exp_dlg.locator("[data-testid=expert-auth-impact-summary]").inner_text()
                 exp_dlg.get_by_role("button", name="完成设置").click()
@@ -159,7 +159,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 # Restore L4
                 pg.get_by_role("button", name=re.compile("Sage App 专家")).first.click()
                 pg.wait_for_selector("[role=dialog]", timeout=5000)
-                pg.get_by_role("dialog").get_by_label(re.compile("^L4 ")).check()
+                sage_set_checked(pg.get_by_role("dialog").get_by_label(re.compile("^L4 ")), True)
                 pg.get_by_role("dialog").get_by_role("button", name="完成设置").click()
                 runner.check(
                     "模块 A3（专家授权影响联动）：关闭 L4 自动回传时弹窗展示明确闭环影响并在「效果回看」实时警示",
@@ -170,7 +170,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 # JOURNEY 2: Competitor Counter-Attack Loop (Overview -> Products 1+10 Matrix -> Drawer -> Handoff)
                 # ================================================================
                 pg.get_by_role("navigation", name="主导航").get_by_role("button", name="总览").click()
-                pg.wait_for_selector(".overview-matrix-strip", timeout=8000)
+                pg.wait_for_selector(".overview-matrix-bar", timeout=8000)
                 pg.get_by_role("button", name="1+10 对比矩阵 →").click()
                 pg.wait_for_selector("[data-testid=matrix-action-table]", timeout=8000)
                 pg.wait_for_timeout(400)
@@ -184,7 +184,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pos_clean = all(bad not in non_safety_pos_rows for bad in ("异常", "失效", "隐患", "渗漏", "故障"))
 
                 # Sort by lead_max and open unified FindingDrawer for leading non-safety opportunity row
-                pg.locator("select[aria-label='矩阵维度排序方式']").select_option("lead_max")
+                sage_select(pg, "矩阵维度排序方式", "lead_max")
                 pg.wait_for_timeout(200)
                 opp_matrix_handoff = pg.locator(
                     "[data-testid=matrix-action-table] tbody tr:not([data-theme-id='THM-PQ-01'])"
@@ -297,7 +297,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                     .get_attribute("aria-pressed")
                     == "true"
                 )
-                pg.get_by_label("附带待接入场景说明（与已验证数据隔离）").check()
+                sage_set_checked(pg.get_by_label("附带待接入场景说明（与已验证数据隔离）"), True)
                 pg.locator("[data-template-code='3']").first.click()
                 pg.get_by_role("button", name="确认规划并生成报告").click()
                 pg.wait_for_url(re.compile(r"#/reports\?id=rpt_"), timeout=20000)
@@ -351,8 +351,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 )
 
                 # Extreme 0-result slice test: JP + 买家消息 on Overview & Products
-                pg.get_by_label("按站点筛选").select_option("JP")
-                pg.get_by_label("按数据渠道筛选").select_option("buyer_message")
+                sage_select(pg, "按站点筛选", "JP")
+                sage_select(pg, "按数据渠道筛选", "buyer_message")
                 pg.wait_for_timeout(500)
                 ov_zero = pg.locator("main").inner_text()
                 ov_zero_ok = (

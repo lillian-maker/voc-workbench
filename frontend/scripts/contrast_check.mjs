@@ -57,6 +57,7 @@ const PAIRS = [
   ['border-control', 'bg-canvas', UI, '输入框/下拉框描边'],
   ['chart-blue-1', 'bg-canvas', UI, '图表主线/重点柱'],
   ['chart-blue-3', 'bg-canvas', UI, '图表对照虚线/普通柱'],
+  ['chart-comp-line', 'bg-canvas', UI, '图表竞品对照虚线'],
   ['chart-blue-2', 'bg-surface-hover', UI, '进度条'],
   ['status-warning', 'bg-canvas', UI, '图表事件竖线'],
 ];

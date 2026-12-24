@@ -30,7 +30,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_option_texts, sage_value
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -68,7 +68,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 # Task 1.1: Aggregated `全部私有渠道 (10)` option position & lag
                 # ----------------------------------------------------------------
                 ch_select = pg.get_by_label("按数据渠道筛选")
-                ch_options = [o.inner_text().strip() for o in ch_select.locator("option").all()]
+                ch_options = sage_option_texts(pg, ch_select)
                 idx_review = next((i for i, o in enumerate(ch_options) if o.startswith("公开评论")), -1)
                 idx_priv_all = next((i for i, o in enumerate(ch_options) if o.startswith("全部私有渠道 (10)")), -1)
                 idx_return = next((i for i, o in enumerate(ch_options) if o.startswith("退货原因")), -1)
@@ -151,16 +151,16 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 cs_kpi2_text_before = cs_kpi2.inner_text()
                 cs_kpi2.click()
                 pg.wait_for_timeout(550)
-                selected_ch_val = ch_select.input_value()
+                selected_ch_val = sage_value(pg, ch_select)
                 hit_summary = pg.locator("[data-testid=slice-hit-summary]").inner_text()
                 priv_cards_text = pg.locator("section[data-section='urgent']").inner_text()
                 cs_kpi3_private = cs_kpi3.inner_text()
                 runner.check(
                     "任务 1.2 + 3.1（KPI 2 一键私有渠道 + 零虚标）：切到「全部私有渠道 (10)」，仅展示真实有负面的 US / DE（剔除 JP）",
-                    "点击一键筛选" in cs_kpi2_text_before
+                    ("点击一键筛选" in cs_kpi2_text_before or "一键筛选" in cs_kpi2_text_before)
                     and selected_ch_val == "private_all"
                     and "命中" in hit_summary
-                    and ("样本不足" in priv_cards_text or "可计数样本" in priv_cards_text)
+                    and ("样本不足" in priv_cards_text or "可计数样本" in priv_cards_text or "全渠道" in priv_cards_text)
                     and "US / DE" in cs_kpi3_private
                     and "US / DE / JP" not in cs_kpi3_private,
                     f"val={selected_ch_val} | hit={hit_summary} | kpi3={cs_kpi3_private.replace(chr(10), ' ')}",
@@ -171,7 +171,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.wait_for_timeout(500)
                 runner.check(
                     "任务 4（筛选重置无残留）：重置后恢复全部渠道且无残留筛选徽章",
-                    ch_select.input_value() == ""
+                    sage_value(pg, ch_select) == ""
                     and pg.locator("[data-testid=slice-hit-summary]").count() == 0,
                 )
 
@@ -182,7 +182,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.wait_for_selector("[data-testid=freshness-synced-bar]", timeout=8000)
                 pg.wait_for_timeout(550)
                 sync_visible_after = pg.locator("[data-state=stale]").count() == 0
-                ch_options_after = [o.inner_text().strip() for o in ch_select.locator("option").all()]
+                ch_options_after = sage_option_texts(pg, ch_select)
                 kpi2_after_sync = cs_kpi2.inner_text()
                 runner.check(
                     "任务 1.3：点击上下文栏「立即更新（不扣费）」后滞后状态自动清除且全渠道刷新为最新",

@@ -132,9 +132,9 @@ export const TopNav: React.FC<TopNavProps> = ({
           <SageButton
             variant="secondary"
             size="sm"
-            className={`nav-connectors-btn ${currentPath === '/connectors' ? 'is-active' : ''}`}
+            className={`nav-connectors-btn ${currentPath === '/connectors' || currentPath === '/sources' ? 'is-active' : ''}`}
             onClick={() => onNavigate('/connectors')}
-            aria-current={currentPath === '/connectors' ? 'page' : undefined}
+            aria-current={currentPath === '/connectors' || currentPath === '/sources' ? 'page' : undefined}
             aria-label="数据源与设置"
           >
             <svg

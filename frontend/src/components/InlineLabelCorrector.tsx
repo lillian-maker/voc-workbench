@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { getThemes, postCorrectLabel, ThemeCatalogItem } from '../api/client';
 import { failureToastMessage } from './StateView';
+import { SageButton, SageSelect, SageSelectOption } from './ui';
 
 let cachedThemes: ThemeCatalogItem[] | null = null;
 
@@ -76,15 +77,13 @@ export const InlineLabelCorrector: React.FC<Props> = ({
   return (
     <div style={{ marginTop: 6 }}>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          style={{ border: '1px solid var(--border-hairline)', fontSize: 12 }}
+        <SageButton
+          variant="inline-link"
           aria-expanded={open}
           onClick={() => void toggleOpen()}
         >
           {open ? '收起改判' : '人工纠正标签'}
-        </button>
+        </SageButton>
         {status && (
           <span
             role="status"
@@ -103,42 +102,34 @@ export const InlineLabelCorrector: React.FC<Props> = ({
           className="card-subtle row"
           style={{ marginTop: 6, padding: '8px 10px', gap: 8, flexWrap: 'wrap' }}
         >
-          <select
-            className="slice-select"
-            aria-label="选择正确主题"
+          <SageSelect
+            ariaLabel="选择正确主题"
             value={themeId}
-            disabled={loadingThemes}
-            onChange={(e) => setThemeId(e.target.value)}
-            style={{ maxWidth: 240 }}
-          >
-            {themes.length === 0 ? (
-              <option value={themeId}>正在读取主题列表…</option>
-            ) : (
-              themes.map((t) => (
-                <option key={t.theme_id} value={t.theme_id}>
-                  {t.name_cn}
-                </option>
-              ))
-            )}
-          </select>
-          <select
-            className="slice-select"
-            aria-label="选择情感极性"
+            options={
+              themes.length === 0
+                ? [{ value: themeId, label: '正在读取主题列表…', disabled: true } as SageSelectOption]
+                : themes.map((t) => ({ value: t.theme_id, label: t.name_cn }))
+            }
+            onChange={setThemeId}
+          />
+          <SageSelect
+            ariaLabel="选择情感极性"
             value={sentiment}
-            onChange={(e) => setSentiment(e.target.value as 'negative' | 'neutral' | 'positive')}
-          >
-            <option value="negative">负面</option>
-            <option value="neutral">中性</option>
-            <option value="positive">正面</option>
-          </select>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
+            options={[
+              { value: 'negative', label: '负面' },
+              { value: 'neutral', label: '中性' },
+              { value: 'positive', label: '正面' },
+            ]}
+            onChange={(val) => setSentiment(val as 'negative' | 'neutral' | 'positive')}
+          />
+          <SageButton
+            variant="primary"
+            size="sm"
             disabled={saving || loadingThemes}
             onClick={() => void handleSave()}
           >
             {saving ? '保存中…' : '保存并重算指标'}
-          </button>
+          </SageButton>
         </div>
       )}
     </div>

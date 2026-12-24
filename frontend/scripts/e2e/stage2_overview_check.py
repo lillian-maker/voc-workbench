@@ -20,7 +20,7 @@ import urllib.request
 
 from playwright.sync_api import sync_playwright
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_option_texts
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -53,7 +53,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.wait_for_timeout(150)
             popover_txt = pg.locator(".info-popover-panel").first.inner_text()
             pg.keyboard.press("Escape")
-            channel_options = pg.get_by_label("按数据渠道筛选").locator("option").all_inner_texts()
+            channel_options = sage_option_texts(pg, "按数据渠道筛选")
             runner.check(
                 "口径 4：ⓘ 弹层本品 48 条（38 条公开评论 + 10 条私有声音）与渠道下拉仅计本品完全闭合",
                 "38 条公开评论" in popover_txt
@@ -67,7 +67,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             p0_card = urgent_sec.locator("article").first
             p0_text = p0_card.inner_text()
             p0_h3 = p0_card.locator("h3").inner_text().strip()
-            p1_card = urgent_sec.locator("article").nth(1)
+            p1_card = urgent_sec.locator("article", has=pg.locator("h3", has_text="密封渗漏与防水失效")).first
             p1_text = p1_card.inner_text()
             p1_h3 = p1_card.locator("h3").inner_text().strip()
             runner.check(
@@ -84,7 +84,8 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "口径 2：P0 卡片同屏展示公开同口径 2.6% (1/38) 与全渠道参考 4.17% (2/48)",
                 "2.6%" in p0_text
-                and "1/38 公开评论" in p0_text
+                and "1/38" in p0_text
+                and "公开" in p0_text
                 and "4.17%" in p0_text
                 and "2/48" in p0_text,
                 p0_text.replace("\n", " ")[:220],

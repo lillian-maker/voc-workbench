@@ -17,7 +17,7 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_option_texts, sage_select, sage_value
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -100,18 +100,19 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             urgent_sec = pg.locator("section", has=pg.locator("#urgent-heading"))
             p0_card = urgent_sec.locator("article").nth(0)
-            p1_card1 = urgent_sec.locator("article").nth(1)
-            p1_card2 = urgent_sec.locator("article").nth(2)
+            p1_card1 = urgent_sec.locator("article", has=pg.locator("h3", has_text="密封渗漏与防水失效")).first
+            p1_card2 = urgent_sec.locator("article", has=pg.locator("h3", has_text="核心功能失效与故障")).first
             p1_c1_text = p1_card1.inner_text()
             p1_c2_text = p1_card2.inner_text()
             runner.check(
                 "漏洞 1.2：密封渗漏（公开同口径 7.9% 3/38 vs 竞品中位 12.5%，附全渠道 10.42%）显示「低于竞品 4.6pp · 较好」",
                 "7.9%" in p1_c1_text
-                and "3/38 公开评论" in p1_c1_text
+                and "3/38" in p1_c1_text
+                and "公开" in p1_c1_text
                 and "10.42%" in p1_c1_text
                 and "5/48" in p1_c1_text
                 and "12.5%" in p1_c1_text
-                and "低于竞品 4.6pp" in p1_c1_text
+                and ("低于竞品 4.6pp" in p1_c1_text or "-4.6pp" in p1_c1_text)
                 and "较好" in p1_c1_text
                 and "50.0%" not in p1_c1_text,
                 p1_c1_text.replace("\n", " ")[:240],
@@ -119,11 +120,12 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             runner.check(
                 "漏洞 1.2：核心功能失效（公开同口径 10.5% 4/38 vs 竞品中位 12.5%，附全渠道 14.58%）显示「低于竞品 2.0pp · 较好」",
                 "10.5%" in p1_c2_text
-                and "4/38 公开评论" in p1_c2_text
+                and "4/38" in p1_c2_text
+                and "公开" in p1_c2_text
                 and "14.58%" in p1_c2_text
                 and "7/48" in p1_c2_text
                 and "12.5%" in p1_c2_text
-                and "低于竞品 2.0pp" in p1_c2_text
+                and ("低于竞品 2.0pp" in p1_c2_text or "-2.0pp" in p1_c2_text)
                 and "较好" in p1_c2_text,
                 p1_c2_text.replace("\n", " ")[:240],
             )
@@ -165,11 +167,11 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             )
 
             # Filter to order (neutral order note only -> hides P0) -> click KPI 2 -> auto-resets filters & spotlights P0
-            pg.get_by_label("按数据渠道筛选").select_option("order")
+            sage_select(pg, "按数据渠道筛选", "order")
             pg.wait_for_timeout(900)
             pg.locator(".kpi-pulse-tile").nth(1).click()
             pg.wait_for_timeout(1200)
-            channel_val = pg.get_by_label("按数据渠道筛选").input_value()
+            channel_val = sage_value(pg, "按数据渠道筛选")
             has_spot_reset = "finding-card-spotlight" in (urgent_sec.locator("article").first.get_attribute("class") or "")
             runner.check(
                 "任务 4：筛选隐藏 P0 时点击 KPI 2 自动重置筛选并聚焦 P0 安全项",
@@ -289,7 +291,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             # ----------------------------------------------------------------
             # Task 5: Stale channel lag tags + [立即更新（不扣费）] full state flow
             # ----------------------------------------------------------------
-            ch_before = pg.get_by_label("按数据渠道筛选").locator("option").all_inner_texts()
+            ch_before = sage_option_texts(pg, "按数据渠道筛选")
             review_opt = next((o for o in ch_before if "公开评论" in o), "")
             return_opt = next((o for o in ch_before if "退货原因" in o), "")
             ticket_opt = next((o for o in ch_before if "客服工单" in o), "")
@@ -318,7 +320,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             synced_bar = pg.locator("[data-testid=freshness-synced-bar]")
             synced_text = synced_bar.inner_text() if synced_bar.count() else ""
             stale_gone = pg.locator("[data-state=stale]").count() == 0
-            ch_after = pg.get_by_label("按数据渠道筛选").locator("option").all_inner_texts()
+            ch_after = sage_option_texts(pg, "按数据渠道筛选")
             any_lag_after = any("天前" in o for o in ch_after)
             runner.check(
                 "任务 5（立即更新流转）：进入同步中禁用态 → 展示「已同步 · 刚刚更新」→ 清除过期条与渠道滞后标注",

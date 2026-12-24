@@ -384,7 +384,7 @@ export const App: React.FC = () => {
         />
       );
     }
-    if (currentPath === '/connectors') {
+    if (currentPath === '/connectors' || currentPath === '/sources') {
       return (
         <ConnectorsPage
           routeSearch={hashSearch}

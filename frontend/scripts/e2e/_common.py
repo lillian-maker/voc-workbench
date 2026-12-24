@@ -125,3 +125,58 @@ def ephemeral_backend(
             srv.shutdown()
             srv.server_close()
             thread.join(timeout=5)
+
+
+def _resolve_control(scope, target):
+    if isinstance(target, str):
+        return scope.get_by_label(target).first
+    return target.first
+
+
+def sage_select(scope, target, value: str) -> None:
+    """Select an option by value on either a custom SageSelect listbox or a native <select>."""
+    ctrl = _resolve_control(scope, target)
+    if ctrl.get_attribute("aria-haspopup") == "listbox":
+        ctrl.click()
+        page = getattr(scope, "page", scope)
+        opt = page.locator(f'[role="listbox"] [role="option"][data-value="{value}"]').first
+        opt.wait_for(state="visible", timeout=5000)
+        opt.click()
+    else:
+        ctrl.select_option(value)
+
+
+def sage_option_texts(scope, target) -> list[str]:
+    """Read all option labels from either a custom SageSelect listbox or a native <select>."""
+    ctrl = _resolve_control(scope, target)
+    if ctrl.get_attribute("aria-haspopup") == "listbox":
+        ctrl.click()
+        page = getattr(scope, "page", scope)
+        opts = page.locator('[role="listbox"] [role="option"]')
+        opts.first.wait_for(state="visible", timeout=5000)
+        texts = [t.strip() for t in opts.all_inner_texts()]
+        page.keyboard.press("Escape")
+        return texts
+    return [t.strip() for t in ctrl.locator("option").all_inner_texts()]
+
+
+def sage_value(scope, target) -> str:
+    """Read current selected value from either a custom SageSelect trigger or a native <select>."""
+    ctrl = _resolve_control(scope, target)
+    if ctrl.get_attribute("aria-haspopup") == "listbox":
+        return ctrl.get_attribute("data-value") or ""
+    return ctrl.input_value()
+
+
+def sage_set_checked(locator, want: bool) -> None:
+    """Set checked state on either a role=switch button or a SageCheckbox (sr-only input)."""
+    el = locator.first
+    role = el.get_attribute("role")
+    if role == "switch":
+        cur = el.get_attribute("aria-checked") == "true"
+        if cur != want:
+            el.click()
+        return
+    cur = el.is_checked()
+    if cur != want:
+        el.evaluate("node => { const lbl = node.closest('label'); if (lbl) lbl.click(); else node.click(); }")

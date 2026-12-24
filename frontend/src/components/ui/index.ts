@@ -20,3 +20,6 @@ export type {
 
 export { SageSelect } from './SageSelect';
 export type { SageSelectOption, SageSelectProps } from './SageSelect';
+
+export { SageSwitch } from './SageSwitch';
+export type { SageSwitchProps } from './SageSwitch';

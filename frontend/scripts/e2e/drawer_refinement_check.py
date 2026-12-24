@@ -33,7 +33,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_select
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -270,7 +270,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.wait_for_timeout(400)
                 corr_panel = dlg_p1.locator("[data-testid=label-correction-panel]")
                 corr_visible = corr_panel.is_visible()
-                corr_panel.get_by_label("选择正确主题分类").select_option("THM-PQ-09")
+                sage_select(corr_panel, "选择正确主题分类", "THM-PQ-09")
                 corr_panel.get_by_role("button", name="保存并更新发现").click()
                 pg.wait_for_timeout(700)
                 human_rows = db.fetch_all("SELECT label_id FROM label_results WHERE label_method = 'human' AND is_countable = 1")

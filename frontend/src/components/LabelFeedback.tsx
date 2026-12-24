@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { getThemes, postCorrectLabel, ThemeCatalogItem } from '../api/client';
 import { FeedbackType, postEvent } from '../api/events';
 import { failureToastMessage } from './StateView';
+import { SageButton, SageSelect } from './ui';
 
 let cachedThemes: ThemeCatalogItem[] | null = null;
 
@@ -235,49 +236,41 @@ export const LabelFeedback: React.FC<Props> = ({
             重选正确主题分类与情感（保存后同步更新当前发现）
           </span>
           <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <select
-              className="slice-select"
-              aria-label="选择正确主题分类"
+            <SageSelect
+              ariaLabel="选择正确主题分类"
               value={nextThemeId}
-              disabled={loadingThemes}
-              onChange={(e) => setNextThemeId(e.target.value)}
-              style={{ maxWidth: 240 }}
-            >
-              {themes.length === 0 ? (
-                <option value={nextThemeId}>正在读取主题分类…</option>
-              ) : (
-                themes.map((t) => (
-                  <option key={t.theme_id} value={t.theme_id}>
-                    {t.name_cn}
-                  </option>
-                ))
-              )}
-            </select>
-            <select
-              className="slice-select"
-              aria-label="选择正确情感极性"
+              options={
+                themes.length === 0
+                  ? [{ value: nextThemeId, label: '正在读取主题分类…', disabled: true }]
+                  : themes.map((t) => ({ value: t.theme_id, label: t.name_cn }))
+              }
+              onChange={setNextThemeId}
+            />
+            <SageSelect
+              ariaLabel="选择正确情感极性"
               value={nextSentiment}
-              onChange={(e) => setNextSentiment(e.target.value as 'negative' | 'neutral' | 'positive')}
-            >
-              <option value="negative">负面</option>
-              <option value="neutral">中性</option>
-              <option value="positive">正面</option>
-            </select>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
+              options={[
+                { value: 'negative', label: '负面' },
+                { value: 'neutral', label: '中性' },
+                { value: 'positive', label: '正面' },
+              ]}
+              onChange={(val) => setNextSentiment(val as 'negative' | 'neutral' | 'positive')}
+            />
+            <SageButton
+              variant="primary"
+              size="sm"
               disabled={savingLabel || loadingThemes}
               onClick={() => void handleSaveLabel()}
             >
               {savingLabel ? '保存中…' : '保存并更新发现'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
+            </SageButton>
+            <SageButton
+              variant="ghost"
+              size="sm"
               onClick={() => setShowCorrector(false)}
             >
               收起
-            </button>
+            </SageButton>
           </div>
         </div>
       )}

@@ -314,7 +314,7 @@ class Checker:
             route.fulfill(response=resp, json=data)
 
         self.with_route(page, "**/api/v1/workbench/overview*", stale, lambda: self.open(page, "#/workbench", 800))
-        self.state_present(page, "数据超过 48 小时 → 过期条", "stale", ["数据过期", "4 天前", "立即更新（不扣费）"])
+        self.state_present(page, "数据超过 48 小时 → 过期条", "stale", ["更新于", "4 天前", "立即更新（不扣费）"])
 
         def insufficient(route: Route) -> None:
             resp = route.fetch()

@@ -68,6 +68,27 @@ export const LiveActionList: React.FC<Props> = ({
           const isRelapsed = Number(a.is_relapsed) === 1;
           const sevVariant =
             a.severity === 'P0' ? 'risk' : a.severity === 'P1' ? 'amber' : 'neutral';
+          if (compact) {
+            return (
+              <li
+                key={a.action_id}
+                className={`live-action live-action-row ${isRelapsed ? 'live-action-relapsed' : ''}`}
+              >
+                <div className="live-action-row-badges">
+                  <SageBadge variant={sevVariant}>{a.severity}</SageBadge>
+                  {isRelapsed ? (
+                    <SageBadge variant="risk">反弹重开</SageBadge>
+                  ) : (
+                    <SageBadge variant="verified">{a.status_cn}</SageBadge>
+                  )}
+                </div>
+                <span className="live-action-row-title" title={a.title}>
+                  {a.title}
+                </span>
+                <span className="live-action-time">{formatTime(a.created_at)}</span>
+              </li>
+            );
+          }
           return (
             <li key={a.action_id} className={`live-action ${isRelapsed ? 'live-action-relapsed' : ''}`}>
               <div className="row-between" style={{ gap: 8 }}>
@@ -82,12 +103,10 @@ export const LiveActionList: React.FC<Props> = ({
                 <span className="live-action-time">{formatTime(a.created_at)}</span>
               </div>
               <div className="live-action-title">{a.title}</div>
-              {!compact && (
-                <div className="live-action-meta">
-                  {TYPE_CN[a.item_type] ?? '经营动作'}
-                  {a.sla_due_at ? ` · 期望完成：${formatTime(a.sla_due_at)}` : ''}
-                </div>
-              )}
+              <div className="live-action-meta">
+                {TYPE_CN[a.item_type] ?? '经营动作'}
+                {a.sla_due_at ? ` · 期望完成：${formatTime(a.sla_due_at)}` : ''}
+              </div>
             </li>
           );
         })}

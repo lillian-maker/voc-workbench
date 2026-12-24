@@ -46,14 +46,17 @@ def run(base_url: str = DEFAULT_BASE_URL, api_url: str = DEFAULT_API_URL) -> int
         # Boss lens hides 95% CI on KPI 3; Product lens exposes NPS 95% CI on its Sample & Stat KPI tile
         pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="产品").click()
         pg.wait_for_timeout(200)
-        kpi_stat_prod_text = pg.locator(".kpi-pulse-tile", has_text="可计数样本与统计口径").first.inner_text()
+        kpi_stat_prod_text = pg.locator(".kpi-pulse-tile", has_text="可计数样本").first.inner_text()
         pg.get_by_role("group", name="角色视角切换").get_by_role("button", name="老板").click()
         pg.wait_for_timeout(200)
         runner.check(
             "overview NPS KPI tile = API (老板隐藏区间、产品显式展示 95% 置信区间)",
             nps_str in kpi_nps_text
-            and "95% 置信区间" not in kpi_nps_text
-            and f"95% 置信区间 {lo_str} 至 {hi_str}" in kpi_stat_prod_text,
+            and "95%" not in kpi_nps_text
+            and (
+                f"95% 置信区间 {lo_str} 至 {hi_str}" in kpi_stat_prod_text
+                or f"95% 区间 {lo_str}~{hi_str}" in kpi_stat_prod_text
+            ),
             f"boss={kpi_nps_text.replace(chr(10), ' ')[:90]} | prod={kpi_stat_prod_text.replace(chr(10), ' ')[:100]}",
         )
         kpi_nps.click()
