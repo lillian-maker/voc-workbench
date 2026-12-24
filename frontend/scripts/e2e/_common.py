@@ -155,7 +155,7 @@ def sage_option_texts(scope, target) -> list[str]:
         opts = page.locator('[role="listbox"] [role="option"]')
         opts.first.wait_for(state="visible", timeout=5000)
         texts = [t.strip() for t in opts.all_inner_texts()]
-        page.keyboard.press("Escape")
+        ctrl.click()
         return texts
     return [t.strip() for t in ctrl.locator("option").all_inner_texts()]
 

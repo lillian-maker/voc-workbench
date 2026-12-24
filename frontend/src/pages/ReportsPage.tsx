@@ -27,6 +27,7 @@ import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
 import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
+import { SageBadge, SageBadgeVariant, SageCheckbox, SageSegmentedControl, SageSelect } from '../components/ui';
 import { announce } from '../a11y/announce';
 
 interface Props {
@@ -1218,22 +1219,15 @@ export const ReportsPage: React.FC<Props> = ({
       {/* Narrow Left TOC (260px) + Wide Right Reader / Generator Canvas (Wireframe 06) */}
       <div className="reports-layout">
         <section className="stack-sm" aria-label="报告目录">
-          <label className="slice-filter-group" aria-label="报告分组">
+          <div className="slice-filter-group" aria-label="报告分组">
             <span className="slice-filter-label">分组</span>
-            <select
-              className="slice-select"
-              style={{ flex: 1 }}
-              aria-label="按报告分组筛选"
+            <SageSelect
+              ariaLabel="按报告分组筛选"
               value={group}
-              onChange={(e) => setGroup(e.target.value as '全部' | ReportGroup)}
-            >
-              {(['全部', ...REPORT_GROUPS] as const).map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
-          </label>
+              options={(['全部', ...REPORT_GROUPS] as const).map((g) => ({ value: g, label: g }))}
+              onChange={(next) => setGroup(next as '全部' | ReportGroup)}
+            />
+          </div>
 
           {listState === 'loading' && <StateView kind="loading" skeletonRows={5} loadingLabel="正在读取报告…" />}
           {listState === 'ready' &&
@@ -1270,9 +1264,17 @@ export const ReportsPage: React.FC<Props> = ({
                 >
                   <div className="row-between" style={{ gap: 6, width: '100%' }}>
                     <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 500 }}>{c.group}</span>
-                    <span className={`badge ${readinessBadgeClass(rd.status)}`} style={{ fontSize: 'var(--text-xs)', padding: '1px 6px' }}>
+                    <SageBadge
+                      variant={
+                        (rd.status === 'ready'
+                          ? 'verified'
+                          : rd.status === 'partial'
+                            ? 'amber'
+                            : 'neutral') as SageBadgeVariant
+                      }
+                    >
                       {rd.label}
-                    </span>
+                    </SageBadge>
                   </div>
                   <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--ink-primary)', lineHeight: 1.38 }}>
                     {c.title}
@@ -1415,76 +1417,64 @@ export const ReportsPage: React.FC<Props> = ({
                   <div className="card-subtle stack-sm" style={{ padding: 12 }} data-testid="report-audience-config">
                     <div className="slice-filter-group">
                       <span className="slice-filter-label">报告受众视角</span>
-                      <div className="segmented" role="group" aria-label="报告受众视角">
-                        {ROLES.map((r) => (
-                          <button
-                            key={r}
-                            type="button"
-                            aria-pressed={reportRole === r}
-                            className={`segmented-btn ${reportRole === r ? 'active' : ''}`}
-                            onClick={() => setReportRole(r)}
-                          >
-                            {ROLE_REPORT_LABELS[r]}
-                          </button>
-                        ))}
-                      </div>
+                      <SageSegmentedControl
+                        ariaLabel="报告受众视角"
+                        value={reportRole}
+                        options={ROLES.map((r) => ({ value: r, label: ROLE_REPORT_LABELS[r] }))}
+                        onChange={setReportRole}
+                      />
                     </div>
                     <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <label className="slice-filter-group">
+                      <div className="slice-filter-group">
                         <span className="slice-filter-label">时间窗</span>
-                        <select
-                          className="slice-select"
-                          aria-label="报告时间窗"
+                        <SageSelect
+                          ariaLabel="报告时间窗"
                           value={windowDays}
-                          onChange={(e) => setWindowDays(e.target.value)}
-                        >
-                          <option value="">全部时间</option>
-                          <option value="30">近 30 天</option>
-                          <option value="90">近 90 天</option>
-                          <option value="180">近 180 天</option>
-                        </select>
-                      </label>
-                      <label className="slice-filter-group">
-                        <span className="slice-filter-label">站点</span>
-                        <select
-                          className="slice-select"
-                          aria-label="报告站点范围"
-                          value={country}
-                          onChange={(e) => setCountry(e.target.value)}
-                        >
-                          <option value="">全部站点</option>
-                          {(overviewData?.available_filters?.countries ?? ['US', 'DE', 'JP']).map((c) => (
-                            <option key={c} value={c}>
-                              {c} 站
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="slice-filter-group">
-                        <span className="slice-filter-label">渠道</span>
-                        <select
-                          className="slice-select"
-                          aria-label="报告渠道范围"
-                          value={sourceDomain}
-                          onChange={(e) => setSourceDomain(e.target.value)}
-                        >
-                          <option value="">全部渠道</option>
-                          <option value="review">公开评论</option>
-                          <option value="private_all">全部私有渠道</option>
-                          <option value="return">退货原因</option>
-                          <option value="service_ticket">客服工单</option>
-                          <option value="buyer_message">买家消息</option>
-                        </select>
-                      </label>
-                      <label className="check-label" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                        <input
-                          type="checkbox"
-                          checked={includeUnconnectedPlan}
-                          onChange={(e) => setIncludeUnconnectedPlan(e.target.checked)}
-                          style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                          options={[
+                            { value: '', label: '全部时间' },
+                            { value: '30', label: '近 30 天' },
+                            { value: '90', label: '近 90 天' },
+                            { value: '180', label: '近 180 天' },
+                          ]}
+                          onChange={setWindowDays}
                         />
-                        <span>附带待接入场景说明（与已验证数据隔离）</span>
-                      </label>
+                      </div>
+                      <div className="slice-filter-group">
+                        <span className="slice-filter-label">站点</span>
+                        <SageSelect
+                          ariaLabel="报告站点范围"
+                          value={country}
+                          options={[
+                            { value: '', label: '全部站点' },
+                            ...(overviewData?.available_filters?.countries ?? ['US', 'DE', 'JP']).map((c) => ({
+                              value: c,
+                              label: `${c} 站`,
+                            })),
+                          ]}
+                          onChange={setCountry}
+                        />
+                      </div>
+                      <div className="slice-filter-group">
+                        <span className="slice-filter-label">渠道</span>
+                        <SageSelect
+                          ariaLabel="报告渠道范围"
+                          value={sourceDomain}
+                          options={[
+                            { value: '', label: '全部渠道' },
+                            { value: 'review', label: '公开评论' },
+                            { value: 'private_all', label: '全部私有渠道' },
+                            { value: 'return', label: '退货原因' },
+                            { value: 'service_ticket', label: '客服工单' },
+                            { value: 'buyer_message', label: '买家消息' },
+                          ]}
+                          onChange={setSourceDomain}
+                        />
+                      </div>
+                      <SageCheckbox
+                        checked={includeUnconnectedPlan}
+                        onChange={setIncludeUnconnectedPlan}
+                        label="附带待接入场景说明（与已验证数据隔离）"
+                      />
                     </div>
                     {overviewData?.data_freshness?.is_stale && (
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--status-warning)' }}>
@@ -1536,19 +1526,17 @@ export const ReportsPage: React.FC<Props> = ({
                               className="row-between"
                               style={{ gap: 8, fontSize: 'var(--text-xs)', padding: '4px 0' }}
                             >
-                              <label className="check-label" style={{ gap: 8, flex: 1 }}>
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={(e) =>
-                                    setSelectedSnippetIds((prev) => ({ ...prev, [sn.id]: e.target.checked }))
-                                  }
-                                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                                />
-                                <span>
-                                  <strong>{sn.title}</strong>（{sn.sampleCount} 条 · {sn.scope}）
-                                </span>
-                              </label>
+                              <SageCheckbox
+                                checked={checked}
+                                onChange={(next) =>
+                                  setSelectedSnippetIds((prev) => ({ ...prev, [sn.id]: next }))
+                                }
+                                label={
+                                  <span>
+                                    <strong>{sn.title}</strong>（{sn.sampleCount} 条 · {sn.scope}）
+                                  </span>
+                                }
+                              />
                               {onRemoveSnippet && (
                                 <button
                                   type="button"

@@ -464,8 +464,8 @@ export const BeforeAfterEffectChart: React.FC<{
         {showControl && (
           <span className="row" style={{ gap: 6 }}>
             <svg width="22" height="10" aria-hidden="true">
-              <line x1="0" y1="5" x2="22" y2="5" stroke="var(--chart-blue-3)" strokeWidth="2" strokeDasharray="5 3" />
-              <rect x="8" y="2" width="6" height="6" fill="var(--bg-canvas)" stroke="var(--chart-blue-3)" strokeWidth="1.6" />
+              <line x1="0" y1="5" x2="22" y2="5" stroke="var(--chart-comp-line)" strokeWidth="2" strokeDasharray="5 3" />
+              <rect x="8" y="2" width="6" height="6" fill="var(--bg-canvas)" stroke="var(--chart-comp-line)" strokeWidth="1.6" />
             </svg>
             {controlLabel}（虚线 · 方点）
           </span>
@@ -569,7 +569,7 @@ export const BeforeAfterEffectChart: React.FC<{
         )}
         {showControl && cPath && (
           <>
-            <path d={cPath} fill="none" stroke="var(--chart-blue-3)" strokeWidth={2} strokeDasharray="5 4" />
+            <path d={cPath} fill="none" stroke="var(--chart-comp-line)" strokeWidth={2} strokeDasharray="5 4" />
             {cPts.map((p, idx) => {
               if (p.y === null || p.control === null) return null;
               const tPt = tPts[idx];
@@ -599,7 +599,7 @@ export const BeforeAfterEffectChart: React.FC<{
                     width={7}
                     height={7}
                     fill="var(--bg-canvas)"
-                    stroke={isSmallCtrl ? 'var(--ink-muted)' : 'var(--chart-blue-3)'}
+                    stroke={isSmallCtrl ? 'var(--ink-muted)' : 'var(--chart-comp-line)'}
                     strokeWidth={1.6}
                     strokeDasharray={isSmallCtrl ? '2 1' : undefined}
                   >

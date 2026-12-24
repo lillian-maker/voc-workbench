@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Dialog } from './Dialog';
+import { SageBadge, SageButton, SageSwitch } from './ui';
 
 export interface ExpertAuthLevels {
   l1Summary: boolean;
@@ -97,9 +98,9 @@ export const ConnectExpertModal: React.FC<Props> = ({
             <h2 id="connect-expert-title" className="section-title" style={{ fontSize: 'var(--text-lg)' }}>
               Sage App 专家数据授权管理（4 项授权）
             </h2>
-            <span className={`badge ${enabledCount === 4 ? 'badge-success' : enabledCount > 0 ? 'badge-info' : 'badge-warning'}`}>
+            <SageBadge variant={enabledCount === 4 ? 'verified' : enabledCount > 0 ? 'neutral' : 'amber'}>
               已开启 {enabledCount}/4 项授权
-            </span>
+            </SageBadge>
           </div>
           <p className="page-subtitle" style={{ marginTop: 2 }}>
             开关调整实时同步至服务端生效；方案起草与对外执行均在 Sage App 完成，本工作台仅负责计算、核验与回看。
@@ -108,11 +109,11 @@ export const ConnectExpertModal: React.FC<Props> = ({
         <button
           type="button"
           className="btn btn-ghost btn-sm"
-          style={{ flexShrink: 0, border: '1px solid var(--border-hairline)' }}
+          style={{ flexShrink: 0, width: 32, height: 32, padding: 0, borderRadius: 'var(--radius-sm)' }}
           onClick={onClose}
           aria-label="关闭专家授权管理（Esc）"
         >
-          关闭
+          ×
         </button>
       </div>
 
@@ -156,7 +157,7 @@ export const ConnectExpertModal: React.FC<Props> = ({
               <div className="row-between" style={{ alignItems: 'flex-start', gap: 10 }}>
                 <div style={{ flex: 1 }}>
                   <div className="row" style={{ gap: 6, marginBottom: 3, flexWrap: 'wrap' }}>
-                    <span className={`badge ${enabled ? 'badge-info' : 'badge-neutral'}`}>{item.code}</span>
+                    <SageBadge variant={enabled ? 'verified' : 'neutral'}>{item.code}</SageBadge>
                     <strong style={{ fontSize: 'var(--text-sm)' }}>{item.title}</strong>
                   </div>
                   <p style={{ margin: '0 0 3px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
@@ -177,16 +178,16 @@ export const ConnectExpertModal: React.FC<Props> = ({
                     关闭影响：{item.offImpact}
                   </div>
                 </div>
-                <label className="check-label" style={{ fontSize: 'var(--text-xs)', fontWeight: 600, flexShrink: 0 }}>
-                  <input
-                    type="checkbox"
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  <SageSwitch
                     checked={enabled}
                     onChange={() => toggle(item.key)}
-                    aria-label={`${item.code} ${item.title}`}
-                    style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
+                    ariaLabel={`${item.code} ${item.title}`}
                   />
-                  <span aria-hidden="true">{enabled ? '已开启' : '未开启'}</span>
-                </label>
+                  <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: enabled ? 'var(--brand-primary)' : 'var(--ink-muted)' }}>
+                    {enabled ? '已开启' : '未开启'}
+                  </span>
+                </div>
               </div>
             </div>
           );
@@ -258,9 +259,9 @@ export const ConnectExpertModal: React.FC<Props> = ({
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
             所有开关实时生效，无需额外保存
           </span>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+          <SageButton variant="primary" size="sm" onClick={onClose}>
             完成设置
-          </button>
+          </SageButton>
         </div>
       </div>
     </Dialog>

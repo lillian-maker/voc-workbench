@@ -34,7 +34,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_select, sage_set_checked
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_option_texts, sage_select, sage_set_checked
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -336,10 +336,7 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
                 pg.wait_for_selector("section[data-section='urgent'] article", timeout=8000)
                 pg.wait_for_timeout(450)
                 ov_stale_gone = pg.locator("[data-state=stale]").count() == 0
-                ch_opts_synced = [
-                    o.inner_text().strip()
-                    for o in pg.get_by_label("按数据渠道筛选").locator("option").all()
-                ]
+                ch_opts_synced = sage_option_texts(pg, "按数据渠道筛选")
                 runner.check(
                     "旅程 4.1（数据源单源同步与扩展能力隔离）：数据源页独立隔离未接入能力与示例预览弹窗；同步后总览过期条与渠道滞后标记全清零",
                     "示例数据" in ext_demo_text

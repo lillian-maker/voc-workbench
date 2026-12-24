@@ -28,6 +28,7 @@ import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash
 import { useResource } from '../api/useResource';
 import { trackEvent } from '../api/events';
 import { LabelFeedback } from '../components/LabelFeedback';
+import { SageBadge, SageSegmentedControl, SageSelect } from '../components/ui';
 import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
 import { FindingItem, RolePerspective } from '../data/mockData';
@@ -1860,84 +1861,78 @@ export const ProductsPage: React.FC<Props> = ({
                     }}
                     style={{ width: 170 }}
                   />
-                  <select
-                    className="slice-select"
-                    aria-label="按主题筛选单品原话"
+                  <SageSelect
+                    ariaLabel="按主题筛选单品原话"
                     value={quoteThemeFilter}
-                    onChange={(e) => {
-                      setQuoteThemeFilter(e.target.value);
+                    options={[
+                      { value: '', label: '全部主题' },
+                      ...d.themes.map((t) => ({
+                        value: t.theme_id,
+                        label: `${t.neutral_label || t.name} (${t.samples})`,
+                      })),
+                      ...((d.unlabeled_count ?? 0) > 0
+                        ? [{ value: '__unlabeled__', label: `待归类 (${d.unlabeled_count})` }]
+                        : []),
+                    ]}
+                    onChange={(next) => {
+                      setQuoteThemeFilter(next);
                       setQuotePage(1);
                     }}
-                  >
-                    <option value="">全部主题</option>
-                    {d.themes.map((t) => (
-                      <option key={t.theme_id} value={t.theme_id}>
-                        {t.neutral_label || t.name} ({t.samples})
-                      </option>
-                    ))}
-                    {(d.unlabeled_count ?? 0) > 0 && (
-                      <option value="__unlabeled__">待归类 ({d.unlabeled_count})</option>
-                    )}
-                  </select>
-                  <select
-                    className="slice-select"
-                    aria-label="按情感筛选单品原话"
+                  />
+                  <SageSelect
+                    ariaLabel="按情感筛选单品原话"
                     value={quoteSentFilter}
-                    onChange={(e) => {
-                      setQuoteSentFilter(e.target.value);
+                    options={[
+                      { value: '', label: '全部情感' },
+                      { value: 'negative', label: '负面' },
+                      { value: 'positive', label: '正面' },
+                      { value: 'neutral', label: '中性' },
+                    ]}
+                    onChange={(next) => {
+                      setQuoteSentFilter(next);
                       setQuotePage(1);
                     }}
-                  >
-                    <option value="">全部情感</option>
-                    <option value="negative">负面</option>
-                    <option value="positive">正面</option>
-                    <option value="neutral">中性</option>
-                  </select>
-                  <select
-                    className="slice-select"
-                    aria-label="按星级筛选单品原话"
+                  />
+                  <SageSelect
+                    ariaLabel="按星级筛选单品原话"
                     value={quoteRatingFilter}
-                    onChange={(e) => {
-                      setQuoteRatingFilter(e.target.value);
+                    options={[
+                      { value: '', label: '全部星级' },
+                      ...['1', '2', '3', '4', '5'].map((r) => ({ value: r, label: `${r} 星` })),
+                      ...(p.is_own ? [{ value: 'unrated', label: '无星级（工单 / 退货 / 社媒）' }] : []),
+                    ]}
+                    onChange={(next) => {
+                      setQuoteRatingFilter(next);
                       setQuotePage(1);
                     }}
-                  >
-                    <option value="">全部星级</option>
-                    {['1', '2', '3', '4', '5'].map((r) => (
-                      <option key={r} value={r}>
-                        {r} 星
-                      </option>
-                    ))}
-                    {p.is_own && <option value="unrated">无星级（工单 / 退货 / 社媒）</option>}
-                  </select>
-                  <select
-                    className="slice-select"
-                    aria-label="按语种筛选单品原话"
+                  />
+                  <SageSelect
+                    ariaLabel="按语种筛选单品原话"
                     value={quoteLangFilter}
-                    onChange={(e) => {
-                      setQuoteLangFilter(e.target.value);
+                    options={[
+                      { value: '', label: '全部语种' },
+                      ...d.languages.map((l) => ({
+                        value: l.lang,
+                        label: `${l.lang_cn} (${l.samples})`,
+                      })),
+                    ]}
+                    onChange={(next) => {
+                      setQuoteLangFilter(next);
                       setQuotePage(1);
                     }}
-                  >
-                    <option value="">全部语种</option>
-                    {d.languages.map((l) => (
-                      <option key={l.lang} value={l.lang}>
-                        {l.lang_cn} ({l.samples})
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    className="slice-select"
-                    aria-label="原话排序方式"
+                  />
+                  <SageSelect
+                    ariaLabel="原话排序方式"
                     value={quoteSort}
-                    onChange={(e) => {
-                      setQuoteSort(e.target.value as 'date_desc' | 'rating_asc');
+                    options={[
+                      { value: 'date_desc', label: '按最新日期降序' },
+                      { value: 'rating_asc', label: '按星级从低到高' },
+                    ]}
+                    onChange={(next) => {
+                      setQuoteSort(next as 'date_desc' | 'rating_asc');
                       setQuotePage(1);
                     }}
-                  >
-                    <option value="date_desc">按最新日期降序</option>
-                    <option value="rating_asc">按星级从低到高</option>
-                  </select>
+                  />
                   {hasQuoteFilters && (
                     <button
                       type="button"
@@ -2830,18 +2825,19 @@ export const ProductsPage: React.FC<Props> = ({
           <section className="stack-sm">
             {ownProd && (
               <div
-                className="card-subtle row-between"
+                className="row-between"
                 style={{
-                  padding: '10px 16px',
+                  padding: '12px 16px',
                   gap: 12,
                   flexWrap: 'wrap',
-                  background: 'var(--primary-soft)',
-                  border: '1px solid var(--border-steel-subtle)',
+                  background: '#EFF5FA',
+                  border: '1px solid rgba(57, 99, 151, 0.18)',
+                  borderRadius: 12,
                 }}
                 data-testid="own-position-strip"
               >
                 <div className="row" style={{ gap: '6px 10px', flexWrap: 'wrap', alignItems: 'center', flex: '1 1 560px', minWidth: 0 }}>
-                  <span className="badge badge-info">本品定位</span>
+                  <SageBadge variant="neutral">本品定位</SageBadge>
                   <strong style={{ fontSize: 'var(--text-sm)' }}>{ownProd.title}</strong>
                   <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-1)', fontWeight: 700 }}>
                     健康分第 {ownProd.health_rank ?? rankMap.get(ownProd.product_id) ?? 1} / {sortedProducts.length} 名（{fmtHealth(ownProd.health_score)} 分）
@@ -2886,18 +2882,18 @@ export const ProductsPage: React.FC<Props> = ({
                     <tr>
                       <th style={{ width: 64 }}>排名</th>
                       <th>商品</th>
-                      <th aria-sort={rankSort.key === 'health_score' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
+                      <th className="num" aria-sort={rankSort.key === 'health_score' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('health_score')}>
                           健康分{sortIndicator('health_score')}
                         </button>
                       </th>
-                      <th aria-sort={rankSort.key === 'avg_rating' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
+                      <th className="num" aria-sort={rankSort.key === 'avg_rating' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('avg_rating')}>
                           平均星级{sortIndicator('avg_rating')}
                         </button>
                       </th>
-                      <th aria-sort={rankSort.key === 'samples' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
-                        <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                      <th className="num" aria-sort={rankSort.key === 'samples' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
+                        <div className="row" style={{ gap: 4, flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
                           <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('samples')}>
                             公开已打标样本{sortIndicator('samples')}
                           </button>
@@ -2906,7 +2902,7 @@ export const ProductsPage: React.FC<Props> = ({
                           </InfoPopover>
                         </div>
                       </th>
-                      <th aria-sort={rankSort.key === 'nps_estimate' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
+                      <th className="num" aria-sort={rankSort.key === 'nps_estimate' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('nps_estimate')}>
                           估算 NPS{sortIndicator('nps_estimate')}
                         </button>
@@ -2922,28 +2918,29 @@ export const ProductsPage: React.FC<Props> = ({
                         <tr
                           key={p.product_id}
                           data-product-id={p.product_id}
-                          style={p.is_own ? { background: 'var(--bg-subtle-blue)', fontWeight: 600 } : undefined}
+                          className={p.is_own ? 'is-own-row' : undefined}
+                          style={p.is_own ? { fontWeight: 600 } : undefined}
                         >
                           <td className="mono">{rank}</td>
                           <td>
                             <div style={{ fontWeight: 700 }}>
                               {p.title}
                               {p.is_own && (
-                                <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 'var(--text-xs)' }}>
+                                <SageBadge variant="verified" style={{ marginLeft: 6 }}>
                                   本品
-                                </span>
+                                </SageBadge>
                               )}
                             </div>
                             <div className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                               {p.sku}
                             </div>
                           </td>
-                          <td className="mono" style={{ fontWeight: 700, color: 'var(--chart-blue-1)' }}>
+                          <td className="mono num" style={{ fontWeight: 700, color: 'var(--chart-blue-1)' }}>
                             {fmtHealth(p.health_score)}
                           </td>
-                          <td className="mono">{fmtRating(p.avg_rating)}</td>
+                          <td className="mono num">{fmtRating(p.avg_rating)}</td>
                           <td
-                            className="mono"
+                            className="mono num"
                             title={
                               p.countable_samples &&
                               p.public_review_countable_samples &&
@@ -2954,7 +2951,7 @@ export const ProductsPage: React.FC<Props> = ({
                           >
                             {p.public_review_countable_samples ?? p.countable_samples ?? p.samples}
                           </td>
-                          <td className="mono">{fmtNps(p.nps_estimate)}</td>
+                          <td className="mono num">{fmtNps(p.nps_estimate)}</td>
                           <td style={{ minWidth: 204, fontSize: 'var(--text-xs)' }}>
                             {p.safety_alerts > 0 && (
                               <span className="badge badge-danger" style={{ fontSize: 'var(--text-xs)', marginRight: 6 }}>
@@ -3006,40 +3003,27 @@ export const ProductsPage: React.FC<Props> = ({
                 <div className="card stack-sm" data-testid="matrix-action-table">
                   <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
                     <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <div className="segmented" role="group" aria-label="对比矩阵查看维度">
-                        {MATRIX_MODES.map((mode) => (
-                          <button
-                            key={mode.key}
-                            type="button"
-                            aria-pressed={matrixMode === mode.key}
-                            className={`segmented-btn ${matrixMode === mode.key ? 'active' : ''}`}
-                            onClick={() => setMatrixMode(mode.key)}
-                          >
-                            {mode.label}
-                          </button>
-                        ))}
-                      </div>
+                      <SageSegmentedControl
+                        ariaLabel="对比矩阵查看维度"
+                        value={matrixMode}
+                        options={MATRIX_MODES.map((mode) => ({ value: mode.key, label: mode.label }))}
+                        onChange={setMatrixMode}
+                      />
                       <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                         竞品中位 = {activeCompCount} 款竞品公开评论中位 · 点击本品数字看原话
                       </span>
                     </div>
 
                     <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <label className="slice-filter-group">
+                      <div className="slice-filter-group">
                         <span className="slice-filter-label">排序</span>
-                        <select
-                          className="slice-select"
-                          aria-label="矩阵维度排序方式"
+                        <SageSelect
+                          ariaLabel="矩阵维度排序方式"
                           value={matrixSort}
-                          onChange={(e) => setMatrixSort(e.target.value as MatrixSortKey)}
-                        >
-                          {MATRIX_SORTS.map((s) => (
-                            <option key={s.key} value={s.key}>
-                              {s.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          options={MATRIX_SORTS.map((s) => ({ value: s.key, label: s.label }))}
+                          onChange={(next) => setMatrixSort(next as MatrixSortKey)}
+                        />
+                      </div>
                       {compMatrixRows.length > 0 && (
                         <button
                           type="button"

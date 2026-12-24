@@ -20,6 +20,7 @@ import { InlineLabelCorrector } from './InlineLabelCorrector';
 import { LabelFeedback } from './LabelFeedback';
 import { MetricCompare } from './MetricCompare';
 import { formatAge } from './StateView';
+import { SageCheckbox, SageSelect } from './ui';
 
 export interface HandoffSubmitOptions {
   forceDuplicate?: boolean;
@@ -588,11 +589,11 @@ export const FindingDrawer: React.FC<Props> = ({
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              style={{ flexShrink: 0, border: '1px solid var(--border-hairline)', padding: '2px 8px' }}
+              style={{ flexShrink: 0, width: 32, height: 32, padding: 0, borderRadius: 'var(--radius-sm)' }}
               onClick={onClose}
               aria-label="关闭发现详情（Esc）"
             >
-              ✕ 关闭
+              ×
             </button>
           </div>
 
@@ -884,19 +885,12 @@ export const FindingDrawer: React.FC<Props> = ({
                   <div className="quote-meta">
                     <span className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                       {totalQuotes <= 1 && (
-                        <label
-                          className="check-label"
-                          style={{ fontSize: 12, color: 'var(--chart-blue-6)', fontWeight: 600 }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={firstQuoteChecked}
-                            onChange={() => toggleQuoteSelection(firstQuote.id)}
-                            aria-label={`勾选随包附带原话：${firstQuote.date}`}
-                            style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                          />
-                          <span>随包附带</span>
-                        </label>
+                        <SageCheckbox
+                          checked={firstQuoteChecked}
+                          onChange={() => toggleQuoteSelection(firstQuote.id)}
+                          ariaLabel={`勾选随包附带原话：${firstQuote.date}`}
+                          label="随包附带"
+                        />
                       )}
                       {isPrivateQuote(firstQuote) ? (
                         <>
@@ -971,22 +965,18 @@ export const FindingDrawer: React.FC<Props> = ({
 
               {/* Multi-dim filter bar: Channel + Language/Site + Star Rating + Chinese Toggle */}
               <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <select
-                  className="slice-select"
-                  aria-label="按渠道筛选抽屉原话"
+                <SageSelect
+                  ariaLabel="按渠道筛选抽屉原话"
                   value={domainFilter}
-                  onChange={(e) => {
-                    setDomainFilter(e.target.value);
+                  options={[
+                    { value: 'ALL', label: '全部渠道' },
+                    ...availableDomains.map((dom) => ({ value: dom, label: DOMAIN_CN[dom] ?? dom })),
+                  ]}
+                  onChange={(next) => {
+                    setDomainFilter(next);
                     setQuotePage(1);
                   }}
-                >
-                  <option value="ALL">全部渠道</option>
-                  {availableDomains.map((dom) => (
-                    <option key={dom} value={dom}>
-                      {DOMAIN_CN[dom] ?? dom}
-                    </option>
-                  ))}
-                </select>
+                />
 
                 <div className="segmented" role="group" aria-label="按语种与站点筛选原话">
                   {langOptions.map((code) => (
@@ -1005,33 +995,29 @@ export const FindingDrawer: React.FC<Props> = ({
                   ))}
                 </div>
 
-                <select
-                  className="slice-select"
-                  aria-label="按星级筛选抽屉原话"
+                <SageSelect
+                  ariaLabel="按星级筛选抽屉原话"
                   value={ratingFilter}
-                  onChange={(e) => {
-                    setRatingFilter(e.target.value);
+                  options={[
+                    { value: 'ALL', label: '全部星级' },
+                    { value: '1', label: '1★' },
+                    { value: '2', label: '2★' },
+                    { value: '3', label: '3★' },
+                    { value: '4', label: '4★' },
+                    { value: '5', label: '5★' },
+                    { value: 'NONE', label: '无星级（私有渠道）' },
+                  ]}
+                  onChange={(next) => {
+                    setRatingFilter(next);
                     setQuotePage(1);
                   }}
-                >
-                  <option value="ALL">全部星级</option>
-                  <option value="1">1★</option>
-                  <option value="2">2★</option>
-                  <option value="3">3★</option>
-                  <option value="4">4★</option>
-                  <option value="5">5★</option>
-                  <option value="NONE">无星级（私有渠道）</option>
-                </select>
+                />
 
-                <label className="check-label" style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
-                  <input
-                    type="checkbox"
-                    checked={showTranslation}
-                    onChange={(e) => setShowTranslation(e.target.checked)}
-                    style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                  />
-                  中文对照
-                </label>
+                <SageCheckbox
+                  checked={showTranslation}
+                  onChange={setShowTranslation}
+                  label="中文对照"
+                />
               </div>
 
               {loadingQuotesPage ? (
@@ -1072,16 +1058,12 @@ export const FindingDrawer: React.FC<Props> = ({
                       >
                         <div className="quote-meta">
                           <span className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                            <label className="check-label" style={{ fontSize: 12, color: 'var(--chart-blue-6)', fontWeight: 600 }}>
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                onChange={() => toggleQuoteSelection(q.id)}
-                                aria-label={`勾选随包附带原话：${q.date}`}
-                                style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                              />
-                              <span>随包附带</span>
-                            </label>
+                            <SageCheckbox
+                              checked={checked}
+                              onChange={() => toggleQuoteSelection(q.id)}
+                              ariaLabel={`勾选随包附带原话：${q.date}`}
+                              label="随包附带"
+                            />
                             {priv ? (
                               <>
                                 <span className="badge badge-warning">{quoteChannelLabel(q)}</span>
@@ -1335,21 +1317,18 @@ export const FindingDrawer: React.FC<Props> = ({
                   <span className="badge badge-neutral">优先级：{finding.priority}</span>
                 </div>
                 <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <label className="slice-filter-group" style={{ fontSize: 'var(--text-xs)' }}>
+                  <div className="slice-filter-group" style={{ fontSize: 'var(--text-xs)' }}>
                     <span className="slice-filter-label">目标 Sage App 专家</span>
-                    <select
-                      className="slice-select"
-                      aria-label="选择目标 Sage App 专家"
+                    <SageSelect
+                      ariaLabel="选择目标 Sage App 专家"
                       value={effectiveExpert}
-                      onChange={(e) => setSelectedExpert(e.target.value)}
-                    >
-                      {expertChoices.map((exp) => (
-                        <option key={exp} value={exp}>
-                          {exp === finding.handoffTarget ? `${exp}（推荐）` : exp}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      options={expertChoices.map((exp) => ({
+                        value: exp,
+                        label: exp === finding.handoffTarget ? `${exp}（推荐）` : exp,
+                      }))}
+                      onChange={setSelectedExpert}
+                    />
+                  </div>
                   <span className="badge badge-info">
                     已选随包原话：{selectedQuoteIds.length} 条
                   </span>
@@ -1608,6 +1587,7 @@ export const FindingDrawer: React.FC<Props> = ({
           <button
             type="button"
             className="btn btn-primary"
+            style={{ minHeight: 44 }}
             disabled={rejectedCause}
             data-testid="drawer-next-handoff-btn"
             onClick={() => switchTab('handoff')}
@@ -1618,6 +1598,7 @@ export const FindingDrawer: React.FC<Props> = ({
           <button
             type="button"
             className="btn btn-primary"
+            style={{ minHeight: 44 }}
             disabled={rejectedCause || l1Disabled}
             data-testid="drawer-confirm-handoff-btn"
             onClick={() => submitPrimaryHandoff()}

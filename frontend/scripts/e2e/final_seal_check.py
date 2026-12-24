@@ -32,7 +32,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_option_texts, sage_select
+from _common import CheckRunner, DEFAULT_BASE_URL, ensure_repo_on_path, ephemeral_backend, route_api_to, sage_option_texts, sage_select, sage_value
 
 ensure_repo_on_path()
 from backend.run_server import seed_demo_database
@@ -469,8 +469,8 @@ def run(base_url: str = DEFAULT_BASE_URL, screenshots_dir: str = "") -> int:
                 pg.wait_for_timeout(300)
                 q_init_text = pg.locator("body").inner_text()
                 _scan_forbidden("query_init", q_init_text, forbidden_hits)
-                default_prod_val = pg.locator("[data-testid=query-product-select]").input_value()
-                own_theme_texts = pg.locator("[data-testid=query-theme-select] option").all_inner_texts()
+                default_prod_val = sage_value(pg, pg.locator("[data-testid=query-product-select]"))
+                own_theme_texts = sage_option_texts(pg, pg.locator("[data-testid=query-theme-select]"))
                 theme_opts_count = len(own_theme_texts)
                 own_theme_sum = sum(
                     int(m.group(1))

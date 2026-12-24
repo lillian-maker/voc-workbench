@@ -22,6 +22,7 @@ import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
 import { SamplePreviewModal } from '../components/SamplePreviewModal';
 import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
+import { SageBadge, SageBadgeVariant, SageSelect } from '../components/ui';
 import { parseHashSearchParams } from '../api/routeParams';
 
 interface Props {
@@ -539,13 +540,21 @@ export const ConnectorsPage: React.FC<Props> = ({
                         ? '已接入'
                         : p.state_cn;
                     const statusBadgeClass = stale ? 'badge-warning' : badgeFor(isPublicActive ? '已接入' : p.state_cn);
+                    const statusBadgeVariant: SageBadgeVariant =
+                      statusBadgeClass === 'badge-danger'
+                        ? 'risk'
+                        : statusBadgeClass === 'badge-success'
+                          ? 'verified'
+                          : statusBadgeClass === 'badge-warning'
+                            ? 'amber'
+                            : 'neutral';
 
                     return (
                       <div key={p.platform} data-platform={p.platform} className="card connectors-connected-card">
                         <div className="stack-xs">
                           <div className="row-between" style={{ gap: 6 }}>
                             <strong style={{ fontSize: 'var(--text-sm)' }}>{p.name_cn}</strong>
-                            <span className={`badge ${statusBadgeClass}`}>{statusLabel}</span>
+                            <SageBadge variant={statusBadgeVariant}>{statusLabel}</SageBadge>
                           </div>
                           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                             {!hasOwnedSource
@@ -703,37 +712,26 @@ export const ConnectorsPage: React.FC<Props> = ({
             </div>
             <div className="grid-2">
               <div className="stack-sm">
-                <label htmlFor="dataset-select" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
+                <span id="dataset-select-label" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
                   文件类型
-                </label>
-                <select
-                  id="dataset-select"
+                </span>
+                <SageSelect
+                  ariaLabel="文件类型"
+                  dataTestId="connectors-dataset-select"
                   value={datasetCode}
-                  onChange={(e) => {
-                    setDatasetCode(e.target.value);
+                  options={[
+                    ...datasets
+                      .filter((d) => d.group === 'amazon')
+                      .map((d) => ({ value: d.dataset_code, label: `Amazon 过渡期报告 · ${d.name_cn}` })),
+                    ...datasets
+                      .filter((d) => d.group === 'seller')
+                      .map((d) => ({ value: d.dataset_code, label: `卖家经营表 · ${d.name_cn}` })),
+                  ]}
+                  onChange={(next) => {
+                    setDatasetCode(next);
                     setUploadResult(null);
                   }}
-                  style={{ padding: 8, borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-control)' }}
-                >
-                  <optgroup label="Amazon 过渡期报告">
-                    {datasets
-                      .filter((d) => d.group === 'amazon')
-                      .map((d) => (
-                        <option key={d.dataset_code} value={d.dataset_code}>
-                          {d.name_cn}
-                        </option>
-                      ))}
-                  </optgroup>
-                  <optgroup label="卖家经营表">
-                    {datasets
-                      .filter((d) => d.group === 'seller')
-                      .map((d) => (
-                        <option key={d.dataset_code} value={d.dataset_code}>
-                          {d.name_cn}
-                        </option>
-                      ))}
-                  </optgroup>
-                </select>
+                />
                 {selectedDataset && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                     必需列：<span className="mono">{selectedDataset.required_columns.join(', ')}</span>
@@ -744,10 +742,10 @@ export const ConnectorsPage: React.FC<Props> = ({
                 </label>
                 <div
                   style={{
-                    padding: '14px 16px',
-                    borderRadius: 'var(--radius-md)',
+                    padding: '16px',
+                    borderRadius: 12,
                     border: '1px dashed var(--border-input)',
-                    background: 'var(--bg-surface)',
+                    background: '#F7F9FC',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: 8,

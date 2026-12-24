@@ -15,6 +15,7 @@ import { findingFromApi } from '../data/findings';
 import { fmtNps, formatLocalDateTime } from '../data/format';
 import { EFFECT_REVIEW_ITEMS, FindingItem, RolePerspective } from '../data/mockData';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
+import { SageBadge, SageSegmentedControl } from '../components/ui';
 import { useNavigate } from '../a11y/navigate';
 
 interface Props {
@@ -225,6 +226,11 @@ export const ActionsPage: React.FC<Props> = ({
   const launchedCount = liveActions.filter((a) =>
     ['launched_waiting', 'improved', 'ineffective', 'uncertain', 'relapsed'].includes(a.status)
   ).length;
+  const pendingLaunchCount = liveActions.filter((a) =>
+    ['pending_handoff', 'app_in_progress'].includes(a.status)
+  ).length;
+  const trackingCount = liveActions.filter((a) => a.status === 'launched_waiting').length;
+  const improvedCount = liveActions.filter((a) => a.status === 'improved').length;
   const activeStage = activeAction ? lifecycleStageFor(activeAction.status) : 1;
   const activeEvalDef = EVAL_MODES.find((m) => m.key === evalMode) ?? EVAL_MODES[0];
 
@@ -309,6 +315,44 @@ export const ActionsPage: React.FC<Props> = ({
         />
       ) : (
         <>
+          {/* 4-Column Phase KPI Band */}
+          {actionsRes.state !== 'loading' && (
+            <section className="kpi-pulse-grid" aria-label="改良闭环阶段统计">
+              <div className="kpi-pulse-tile">
+                <div className="kpi-pulse-head">
+                  <span className="kpi-pulse-label">累计交接</span>
+                  <SageBadge variant="neutral">全部</SageBadge>
+                </div>
+                <div className="kpi-pulse-value">{liveActions.length} 项</div>
+                <div className="kpi-pulse-sub">工作区全部专家派单记录</div>
+              </div>
+              <div className="kpi-pulse-tile">
+                <div className="kpi-pulse-head">
+                  <span className="kpi-pulse-label">待落地</span>
+                  <SageBadge variant={pendingLaunchCount > 0 ? 'amber' : 'neutral'}>推进中</SageBadge>
+                </div>
+                <div className="kpi-pulse-value">{pendingLaunchCount} 项</div>
+                <div className="kpi-pulse-sub">已派发或专家方案确认中</div>
+              </div>
+              <div className="kpi-pulse-tile">
+                <div className="kpi-pulse-head">
+                  <span className="kpi-pulse-label">21 天追踪中</span>
+                  <SageBadge variant={trackingCount > 0 ? 'verified' : 'neutral'}>观察期</SageBadge>
+                </div>
+                <div className="kpi-pulse-value">{trackingCount} 项</div>
+                <div className="kpi-pulse-sub">已上线等待周期复检结果</div>
+              </div>
+              <div className="kpi-pulse-tile">
+                <div className="kpi-pulse-head">
+                  <span className="kpi-pulse-label">已改善</span>
+                  <SageBadge variant={improvedCount > 0 ? 'verified' : 'neutral'}>复检闭环</SageBadge>
+                </div>
+                <div className="kpi-pulse-value">{improvedCount} 项</div>
+                <div className="kpi-pulse-sub">累计已落地 {launchedCount} 项动作</div>
+              </div>
+            </section>
+          )}
+
           {/* PRIMARY BLOCK: 4-Stage Kanban Board (Wireframe 07) */}
           <section className="stack-sm" aria-label="4 阶段效果回看看板" data-testid="actions-kanban-board">
             {actionsRes.state === 'loading' ? (
@@ -396,40 +440,23 @@ export const ActionsPage: React.FC<Props> = ({
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
               <strong style={{ fontSize: 'var(--text-sm)' }}>选中动作专项归因</strong>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-testid="actions-toolbar-controls">
-                <div className="segmented" role="group" aria-label="按阶段筛选交接动作">
-                  {(
-                    [
-                      { k: 'all', l: '全部' },
-                      { k: 'in_progress', l: '待落地' },
-                      { k: 'launched', l: '21天追踪中' },
-                      { k: 'closed', l: '已复检闭环' },
-                    ] as const
-                  ).map((st) => (
-                    <button
-                      key={st.k}
-                      type="button"
-                      aria-pressed={statusFilter === st.k}
-                      className={`segmented-btn ${statusFilter === st.k ? 'active' : ''}`}
-                      onClick={() => setStatusFilter(st.k)}
-                    >
-                      {st.l}
-                    </button>
-                  ))}
-                </div>
-                <div className="segmented" role="group" aria-label="归因视角">
-                  {EVAL_MODES.map((m) => (
-                    <button
-                      key={m.key}
-                      type="button"
-                      title={m.tip}
-                      aria-pressed={evalMode === m.key}
-                      className={`segmented-btn ${evalMode === m.key ? 'active' : ''}`}
-                      onClick={() => setEvalMode(m.key)}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
-                </div>
+                <SageSegmentedControl
+                  ariaLabel="按阶段筛选交接动作"
+                  value={statusFilter}
+                  options={[
+                    { value: 'all', label: '全部' },
+                    { value: 'in_progress', label: '待落地' },
+                    { value: 'launched', label: '21天追踪中' },
+                    { value: 'closed', label: '已复检闭环' },
+                  ]}
+                  onChange={setStatusFilter}
+                />
+                <SageSegmentedControl
+                  ariaLabel="归因视角"
+                  value={evalMode}
+                  options={EVAL_MODES.map((m) => ({ value: m.key, label: m.label }))}
+                  onChange={setEvalMode}
+                />
               </div>
             </div>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }} data-testid="actions-eval-mode-tip">
@@ -505,8 +532,14 @@ export const ActionsPage: React.FC<Props> = ({
                     {/* Lifecycle Progression Controls */}
                     {activeAction.status !== 'improved' && activeAction.status !== 'closed' && (
                       <div
-                        className="card-subtle row-between"
-                        style={{ padding: '10px 12px', gap: 8, flexWrap: 'wrap' }}
+                        className="row-between"
+                        style={{
+                          padding: '10px 14px',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                          borderRadius: 'var(--radius-md)',
+                          background: '#F7F9FC',
+                        }}
                         data-testid="action-lifecycle-controls"
                       >
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>

@@ -1,5 +1,7 @@
-import React, { useEffect } from 'react';
+import React from 'react';
 import { ISOLATED_SAMPLE_PREVIEWS, IsolatedSamplePreview } from '../config/workbenchConfig';
+import { Dialog } from './Dialog';
+import { SageBadge, SageButton } from './ui';
 
 interface Props {
   previewKey: IsolatedSamplePreview['key'] | null;
@@ -12,54 +14,21 @@ interface Props {
  * Always clearly labeled as WarmSprout sample data that never mixes into real workspace KPIs.
  */
 export const SamplePreviewModal: React.FC<Props> = ({ previewKey, onClose, onGoConnect }) => {
-  useEffect(() => {
-    if (!previewKey) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [previewKey, onClose]);
-
   if (!previewKey) return null;
   const spec = ISOLATED_SAMPLE_PREVIEWS[previewKey];
   if (!spec) return null;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="sample-preview-modal-title"
-      data-testid="sample-preview-modal"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1200,
-        background: 'rgba(15, 23, 42, 0.42)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <Dialog onClose={onClose} labelledBy="sample-preview-modal-title" variant="modal">
       <div
-        className="card stack"
-        style={{
-          width: 'min(580px, 100%)',
-          maxHeight: '86vh',
-          overflowY: 'auto',
-          gap: 14,
-          background: 'var(--bg-surface)',
-          padding: 20,
-        }}
+        data-testid="sample-preview-modal"
+        className="stack"
+        style={{ gap: 14, padding: 24 }}
       >
         <div className="row-between" style={{ alignItems: 'flex-start', gap: 12 }}>
           <div className="stack" style={{ gap: 6 }}>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <span className="badge badge-info">{spec.badge}</span>
+              <SageBadge variant="neutral">{spec.badge}</SageBadge>
             </div>
             <h3 id="sample-preview-modal-title" style={{ margin: 0, fontSize: 'var(--text-base)' }}>
               {spec.title}
@@ -70,9 +39,9 @@ export const SamplePreviewModal: React.FC<Props> = ({ previewKey, onClose, onGoC
             className="btn btn-ghost btn-sm"
             onClick={onClose}
             aria-label="关闭示例预览"
-            style={{ flexShrink: 0 }}
+            style={{ flexShrink: 0, width: 32, height: 32, padding: 0, borderRadius: 'var(--radius-sm)' }}
           >
-            关闭
+            ×
           </button>
         </div>
 
@@ -84,14 +53,20 @@ export const SamplePreviewModal: React.FC<Props> = ({ previewKey, onClose, onGoC
           {spec.highlights.map((hl) => (
             <div
               key={hl.label}
-              className="card-subtle"
-              style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 4 }}
+              style={{
+                padding: '12px 14px',
+                borderRadius: 'var(--radius-md)',
+                background: 'var(--bg-subtle, #F7F9FC)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
             >
               <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-secondary)' }}>
                   {hl.label}
                 </span>
-                <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-primary)' }}>
+                <span style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-primary)', fontVariantNumeric: 'tabular-nums' }}>
                   {hl.value}
                 </span>
               </div>
@@ -103,9 +78,9 @@ export const SamplePreviewModal: React.FC<Props> = ({ previewKey, onClose, onGoC
         </div>
 
         <div
-          className="card-subtle"
           style={{
             padding: '10px 14px',
+            borderRadius: 'var(--radius-md)',
             border: '1px solid var(--border-steel-subtle)',
             background: 'var(--primary-soft)',
             fontSize: 'var(--text-xs)',
@@ -116,23 +91,23 @@ export const SamplePreviewModal: React.FC<Props> = ({ previewKey, onClose, onGoC
         </div>
 
         <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onClose}>
+          <SageButton variant="secondary" size="sm" onClick={onClose}>
             知道了
-          </button>
+          </SageButton>
           {onGoConnect && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
+            <SageButton
+              variant="primary"
+              size="sm"
               onClick={() => {
                 onClose();
                 onGoConnect();
               }}
             >
               去连接数据源 →
-            </button>
+            </SageButton>
           )}
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 };

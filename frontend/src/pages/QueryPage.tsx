@@ -23,6 +23,7 @@ import { DataLineageBar } from '../components/DataLineageBar';
 import { InfoPopover } from '../components/InfoPopover';
 import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
 import { FailureState, failureToastMessage, rateLimitMessage, StateView } from '../components/StateView';
+import { SageCheckbox, SageSelect } from '../components/ui';
 import { findingFromApi } from '../data/findings';
 import { FindingItem, isExecutionCommand, RolePerspective } from '../data/mockData';
 
@@ -1040,8 +1041,11 @@ export const QueryPage: React.FC<Props> = ({
       <DataLineageBar lineage={filtersData?.data_lineage ?? overviewData?.data_lineage} />
 
       <div className="stack-md">
-        {/* Single Unified Query Box (Wireframe 05 — removes duplicate 生效数据范围 & 已承接上下文 banners) */}
-        <section className="card stack-sm" style={{ padding: '12px 14px' }}>
+        {/* Single Unified AI Command Bar Card */}
+        <section
+          className="card stack-sm"
+          style={{ padding: '16px 18px', borderRadius: 16, boxShadow: 'var(--shadow-card)' }}
+        >
           <form className="query-bar" onSubmit={handleRunQuery} role="search" aria-label="即时查数">
             <input
               ref={queryInputRef}
@@ -1058,7 +1062,7 @@ export const QueryPage: React.FC<Props> = ({
             <button type="submit" className="btn btn-primary btn-sm" disabled={querying}>
               {querying ? '查数中…' : '立即查数'}
             </button>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={handleResetFilters}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={handleResetFilters}>
               重置
             </button>
           </form>
@@ -1082,96 +1086,92 @@ export const QueryPage: React.FC<Props> = ({
           {/* 1-Row Query-Specific Filters (time/site/channel/vine live once in ContextBar above) */}
           {!isFirstUse && (
             <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }} role="region" aria-label="多维原话筛选条件">
-              <label className="slice-filter-group">
+              <div className="slice-filter-group">
                 <span className="slice-filter-label">商品</span>
-                <select
-                  className="slice-select"
-                  aria-label="按商品筛选"
-                  data-testid="query-product-select"
+                <SageSelect
+                  ariaLabel="按商品筛选"
+                  dataTestId="query-product-select"
                   value={productSelection}
-                  onChange={(e) => {
-                    setProductSelection(e.target.value);
+                  options={[
+                    {
+                      value: SCOPE_OWN,
+                      label: `本品（${ownProductsCount} 款${ownLabeledTotal ? ` · ${ownLabeledTotal} 条` : ''}）`,
+                    },
+                    {
+                      value: SCOPE_COMP,
+                      label: `全部竞品（${compProductsCount} 款${compLabeledTotal ? ` · ${compLabeledTotal} 条` : ''}）`,
+                    },
+                    {
+                      value: SCOPE_ALL,
+                      label: `全部监测商品（${ownProductsCount + compProductsCount} 款${allLabeledTotal ? ` · ${allLabeledTotal} 条` : ''}）`,
+                    },
+                    ...allProducts.map((p) => ({
+                      value: p.product_id,
+                      label: `${p.is_own ? '【本品】' : '【竞品】'}${p.title}（${p.countable_samples ?? p.samples} 条）`,
+                    })),
+                  ]}
+                  onChange={(next) => {
+                    setProductSelection(next);
                     setThemeId('');
                   }}
-                >
-                  <option value={SCOPE_OWN}>
-                    本品（{ownProductsCount} 款{ownLabeledTotal ? ` · ${ownLabeledTotal} 条` : ''}）
-                  </option>
-                  <option value={SCOPE_COMP}>
-                    全部竞品（{compProductsCount} 款{compLabeledTotal ? ` · ${compLabeledTotal} 条` : ''}）
-                  </option>
-                  <option value={SCOPE_ALL}>
-                    全部监测商品（{ownProductsCount + compProductsCount} 款{allLabeledTotal ? ` · ${allLabeledTotal} 条` : ''}）
-                  </option>
-                  {allProducts.map((p) => (
-                    <option key={p.product_id} value={p.product_id}>
-                      {p.is_own ? '【本品】' : '【竞品】'}
-                      {p.title}（{p.countable_samples ?? p.samples} 条）
-                    </option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
 
-              <label className="slice-filter-group">
+              <div className="slice-filter-group">
                 <span className="slice-filter-label">主题</span>
-                <select
-                  className="slice-select"
-                  aria-label="按主题筛选"
-                  data-testid="query-theme-select"
+                <SageSelect
+                  ariaLabel="按主题筛选"
+                  dataTestId="query-theme-select"
                   value={themeId}
-                  onChange={(e) => setThemeId(e.target.value)}
-                  style={{ maxWidth: 200 }}
-                >
-                  <option value="">全部有数据主题（{activeThemes.length}）</option>
-                  {activeThemes.map((t) => (
-                    <option key={t.theme_id} value={t.theme_id}>
-                      {t.neutral_label || t.name_cn} ({t.voice_count ?? 0})
-                    </option>
-                  ))}
-                  {showAllGenericThemes && zeroHitThemes.length > 0 && (
-                    <optgroup label={`其余 0 命中泛品类主题（${zeroHitThemes.length}）`}>
-                      {zeroHitThemes.map((t) => (
-                        <option key={t.theme_id} value={t.theme_id}>
-                          {t.neutral_label || t.name_cn} (0)
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-              </label>
+                  options={[
+                    { value: '', label: `全部有数据主题（${activeThemes.length}）` },
+                    ...activeThemes.map((t) => ({
+                      value: t.theme_id,
+                      label: `${t.neutral_label || t.name_cn} (${t.voice_count ?? 0})`,
+                    })),
+                    ...(showAllGenericThemes
+                      ? zeroHitThemes.map((t) => ({
+                          value: t.theme_id,
+                          label: `0 命中 · ${t.neutral_label || t.name_cn} (0)`,
+                        }))
+                      : []),
+                  ]}
+                  onChange={setThemeId}
+                />
+              </div>
 
-              <label className="slice-filter-group">
+              <div className="slice-filter-group">
                 <span className="slice-filter-label">情感</span>
-                <select
-                  className="slice-select"
-                  aria-label="按情感筛选"
+                <SageSelect
+                  ariaLabel="按情感筛选"
                   value={sentiment}
-                  onChange={(e) => setSentiment(e.target.value)}
-                >
-                  <option value="">全部情感</option>
-                  <option value="negative">负面</option>
-                  <option value="positive">正面</option>
-                  <option value="neutral">中性</option>
-                </select>
-              </label>
+                  options={[
+                    { value: '', label: '全部情感' },
+                    { value: 'negative', label: '负面' },
+                    { value: 'positive', label: '正面' },
+                    { value: 'neutral', label: '中性' },
+                  ]}
+                  onChange={setSentiment}
+                />
+              </div>
 
-              <label className="slice-filter-group">
+              <div className="slice-filter-group">
                 <span className="slice-filter-label">星级</span>
-                <select
-                  className="slice-select"
-                  aria-label="按星级筛选"
+                <SageSelect
+                  ariaLabel="按星级筛选"
                   value={rating}
-                  onChange={(e) => setRating(e.target.value)}
-                >
-                  <option value="">全部星级</option>
-                  <option value="1">1★</option>
-                  <option value="2">2★</option>
-                  <option value="3">3★</option>
-                  <option value="4">4★</option>
-                  <option value="5">5★</option>
-                  <option value="unrated">无星级</option>
-                </select>
-              </label>
+                  options={[
+                    { value: '', label: '全部星级' },
+                    { value: '1', label: '1★' },
+                    { value: '2', label: '2★' },
+                    { value: '3', label: '3★' },
+                    { value: '4', label: '4★' },
+                    { value: '5', label: '5★' },
+                    { value: 'unrated', label: '无星级' },
+                  ]}
+                  onChange={setRating}
+                />
+              </div>
 
               <label className="slice-filter-group">
                 <span className="slice-filter-label">关键词</span>
@@ -1187,15 +1187,11 @@ export const QueryPage: React.FC<Props> = ({
               </label>
 
               {zeroHitThemes.length > 0 && (
-                <label className="check-label" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  <input
-                    type="checkbox"
-                    checked={showAllGenericThemes}
-                    onChange={(e) => setShowAllGenericThemes(e.target.checked)}
-                    style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                  />
-                  <span>含 0 命中主题</span>
-                </label>
+                <SageCheckbox
+                  checked={showAllGenericThemes}
+                  onChange={setShowAllGenericThemes}
+                  label="含 0 命中主题"
+                />
               )}
             </div>
           )}

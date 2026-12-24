@@ -10,6 +10,7 @@ import {
 import { trackEvent } from '../api/events';
 import { useResource } from '../api/useResource';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
+import { SageCheckbox } from '../components/ui';
 import { RolePerspective, ROLES } from '../data/mockData';
 
 interface Props {
@@ -515,34 +516,23 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast, onDataMut
                   : '暂未连接（可在数据源与设置补齐）'}
               </span>
             </div>
-            <div className="row" style={{ gap: 12, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={selectedChannels.publicReviews}
-                  disabled
-                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                />
-                <span>Amazon / 平台公开评论（默认必选）</span>
-              </label>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={selectedChannels.shopify}
-                  onChange={(e) => setSelectedChannels((c) => ({ ...c, shopify: e.target.checked }))}
-                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                />
-                <span>Shopify 独立站退货与订单备注</span>
-              </label>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={selectedChannels.zendesk}
-                  onChange={(e) => setSelectedChannels((c) => ({ ...c, zendesk: e.target.checked }))}
-                  style={{ accentColor: 'var(--chart-blue-1)', width: 24, height: 24 }}
-                />
-                <span>Zendesk 客服工单与买家消息</span>
-              </label>
+            <div className="row" style={{ gap: 16, flexWrap: 'wrap', fontSize: 'var(--text-xs)' }}>
+              <SageCheckbox
+                checked={selectedChannels.publicReviews}
+                disabled
+                label="Amazon / 平台公开评论（默认必选）"
+                onChange={() => undefined}
+              />
+              <SageCheckbox
+                checked={selectedChannels.shopify}
+                label="Shopify 独立站退货与订单备注"
+                onChange={(checked) => setSelectedChannels((c) => ({ ...c, shopify: checked }))}
+              />
+              <SageCheckbox
+                checked={selectedChannels.zendesk}
+                label="Zendesk 客服工单与买家消息"
+                onChange={(checked) => setSelectedChannels((c) => ({ ...c, zendesk: checked }))}
+              />
             </div>
           </div>
           <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>

@@ -7,6 +7,7 @@ export interface SageCheckboxProps {
   ariaLabel?: string;
   title?: string;
   highlighted?: boolean;
+  disabled?: boolean;
   dataTestId?: string;
   className?: string;
 }
@@ -18,12 +19,13 @@ export const SageCheckbox: React.FC<SageCheckboxProps> = ({
   ariaLabel,
   title,
   highlighted = false,
+  disabled = false,
   dataTestId,
   className = '',
 }) => {
   return (
     <label
-      className={`sage-checkbox ${highlighted ? 'is-highlighted' : ''} ${className}`.trim()}
+      className={`sage-checkbox ${highlighted ? 'is-highlighted' : ''} ${disabled ? 'is-disabled' : ''} ${className}`.trim()}
       title={title}
       data-testid={dataTestId}
     >
@@ -32,7 +34,10 @@ export const SageCheckbox: React.FC<SageCheckboxProps> = ({
         className="sr-only sage-checkbox-input"
         aria-label={ariaLabel}
         checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
+        disabled={disabled}
+        onChange={(e) => {
+          if (!disabled) onChange(e.target.checked);
+        }}
       />
       <span className={`sage-checkbox-box ${checked ? 'is-checked' : ''}`} aria-hidden="true">
         {checked && (

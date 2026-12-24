@@ -193,7 +193,7 @@ export const MetricCompare: React.FC<MetricCompareProps> = ({
         >
           {mainDisplay}
         </span>
-        <span className="metric-cmp-sub">
+        <span className="metric-cmp-sub" style={{ whiteSpace: 'nowrap' }}>
           {rateLabel} · {numerator}/{denominator} {denominatorUnit}
         </span>
       </div>
