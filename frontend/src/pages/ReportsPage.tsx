@@ -662,29 +662,38 @@ export const ReportsPage: React.FC<Props> = ({
     return (
       <div className="stack-md">
         <nav className="report-chapter-nav no-print" aria-label="报告六段目录">
-          {REPORT_SECTIONS.map((sec) => (
-            <button
-              key={sec.id}
-              type="button"
-              className={`btn btn-sm ${activeChapterId === sec.id ? 'btn-primary' : 'btn-ghost'}`}
-              style={{
-                border: activeChapterId === sec.id ? undefined : '1px solid var(--border-hairline)',
-                fontSize: 12,
-                padding: '3px 9px',
-              }}
-              onClick={() => {
-                setActiveChapterId(sec.id);
-                scrollToSection(sec.id);
-              }}
-            >
-              {sec.label}
-            </button>
-          ))}
+          <div className="segmented" style={{ gap: 2 }}>
+            {REPORT_SECTIONS.map((sec) => (
+              <button
+                key={sec.id}
+                type="button"
+                className={`segmented-btn ${activeChapterId === sec.id ? 'active' : ''}`}
+                style={{ fontSize: 12, padding: '4px 10px' }}
+                onClick={() => {
+                  setActiveChapterId(sec.id);
+                  scrollToSection(sec.id);
+                }}
+              >
+                {sec.label}
+              </button>
+            ))}
+          </div>
         </nav>
 
-        <section id="rpt-sec-1" className="card-subtle" style={{ padding: '12px 14px' }}>
+        <section
+          id="rpt-sec-1"
+          className="card-subtle"
+          style={{
+            padding: '14px 16px',
+            background: 'var(--bg-subtle-blue)',
+            border: '1px solid var(--sage-steel-rim)',
+            borderLeft: '3.5px solid var(--brand-primary)',
+          }}
+        >
           <h3 className="report-section-title">1. 结论摘要</h3>
-          <p className="report-text">{s.结论摘要.summary}</p>
+          <p className="report-text" style={{ color: 'var(--ink-primary)', lineHeight: 1.65 }}>
+            {s.结论摘要.summary}
+          </p>
         </section>
 
         <section id="rpt-sec-2" className="card-subtle" style={{ padding: '12px 14px' }}>
@@ -1101,14 +1110,25 @@ export const ReportsPage: React.FC<Props> = ({
           ) : (
             <div className="stack-sm">
               {s.建议动作包.actions.map((a) => (
-                <div key={a.title} className="row-between report-action">
-                  <div>
-                    <span className="badge badge-warning" style={{ marginRight: 8 }}>
+                <div
+                  key={a.title}
+                  className="row-between report-action"
+                  style={{
+                    background: 'var(--bg-canvas)',
+                    border: '1px solid var(--border-hairline)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '10px 12px',
+                  }}
+                >
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+                    <span className={`badge ${a.priority === 'P0' ? 'badge-danger' : 'badge-warning'}`}>
                       优先级 {a.priority ?? 'P2'}
                     </span>
-                    <span className="report-text">{a.title}</span>
+                    <span className="report-text" style={{ color: 'var(--ink-primary)', fontWeight: 500 }}>
+                      {a.title}
+                    </span>
                     {(a.handoff_target || (a.target_owner && OWNER_LABELS[a.target_owner])) && (
-                      <span className="muted" style={{ marginLeft: 8, fontSize: 'var(--text-xs)' }}>
+                      <span className="badge badge-info" style={{ fontWeight: 500 }}>
                         推荐交给：{a.handoff_target || (a.target_owner ? OWNER_LABELS[a.target_owner] : '')}
                       </span>
                     )}
@@ -1250,13 +1270,16 @@ export const ReportsPage: React.FC<Props> = ({
                     }
                   }}
                 >
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
-                    {c.group} · {rd.label}
+                  <div className="row-between" style={{ gap: 6, width: '100%' }}>
+                    <span style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 500 }}>{c.group}</span>
+                    <span className={`badge ${readinessBadgeClass(rd.status)}`} style={{ fontSize: 11, padding: '1px 6px' }}>
+                      {rd.label}
+                    </span>
                   </div>
-                  <div style={{ fontWeight: 700, fontSize: 'var(--text-sm)', color: 'var(--ink-primary)', lineHeight: 1.35 }}>
+                  <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--ink-primary)', lineHeight: 1.38 }}>
                     {c.title}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
                     {latest
                       ? `第 ${latest.version} 版 · ${formatTime(latest.created_at).slice(5)}`
                       : rd.status === 'blocked'

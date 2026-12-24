@@ -181,7 +181,7 @@ class Checker:
         self.check(
             "keyboard",
             "键盘焦点显示 2px 主色实线焦点环",
-            ring["w"] == "2px" and ring["st"] == "solid" and ring["c"] in ("rgb(29, 78, 216)",),
+            ring["w"] == "2px" and ring["st"] == "solid" and ring["c"] in ("rgb(57, 99, 151)", "rgb(29, 78, 216)"),
             json.dumps(ring),
         )
 

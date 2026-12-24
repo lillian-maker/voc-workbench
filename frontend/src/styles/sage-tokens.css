@@ -1,0 +1,88 @@
+/* ==========================================================================
+   Stitch Project `sage_web_new` (ID: 8596541051736602149) — Web Design Tokens
+   Single Source of Truth extracted from Sage Web Design System:
+   - Brand Steel-Blue Spectrum: #AEC8E2 -> #7396BC -> #396397 -> #2B4C78
+   - Luminous Porcelain Surfaces: #FFFFFF (L0) / #F6F8FB (Canvas Mist) / #F8FAFC (L1) / #F1F5F9 (L2)
+   - Typography: Inter + PingFang SC, weights 400/500/600/700, tabular-nums for all metrics
+   - Finite Radius Scale: 6px / 8px / 10px / 12px / 16px / 9999px
+   ========================================================================== */
+
+:root {
+  /* 1. Brand Steel-Blue Spectrum (sage_web_new §2.1) */
+  --sage-primary: #396397;
+  --sage-primary-hover: #2F5585;
+  --sage-primary-active: #284A74;
+  --sage-steel-deep: #2B4C78;
+  --sage-primary-soft: #EFF5FA;
+  --sage-steel-soft: rgba(57, 99, 151, 0.10);
+  --sage-steel-soft-strong: rgba(62, 99, 146, 0.14);
+  --sage-steel-rim-subtle: rgba(62, 99, 146, 0.18);
+  --sage-steel-rim: rgba(62, 99, 146, 0.24);
+  --sage-steel-rim-strong: rgba(62, 99, 146, 0.36);
+  --sage-steel-mid: #7396BB;
+  --sage-glacier: #ACC9E2;
+  --sage-logo-glacier: #AEC8E2;
+  --sage-logo-mid: #7396BC;
+  --sage-logo-ink: #14243A;
+
+  /* 2. Porcelain Light Surfaces (sage_web_new §2.2) */
+  --sage-surface-0: #FFFFFF;        /* Primary card & active segment surface */
+  --sage-canvas-mist: #F6F8FB;      /* App background porcelain mist */
+  --sage-surface-1: #F8FAFC;        /* Inner well, metric strip, quote box, table header */
+  --sage-surface-2: #F1F5F9;        /* Segment control track, hover row */
+  --sage-surface-track: #EEF2F6;    /* Secondary filter pill track */
+  --sage-nav-glass: rgba(255, 255, 255, 0.95);
+
+  /* 3. Editorial Ink Hierarchy (sage_web_new §2.3) */
+  --sage-ink-strong: #0F172A;
+  --sage-ink-primary: #17202B;
+  --sage-ink-secondary: #334155;
+  --sage-ink-muted: #4D5966;
+  --sage-ink-inactive: #475569;
+  --sage-ink-placeholder: #586574;
+
+  /* 4. Hairlines & Control Outlines (sage_web_new §4.8) */
+  --sage-hairline-card: rgba(15, 23, 42, 0.08);
+  --sage-hairline-well: rgba(15, 23, 42, 0.06);
+  --sage-border-solid: #E1E6EB;
+  --sage-border-strong: #B9C5D2;
+  --sage-border-control: #778699;
+
+  /* 5. Harmonized B2B Semantic Signals (sage_web_new §2.5 + SaaS Workbench states) */
+  --sage-signal-risk: #8D3937;
+  --sage-signal-risk-bg: #FCF6F6;
+  --sage-signal-risk-border: #E8CECD;
+
+  --sage-signal-warning: #8A5318;
+  --sage-signal-warning-bg: #FCF8F2;
+  --sage-signal-warning-border: #E7D6BE;
+
+  --sage-signal-success: #23684E;
+  --sage-signal-success-bg: #F2F8F5;
+  --sage-signal-success-border: #C7DFD4;
+
+  --sage-signal-verified: #32598A;
+  --sage-signal-verified-bg: #EBF2F9;
+  --sage-signal-verified-border: #C8D9EC;
+
+  /* 6. Finite Radius Scale (sage_web_new §4.7: 6 / 8 / 10 / 12 / 16 / 9999px) */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-10: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* 7. Elevation & Matte Paper Shadows (sage_web_new §4.9) */
+  --sage-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --sage-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.04);
+  --sage-shadow-segment: 0 1px 3px rgba(15, 23, 42, 0.10);
+  --sage-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 12px 32px -8px rgba(15, 23, 42, 0.06);
+  --sage-shadow-window: 0 1px 2px rgba(15, 23, 42, 0.03), 0 18px 40px -14px rgba(15, 23, 42, 0.12);
+  --sage-shadow-button: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 6px 18px -6px rgba(7, 41, 79, 0.32);
+  --sage-shadow-drawer: -12px 0 36px -8px rgba(15, 23, 42, 0.14);
+
+  /* 8. Motion Curves (sage_web_new §5) */
+  --sage-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --sage-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}

@@ -1174,8 +1174,11 @@ export const OverviewPage: React.FC<Props> = ({
           </span>
           <button
             type="button"
-            className={`btn btn-sm card-link-btn ${item.isSafety ? 'btn-primary' : 'btn-secondary'}`}
-            style={item.isSafety ? { color: 'var(--ink-inverse)' } : undefined}
+            className={`btn btn-sm card-link-btn ${
+              item.isSafety && item.handoffState !== 'in_progress' && item.handoffState !== 'closed_improved'
+                ? 'btn-primary'
+                : 'btn-secondary'
+            }`}
             aria-label={`${cardCtaLabel(item)}：${item.title}`}
             onClick={(e) => {
               e.stopPropagation();

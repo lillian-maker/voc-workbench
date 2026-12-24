@@ -658,6 +658,11 @@ export const QueryPage: React.FC<Props> = ({
       rawLabel: label,
       value: isSmallSample ? meta.count : Math.round((meta.count / total) * 1000) / 10,
       displayValue: isSmallSample ? `${meta.count} 条` : `${((meta.count / total) * 100).toFixed(1)}% (${meta.count}/${total})`,
+      tone: meta.isSafety
+        ? ('danger' as const)
+        : meta.themeId !== null && meta.count === (mostFrequentBucket?.[1].count ?? 0)
+          ? ('primary' as const)
+          : ('default' as const),
       highlight: meta.isSafety || (meta.themeId !== null && meta.count === (mostFrequentBucket?.[1].count ?? 0)),
     }));
     const channelSummary = Object.entries(byChannel)
@@ -1065,8 +1070,8 @@ export const QueryPage: React.FC<Props> = ({
                 <button
                   key={preset.label}
                   type="button"
-                  className="btn btn-ghost btn-sm"
-                  style={{ border: '1px solid var(--border-hairline)', padding: '2px 8px', fontSize: 12 }}
+                  className="btn btn-secondary btn-sm"
+                  style={{ borderRadius: 'var(--radius-full)', padding: '3px 10px', fontSize: 12, fontWeight: 500 }}
                   onClick={() => handleRunPreset(preset)}
                 >
                   {preset.label}
@@ -1438,7 +1443,7 @@ export const QueryPage: React.FC<Props> = ({
                             : '主题分布（点击单主题下钻）'
                         }
                         data={liveDistribution.bars}
-                        maxVal={liveDistribution.isSmallSample ? liveDistribution.total : 100}
+                        maxVal={liveDistribution.isSmallSample ? Math.max(liveDistribution.total, 1) : undefined}
                         onRowClick={(item) => {
                           const bar = liveDistribution.bars.find((b) => b.label === item.label);
                           if (bar?.themeId) {

@@ -528,7 +528,7 @@ export const ActionsPage: React.FC<Props> = ({
                           {(activeAction.status === 'pending_handoff' || activeAction.status === 'app_in_progress') && (
                             <button
                               type="button"
-                              className="btn btn-primary btn-sm"
+                              className="btn btn-secondary btn-sm"
                               data-testid="action-mark-launched-btn"
                               disabled={busyAction}
                               onClick={() => void handleAdvanceStatus(activeAction, 'launched')}
@@ -539,7 +539,7 @@ export const ActionsPage: React.FC<Props> = ({
                           {activeAction.status === 'launched_waiting' && (
                             <button
                               type="button"
-                              className="btn btn-primary btn-sm"
+                              className="btn btn-secondary btn-sm"
                               data-testid="action-record-retest-btn"
                               disabled={busyAction}
                               onClick={() => void handleRecordRetest(activeAction)}
@@ -588,7 +588,7 @@ export const ActionsPage: React.FC<Props> = ({
                     <div className="grid-3">
                       <div className="card-subtle">
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>改前冻结基线（公开同口径）</div>
-                        <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--ink-primary)', marginTop: 4 }}>
+                        <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--ink-primary)', marginTop: 4 }}>
                           {activeAttr.before_rate_pct !== null ? `${activeAttr.before_rate_pct.toFixed(1)}%` : '—'}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
@@ -605,7 +605,7 @@ export const ActionsPage: React.FC<Props> = ({
                       </div>
                       <div className="card-subtle">
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>改后最新表现</div>
-                        <div style={{ fontSize: 'var(--text-xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
+                        <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--chart-blue-1)', marginTop: 4 }}>
                           {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '待落地复测'}
                         </div>
                         <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
@@ -619,9 +619,10 @@ export const ActionsPage: React.FC<Props> = ({
                           {evalMode === 'deduct_comp' ? '扣除竞品波动净变化' : '自身变化幅度'}
                         </div>
                         <div
+                          className="mono"
                           style={{
                             fontSize: 'var(--text-xl)',
-                            fontWeight: 800,
+                            fontWeight: 700,
                             marginTop: 4,
                             color:
                               (evalMode === 'deduct_comp' ? activeAttr.net_delta_pp : activeAttr.own_delta_pp) === null
@@ -825,8 +826,11 @@ export const ActionsPage: React.FC<Props> = ({
             )}
           </section>
 
-          {/* Optional collapsible sample preview */}
-          <div className="card-subtle stack-sm">
+          {/* Optional collapsible sample preview — visually isolated with dashed rim */}
+          <div
+            className="card-subtle stack-sm"
+            style={{ border: '1px dashed var(--border-strong)', background: 'var(--bg-surface)' }}
+          >
             <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
               <div className="row" style={{ gap: 8 }}>
                 <span className="sample-note">示例数据</span>

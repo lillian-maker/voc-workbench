@@ -1,6 +1,7 @@
 import React from 'react';
 import { getActions } from '../api/client';
 import { useResource } from '../api/useResource';
+import { formatLocalDateTime } from '../data/format';
 import { FailureState, StateView } from './StateView';
 
 const TYPE_CN: Record<string, string> = {
@@ -19,7 +20,7 @@ interface Props {
 }
 
 function formatTime(value: string): string {
-  return value ? value.replace('T', ' ').slice(0, 16) : '';
+  return value ? formatLocalDateTime(value) : '';
 }
 
 export const LiveActionList: React.FC<Props> = ({

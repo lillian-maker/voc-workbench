@@ -568,7 +568,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                             {canSyncTokenOrAds && (
                               <button
                                 type="button"
-                                className="btn btn-primary btn-sm"
+                                className={`btn ${stale ? 'btn-primary' : 'btn-secondary'} btn-sm`}
                                 disabled={syncing === p.platform}
                                 onClick={() => void handleSync(p)}
                                 aria-label={`立即同步：${p.name_cn}`}
@@ -579,7 +579,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                             {canSyncOauth && (
                               <button
                                 type="button"
-                                className="btn btn-primary btn-sm"
+                                className={`btn ${stale ? 'btn-primary' : 'btn-secondary'} btn-sm`}
                                 disabled={syncingAllStale}
                                 onClick={() => void refreshSource(p)}
                                 aria-label={`立即同步：${p.name_cn}`}
@@ -742,16 +742,31 @@ export const ConnectorsPage: React.FC<Props> = ({
                 <label htmlFor="upload-file" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, marginTop: 6 }}>
                   选择 CSV 文件
                 </label>
-                <input
-                  id="upload-file"
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={(e) => {
-                    setFile(e.target.files?.[0] ?? null);
-                    setUploadResult(null);
+                <div
+                  style={{
+                    padding: '14px 16px',
+                    borderRadius: 'var(--radius-md)',
+                    border: '1.5px dashed var(--border-strong)',
+                    background: 'var(--bg-surface)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
                   }}
-                />
+                >
+                  <input
+                    id="upload-file"
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={(e) => {
+                      setFile(e.target.files?.[0] ?? null);
+                      setUploadResult(null);
+                    }}
+                  />
+                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                    仅支持 UTF-8 CSV（≤ 2 MB）· 姓名、邮箱、电话与订单号入库前自动脱敏哈希
+                  </div>
+                </div>
                 <div>
                   <button
                     type="button"

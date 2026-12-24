@@ -1,63 +1,65 @@
 :root {
-  /* Surface & Canvas */
+  /* Surface & Canvas — Stitch `sage_web_new` Porcelain Hierarchy */
   --bg-canvas: #FFFFFF;
+  --bg-app: #F6F8FB;
   --bg-surface: #F8FAFC;
   --bg-surface-hover: #F1F5F9;
-  --bg-subtle-blue: #EFF6FF;
-  --bg-overlay: rgba(15, 23, 42, 0.36);
+  --bg-subtle-blue: #EFF5FA;
+  --bg-overlay: rgba(15, 23, 42, 0.40);
 
-  /* Borders & Hairlines */
-  --border-hairline: #E2E8F0;
-  --border-strong: #CBD5E1;
-  --border-focus: #1D4ED8;
-  /* Form-control outlines need 3:1 against white (WCAG 1.4.11). */
-  --border-control: #7C8BA1;
+  /* Borders & Hairlines — `sage_web_new` §4.8 */
+  --border-hairline: #E1E6EB;
+  --border-strong: #B9C5D2;
+  --border-focus: #396397;
+  /* Form-control outlines >= 3:1 against white (WCAG 1.4.11) */
+  --border-control: #778699;
 
-  /* Ink & Typography Colors */
-  --ink-primary: #0F172A;
+  /* Ink & Typography Colors — `sage_web_new` §2.3 */
+  --ink-primary: #17202B;
   --ink-secondary: #334155;
-  --ink-muted: #556377;
-  --ink-subtle: #5B6B80;
+  --ink-muted: #4D5966;
+  --ink-subtle: #586574;
   --ink-inverse: #FFFFFF;
 
-  /* Business-Blue Chart & Brand Palette */
-  --chart-blue-1: #1D4ED8;
-  --chart-blue-2: #2563EB;
-  --chart-blue-3: #3B82F6;
-  --chart-blue-4: #60A5FA;
-  --chart-blue-5: #93C5FD;
-  --chart-blue-6: #0F3A8A;
+  /* Brand Steel-Blue Spectrum — `sage_web_new` §2.1 */
+  --chart-blue-1: #396397;
+  --chart-blue-2: #32598A;
+  --chart-blue-3: #5B82AE;
+  --chart-blue-4: #7396BB;
+  --chart-blue-5: #ACC9E2;
+  --chart-blue-6: #2B4C78;
   --brand-primary: var(--chart-blue-1);
-  --brand-primary-hover: var(--chart-blue-6);
+  --brand-primary-hover: #2F5585;
+  --brand-primary-active: #284A74;
   --brand-accent: var(--chart-blue-2);
-  --brand-soft: #DBEAFE;
+  --brand-soft: #EBF2F9;
 
-  /* Semantic Status Colors */
-  --status-danger: #B91C1C;
-  --status-danger-bg: #FEF2F2;
-  --status-danger-border: #FECACA;
-  --status-warning: #B45309;
-  --status-warning-bg: #FFFBEB;
-  --status-warning-border: #FDE68A;
-  --status-success: #047857;
-  --status-success-bg: #ECFDF5;
-  --status-success-border: #A7F3D0;
-  --status-info: #1D4ED8;
-  --status-info-bg: #EFF6FF;
-  --status-info-border: #BFDBFE;
+  /* Harmonized Semantic Status Colors — `sage_web_new` §2.5 (WCAG AA verified) */
+  --status-danger: #8D3937;
+  --status-danger-bg: #FCF6F6;
+  --status-danger-border: #E8CECD;
+  --status-warning: #8A5318;
+  --status-warning-bg: #FCF8F2;
+  --status-warning-border: #E7D6BE;
+  --status-success: #23684E;
+  --status-success-bg: #F2F8F5;
+  --status-success-border: #C7DFD4;
+  --status-info: #32598A;
+  --status-info-bg: #EBF2F9;
+  --status-info-border: #C8D9EC;
 
-  /* Typography */
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  /* Typography — `sage_web_new` §3.1-3.2 (Inter + PingFang SC, finite scale, weights 400-700) */
+  --font-sans: "Inter", "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Inter", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
-  --text-md: 15px;
+  --text-md: 16px;
   --text-lg: 18px;
-  --text-xl: 22px;
-  --text-2xl: 28px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
 
-  /* Spacing */
+  /* Spacing — 4px base, 8px rhythm (`sage_web_new` §5) */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -66,20 +68,23 @@
   --space-6: 24px;
   --space-8: 32px;
 
-  /* Radii */
-  --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
+  /* Finite Radii — `sage_web_new` §4.7 (6 / 8 / 10 / 12 / 16 / 9999px) */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-10: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
   --radius-full: 9999px;
 
-  /* Elevation */
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-  --shadow-drawer: -8px 0 32px rgba(15, 23, 42, 0.12);
+  /* Elevation — `sage_web_new` §4.9 Matte Paper & Window Shadows */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.04);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 12px 32px -8px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 1px 2px rgba(15, 23, 42, 0.03), 0 18px 40px -14px rgba(15, 23, 42, 0.12);
+  --shadow-drawer: -12px 0 36px -8px rgba(15, 23, 42, 0.14);
 
   /* Layout */
-  --nav-height: 58px;
+  --nav-height: 56px;
   --max-width: 1360px;
   --z-nav: 30;
   --z-drawer: 50;

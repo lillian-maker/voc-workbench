@@ -1068,8 +1068,16 @@ export const ProductsPage: React.FC<Props> = ({
                                     isSafety: t.is_safety,
                                   });
                                   return safeSubIssues.length > 0 ? (
-                                    <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
-                                      {safeSubIssues.slice(0, 3).map((si) => `${si.label} ${si.count}`).join(' · ')}
+                                    <div className="row" style={{ gap: 4, flexWrap: 'wrap', marginTop: 4 }}>
+                                      {safeSubIssues.slice(0, 3).map((si) => (
+                                        <span
+                                          key={si.label}
+                                          className="badge badge-neutral"
+                                          style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px' }}
+                                        >
+                                          {si.label} {si.count}
+                                        </span>
+                                      ))}
                                     </div>
                                   ) : null;
                                 })()}
@@ -2085,7 +2093,7 @@ export const ProductsPage: React.FC<Props> = ({
                   <div className="grid-3">
                     <div className="card" data-testid="detail-nps-card">
                       <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>估算净推荐值 (NPS)</div>
-                      <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--chart-blue-1)', marginTop: 4 }}>
+                      <div className="mono" style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, color: 'var(--chart-blue-1)', marginTop: 4 }}>
                         {fmtNps(d.nps.estimate)}
                       </div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginTop: 4 }}>
@@ -2133,7 +2141,7 @@ export const ProductsPage: React.FC<Props> = ({
                     </div>
                     <div className="card">
                       <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>推荐者（5 星）</div>
-                      <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, marginTop: 4 }}>
+                      <div className="mono" style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, marginTop: 4 }}>
                         {fmtPct((d.nps.promoters / d.nps.samples) * 100)}
                       </div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
@@ -2142,7 +2150,7 @@ export const ProductsPage: React.FC<Props> = ({
                     </div>
                     <div className="card">
                       <div className="muted" style={{ fontSize: 'var(--text-xs)' }}>贬损者（1–3 星）</div>
-                      <div style={{ fontSize: 'var(--text-2xl)', fontWeight: 800, color: 'var(--status-danger)', marginTop: 4 }}>
+                      <div className="mono" style={{ fontSize: 'var(--text-2xl)', fontWeight: 700, color: 'var(--status-danger)', marginTop: 4 }}>
                         {fmtPct((d.nps.detractors / d.nps.samples) * 100)}
                       </div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
@@ -2823,7 +2831,14 @@ export const ProductsPage: React.FC<Props> = ({
             {ownProd && (
               <div
                 className="card-subtle row-between"
-                style={{ padding: '10px 14px', gap: 12, flexWrap: 'wrap', borderLeft: '3px solid var(--brand-primary)' }}
+                style={{
+                  padding: '10px 14px',
+                  gap: 12,
+                  flexWrap: 'wrap',
+                  background: 'var(--bg-subtle-blue)',
+                  border: '1px solid var(--sage-steel-rim)',
+                  borderLeft: '3.5px solid var(--brand-primary)',
+                }}
                 data-testid="own-position-strip"
               >
                 <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
@@ -2940,13 +2955,13 @@ export const ProductsPage: React.FC<Props> = ({
                             {p.public_review_countable_samples ?? p.countable_samples ?? p.samples}
                           </td>
                           <td className="mono">{fmtNps(p.nps_estimate)}</td>
-                          <td style={{ minWidth: 160, fontSize: 'var(--text-xs)' }}>
+                          <td style={{ minWidth: 204, fontSize: 'var(--text-xs)' }}>
                             {p.safety_alerts > 0 && (
                               <span className="badge badge-danger" style={{ fontSize: 11, marginRight: 6 }}>
                                 安全预警 {p.safety_alerts}
                               </span>
                             )}
-                            <span>
+                            <span style={{ whiteSpace: 'nowrap' }}>
                               {p.safety_alerts > 0
                                 ? p.top_regular_issue ?? p.top_issue ?? '暂无'
                                 : p.top_issue ?? '暂无'}

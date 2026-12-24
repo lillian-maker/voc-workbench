@@ -5,6 +5,7 @@ export interface BarDatum {
   value: number;
   displayValue?: string;
   highlight?: boolean;
+  tone?: 'danger' | 'primary' | 'default';
   key?: string;
 }
 
@@ -116,7 +117,12 @@ export const HorizontalBarChart: React.FC<{
           const y = idx * rowH + 8;
           // Zero values render 0 bar width (never draw a misleading phantom bar for 0-count items)
           const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 204);
-          const fill = d.highlight ? 'var(--chart-blue-1)' : 'var(--chart-blue-3)';
+          const isDanger = d.tone === 'danger';
+          const fill = isDanger
+            ? 'var(--status-danger)'
+            : d.highlight || d.tone === 'primary'
+              ? 'var(--chart-blue-1)'
+              : 'var(--chart-blue-3)';
           const safeLabel = String(d.label ?? '');
           return (
             <g
@@ -126,29 +132,43 @@ export const HorizontalBarChart: React.FC<{
               onClick={onRowClick ? () => onRowClick(d, idx) : undefined}
             >
               <title>{onRowClick ? `${safeLabel}：${d.displayValue ?? `${d.value}%`}（点击筛选或下钻）` : `${safeLabel}：${d.displayValue ?? `${d.value}%`}`}</title>
-              <text x={0} y={16} fontSize={11.5} fill={onRowClick ? 'var(--brand-primary)' : 'var(--ink-secondary)'} fontWeight={d.highlight ? 700 : 500}>
+              <text
+                x={0}
+                y={16}
+                fontSize={11.5}
+                fill={isDanger ? 'var(--status-danger)' : onRowClick ? 'var(--brand-primary)' : 'var(--ink-secondary)'}
+                fontWeight={d.highlight || isDanger ? 700 : 500}
+              >
                 {safeLabel.length > 20 ? `${safeLabel.slice(0, 19)}…` : safeLabel}
               </text>
-              <rect x={210} y={4} width={204} height={16} rx={4} fill="var(--bg-surface-hover)" />
+              <rect x={210} y={6} width={204} height={12} rx={4} fill="var(--bg-surface-hover)" />
               {barW > 0 && (
                 <>
                   <rect
                     x={210}
-                    y={4}
+                    y={6}
                     width={barW}
-                    height={16}
-                    rx={4}
+                    height={12}
+                    rx={Math.min(4, barW / 2)}
                     fill={fill}
-                    stroke={d.highlight ? 'var(--chart-blue-6)' : 'none'}
-                    strokeWidth={d.highlight ? 1.5 : 0}
+                    stroke={isDanger ? 'var(--status-danger)' : d.highlight ? 'var(--chart-blue-6)' : 'none'}
+                    strokeWidth={d.highlight || isDanger ? 1 : 0}
                   />
-                  {!d.highlight && (
+                  {!d.highlight && !isDanger && (
                     // Diagonal hatching gives non-highlighted bars a pattern, so emphasis does not rely on colour alone.
-                    <rect x={210} y={4} width={barW} height={16} rx={4} fill={`url(#${hatchId})`} />
+                    <rect x={210} y={6} width={barW} height={12} rx={Math.min(4, barW / 2)} fill={`url(#${hatchId})`} />
                   )}
                 </>
               )}
-              <text x={422} y={16} fontSize={11.5} fontWeight={600} fill="var(--ink-primary)">
+              <text
+                x={554}
+                y={16}
+                textAnchor="end"
+                fontSize={11.5}
+                fontWeight={600}
+                fill={isDanger ? 'var(--status-danger)' : 'var(--ink-primary)'}
+                style={{ fontVariantNumeric: 'tabular-nums' }}
+              >
                 {d.displayValue ?? `${d.value}%`}
               </text>
             </g>
@@ -478,12 +498,13 @@ export const BeforeAfterEffectChart: React.FC<{
               right: 8,
               zIndex: 4,
               background: 'var(--bg-canvas)',
-              border: '1px solid var(--border-control)',
-              borderRadius: 'var(--radius-sm)',
-              padding: '6px 10px',
+              border: '1px solid var(--border-strong)',
+              borderRadius: 'var(--radius-10)',
+              padding: '7px 11px',
               fontSize: 11,
               color: 'var(--ink-primary)',
-              boxShadow: '0 2px 8px rgba(15, 23, 42, 0.08)',
+              boxShadow: 'var(--shadow-card)',
+              fontVariantNumeric: 'tabular-nums',
               pointerEvents: 'none',
             }}
           >
