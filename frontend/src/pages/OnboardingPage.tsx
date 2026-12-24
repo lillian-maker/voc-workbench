@@ -272,7 +272,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast, onDataMut
                   {item.is_own ? '本品' : `竞品 #${item.slot_index}`} · {item.platform_label ?? item.platform}
                 </div>
                 <strong style={{ display: 'block', marginTop: 2 }}>{item.title}</strong>
-                <div className="mono" style={{ color: 'var(--ink-muted)', fontSize: 11 }}>{item.sku}</div>
+                <div className="mono" style={{ color: 'var(--ink-muted)', fontSize: 'var(--text-xs)' }}>{item.sku}</div>
                 <div
                   style={{
                     color: item.status === 'ready' ? 'var(--status-success)' : 'var(--chart-blue-2)',
@@ -456,7 +456,7 @@ export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast, onDataMut
                         </span>
                       </div>
                       <strong style={{ fontSize: 'var(--text-xs)' }}>{item.title}</strong>
-                      <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{item.sku}</div>
+                      <div className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{item.sku}</div>
                     </button>
                   );
                 })}

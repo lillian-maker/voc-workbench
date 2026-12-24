@@ -24,13 +24,14 @@ export const DataLineageBar: React.FC<Props> = ({ lineage }) => {
       data-testid="data-lineage-bar"
       data-mode="calibrated_debug"
       style={{
-        padding: '8px 14px',
+        padding: '10px 14px',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         gap: 12,
         flexWrap: 'wrap',
-        borderLeft: '4px solid var(--status-info)',
+        border: '1px solid var(--border-steel-subtle)',
+        background: 'var(--primary-soft)',
       }}
     >
       <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>

@@ -694,7 +694,6 @@ export const FindingDrawer: React.FC<Props> = ({
               aria-controls="drawer-tabpanel"
               tabIndex={activeTab === t.key ? 0 : -1}
               className={`tab-btn ${activeTab === t.key ? 'active' : ''}`}
-              style={{ padding: '6px 12px' }}
               onClick={() => switchTab(t.key)}
               onKeyDown={(e) => onTabKeyDown(e, idx)}
             >
@@ -716,9 +715,10 @@ export const FindingDrawer: React.FC<Props> = ({
             className="card-subtle row-between"
             role="status"
             style={{
-              padding: '8px 12px',
+              padding: '10px 14px',
               gap: 8,
-              borderLeft: '4px solid var(--brand-primary)',
+              border: '1px solid var(--border-steel-subtle)',
+              background: 'var(--primary-soft)',
               flexWrap: 'wrap',
             }}
           >
@@ -743,7 +743,12 @@ export const FindingDrawer: React.FC<Props> = ({
             {effectiveRoleActionText && (
               <div
                 className="card-subtle"
-                style={{ padding: '8px 12px', fontSize: 'var(--text-xs)', borderLeft: '3px solid var(--brand-primary)' }}
+                style={{
+                  padding: '10px 14px',
+                  fontSize: 'var(--text-xs)',
+                  border: '1px solid var(--border-steel-subtle)',
+                  background: 'var(--primary-soft)',
+                }}
                 data-testid="drawer-role-advice"
               >
                 <strong style={{ color: 'var(--chart-blue-6)' }}>[{activeRole}建议] </strong>
@@ -921,7 +926,7 @@ export const FindingDrawer: React.FC<Props> = ({
                     <button
                       type="button"
                       className="btn btn-ghost btn-sm"
-                      style={{ marginTop: 4, padding: '2px 6px', fontSize: 11 }}
+                      style={{ marginTop: 4, padding: '2px 6px', fontSize: 'var(--text-xs)' }}
                       onClick={() =>
                         setExpandedQuoteIds((prev) => ({
                           ...prev,
@@ -990,7 +995,6 @@ export const FindingDrawer: React.FC<Props> = ({
                       type="button"
                       className={`segmented-btn ${langFilter === code ? 'active' : ''}`}
                       aria-pressed={langFilter === code}
-                      style={{ padding: '2px 8px', fontSize: 12 }}
                       onClick={() => {
                         setLangFilter(code);
                         setQuotePage(1);
@@ -1101,7 +1105,7 @@ export const FindingDrawer: React.FC<Props> = ({
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
-                            style={{ marginTop: 4, padding: '2px 6px', fontSize: 11 }}
+                            style={{ marginTop: 4, padding: '2px 6px', fontSize: 'var(--text-xs)' }}
                             onClick={() =>
                               setExpandedQuoteIds((prev) => ({ ...prev, [q.id]: !prev[q.id] }))
                             }
@@ -1169,7 +1173,7 @@ export const FindingDrawer: React.FC<Props> = ({
                 </div>
                 <div className="stack-sm">
                   {compPainQuotes.map((q) => (
-                    <div key={`comp-${q.id}`} className="quote-card" style={{ borderLeft: '3px solid var(--status-warning)' }}>
+                    <div key={`comp-${q.id}`} className="quote-card" style={{ border: '1px solid var(--signal-stale-border)' }}>
                       <div className="quote-meta">
                         <span>
                           <strong>{q.sku}</strong> · {quoteChannelLabel(q)} · {q.langLabel}
@@ -1201,7 +1205,7 @@ export const FindingDrawer: React.FC<Props> = ({
               ) : (
                 <div className="stack-sm">
                   {counterQuotes.map((q) => (
-                    <div key={`counter-${q.id}`} className="quote-card" style={{ borderLeft: '3px solid var(--chart-blue-3)' }}>
+                    <div key={`counter-${q.id}`} className="quote-card" style={{ border: '1px solid var(--border-steel-subtle)' }}>
                       <div className="quote-meta">
                         <span>
                           <strong>{cleanBuyerTag(q)}</strong> · {quoteChannelLabel(q)} · {q.langLabel}
@@ -1229,9 +1233,10 @@ export const FindingDrawer: React.FC<Props> = ({
                 role="alert"
                 data-testid="drawer-rejected-handoff-guard"
                 style={{
-                  padding: '10px 12px',
+                  padding: '10px 14px',
                   gap: 8,
-                  borderLeft: '4px solid var(--status-warning)',
+                  border: '1px solid var(--signal-stale-border)',
+                  background: 'var(--signal-stale-bg)',
                   flexWrap: 'wrap',
                 }}
               >
@@ -1264,7 +1269,7 @@ export const FindingDrawer: React.FC<Props> = ({
                 className="card-subtle stack-sm"
                 role="region"
                 aria-label="已交接防重提示"
-                style={{ borderLeft: '4px solid var(--brand-primary)' }}
+                style={{ border: '1px solid var(--border-steel-subtle)', background: 'var(--primary-soft)' }}
               >
                 <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--chart-blue-6)' }}>
@@ -1406,7 +1411,7 @@ export const FindingDrawer: React.FC<Props> = ({
                     style={{ paddingTop: 6, borderTop: '1px solid var(--border-hairline)' }}
                     data-testid="handoff-selected-quotes-summary"
                   >
-                    <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-muted)' }}>
+                    <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--ink-muted)' }}>
                       随包附带原话摘要（共 {selectedQuotesPreview.length} 条 · 已脱敏）
                     </div>
                     {selectedQuotesPreview.slice(0, 4).map((q) => {
@@ -1435,7 +1440,7 @@ export const FindingDrawer: React.FC<Props> = ({
                       );
                     })}
                     {selectedQuotesPreview.length > 4 && (
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                         另含 {selectedQuotesPreview.length - 4} 条已勾选原话将随包发送
                       </div>
                     )}
@@ -1444,7 +1449,7 @@ export const FindingDrawer: React.FC<Props> = ({
                 {hasSelectedPrivateQuotes && liveFreshness?.is_stale && (
                   <div
                     data-testid="drawer-private-stale-hint"
-                    style={{ fontSize: 11, color: 'var(--status-warning)', fontWeight: 500 }}
+                    style={{ fontSize: 'var(--text-xs)', color: 'var(--status-warning)', fontWeight: 500 }}
                   >
                     注：随包
                     {stalePrivateSources.length > 0
@@ -1461,10 +1466,11 @@ export const FindingDrawer: React.FC<Props> = ({
                 className="card-subtle"
                 role="alert"
                 style={{
-                  padding: '8px 12px',
+                  padding: '10px 14px',
                   fontSize: 'var(--text-xs)',
                   color: 'var(--status-danger)',
-                  borderLeft: '3px solid var(--status-danger)',
+                  border: '1px solid var(--signal-risk-border)',
+                  background: 'var(--signal-risk-bg)',
                 }}
               >
                 当前已关闭 L1 基础交接授权，已暂停新建派单。请先在右上角「Sage App 专家」重新开启 L1 后提交。
@@ -1476,10 +1482,11 @@ export const FindingDrawer: React.FC<Props> = ({
                 className="card-subtle"
                 role="status"
                 style={{
-                  padding: '8px 12px',
+                  padding: '10px 14px',
                   fontSize: 'var(--text-xs)',
                   color: 'var(--status-warning)',
-                  borderLeft: '3px solid var(--status-warning)',
+                  border: '1px solid var(--signal-stale-border)',
+                  background: 'var(--signal-stale-bg)',
                 }}
               >
                 提示：当前已关闭 L2 原话与指标包授权，本次交接仅发送基础摘要，不会随包附带上述原话片段。
@@ -1491,10 +1498,11 @@ export const FindingDrawer: React.FC<Props> = ({
                 className="card-subtle"
                 role="status"
                 style={{
-                  padding: '8px 12px',
+                  padding: '10px 14px',
                   fontSize: 'var(--text-xs)',
                   color: 'var(--status-warning)',
-                  borderLeft: '3px solid var(--status-warning)',
+                  border: '1px solid var(--signal-stale-border)',
+                  background: 'var(--signal-stale-bg)',
                 }}
               >
                 提示：当前在「Sage App 专家」中关闭了 L4 自动回传，交接后需在「效果回看」手动登记落地节点以追踪 21 天口碑变化。

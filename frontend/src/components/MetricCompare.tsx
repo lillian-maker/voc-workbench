@@ -230,7 +230,7 @@ export const MetricCompare: React.FC<MetricCompareProps> = ({
                 )}
               </>
             ) : (
-              <span className="muted" style={{ fontSize: 11 }}>
+              <span className="muted" style={{ fontSize: 'var(--text-xs)' }}>
                 {insufficient ? '暂不对比' : '暂无竞品基准'}
               </span>
             )}

@@ -279,11 +279,11 @@ export const ActionsPage: React.FC<Props> = ({
           role="status"
           data-testid="l4-auth-off-warning"
           style={{
-            padding: '8px 12px',
-            borderLeft: '4px solid var(--status-warning)',
-            background: 'var(--status-warning-bg)',
+            padding: '10px 14px',
+            border: '1px solid var(--signal-stale-border)',
+            background: 'var(--signal-stale-bg)',
             fontSize: 'var(--text-xs)',
-            color: 'var(--status-warning)',
+            color: 'var(--signal-stale)',
           }}
         >
           提示：当前在右上角「Sage App 专家」关闭了 L4 自动效果回传，21 天口碑归因无法自动接收回执；请重新开启 L4 授权或在下方手动登记方案落地节点。
@@ -368,14 +368,14 @@ export const ActionsPage: React.FC<Props> = ({
                                 setSelectedActionId(a.action_id);
                               }}
                             >
-                              <div className="row-between" style={{ marginBottom: 3, gap: 4 }}>
-                                <span className={`badge ${a.severity === 'P0' ? 'badge-danger' : 'badge-warning'}`} style={{ fontSize: 10 }}>
+                              <div className="row-between" style={{ marginBottom: 4, gap: 4 }}>
+                                <span className={`badge ${a.severity === 'P0' ? 'badge-danger' : 'badge-warning'}`}>
                                   {a.severity}
                                 </span>
-                                <span style={{ fontSize: 10, color: 'var(--ink-muted)' }}>{formatTime(a.created_at).slice(5)}</span>
+                                <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{formatTime(a.created_at).slice(5)}</span>
                               </div>
-                              <div style={{ fontWeight: 700, fontSize: 'var(--text-xs)', lineHeight: 1.35 }}>{a.title}</div>
-                              <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                              <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)', lineHeight: 1.4 }}>{a.title}</div>
+                              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
                                 {extractExpertLabel(a)}
                                 {baseRate != null ? ` · 基线 ${baseRate.toFixed(1)}%` : ''}
                               </div>
@@ -410,7 +410,6 @@ export const ActionsPage: React.FC<Props> = ({
                       type="button"
                       aria-pressed={statusFilter === st.k}
                       className={`segmented-btn ${statusFilter === st.k ? 'active' : ''}`}
-                      style={{ fontSize: 12, padding: '3px 9px' }}
                       onClick={() => setStatusFilter(st.k)}
                     >
                       {st.l}
@@ -425,7 +424,6 @@ export const ActionsPage: React.FC<Props> = ({
                       title={m.tip}
                       aria-pressed={evalMode === m.key}
                       className={`segmented-btn ${evalMode === m.key ? 'active' : ''}`}
-                      style={{ fontSize: 12, padding: '3px 9px' }}
                       onClick={() => setEvalMode(m.key)}
                     >
                       {m.label}
@@ -591,7 +589,7 @@ export const ActionsPage: React.FC<Props> = ({
                         <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--ink-primary)', marginTop: 4 }}>
                           {activeAttr.before_rate_pct !== null ? `${activeAttr.before_rate_pct.toFixed(1)}%` : '—'}
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
                           公开样本 {activeAttr.before_samples} 条
                           {activeAction.baseline_snapshot?.baseline_avg_rating != null
                             ? ` · 基线星级 ${activeAction.baseline_snapshot.baseline_avg_rating.toFixed(2)}★`
@@ -608,7 +606,7 @@ export const ActionsPage: React.FC<Props> = ({
                         <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--chart-blue-1)', marginTop: 4 }}>
                           {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '待落地复测'}
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
                           {activeAttr.after_rate_pct !== null
                             ? `改后样本 ${activeAttr.after_samples} 条`
                             : `等待落地后新评价（当前改后样本 ${activeAttr.after_samples} 条）`}
@@ -638,7 +636,7 @@ export const ActionsPage: React.FC<Props> = ({
                             return `${val > 0 ? '+' : ''}${val.toFixed(1)}pp`;
                           })()}
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
                           负面率下降（负值）代表改善
                         </div>
                       </div>
@@ -684,10 +682,11 @@ export const ActionsPage: React.FC<Props> = ({
                         className="card-subtle"
                         data-testid="action-private-channel-ref"
                         style={{
-                          padding: '10px 12px',
+                          padding: '10px 14px',
                           fontSize: 'var(--text-xs)',
                           color: 'var(--ink-secondary)',
-                          borderLeft: '3px solid var(--status-info)',
+                          border: '1px solid var(--border-steel-subtle)',
+                          background: 'var(--primary-soft)',
                         }}
                       >
                         <strong>本品私有渠道参考（独立展示，不混入竞品公开对标）：</strong>
@@ -728,7 +727,7 @@ export const ActionsPage: React.FC<Props> = ({
                           </div>
                         ) : (
                           activeAttr.after_quotes.map((q) => (
-                            <div key={`post-${q.voice_id}`} className="quote-card" style={{ borderLeft: '3px solid var(--status-success)' }}>
+                            <div key={`post-${q.voice_id}`} className="quote-card" style={{ border: '1px solid var(--signal-verified-border)' }}>
                               <div className="quote-meta">
                                 <span>{q.platform_label} · {q.lang_cn}</span>
                                 <span>{q.rating !== null ? `${q.rating}★ · ` : ''}{q.occurred_at}</span>
@@ -814,10 +813,11 @@ export const ActionsPage: React.FC<Props> = ({
                 className="card-subtle"
                 data-testid="workspace-private-channel-ref"
                 style={{
-                  padding: '8px 12px',
+                  padding: '10px 14px',
                   fontSize: 'var(--text-xs)',
                   color: 'var(--ink-secondary)',
-                  borderLeft: '3px solid var(--status-info)',
+                  border: '1px solid var(--border-steel-subtle)',
+                  background: 'var(--primary-soft)',
                 }}
               >
                 <strong>本品私有渠道独立参考（不混入上方公开对标）：</strong>
@@ -871,7 +871,7 @@ export const ActionsPage: React.FC<Props> = ({
                           <span className="badge badge-neutral">{item.appStatus}</span>
                         </div>
                         <div style={{ fontWeight: 700, fontSize: 'var(--text-xs)' }}>{item.title}</div>
-                        <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 4 }}>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
                           21天：{item.sentimentDelta21d} · {item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★
                         </div>
                       </button>

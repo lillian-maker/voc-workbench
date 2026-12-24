@@ -105,8 +105,9 @@ export const SamplePreviewModal: React.FC<Props> = ({ previewKey, onClose, onGoC
         <div
           className="card-subtle"
           style={{
-            padding: '10px 12px',
-            borderLeft: '3px solid var(--status-info)',
+            padding: '10px 14px',
+            border: '1px solid var(--border-steel-subtle)',
+            background: 'var(--primary-soft)',
             fontSize: 'var(--text-xs)',
             color: 'var(--ink-secondary)',
           }}

@@ -123,9 +123,9 @@ export const ConnectExpertModal: React.FC<Props> = ({
             role="status"
             data-testid="expert-auth-impact-summary"
             style={{
-              padding: '8px 12px',
-              borderLeft: '4px solid var(--status-warning)',
-              background: 'var(--status-warning-bg)',
+              padding: '10px 14px',
+              border: '1px solid var(--signal-stale-border)',
+              background: 'var(--signal-stale-bg)',
             }}
           >
             <strong style={{ fontSize: 'var(--text-xs)', color: 'var(--status-warning)' }}>
@@ -162,14 +162,14 @@ export const ConnectExpertModal: React.FC<Props> = ({
                   <p style={{ margin: '0 0 3px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                     {item.desc}
                   </p>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                     <strong>覆盖专家：</strong>
                     {item.supportedExperts}
                   </div>
                   <div
                     style={{
                       marginTop: 3,
-                      fontSize: 11,
+                      fontSize: 'var(--text-xs)',
                       color: enabled ? 'var(--ink-muted)' : 'var(--status-warning)',
                       fontWeight: enabled ? 400 : 600,
                     }}
@@ -198,11 +198,11 @@ export const ConnectExpertModal: React.FC<Props> = ({
             role="alert"
             data-testid="revoke-all-confirm-bar"
             style={{
-              padding: '10px 12px',
+              padding: '10px 14px',
               gap: 8,
               flexWrap: 'wrap',
-              borderLeft: '4px solid var(--status-danger)',
-              background: 'var(--status-danger-bg)',
+              border: '1px solid var(--signal-risk-border)',
+              background: 'var(--signal-risk-bg)',
             }}
           >
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--status-danger)', fontWeight: 600 }}>

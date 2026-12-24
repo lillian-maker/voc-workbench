@@ -662,13 +662,12 @@ export const ReportsPage: React.FC<Props> = ({
     return (
       <div className="stack-md">
         <nav className="report-chapter-nav no-print" aria-label="报告六段目录">
-          <div className="segmented" style={{ gap: 2 }}>
+          <div className="segmented">
             {REPORT_SECTIONS.map((sec) => (
               <button
                 key={sec.id}
                 type="button"
                 className={`segmented-btn ${activeChapterId === sec.id ? 'active' : ''}`}
-                style={{ fontSize: 12, padding: '4px 10px' }}
                 onClick={() => {
                   setActiveChapterId(sec.id);
                   scrollToSection(sec.id);
@@ -684,10 +683,9 @@ export const ReportsPage: React.FC<Props> = ({
           id="rpt-sec-1"
           className="card-subtle"
           style={{
-            padding: '14px 16px',
-            background: 'var(--bg-subtle-blue)',
-            border: '1px solid var(--sage-steel-rim)',
-            borderLeft: '3.5px solid var(--brand-primary)',
+            padding: '16px 18px',
+            background: 'var(--primary-soft)',
+            border: '1px solid var(--border-steel-subtle)',
           }}
         >
           <h3 className="report-section-title">1. 结论摘要</h3>
@@ -723,13 +721,13 @@ export const ReportsPage: React.FC<Props> = ({
                           <div style={{ fontWeight: 600 }}>
                             {heading}
                             {tierCn && (
-                              <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 11 }}>
+                              <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 'var(--text-xs)' }}>
                                 {tierCn}
                               </span>
                             )}
                           </div>
                           {breakdownCn && (
-                            <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>{breakdownCn}</div>
+                            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>{breakdownCn}</div>
                           )}
                         </td>
                         <td className="mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
@@ -742,7 +740,7 @@ export const ReportsPage: React.FC<Props> = ({
                               <div>
                                 <div>{ratio.main}</div>
                                 {ratio.sub && (
-                                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontFamily: 'var(--font-sans)' }}>
+                                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontFamily: 'var(--font-sans)' }}>
                                     {ratio.sub}
                                   </div>
                                 )}
@@ -811,7 +809,7 @@ export const ReportsPage: React.FC<Props> = ({
                         <button
                           type="button"
                           className="btn btn-ghost btn-sm"
-                          style={{ fontSize: 11, padding: '2px 6px', minHeight: 24 }}
+                          style={{ fontSize: 'var(--text-xs)', padding: '2px 6px', minHeight: 24 }}
                           onClick={() => handleInspectTheme(t.theme_id)}
                         >
                           核验 →
@@ -1030,7 +1028,7 @@ export const ReportsPage: React.FC<Props> = ({
                       {(q.product_label || q.product_title) && (
                         <span
                           className={`badge ${q.is_own === false ? 'badge-neutral' : 'badge-info'}`}
-                          style={{ marginRight: 6, fontSize: 11 }}
+                          style={{ marginRight: 6, fontSize: 'var(--text-xs)' }}
                         >
                           {q.product_label || `${q.is_own === false ? '竞品' : '本品'} · ${q.product_title}`}
                         </span>
@@ -1058,7 +1056,7 @@ export const ReportsPage: React.FC<Props> = ({
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm no-print"
-                        style={{ padding: '2px 6px', fontSize: 11, minHeight: 24 }}
+                        style={{ padding: '2px 6px', fontSize: 'var(--text-xs)', minHeight: 24 }}
                         onClick={() =>
                           setExpandedReportQuotes((prev) => ({
                             ...prev,
@@ -1271,15 +1269,15 @@ export const ReportsPage: React.FC<Props> = ({
                   }}
                 >
                   <div className="row-between" style={{ gap: 6, width: '100%' }}>
-                    <span style={{ fontSize: 11, color: 'var(--ink-muted)', fontWeight: 500 }}>{c.group}</span>
-                    <span className={`badge ${readinessBadgeClass(rd.status)}`} style={{ fontSize: 11, padding: '1px 6px' }}>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 500 }}>{c.group}</span>
+                    <span className={`badge ${readinessBadgeClass(rd.status)}`} style={{ fontSize: 'var(--text-xs)', padding: '1px 6px' }}>
                       {rd.label}
                     </span>
                   </div>
                   <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--ink-primary)', lineHeight: 1.38 }}>
                     {c.title}
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontVariantNumeric: 'tabular-nums' }}>
                     {latest
                       ? `第 ${latest.version} 版 · ${formatTime(latest.created_at).slice(5)}`
                       : rd.status === 'blocked'
@@ -1335,13 +1333,13 @@ export const ReportsPage: React.FC<Props> = ({
               <div
                 className="card-subtle stack-xs"
                 style={{
-                  padding: 12,
-                  borderLeft: `4px solid ${
+                  padding: '12px 16px',
+                  border: `1px solid ${
                     selectedReadiness.status === 'ready'
-                      ? 'var(--status-success)'
+                      ? 'var(--signal-verified-border)'
                       : selectedReadiness.status === 'partial'
-                        ? 'var(--status-warning)'
-                        : 'var(--border-strong)'
+                        ? 'var(--signal-stale-border)'
+                        : 'var(--border-input)'
                   }`,
                 }}
               >
@@ -1500,8 +1498,8 @@ export const ReportsPage: React.FC<Props> = ({
                     className="card-subtle stack-xs"
                     data-testid="reports-saved-snippets"
                     style={{
-                      padding: '10px 14px',
-                      borderLeft: savedSnippets.length > 0 ? '4px solid var(--brand-primary)' : '4px solid var(--border-strong)',
+                      padding: '12px 16px',
+                      border: savedSnippets.length > 0 ? '1px solid var(--border-steel-subtle)' : '1px solid var(--border-subtle)',
                     }}
                   >
                     <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -1557,7 +1555,7 @@ export const ReportsPage: React.FC<Props> = ({
                                   className="btn btn-ghost btn-sm"
                                   aria-label={`移除素材：${sn.title}`}
                                   onClick={() => onRemoveSnippet(sn.id)}
-                                  style={{ fontSize: 11, minHeight: 24, padding: '2px 6px' }}
+                                  style={{ fontSize: 'var(--text-xs)', minHeight: 24, padding: '2px 6px' }}
                                 >
                                   移除
                                 </button>
@@ -1597,10 +1595,10 @@ export const ReportsPage: React.FC<Props> = ({
                               <strong style={{ fontSize: 'var(--text-sm)' }}>{tier.id}档</strong>
                               <span className="badge badge-neutral">{tier.eta}</span>
                             </div>
-                            <div style={{ fontSize: 11, color: 'var(--ink-secondary)', marginBottom: 6 }}>
+                            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginBottom: 6 }}>
                               {tier.sampleScope} · {tier.quoteCap}
                             </div>
-                            <div style={{ fontSize: 11, color: 'var(--chart-blue-6)', fontWeight: 600 }}>
+                            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)', fontWeight: 600 }}>
                               {available ? formatBillingLabel(selectedCode, tier.id) : '本报告不提供此档位'}
                             </div>
                           </button>
@@ -1688,7 +1686,7 @@ export const ReportsPage: React.FC<Props> = ({
                             aria-expanded={showSelfChecks}
                             style={{
                               padding: '2px 8px',
-                              fontSize: 11,
+                              fontSize: 'var(--text-xs)',
                               minHeight: 24,
                               border: '1px solid var(--status-success-border)',
                               background: 'var(--status-success-bg)',

@@ -1432,7 +1432,7 @@ export const OverviewPage: React.FC<Props> = ({
         {(isBrandRole ? brandDetractorItems : urgentItems).map(renderRiskRow)}
 
         {!firstUse && !showAllUrgent && !isBrandRole && remainingUrgentCount > 0 && (
-          <div style={{ fontSize: 11, color: 'var(--ink-muted)', paddingTop: 2 }}>
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', paddingTop: 2 }}>
             {hiddenP1Items.length > 0
               ? `+ ${hiddenP1Items.length} 项 P1（${hiddenP1Items
                   .slice(0, 2)
@@ -1455,8 +1455,7 @@ export const OverviewPage: React.FC<Props> = ({
         {!firstUse && stats && (remainingOppCount > 0 || oppMode === 'all' || isCsRole) && (
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
-            style={{ border: '1px solid var(--border-hairline)', padding: '2px 8px' }}
+            className="btn btn-chip"
             onClick={() => {
               if (isCsRole) {
                 setOppDisplayOverride(oppMode === 'collapsed' ? 'all' : 'collapsed');
@@ -1499,41 +1498,7 @@ export const OverviewPage: React.FC<Props> = ({
 
   return (
     <div>
-      {/* Unified Sticky ContextBar (same DOM across Overview, Products, Product Detail, Query) */}
-      {!firstUse && (
-        <ContextBar
-          role={role}
-          onRoleChange={switchRole}
-          filters={filters}
-          onFiltersChange={setFilters}
-          available={stats?.available_filters}
-          vineExcludedCount={stats?.vine_excluded_count}
-          freshness={stats?.data_freshness}
-          syncingFreshness={syncingFreshness}
-          freshnessSyncedMsg={freshnessSyncedMsg}
-          onSyncFreshness={() => void handleRefresh()}
-          ownProducts={showPerCardSkuBadge ? ownProductsList : undefined}
-          selectedOwnProductId={selectedOwnProductId}
-          onOwnProductChange={setSelectedOwnProductId}
-          hitSummary={activeFilterHitSummary}
-          highlightVine={isOpsRole}
-          trailingSlot={
-            stats?.extended_scenarios ? (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ padding: '2px 8px', fontSize: 11, border: '1px solid var(--border-hairline)' }}
-                onClick={() => onNavigate('/connectors?tab=extended')}
-                title="物流、售前问答与 AI 搜索可见度扩展能力入口"
-              >
-                扩展能力 {extendedLiveCount}/3
-              </button>
-            ) : undefined
-          }
-        />
-      )}
-
-      {/* Compact 1-row Page Header */}
+      {/* 第 1 层（Header Row）：左侧标题+精简副标题，右侧并排紧凑问数框 + [查数] + [新增监测] */}
       <div className="page-header-compact" data-testid="page-header-compact">
         <div style={{ minWidth: 0 }}>
           <h1 className="page-title">
@@ -1563,35 +1528,36 @@ export const OverviewPage: React.FC<Props> = ({
               }}
             >
               <form
-                className="query-bar quick-query-bar"
-                style={{ minWidth: 256 }}
+                className="overview-query-form"
                 onSubmit={handleQuerySubmit}
                 role="search"
                 aria-label="智能查数"
               >
-                <input
-                  type="text"
-                  className="query-input"
-                  aria-label="输入数据问题"
-                  value={query}
-                  onFocus={() => setQueryFocused(true)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setQueryFocused(false);
-                  }}
-                  onChange={(e) => {
-                    setQuery(e.target.value);
-                    if (handoffPrompt) setHandoffPrompt(null);
-                  }}
-                  placeholder={roleQueryPlaceholder}
-                />
-                <button type="submit" className="btn btn-primary btn-sm">
+                <div className="overview-query-box">
+                  <input
+                    type="text"
+                    className="query-input"
+                    aria-label="输入数据问题"
+                    value={query}
+                    onFocus={() => setQueryFocused(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setQueryFocused(false);
+                    }}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      if (handoffPrompt) setHandoffPrompt(null);
+                    }}
+                    placeholder={roleQueryPlaceholder}
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary">
                   查数
                 </button>
               </form>
 
               {queryFocused && (
                 <div className="quick-query-popover" role="region" aria-label="快捷查数建议">
-                  <div className="row-between" style={{ marginBottom: 6, gap: 8 }}>
+                  <div className="row-between" style={{ marginBottom: 8, gap: 8 }}>
                     <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 600 }}>
                       快捷查数
                     </span>
@@ -1611,8 +1577,7 @@ export const OverviewPage: React.FC<Props> = ({
                       <button
                         key={intent.label}
                         type="button"
-                        className="btn btn-secondary btn-sm"
-                        style={{ fontWeight: 500 }}
+                        className="btn btn-chip"
                         onClick={() => {
                           setQuery(intent.query);
                           runQuickQuery(intent.query);
@@ -1628,7 +1593,7 @@ export const OverviewPage: React.FC<Props> = ({
 
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
+              className="btn btn-secondary"
               onClick={() => onNavigate('/onboarding')}
             >
               新增监测
@@ -1636,6 +1601,39 @@ export const OverviewPage: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {/* 第 2 层（Filter Bar）：单张白底 12px 工具条，分段 M 角色视角 + 紧凑筛选 + 过期芯片 */}
+      {!firstUse && (
+        <ContextBar
+          role={role}
+          onRoleChange={switchRole}
+          filters={filters}
+          onFiltersChange={setFilters}
+          available={stats?.available_filters}
+          vineExcludedCount={stats?.vine_excluded_count}
+          freshness={stats?.data_freshness}
+          syncingFreshness={syncingFreshness}
+          freshnessSyncedMsg={freshnessSyncedMsg}
+          onSyncFreshness={() => void handleRefresh()}
+          ownProducts={showPerCardSkuBadge ? ownProductsList : undefined}
+          selectedOwnProductId={selectedOwnProductId}
+          onOwnProductChange={setSelectedOwnProductId}
+          hitSummary={activeFilterHitSummary}
+          highlightVine={isOpsRole}
+          trailingSlot={
+            stats?.extended_scenarios ? (
+              <button
+                type="button"
+                className="btn btn-chip"
+                onClick={() => onNavigate('/connectors?tab=extended')}
+                title="物流、售前问答与 AI 搜索可见度扩展能力入口"
+              >
+                扩展能力 {extendedLiveCount}/3
+              </button>
+            ) : undefined
+          }
+        />
+      )}
 
       <div className="stack-md">
         {handoffPrompt && (
@@ -1699,7 +1697,7 @@ export const OverviewPage: React.FC<Props> = ({
             role="region"
             aria-label="退货与质保直接损失估算"
             data-testid="overview-financial-loss"
-            style={{ padding: '8px 12px', gap: 8, borderLeft: '4px solid var(--status-warning)' }}
+            style={{ padding: '10px 14px', gap: 8, border: '1px solid var(--signal-stale-border)', background: 'var(--signal-stale-bg)' }}
           >
             <div className="row" style={{ gap: 8 }}>
               <span className="badge badge-warning">经营损失估算</span>
@@ -1734,7 +1732,7 @@ export const OverviewPage: React.FC<Props> = ({
             role="region"
             aria-label="广告搜索词漏斗预警"
             data-testid="overview-ads-pain-callout"
-            style={{ padding: '8px 12px', gap: 8, borderLeft: '4px solid var(--chart-blue-1)' }}
+            style={{ padding: '10px 14px', gap: 8, border: '1px solid var(--border-steel-subtle)', background: 'var(--primary-soft)' }}
           >
             <div className="row" style={{ gap: 8 }}>
               <span className="badge badge-info">广告×口碑交叉诊断</span>

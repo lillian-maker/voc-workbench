@@ -96,12 +96,12 @@ const QuoteCard: React.FC<{ q: ProductQuote; footer?: React.ReactNode }> = ({ q,
       <div className="quote-meta">
         <span>
           {q.is_safety && (
-            <span className="badge badge-danger" style={{ marginRight: 6, fontSize: 11 }}>
+            <span className="badge badge-danger" style={{ marginRight: 6, fontSize: 'var(--text-xs)' }}>
               P0 安全
             </span>
           )}
           {q.has_star_sentiment_conflict && (
-            <span className="badge badge-warning" style={{ marginRight: 6, fontSize: 11 }}>
+            <span className="badge badge-warning" style={{ marginRight: 6, fontSize: 'var(--text-xs)' }}>
               星级与文本情绪存在反差
             </span>
           )}
@@ -133,7 +133,7 @@ const QuoteCard: React.FC<{ q: ProductQuote; footer?: React.ReactNode }> = ({ q,
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            style={{ padding: '2px 6px', fontSize: 11, minHeight: 26 }}
+            style={{ padding: '2px 6px', fontSize: 'var(--text-xs)', minHeight: 26 }}
             onClick={() => setExpanded((prev) => !prev)}
           >
             {expanded ? '收起全文' : '展开全文'}
@@ -777,34 +777,21 @@ export const ProductsPage: React.FC<Props> = ({
 
     return (
       <div data-testid="product-detail-page">
-        <ContextBar
-          role={activeRole}
-          onRoleChange={(next) => onRoleChange?.(next)}
-          filters={filters}
-          onFiltersChange={setFilters}
-          available={d.available_filters}
-          vineExcludedCount={d.vine_excluded_count}
-          freshness={p.is_own && view.state === 'ready' ? view.data.data_freshness : undefined}
-          syncingFreshness={syncingFreshness}
-          onSyncFreshness={p.is_own ? () => void refreshFreshness() : undefined}
-          hitSummary={p.is_own ? `命中 ${p.samples} 条` : `竞品 ${p.samples} 条`}
-        />
-
         <div className="page-header-compact" data-testid="page-header-compact">
           <div style={{ minWidth: 0, flex: '1 1 480px' }}>
             <div className="row" data-testid="product-detail-breadcrumb" style={{ gap: 6, marginBottom: 2 }}>
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                style={{ padding: '2px 6px', minHeight: 24, fontSize: 12 }}
+                style={{ padding: '2px 6px', minHeight: 24, fontSize: 'var(--text-xs)' }}
                 onClick={() => onNavigate(buildRouteWithContext('/products', filters))}
               >
                 ← 商品
               </button>
-              <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>/</span>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>/</span>
               <span
                 style={{
-                  fontSize: 12,
+                  fontSize: 'var(--text-xs)',
                   color: 'var(--ink-muted)',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
@@ -846,7 +833,7 @@ export const ProductsPage: React.FC<Props> = ({
               {hasSafetyP0 && (
                 <>
                   {' · '}
-                  <span className="badge badge-danger" style={{ fontSize: 11 }}>
+                  <span className="badge badge-danger">
                     P0 安全 {safetyCountThemes || p.safety_alerts} 项（{p.safety_voice_count ?? p.safety_alerts} 条高危原话）
                   </span>
                 </>
@@ -864,6 +851,19 @@ export const ProductsPage: React.FC<Props> = ({
             </button>
           )}
         </div>
+
+        <ContextBar
+          role={activeRole}
+          onRoleChange={(next) => onRoleChange?.(next)}
+          filters={filters}
+          onFiltersChange={setFilters}
+          available={d.available_filters}
+          vineExcludedCount={d.vine_excluded_count}
+          freshness={p.is_own && view.state === 'ready' ? view.data.data_freshness : undefined}
+          syncingFreshness={syncingFreshness}
+          onSyncFreshness={p.is_own ? () => void refreshFreshness() : undefined}
+          hitSummary={p.is_own ? `命中 ${p.samples} 条` : `竞品 ${p.samples} 条`}
+        />
 
         <DataLineageBar lineage={d.data_lineage} />
 
@@ -969,7 +969,7 @@ export const ProductsPage: React.FC<Props> = ({
                     </InfoPopover>
                   </span>
                   <div className="kpi-pulse-value-row">
-                    <strong className="kpi-pulse-value" style={{ fontSize: 15 }}>
+                    <strong className="kpi-pulse-value" style={{ fontSize: 'var(--text-md)' }}>
                       {p.health_has_return_data ? '口碑 45 / 负面 35 / 安全 12 / 退货 8' : '口碑 49.5 / 负面 38.5 / 安全 12'}
                     </strong>
                   </div>
@@ -1073,7 +1073,7 @@ export const ProductsPage: React.FC<Props> = ({
                                         <span
                                           key={si.label}
                                           className="badge badge-neutral"
-                                          style={{ fontSize: 11, fontWeight: 500, padding: '1px 6px' }}
+                                          style={{ fontSize: 'var(--text-xs)', fontWeight: 500, padding: '1px 6px' }}
                                         >
                                           {si.label} {si.count}
                                         </span>
@@ -1105,7 +1105,7 @@ export const ProductsPage: React.FC<Props> = ({
                               <td style={{ whiteSpace: 'nowrap' }}>
                                 <span className={`badge ${tierBadgeClass}`}>{displayTier}</span>
                                 {t.is_polarized && (
-                                  <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}>
+                                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 3 }}>
                                     {t.positive_count} 好 / {t.negative_count} 差
                                   </div>
                                 )}
@@ -1478,7 +1478,7 @@ export const ProductsPage: React.FC<Props> = ({
                                           <span
                                             key={`op-pill-${cell.country_code}-${cell.selling_point_key}`}
                                             className="badge badge-danger"
-                                            style={{ fontSize: 11 }}
+                                            style={{ fontSize: 'var(--text-xs)' }}
                                           >
                                             {cell.country_code} 站 · 差评率 {cell.negative_rate_pct.toFixed(1)}%（{negCnt}/{cell.mentions} · 该站 {cell.total_reviews} 条）
                                           </span>
@@ -1558,7 +1558,7 @@ export const ProductsPage: React.FC<Props> = ({
                                           <span
                                             key={`lg-pill-${cell.country_code}-${cell.selling_point_key}`}
                                             className="badge badge-success"
-                                            style={{ fontSize: 11 }}
+                                            style={{ fontSize: 'var(--text-xs)' }}
                                           >
                                             {cell.country_code} 站 · 好评率 {cell.positive_rate_pct.toFixed(1)}%（{positiveCount}/{cell.mentions} · 该站 {cell.total_reviews} 条）
                                           </span>
@@ -1641,12 +1641,12 @@ export const ProductsPage: React.FC<Props> = ({
                                   <div style={{ fontWeight: 600, overflowWrap: 'break-word' }}>
                                     {item.title}
                                     {item.is_own && (
-                                      <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 11 }}>
+                                      <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 'var(--text-xs)' }}>
                                         本品
                                       </span>
                                     )}
                                   </div>
-                                  <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                                  <div className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                                     {item.sku}
                                   </div>
                                 </td>
@@ -1664,7 +1664,7 @@ export const ProductsPage: React.FC<Props> = ({
                                 </td>
                                 <td style={{ fontSize: 'var(--text-xs)' }}>
                                   {item.safety_alerts > 0 && (
-                                    <span className="badge badge-danger" style={{ fontSize: 11, marginRight: 4 }}>
+                                    <span className="badge badge-danger" style={{ fontSize: 'var(--text-xs)', marginRight: 4 }}>
                                       安全 {item.safety_alerts}
                                     </span>
                                   )}
@@ -1672,7 +1672,7 @@ export const ProductsPage: React.FC<Props> = ({
                                 </td>
                                 <td style={{ whiteSpace: 'nowrap' }}>
                                   {item.product_id === p.product_id ? (
-                                    <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>当前</span>
+                                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>当前</span>
                                   ) : (
                                     <button
                                       type="button"
@@ -1840,7 +1840,7 @@ export const ProductsPage: React.FC<Props> = ({
                   </div>
                   {d.languages.length > 0 && (
                     <div
-                      style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 3 }}
+                      style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 3 }}
                       data-testid="detail-tab3-lang-dist"
                     >
                       语种分布：{d.languages.map((l) => `${l.lang_cn} ${l.samples}`).join(' / ')}（共 {langTotal} 条）
@@ -2423,7 +2423,7 @@ export const ProductsPage: React.FC<Props> = ({
                                     >
                                       {b.relative_risk_rr.toFixed(2)}x
                                       {b.p_value != null && (
-                                        <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--ink-muted)' }}>
+                                        <div style={{ fontSize: 'var(--text-xs)', fontWeight: 400, color: 'var(--ink-muted)' }}>
                                           p = {b.p_value < 0.001 ? '< 0.001' : b.p_value.toFixed(3)}
                                         </div>
                                       )}
@@ -2739,24 +2739,7 @@ export const ProductsPage: React.FC<Props> = ({
 
   return (
     <div>
-      {/* Unified Sticky ContextBar (same DOM as Overview, Product Detail, Query) */}
-      <ContextBar
-        role={activeRole}
-        onRoleChange={(next) => onRoleChange?.(next)}
-        filters={filters}
-        onFiltersChange={setFilters}
-        available={v.available_filters}
-        vineExcludedCount={v.vine_excluded_count}
-        freshness={v.data_freshness}
-        syncingFreshness={syncingFreshness}
-        onSyncFreshness={() => void refreshFreshness()}
-        ownProducts={v.own_products.length > 1 ? v.own_products : undefined}
-        selectedOwnProductId={selectedMatrixOwnId}
-        onOwnProductChange={setSelectedMatrixOwnId}
-        hitSummary={`命中 ${totalSamplesInSlice} 条 · ${fullMatrixDimensions.length} 维度`}
-      />
-
-      {/* Compact 1-row Page Header (Wireframe 02) */}
+      {/* 第 1 层（Header Row） */}
       <div className="page-header-compact" data-testid="page-header-compact">
         <div>
           <h1 className="page-title">
@@ -2778,6 +2761,23 @@ export const ProductsPage: React.FC<Props> = ({
           </p>
         </div>
       </div>
+
+      {/* 第 2 层（Filter Bar） */}
+      <ContextBar
+        role={activeRole}
+        onRoleChange={(next) => onRoleChange?.(next)}
+        filters={filters}
+        onFiltersChange={setFilters}
+        available={v.available_filters}
+        vineExcludedCount={v.vine_excluded_count}
+        freshness={v.data_freshness}
+        syncingFreshness={syncingFreshness}
+        onSyncFreshness={() => void refreshFreshness()}
+        ownProducts={v.own_products.length > 1 ? v.own_products : undefined}
+        selectedOwnProductId={selectedMatrixOwnId}
+        onOwnProductChange={setSelectedMatrixOwnId}
+        hitSummary={`命中 ${totalSamplesInSlice} 条 · ${fullMatrixDimensions.length} 维度`}
+      />
 
       <DataLineageBar lineage={v.data_lineage} />
 
@@ -2832,16 +2832,15 @@ export const ProductsPage: React.FC<Props> = ({
               <div
                 className="card-subtle row-between"
                 style={{
-                  padding: '10px 14px',
+                  padding: '10px 16px',
                   gap: 12,
                   flexWrap: 'wrap',
-                  background: 'var(--bg-subtle-blue)',
-                  border: '1px solid var(--sage-steel-rim)',
-                  borderLeft: '3.5px solid var(--brand-primary)',
+                  background: 'var(--primary-soft)',
+                  border: '1px solid var(--border-steel-subtle)',
                 }}
                 data-testid="own-position-strip"
               >
-                <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+                <div className="row" style={{ gap: '6px 10px', flexWrap: 'wrap', alignItems: 'center', flex: '1 1 560px', minWidth: 0 }}>
                   <span className="badge badge-info">本品定位</span>
                   <strong style={{ fontSize: 'var(--text-sm)' }}>{ownProd.title}</strong>
                   <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-1)', fontWeight: 700 }}>
@@ -2855,6 +2854,7 @@ export const ProductsPage: React.FC<Props> = ({
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
+                  style={{ flexShrink: 0 }}
                   onClick={() => onNavigate(buildRouteWithContext(`/products/${ownProd.product_id}`, filters))}
                 >
                   进入本品诊断 →
@@ -2929,12 +2929,12 @@ export const ProductsPage: React.FC<Props> = ({
                             <div style={{ fontWeight: 700 }}>
                               {p.title}
                               {p.is_own && (
-                                <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 11 }}>
+                                <span className="badge badge-info" style={{ marginLeft: 6, fontSize: 'var(--text-xs)' }}>
                                   本品
                                 </span>
                               )}
                             </div>
-                            <div className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                            <div className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                               {p.sku}
                             </div>
                           </td>
@@ -2957,7 +2957,7 @@ export const ProductsPage: React.FC<Props> = ({
                           <td className="mono">{fmtNps(p.nps_estimate)}</td>
                           <td style={{ minWidth: 204, fontSize: 'var(--text-xs)' }}>
                             {p.safety_alerts > 0 && (
-                              <span className="badge badge-danger" style={{ fontSize: 11, marginRight: 6 }}>
+                              <span className="badge badge-danger" style={{ fontSize: 'var(--text-xs)', marginRight: 6 }}>
                                 安全预警 {p.safety_alerts}
                               </span>
                             )}
@@ -3013,7 +3013,6 @@ export const ProductsPage: React.FC<Props> = ({
                             type="button"
                             aria-pressed={matrixMode === mode.key}
                             className={`segmented-btn ${matrixMode === mode.key ? 'active' : ''}`}
-                            style={{ padding: '4px 10px', fontSize: 12 }}
                             onClick={() => setMatrixMode(mode.key)}
                           >
                             {mode.label}
@@ -3131,23 +3130,23 @@ export const ProductsPage: React.FC<Props> = ({
                                 <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
                                   {dim.is_safety && <span className="badge badge-danger">P0</span>}
                                   {dim.is_brand_compliance && !dim.is_safety && (
-                                    <span className="badge badge-warning" style={{ fontSize: 11 }}>
+                                    <span className="badge badge-warning" style={{ fontSize: 'var(--text-xs)' }}>
                                       品牌合规
                                     </span>
                                   )}
                                   <strong>{preferOpp ? dim.positive_label || dim.name : dimDisplayName(dim)}</strong>
                                   {isPolarized && (
-                                    <span className="badge badge-warning" style={{ fontSize: 11 }}>
+                                    <span className="badge badge-warning" style={{ fontSize: 'var(--text-xs)' }}>
                                       两极分化
                                     </span>
                                   )}
                                   {isPureAdvantage && matrixMode === 'positive' && cmp?.isBetter && (
-                                    <span className="badge badge-success" style={{ fontSize: 11 }}>
+                                    <span className="badge badge-success" style={{ fontSize: 'var(--text-xs)' }}>
                                       纯净差异化优势
                                     </span>
                                   )}
                                   {isPureAdvantage && matrixMode === 'positive' && cmp && !cmp.isBetter && (
-                                    <span className="badge badge-neutral" style={{ fontSize: 11 }}>
+                                    <span className="badge badge-neutral" style={{ fontSize: 'var(--text-xs)' }}>
                                       观察
                                     </span>
                                   )}
@@ -3181,7 +3180,7 @@ export const ProductsPage: React.FC<Props> = ({
                                       {fmtPct(ownRate)}（{ownNum}/{ownTotal}）
                                     </div>
                                     {dm.hasAllChannelDiff && !isMention && (
-                                      <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 1 }}>
+                                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 1 }}>
                                         全渠道 {fmtPct(isPos ? dm.allPosRate : dm.allNegRate)}（
                                         {isPos ? dm.allPosCount : dm.allNegCount}/{dm.allTotal}）
                                       </div>
@@ -3230,7 +3229,7 @@ export const ProductsPage: React.FC<Props> = ({
                                     核验 →
                                   </button>
                                 ) : (
-                                  <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>—</span>
+                                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>—</span>
                                 )}
                               </td>
                             </tr>
@@ -3258,7 +3257,7 @@ export const ProductsPage: React.FC<Props> = ({
                           type="button"
                           className="btn btn-ghost btn-sm"
                           data-testid="toggle-no-comp-dims"
-                          style={{ padding: '2px 6px', fontSize: 11 }}
+                          style={{ padding: '2px 6px', fontSize: 'var(--text-xs)' }}
                           onClick={() => setShowNoCompDims((prev) => !prev)}
                         >
                           {showNoCompDims ? '隐藏无竞品维度' : `含无竞品维度 (+${hiddenNoCompDimensions.length})`}
@@ -3312,7 +3311,7 @@ export const ProductsPage: React.FC<Props> = ({
                               公开评论提及率中位数
                             </div>
                           </td>
-                          <td className="mono" style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                          <td className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                             {activeCompCount} 款
                           </td>
                           {displayedDimensions.map((dim) => {
@@ -3339,7 +3338,7 @@ export const ProductsPage: React.FC<Props> = ({
                             </td>
                             <td className="mono" style={{ whiteSpace: 'nowrap' }}>
                               <strong>{fmtRating(row.avg_rating)}</strong>
-                              <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>{row.samples} 条</div>
+                              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{row.samples} 条</div>
                             </td>
                             {displayedDimensions.map((dim) => {
                               const cell = row.cells[dim.theme_id];
@@ -3372,7 +3371,7 @@ export const ProductsPage: React.FC<Props> = ({
                                     onClick={() => openCell(row, dim, cell)}
                                   >
                                     <div className="mono">{fmtPct(rate)}</div>
-                                    <div style={{ fontSize: 11, marginTop: 2 }}>
+                                    <div style={{ fontSize: 'var(--text-xs)', marginTop: 2 }}>
                                       {cnt}/{row.samples} 条 · 看原话
                                     </div>
                                   </button>

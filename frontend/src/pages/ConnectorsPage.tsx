@@ -557,7 +557,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                                 : `本店 ${p.owned_records} 条${c?.account_masked ? ` · ${c.account_masked}` : ''}`}
                           </div>
                           {c?.inbound_address && (connected || pendingRelay) && (
-                            <div className="mono" style={{ fontSize: 11, color: 'var(--ink-secondary)', wordBreak: 'break-all' }}>
+                            <div className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', wordBreak: 'break-all' }}>
                               {c.inbound_address}
                             </div>
                           )}
@@ -624,7 +624,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                             )}
                           </div>
                           {expanded === p.platform && (
-                            <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 11, color: 'var(--ink-secondary)' }}>
+                            <ul style={{ margin: '4px 0 0', paddingLeft: 16, fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
                               {p.unlocks_cn.map((u) => (
                                 <li key={u}>{u}</li>
                               ))}
@@ -655,7 +655,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                       >
                         <div>
                           <strong style={{ fontSize: 'var(--text-xs)' }}>{p.name_cn}</strong>
-                          <div style={{ fontSize: 11, color: 'var(--ink-muted)', marginTop: 2 }}>
+                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
                             {isComingSoon ? '即将开放' : p.state_cn}
                           </div>
                         </div>
@@ -746,7 +746,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                   style={{
                     padding: '14px 16px',
                     borderRadius: 'var(--radius-md)',
-                    border: '1.5px dashed var(--border-strong)',
+                    border: '1px dashed var(--border-input)',
                     background: 'var(--bg-surface)',
                     display: 'flex',
                     flexDirection: 'column',
@@ -763,7 +763,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                       setUploadResult(null);
                     }}
                   />
-                  <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                     仅支持 UTF-8 CSV（≤ 2 MB）· 姓名、邮箱、电话与订单号入库前自动脱敏哈希
                   </div>
                 </div>

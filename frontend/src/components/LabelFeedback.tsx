@@ -179,7 +179,7 @@ export const LabelFeedback: React.FC<Props> = ({
       {activeState === 'wrong_cause' && (
         <div
           className="card stack-xs"
-          style={{ padding: 10, borderLeft: '3px solid var(--status-warning)' }}
+          style={{ padding: 12, border: '1px solid var(--signal-stale-border)', background: 'var(--signal-stale-bg)' }}
           data-testid="wrong-cause-panel"
         >
           <label htmlFor={`wrong-reason-${claimId}`} style={{ fontWeight: 600, color: 'var(--ink-secondary)' }}>
@@ -228,7 +228,7 @@ export const LabelFeedback: React.FC<Props> = ({
       {showCorrector && voiceId && (
         <div
           className="card stack-xs"
-          style={{ padding: 10, borderLeft: '3px solid var(--brand-primary)' }}
+          style={{ padding: 12, border: '1px solid var(--border-steel-subtle)', background: 'var(--primary-soft)' }}
           data-testid="label-correction-panel"
         >
           <span style={{ fontWeight: 600, color: 'var(--ink-secondary)' }}>

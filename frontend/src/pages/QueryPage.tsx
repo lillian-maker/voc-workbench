@@ -987,27 +987,7 @@ export const QueryPage: React.FC<Props> = ({
 
   return (
     <div>
-      {/* Unified Sticky ContextBar (same DOM as Overview, Products, Product Detail) */}
-      {!isFirstUse && (
-        <ContextBar
-          role={effectiveRole}
-          onRoleChange={handleRoleSwitch}
-          filters={contextSliceFilters}
-          onFiltersChange={(next) => {
-            setWindowDays(next.window_days ? String(next.window_days) : '');
-            setCountry(next.country ?? '');
-            setSourceDomain(next.source_domain ?? '');
-            setIncludeVine(Boolean(next.include_vine));
-          }}
-          available={effectiveAvailableFilters}
-          vineExcludedCount={overviewData?.vine_excluded_count}
-          freshness={dataFreshness}
-          syncingFreshness={syncingFreshness}
-          onSyncFreshness={() => void handleSyncFreshness()}
-        />
-      )}
-
-      {/* Compact 1-row Page Header (Wireframe 05) */}
+      {/* 第 1 层（Header Row） */}
       <div className="page-header-compact" data-testid="page-header-compact">
         <div>
           <h1 className="page-title">
@@ -1036,6 +1016,26 @@ export const QueryPage: React.FC<Props> = ({
           </button>
         </div>
       </div>
+
+      {/* 第 2 层（Filter Bar） */}
+      {!isFirstUse && (
+        <ContextBar
+          role={effectiveRole}
+          onRoleChange={handleRoleSwitch}
+          filters={contextSliceFilters}
+          onFiltersChange={(next) => {
+            setWindowDays(next.window_days ? String(next.window_days) : '');
+            setCountry(next.country ?? '');
+            setSourceDomain(next.source_domain ?? '');
+            setIncludeVine(Boolean(next.include_vine));
+          }}
+          available={effectiveAvailableFilters}
+          vineExcludedCount={overviewData?.vine_excluded_count}
+          freshness={dataFreshness}
+          syncingFreshness={syncingFreshness}
+          onSyncFreshness={() => void handleSyncFreshness()}
+        />
+      )}
 
       <DataLineageBar lineage={filtersData?.data_lineage ?? overviewData?.data_lineage} />
 
@@ -1070,8 +1070,7 @@ export const QueryPage: React.FC<Props> = ({
                 <button
                   key={preset.label}
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  style={{ borderRadius: 'var(--radius-full)', padding: '3px 10px', fontSize: 12, fontWeight: 500 }}
+                  className="btn btn-chip"
                   onClick={() => handleRunPreset(preset)}
                 >
                   {preset.label}
@@ -1427,7 +1426,7 @@ export const QueryPage: React.FC<Props> = ({
                           <span className="tuple-value">{liveDistribution.total} 条</span>
                         </div>
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--ink-muted)' }}>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                         口径：{liveDistribution.channelSummary} · {includeVine ? '含 Vine' : '已排除 Vine'}
                         {effectiveRole === '产品' && liveDistribution.dominantCi
                           ? ` · 95% 置信区间 ${liveDistribution.dominantCi[0].toFixed(1)}%–${liveDistribution.dominantCi[1].toFixed(1)}%`
@@ -1507,12 +1506,12 @@ export const QueryPage: React.FC<Props> = ({
                         <div className="quote-meta">
                           <span>
                             {q.is_safety && (
-                              <span className="badge badge-danger" style={{ marginRight: 6, fontSize: 11 }}>
+                              <span className="badge badge-danger" style={{ marginRight: 6, fontSize: 'var(--text-xs)' }}>
                                 P0
                               </span>
                             )}
                             {q.has_star_sentiment_conflict && (
-                              <span className="badge badge-warning" style={{ marginRight: 6, fontSize: 11 }}>
+                              <span className="badge badge-warning" style={{ marginRight: 6, fontSize: 'var(--text-xs)' }}>
                                 星级与文本存在反差
                               </span>
                             )}
@@ -1540,7 +1539,7 @@ export const QueryPage: React.FC<Props> = ({
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
-                                style={{ fontSize: 11, padding: '2px 6px', minHeight: 24, color: 'var(--ink-muted)' }}
+                                style={{ fontSize: 'var(--text-xs)', padding: '2px 6px', minHeight: 24, color: 'var(--ink-muted)' }}
                                 onClick={() =>
                                   setExpandedQuoteIds((prev) => ({ ...prev, [q.voice_id]: !prev[q.voice_id] }))
                                 }
