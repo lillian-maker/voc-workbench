@@ -106,12 +106,13 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
 
             # Vine isolation toggle (checked by default = excluded; unchecking includes Vine)
             default_rating = pulse_tiles.nth(0).locator(".kpi-pulse-value").inner_text().strip()
-            vine_cb = pg.locator(".slice-vine-toggle input[type='checkbox']")
+            vine_label = pg.locator(".slice-vine-toggle").first
+            vine_cb = vine_label.locator("input[type='checkbox']")
             runner.check(
                 "总览：默认勾选排除 Vine 赠品评价并透明标注条数",
                 vine_cb.is_checked() and "已排除 4 条 Vine" in main_text,
             )
-            vine_cb.uncheck()
+            vine_label.click()
             pg.wait_for_timeout(800)
             vine_rating = pulse_tiles.nth(0).locator(".kpi-pulse-value").inner_text().strip()
             runner.check(
@@ -123,9 +124,14 @@ def run(base_url: str = DEFAULT_BASE_URL) -> int:
             pg.get_by_role("button", name="重置筛选").click()
             pg.wait_for_timeout(800)
 
-            # Global site slice filter (DE)
+            # Global site slice filter (DE) — supports both custom SageSelect listbox and native select
             subtitle_before = pg.locator(".page-subtitle").first.inner_text()
-            pg.get_by_label("按站点筛选").select_option("DE")
+            site_ctrl = pg.get_by_label("按站点筛选").first
+            if site_ctrl.get_attribute("aria-haspopup") == "listbox":
+                site_ctrl.click()
+                pg.get_by_role("option", name="DE 站").click()
+            else:
+                site_ctrl.select_option("DE")
             pg.wait_for_timeout(800)
             subtitle_de = pg.locator(".page-subtitle").first.inner_text()
             runner.check(

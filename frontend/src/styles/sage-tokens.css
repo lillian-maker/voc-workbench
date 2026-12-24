@@ -1,10 +1,13 @@
 /* ==========================================================================
-   Stitch Project `sage_web_new` — 《Sage 网页端设计规范板》Single Source of Truth
-   01 色彩 · 02 字体与 7 档字阶 · 06 六档圆角 · 07 1px 描边铁律 · 08 六级阴影
+   Sage 客户声音工作台 · 唯一设计令牌表（Single Source of Truth）
+   严格对应 Stitch `sage_web_new` 与工作台设计规范文档
    ========================================================================== */
 
 :root {
-  /* 01. 品牌与交互色（Brand Steel-Blue） */
+  /* ------------------------------------------------------------------------
+     1.1 色彩令牌（克制冷灰瓷白 + 品牌钢蓝，高克制语义状态）
+     ------------------------------------------------------------------------ */
+  /* 品牌钢蓝 */
   --primary: #396397;
   --primary-hover: #2F5585;
   --primary-active: #284A74;
@@ -12,77 +15,92 @@
   --primary-soft: #EFF5FA;
   --sage-steel-soft: rgba(57, 99, 151, 0.10);
   --chart-secondary: #7396BB;
+  --chart-tertiary: #A7BFD8;
 
-  /* 01. 浅色面与层级（Cool Mist & Luminous Porcelain） */
+  /* 中性画布与表面 */
   --canvas: #F6F8FB;
+  --surface: #FFFFFF;
   --background: #FFFFFF;
-  --surface-subtle: #F8FAFC;
-  --surface-subtle-alt: #F7F8FA;
+  --surface-subtle: #F7F9FC;
+  --surface-subtle-alt: #F7F9FC;
+  --track: #EEF2F6;
   --surface-track: #EEF2F6;
+  --surface-track-alt: #F1F5F9;
   --surface-elevated: #F1F3F5;
 
-  /* 01. 文字层级（Editorial Ink Hierarchy） */
+  /* 文字层级 */
   --foreground: #17202B;
-  --foreground-strong: #0F172A;
   --foreground-secondary: #334155;
   --muted-foreground: #4D5966;
+  --ink-control-inactive: #475569;
   --control-inactive: #475569;
-  --meta-weak: #94A3B8;
+  --ink-control-selected: #0F172A;
+  --ink-secondary-muted: #64748B;
+  --ink-meta-weak: #94A3B8;
+  --ink-subtle: #586574;
+  --ink-inverse: #FFFFFF;
 
-  /* 01. 高克制语义状态色 */
+  /* 语义状态（无框柔和浅底 + 高克制字色） */
   --signal-verified: #32598A;
   --signal-verified-bg: #EBF2F9;
-  --signal-verified-border: rgba(50, 89, 138, 0.22);
+  --signal-verified-border: rgba(50, 89, 138, 0.20);
 
   --signal-gate: #122135;
   --signal-gate-bg: #EFF2F6;
-  --signal-gate-border: rgba(18, 33, 53, 0.16);
 
   --signal-risk: #8D3937;
-  --signal-risk-bg: rgba(141, 57, 55, 0.07);
+  --signal-risk-bg: rgba(141, 57, 55, 0.09);
   --signal-risk-border: rgba(141, 57, 55, 0.22);
-  --signal-risk-card-border: rgba(141, 57, 55, 0.26);
-  --signal-risk-kpi-border: rgba(141, 57, 55, 0.28);
+  --signal-risk-card-border: rgba(141, 57, 55, 0.20);
+  --signal-risk-kpi-border: rgba(141, 57, 55, 0.22);
 
   --signal-stale: #8A5A12;
   --signal-stale-bg: #FDF8EE;
-  --signal-stale-border: rgba(180, 120, 20, 0.22);
+  --signal-stale-border: rgba(180, 120, 20, 0.20);
 
+  --signal-positive-emerald: #23684E;
   --signal-positive-soft: #23684E;
-  --signal-positive-soft-bg: #F2F8F5;
-  --signal-positive-soft-border: rgba(35, 104, 78, 0.20);
+  --signal-positive-emerald-bg: #F2F8F5;
+  --signal-positive-emerald-border: rgba(35, 104, 78, 0.20);
 
-  /* 02. 字体栈与严格 7 档字阶（12 / 13 / 14 / 16 / 20 / 24px） */
-  --font-sans: Inter, "PingFang SC", "Noto Sans SC", -apple-system, sans-serif;
-  --font-mono: Inter, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-
-  --text-xs: 12px;     /* 元信息 / 徽标 / 表头注释 · line-height 1.30–1.50 */
-  --text-sm: 13px;     /* 说明 / 分段标签 / 表格正文 · line-height 1.50 */
-  --text-base: 14px;   /* 小标题 / 导航 / 按钮 / 原话正文 · line-height 1.50–1.60 */
-  --text-md: 16px;     /* 区块 / 主卡片标题 · 600 · line-height 1.38 */
-  --text-lg: 20px;     /* 中段指标大百分比 / 页面标题 · line-height 1.20–1.30 */
-  --text-xl: 20px;     /* 工作台页面标题 · 600 · line-height 1.30 */
-  --text-2xl: 24px;    /* KPI 主大数 · 700 · line-height 1.20 */
-
-  /* 06. 严格 6 档圆角（6 / 8 / 10 / 12 / 16 / 9999px） */
-  --radius-xs: 6px;    /* 徽标、芯片按钮、分段 S */
-  --radius-sm: 8px;    /* 标准按钮、输入框、下拉框、顶栏导航项、分段 M 选项 */
-  --radius-md: 10px;   /* 原话内衬框、指标内衬带、阶段卡、专家状态按钮 */
-  --radius-lg: 12px;   /* 分段轨道、KPI 卡片、工具条、抽屉主按钮、次级模块卡 */
-  --radius-xl: 16px;   /* 主舞台大卡片、风险/机会大卡、抽屉/弹窗主体 */
-  --radius-full: 9999px; /* 仅限状态圆点、头像与迷你圆点指示器 */
-
-  /* 07. 1px 描边铁律 */
+  /* 描边规范（严格回收 #B9C5D2：仅限文本搜索输入框使用） */
+  --border-search-input: #B9C5D2;
+  --border-input: #B9C5D2;
   --border-card: rgba(15, 23, 42, 0.08);
+  --border-risk-card: rgba(15, 23, 42, 0.07);
   --border-subtle: rgba(15, 23, 42, 0.07);
   --border-track: rgba(15, 23, 42, 0.06);
-  --border-btn-subtle: rgba(15, 23, 42, 0.10);
+  --border-control-trigger: rgba(15, 23, 42, 0.12);
+  --border-btn-subtle: rgba(15, 23, 42, 0.12);
   --border-divider: #E1E6EB;
-  --border-input: #B9C5D2;
-  --border-steel-subtle: rgba(62, 99, 146, 0.24);
-  --border-steel-hover: rgba(62, 99, 146, 0.36);
+  --border-steel-hover: rgba(57, 99, 151, 0.30);
+  --border-steel-subtle: rgba(57, 99, 151, 0.18);
 
-  /* 08. 六级阴影体系 */
+  /* ------------------------------------------------------------------------
+     1.2 字体、7 档标准字阶、6 档圆角与 6 级弥散阴影
+     ------------------------------------------------------------------------ */
+  --font-sans: Inter, 'PingFang SC', 'Noto Sans SC', -apple-system, BlinkMacSystemFont,
+    'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
+
+  /* 7 档标准字阶 */
+  --text-2xl: 24px;  /* KPI 大数：24px / 700 / 1.20 */
+  --text-xl: 20px;   /* 页面标题：20px / 600 / 1.30（数据带主比率：20px / 700 / 1.20） */
+  --text-lg: 20px;
+  --text-md: 16px;   /* 卡片主标题 / 区块标题：16px / 600 / 1.38 */
+  --text-base: 14px; /* 导航 / 正文 / 原话：14px / 400–600 / 1.60–1.62 */
+  --text-sm: 13px;   /* 控件 / 说明：13px / 400–500 / 1.50 */
+  --text-xs: 12px;   /* 元信息 / 徽标：12px / 400–500 / 1.35 */
+
+  /* 6 档有限圆角（严禁标准操作按钮使用 rounded-full） */
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+
+  /* 6 级弥散阴影 */
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.03);
   --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.03);
   --shadow-selected: 0 1px 3px rgba(15, 23, 42, 0.10);
@@ -90,19 +108,25 @@
   --shadow-window: 0 1px 2px rgba(15, 23, 42, 0.03), 0 18px 40px -14px rgba(15, 23, 42, 0.10);
   --shadow-button: 0 6px 18px -6px rgba(7, 41, 79, 0.34);
 
-  /* 09. 间距与标尺 */
+  /* ------------------------------------------------------------------------
+     空间与容器布局令牌
+     ------------------------------------------------------------------------ */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  --space-7: 28px;
   --space-8: 32px;
+  --space-10: 40px;
 
-  --nav-height: 60px;
   --max-width: 1260px;
+  --nav-height: 56px;
+  --drawer-width: 680px;
   --z-nav: 30;
-  --z-drawer: 50;
-  --z-modal: 60;
+  --z-dropdown: 50;
+  --z-drawer: 60;
+  --z-modal: 70;
   --z-toast: 80;
 }

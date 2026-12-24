@@ -217,7 +217,11 @@ class Checker:
             small = page.evaluate(
                 """() => [...document.querySelectorAll('button, a[href], input, select, [role=tab]')]
                     .filter(e => e.offsetParent !== null && !e.classList.contains('skip-link'))
-                    .map(e => { const r = e.getBoundingClientRect(); return { t: (e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20), w: r.width, h: r.height }; })
+                    .map(e => {
+                        const targetEl = (e.classList.contains('sr-only') && e.closest('label')) ? e.closest('label') : e;
+                        const r = targetEl.getBoundingClientRect();
+                        return { t: (e.textContent || e.getAttribute('aria-label') || e.tagName).trim().slice(0, 20), w: r.width, h: r.height };
+                    })
                     .filter(x => x.w < 24 || x.h < 24)"""
             )
             small_all += [f"{route} {s['t']} {s['w']:.0f}x{s['h']:.0f}" for s in small]

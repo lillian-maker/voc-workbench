@@ -27,13 +27,22 @@ import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash
 import { useResource } from '../api/useResource';
 import { LENS_KEY, trackEvent } from '../api/events';
 import { clearAnnouncements } from '../a11y/announce';
-import { ContextBar, hasActiveContextFilters } from '../components/ContextBar';
+import { hasActiveContextFilters } from '../components/ContextBar';
 import { DataLineageBar } from '../components/DataLineageBar';
 import { ExpandableQuoteText } from '../components/ExpandableQuoteText';
 import { InfoPopover } from '../components/InfoPopover';
 import { LiveActionList } from '../components/LiveActionList';
-import { formatComparisonDelta, MetricCompare } from '../components/MetricCompare';
+import { formatComparisonDelta } from '../components/MetricCompare';
 import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
+import {
+  SageBadge,
+  SageBadgeVariant,
+  SageButton,
+  SageCheckbox,
+  SageSegmentedControl,
+  SageSelect,
+  SageSelectOption,
+} from '../components/ui';
 
 interface Props {
   refreshVersion?: number;
@@ -46,6 +55,15 @@ interface Props {
   onToast: (msg: string) => void;
 }
 
+const ROLE_SEGMENT_OPTIONS = ROLES.map((r) => ({ value: r, label: r }));
+
+const TIME_WINDOW_OPTIONS: readonly SageSelectOption[] = [
+  { value: '', label: '全部时间' },
+  { value: '30', label: '近 30 天' },
+  { value: '90', label: '近 90 天' },
+  { value: '180', label: '近 180 天' },
+];
+
 function fmtShortTime(iso?: string | null): string {
   if (!iso) return '刚刚';
   return formatLocalDateTime(iso, { short: true }) || '刚刚';
@@ -53,6 +71,12 @@ function fmtShortTime(iso?: string | null): string {
 
 function compactSourceName(name: string): string {
   return name.replace(/\s*(独立站|客服工单)$/, '').trim() || name;
+}
+
+function compactWorkspaceHeading(rawName?: string | null): string {
+  if (!rawName || !rawName.trim()) return '客户声音总览';
+  const cleaned = rawName.replace(/\s*Launch\s+Workspace$/i, '').replace(/\s+Workspace$/i, '').trim();
+  return `${cleaned || rawName.trim()} · 客户声音总览`;
 }
 
 function latestQuoteDate(item: FindingItem): string {
@@ -117,9 +141,24 @@ function formatChannelComposition(item: FindingItem): string {
     .join(' · ');
 }
 
+function computeEffectiveRatePct(
+  ratePct: number | null | undefined,
+  numerator: number,
+  denominator: number
+): number | null | undefined {
+  if (ratePct === null || ratePct === undefined) return ratePct;
+  if (denominator > 0 && numerator >= 0) {
+    const exact = (numerator / denominator) * 100;
+    if (Math.abs(exact - ratePct) <= 0.06) {
+      return exact;
+    }
+  }
+  return ratePct;
+}
+
 const ROLE_FOCUS_SUMMARY: Record<RolePerspective, string> = {
   老板: '聚焦经营风险定级、竞品位次与闭环推进度（紧凑经营视图，展开原文与完整建议在抽屉内查看）。',
-  产品: '聚焦硬件/功能故障根因、样本统计严谨度与 95% 置信区间（在对比行下展示统计区间）。',
+  产品: '聚焦硬件/功能故障根因、样本统计严谨度与 95% 置信区间（在数据带与双语原话中展开）。',
   品牌: '聚焦卖点反击机会与口碑心智（P0 固定置顶，正向卖点机会区优先展开）。',
   运营: '聚焦星级波动、近 21 天环比升温最快风险、Vine 过滤与可写入详情页的卖点。',
   客服: '聚焦高危安全客诉、私有渠道工单时效与多语种近期 1★ 客诉（按最新反馈倒序，不展示竞品对比）。',
@@ -330,7 +369,6 @@ export const OverviewPage: React.FC<Props> = ({
     [nonSafetyUrgent]
   );
 
-  // Stage 2 Wireframe 01: Boss shows P0 + 2 P1 above the fold (compact 5-row default); other roles show P0 + 3 regular.
   const defaultRegularLimit = isBossRole ? 2 : WORKBENCH_CONFIG.minRegularRisksBelowP0;
   const urgentItems = useMemo(() => {
     if (firstUse || showAllUrgent) return allUrgentSorted;
@@ -351,7 +389,6 @@ export const OverviewPage: React.FC<Props> = ({
   const allOppSorted = useMemo(() => {
     const rawOpps = activeFindings.filter((f) => f.layer === 'opportunity');
     const opsFiltered = role === '运营' ? rawOpps.filter((f) => f.listingCompliant !== false) : rawOpps;
-    // P0-1: Exclude items that lag below competitor median ("观察（低于竞品）· 较差") from Overview opportunity focus rail
     const nonLagging = opsFiltered.filter((f) => {
       if (f.competitorMedianRatePct === null || f.competitorMedianRatePct === undefined) return true;
       const ownPos = f.ownPublicRatePct ?? f.metric.ratePct;
@@ -509,6 +546,11 @@ export const OverviewPage: React.FC<Props> = ({
     runQuickQuery(query);
   };
 
+  const resetAllFilters = () => {
+    setSelectedOwnProductId('');
+    setFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
+  };
+
   const countableHint = useMemo(() => {
     const bd = stats?.own_sample_breakdown;
     if (bd) {
@@ -550,6 +592,86 @@ export const OverviewPage: React.FC<Props> = ({
     if (item.handoffState === 'closed_improved') return `已闭环：${item.handoffTarget}`;
     return `推荐交给：${item.handoffTarget}`;
   };
+
+  // Phase 1 SageSelect options derived from real available_filters
+  const countrySelectOptions = useMemo<SageSelectOption[]>(() => {
+    const countries = stats?.available_filters?.countries ?? [];
+    const allLabel =
+      countries.length > WORKBENCH_CONFIG.maxVisibleSitePills
+        ? `全部 ${countries.length} 站`
+        : countries.length > 0
+          ? `全部 (${countries.join('/')})`
+          : '全部站点';
+    return [
+      { value: '', label: allLabel },
+      ...countries.map((c) => ({ value: c, label: `${c} 站` })),
+    ];
+  }, [stats?.available_filters?.countries]);
+
+  const sourceSelectOptions = useMemo<SageSelectOption[]>(() => {
+    const sources = stats?.available_filters?.sources ?? [];
+    const staleDomains = stats?.data_freshness?.is_stale ? stats?.data_freshness?.stale_domains : undefined;
+    const publicSources = sources.filter((s) => !isPrivateSourceDomain(s.domain));
+    const privateSources = sources.filter((s) => isPrivateSourceDomain(s.domain));
+    const privateTotal = privateSources.reduce((acc, s) => acc + s.count, 0);
+    const out: SageSelectOption[] = [{ value: '', label: '全部渠道' }];
+    for (const ps of publicSources) {
+      out.push({
+        value: ps.domain,
+        label: `${ps.label_cn || localizeDomainCn(ps.domain)} (${ps.count})`,
+      });
+    }
+    if (privateTotal > 0) {
+      out.push({ value: 'private_all', label: `全部私有渠道 (${privateTotal})` });
+    }
+    for (const s of privateSources) {
+      const lag = staleDomains?.[s.domain] ? ` · ${formatAge(staleDomains[s.domain].age_hours)}` : '';
+      out.push({
+        value: s.domain,
+        label: `${s.label_cn || localizeDomainCn(s.domain)} (${s.count})${lag}`,
+      });
+    }
+    return out;
+  }, [stats?.available_filters?.sources, stats?.data_freshness]);
+
+  const ownProductSelectOptions = useMemo<SageSelectOption[]>(() => {
+    return [
+      { value: '', label: `全部本品 (${ownProductsList.length})` },
+      ...ownProductsList.map((op) => ({ value: op.product_id, label: `${op.title} (${op.sku})` })),
+    ];
+  }, [ownProductsList]);
+
+  const freshnessInfo = useMemo(() => {
+    const freshness = stats?.data_freshness;
+    const staleSources = freshness?.is_stale ? freshness.stale_sources ?? [] : [];
+    const oldestStaleHours = staleSources.some((s) => s.age_hours === null)
+      ? null
+      : staleSources.length > 0
+        ? Math.max(0, ...staleSources.map((s) => s.age_hours ?? 0))
+        : freshness?.age_hours ?? null;
+    const staleNames = staleSources.map((s) => compactSourceName(s.name_cn)).filter(Boolean).join('、');
+    const staleAgeText = formatAge(oldestStaleHours);
+    return {
+      isStale: Boolean(freshness?.is_stale),
+      staleNames,
+      staleAgeText,
+    };
+  }, [stats?.data_freshness]);
+
+  const vineCount = stats?.available_filters?.vine_count ?? 0;
+  const vineExcludedCount = stats?.vine_excluded_count ?? 0;
+  const excludeVine = !filters.include_vine;
+  const vineTooltip = excludeVine
+    ? vineCount > 0
+      ? `默认勾选：已排除 ${vineExcludedCount || vineCount} 条 Amazon Vine 赠品评价`
+      : '默认勾选：排除 Amazon Vine 赠品评价（当前含 0 条）'
+    : `已取消排除：当前纳入 ${vineCount} 条 Vine 评价`;
+  const vineLabelText =
+    vineCount > 0
+      ? excludeVine
+        ? `已排除 ${vineExcludedCount || vineCount} 条 Vine`
+        : `已纳入 ${vineCount} 条 Vine`
+      : '排除 Vine';
 
   // Dynamic metrics for role-specific 4-tile KPIs
   const roleKpiMetrics = useMemo(() => {
@@ -673,17 +795,20 @@ export const OverviewPage: React.FC<Props> = ({
     if (isProductRole) {
       const ownCountable = stats.own_countable_voices_count ?? stats.total_voices;
       return (
-        <section className="kpi-pulse-grid kpi-pulse-grid--compact" aria-label="经营健康脉搏" data-role="产品">
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="产品">
           <button
             type="button"
             className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
             onClick={jumpToP0}
           >
-            <span className="kpi-pulse-label">P0 安全预警（硬件隐患）</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">P0 安全预警（硬件隐患）</span>
+              {kp.p0_safety_count > 0 && <SageBadge variant="risk">置顶</SageBadge>}
+            </div>
             <div className="kpi-pulse-value-row">
               <strong
                 className="kpi-pulse-value"
-                style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+                style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
               >
                 {kp.p0_safety_count} 项
               </strong>
@@ -692,19 +817,23 @@ export const OverviewPage: React.FC<Props> = ({
           </button>
 
           <button type="button" className="kpi-pulse-tile" onClick={() => jumpToSection('urgent-heading')}>
-            <span className="kpi-pulse-label">硬件/功能类负面聚焦</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">硬件/功能类负面聚焦</span>
+              <SageBadge variant="amber">占可计数 {roleKpiMetrics.hwNegPct}%</SageBadge>
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">{roleKpiMetrics.hwNegCount} 条</strong>
-              <span className="badge badge-warning">占可计数 {roleKpiMetrics.hwNegPct}%</span>
             </div>
             <span className="kpi-pulse-sub">{roleKpiMetrics.hwNamesShort}</span>
           </button>
 
           <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
-            <span className="kpi-pulse-label">可计数样本与统计口径</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">可计数样本与统计口径</span>
+              <SageBadge variant="verified">估算 NPS {fmtNps(kp.own_nps_estimate)}</SageBadge>
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">{ownCountable} 条</strong>
-              <span className="badge badge-info">估算 NPS {fmtNps(kp.own_nps_estimate)}</span>
             </div>
             <span className="kpi-pulse-sub">
               {primaryOwn?.nps_ci
@@ -714,10 +843,12 @@ export const OverviewPage: React.FC<Props> = ({
           </button>
 
           <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
-            <span className="kpi-pulse-label">待研发闭环项</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">待研发闭环项</span>
+              {kp.relapsed_actions_count > 0 && <SageBadge variant="risk">复发 {kp.relapsed_actions_count}</SageBadge>}
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">{roleKpiMetrics.rdActiveCount} 项</strong>
-              {kp.relapsed_actions_count > 0 && <span className="badge badge-danger">复发 {kp.relapsed_actions_count}</span>}
             </div>
             <span className="kpi-pulse-sub">
               {totalActionsCount === 0
@@ -740,14 +871,16 @@ export const OverviewPage: React.FC<Props> = ({
           )
         : null;
       return (
-        <section className="kpi-pulse-grid kpi-pulse-grid--compact" aria-label="经营健康脉搏" data-role="品牌">
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="品牌">
           <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(matrixRoute)}>
-            <span className="kpi-pulse-label">正向口碑最大优势</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">正向口碑最大优势</span>
+              {brandGap && <SageBadge variant="verified">{brandGap.qualityText}</SageBadge>}
+            </div>
             <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value" style={{ color: 'var(--status-success)' }}>
+              <strong className="kpi-pulse-value" style={{ color: 'var(--signal-verified)' }}>
                 {brandGap ? brandGap.shortDirectionText : '—'}
               </strong>
-              {brandGap && <span className="metric-cmp-tag metric-cmp-tag--good">{brandGap.qualityText}</span>}
             </div>
             <span className="kpi-pulse-sub">
               {leadingGap ? `${leadingGap.theme_name} · 直达 1+10 竞品矩阵` : '点击查看 1+10 竞品矩阵'}
@@ -755,14 +888,16 @@ export const OverviewPage: React.FC<Props> = ({
           </button>
 
           <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
-            <span className="kpi-pulse-label">估算 NPS（{ratedCount} 条含星级）</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">估算 NPS（{ratedCount} 条含星级）</span>
+              {npsCmp && !npsCmp.isFlat && (
+                <SageBadge variant={npsCmp.qualityTone === 'good' ? 'verified' : 'risk'}>
+                  {npsCmp.qualityText}
+                </SageBadge>
+              )}
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">{fmtNps(kp.own_nps_estimate)}</strong>
-              {npsCmp && !npsCmp.isFlat && (
-                <span className={`metric-cmp-tag ${npsCmp.qualityTone === 'good' ? 'metric-cmp-tag--good' : 'metric-cmp-tag--bad'}`}>
-                  {npsCmp.qualityText}
-                </span>
-              )}
             </div>
             <span className="kpi-pulse-sub">
               {kp.competitor_nps_median !== null && npsCmp
@@ -772,10 +907,12 @@ export const OverviewPage: React.FC<Props> = ({
           </button>
 
           <button type="button" className="kpi-pulse-tile" onClick={() => jumpToSection('opportunity-heading')}>
-            <span className="kpi-pulse-label">可放大正向卖点</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">可放大正向卖点</span>
+              <SageBadge variant="verified">展开 {opportunityItems.length} 项</SageBadge>
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">{allOppSorted.length} 项</strong>
-              <span className="badge badge-info">展开 {opportunityItems.length} 项</span>
             </div>
             <span className="kpi-pulse-sub">
               {roleKpiMetrics.topOpp
@@ -793,11 +930,14 @@ export const OverviewPage: React.FC<Props> = ({
             className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
             onClick={jumpToP0}
           >
-            <span className="kpi-pulse-label">P0 安全红线（置顶）</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">P0 安全红线（置顶）</span>
+              {kp.p0_safety_count > 0 && <SageBadge variant="risk">高危</SageBadge>}
+            </div>
             <div className="kpi-pulse-value-row">
               <strong
                 className="kpi-pulse-value"
-                style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+                style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
               >
                 {kp.p0_safety_count} 项
               </strong>
@@ -811,19 +951,21 @@ export const OverviewPage: React.FC<Props> = ({
     if (isOpsRole) {
       const fast = roleKpiMetrics.fastestNonP0;
       return (
-        <section className="kpi-pulse-grid kpi-pulse-grid--compact" aria-label="经营健康脉搏" data-role="运营">
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="运营">
           <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
-            <span className="kpi-pulse-label">星级 · 健康分</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">星级 · 健康分</span>
+              {kp.rating_delta_30d !== null && (
+                <SageBadge variant={kp.rating_delta_30d >= 0 ? 'verified' : 'risk'}>
+                  近30天 {kp.rating_delta_30d >= 0 ? '+' : ''}
+                  {kp.rating_delta_30d.toFixed(2)}
+                </SageBadge>
+              )}
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">
                 {kp.own_avg_rating !== null ? `${kp.own_avg_rating.toFixed(2)}★` : '—'}
               </strong>
-              {kp.rating_delta_30d !== null && (
-                <span className={`badge ${kp.rating_delta_30d >= 0 ? 'badge-success' : 'badge-danger'}`}>
-                  近30天 {kp.rating_delta_30d >= 0 ? '+' : ''}
-                  {kp.rating_delta_30d.toFixed(2)}
-                </span>
-              )}
             </div>
             <span className="kpi-pulse-sub">
               健康分 {kp.own_health_score !== null ? kp.own_health_score.toFixed(1) : '—'}
@@ -836,12 +978,14 @@ export const OverviewPage: React.FC<Props> = ({
             className="kpi-pulse-tile"
             onClick={() => (fast ? spotlightFinding(fast.id) : jumpToSection('urgent-heading'))}
           >
-            <span className="kpi-pulse-label">近期升温最快风险</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">近期升温最快风险</span>
+              <SageBadge variant="amber">近 21 天环比</SageBadge>
+            </div>
             <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value" style={{ color: 'var(--status-warning)' }}>
+              <strong className="kpi-pulse-value" style={{ color: 'var(--signal-stale)' }}>
                 {fast ? fast.metric.delta : '—'}
               </strong>
-              <span className="badge badge-warning">近 21 天环比</span>
             </div>
             <span className="kpi-pulse-sub">
               {fast
@@ -855,17 +999,19 @@ export const OverviewPage: React.FC<Props> = ({
           </button>
 
           <button type="button" className="kpi-pulse-tile" onClick={() => jumpToSection('opportunity-heading')}>
-            <span className="kpi-pulse-label">Listing 卖点反击机会</span>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{allOppSorted.length} 项</strong>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">Listing 卖点反击机会</span>
               {roleKpiMetrics.topOpp && (
-                <span className="badge badge-success">
-                  最高公开好评{' '}
+                <SageBadge variant="verified">
+                  最高好评{' '}
                   {roleKpiMetrics.topOpp.ownPublicRatePct != null
                     ? `${roleKpiMetrics.topOpp.ownPublicRatePct.toFixed(1)}%`
                     : roleKpiMetrics.topOpp.metric.rate}
-                </span>
+                </SageBadge>
               )}
+            </div>
+            <div className="kpi-pulse-value-row">
+              <strong className="kpi-pulse-value">{allOppSorted.length} 项</strong>
             </div>
             <span className="kpi-pulse-sub">已过滤非合规维度 · 点击定位</span>
           </button>
@@ -875,11 +1021,14 @@ export const OverviewPage: React.FC<Props> = ({
             className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
             onClick={jumpToP0}
           >
-            <span className="kpi-pulse-label">P0 安全合规底线</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">P0 安全合规底线</span>
+              {kp.p0_safety_count > 0 && <SageBadge variant="risk">置顶</SageBadge>}
+            </div>
             <div className="kpi-pulse-value-row">
               <strong
                 className="kpi-pulse-value"
-                style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+                style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
               >
                 {kp.p0_safety_count} 项
               </strong>
@@ -892,23 +1041,27 @@ export const OverviewPage: React.FC<Props> = ({
 
     if (isCsRole) {
       return (
-        <section className="kpi-pulse-grid kpi-pulse-grid--compact" aria-label="经营健康脉搏" data-role="客服">
+        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="客服">
           <button
             type="button"
             className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
             onClick={jumpToP0}
           >
-            <span className="kpi-pulse-label">P0 高危安全客诉</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">P0 高危安全客诉</span>
+              <SageBadge variant="risk">
+                {roleKpiMetrics.p0Date
+                  ? `${roleKpiMetrics.p0Date.slice(5)} · ${roleKpiMetrics.p0SiteLabel}`
+                  : roleKpiMetrics.p0SiteLabel}
+              </SageBadge>
+            </div>
             <div className="kpi-pulse-value-row">
               <strong
                 className="kpi-pulse-value"
-                style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+                style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
               >
                 {kp.p0_safety_count} 项
               </strong>
-              <span className="badge badge-danger">
-                {roleKpiMetrics.p0Date ? `${roleKpiMetrics.p0Date} · ${roleKpiMetrics.p0SiteLabel}` : roleKpiMetrics.p0SiteLabel}
-              </span>
             </div>
             <span className="kpi-pulse-sub">{roleKpiMetrics.p0SubIssue}</span>
           </button>
@@ -922,12 +1075,14 @@ export const OverviewPage: React.FC<Props> = ({
               window.requestAnimationFrame(() => jumpToSection('urgent-heading'));
             }}
           >
-            <span className="kpi-pulse-label">私有渠道待关注</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">私有渠道待关注</span>
+              <SageBadge variant={roleKpiMetrics.hasStalePrivate ? 'amber' : 'verified'}>
+                {roleKpiMetrics.stalePrivateBadge}
+              </SageBadge>
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">{roleKpiMetrics.privateTotal} 条</strong>
-              <span className={`badge ${roleKpiMetrics.hasStalePrivate ? 'badge-warning' : 'badge-success'}`}>
-                {roleKpiMetrics.stalePrivateBadge}
-              </span>
             </div>
             <span className="kpi-pulse-sub">{roleKpiMetrics.privateBreakdown} · 点击一键筛选</span>
           </button>
@@ -941,14 +1096,16 @@ export const OverviewPage: React.FC<Props> = ({
               window.requestAnimationFrame(() => jumpToSection('urgent-heading'));
             }}
           >
-            <span className="kpi-pulse-label">多语种差评站点覆盖</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">多语种差评站点覆盖</span>
+              <SageBadge variant="verified">{roleKpiMetrics.nonEnHint}</SageBadge>
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">
                 {roleKpiMetrics.negSitesAll.length > 3
                   ? `${roleKpiMetrics.negSitesAll.length} 个站点`
                   : roleKpiMetrics.negSitesStr}
               </strong>
-              <span className="badge badge-info">{roleKpiMetrics.nonEnHint}</span>
             </div>
             <span className="kpi-pulse-sub">
               {roleKpiMetrics.negSitesAll.slice(0, 6).join(' / ') || '暂无多语种负面'}
@@ -956,10 +1113,12 @@ export const OverviewPage: React.FC<Props> = ({
           </button>
 
           <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
-            <span className="kpi-pulse-label">已转交专家跟进</span>
+            <div className="kpi-pulse-head">
+              <span className="kpi-pulse-label">已转交专家跟进</span>
+              {kp.relapsed_actions_count > 0 && <SageBadge variant="risk">复发 {kp.relapsed_actions_count}</SageBadge>}
+            </div>
             <div className="kpi-pulse-value-row">
               <strong className="kpi-pulse-value">{kp.active_actions_count} 项</strong>
-              {kp.relapsed_actions_count > 0 && <span className="badge badge-danger">复发 {kp.relapsed_actions_count}</span>}
             </div>
             <span className="kpi-pulse-sub">
               {totalActionsCount === 0 ? '尚无转交 · 从下方发起' : `已改善 ${kp.improved_actions_count} 项`}
@@ -969,21 +1128,23 @@ export const OverviewPage: React.FC<Props> = ({
       );
     }
 
-    // Default: Boss perspective (Wireframe 01_总览_老板视角)
+    // Default: Boss perspective
     return (
-      <section className="kpi-pulse-grid kpi-pulse-grid--compact" aria-label="经营健康脉搏" data-role="老板">
+      <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="老板">
         <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
-          <span className="kpi-pulse-label">星级 · 健康分</span>
+          <div className="kpi-pulse-head">
+            <span className="kpi-pulse-label">星级 · 健康分</span>
+            {kp.rating_delta_30d !== null && (
+              <SageBadge variant={kp.rating_delta_30d >= 0 ? 'verified' : 'risk'}>
+                近30天 {kp.rating_delta_30d >= 0 ? '+' : ''}
+                {kp.rating_delta_30d.toFixed(2)}
+              </SageBadge>
+            )}
+          </div>
           <div className="kpi-pulse-value-row">
             <strong className="kpi-pulse-value">
               {kp.own_avg_rating !== null ? `${kp.own_avg_rating.toFixed(2)}★` : '—'}
             </strong>
-            {kp.rating_delta_30d !== null && (
-              <span className={`badge ${kp.rating_delta_30d >= 0 ? 'badge-success' : 'badge-danger'}`}>
-                近30天 {kp.rating_delta_30d >= 0 ? '+' : ''}
-                {kp.rating_delta_30d.toFixed(2)}
-              </span>
-            )}
           </div>
           <span className="kpi-pulse-sub">
             健康分 {kp.own_health_score !== null ? kp.own_health_score.toFixed(1) : '—'}
@@ -996,11 +1157,14 @@ export const OverviewPage: React.FC<Props> = ({
           className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
           onClick={jumpToP0}
         >
-          <span className="kpi-pulse-label">P0 安全预警</span>
+          <div className="kpi-pulse-head">
+            <span className="kpi-pulse-label">P0 安全预警</span>
+            {kp.p0_safety_count > 0 && <SageBadge variant="risk">置顶</SageBadge>}
+          </div>
           <div className="kpi-pulse-value-row">
             <strong
               className="kpi-pulse-value"
-              style={{ color: kp.p0_safety_count > 0 ? 'var(--status-danger)' : 'var(--status-success)' }}
+              style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
             >
               {kp.p0_safety_count} 项
             </strong>
@@ -1018,35 +1182,31 @@ export const OverviewPage: React.FC<Props> = ({
           }
           onClick={() => onNavigate(productDetailRoute)}
         >
-          <span className="kpi-pulse-label">估算 NPS（{ratedCount} 条含星级）</span>
+          <div className="kpi-pulse-head">
+            <span className="kpi-pulse-label">估算 NPS（{ratedCount} 条含星级）</span>
+            {kp.competitor_nps_median !== null && npsCmp && !npsCmp.isFlat && (
+              <SageBadge variant={npsCmp.qualityTone === 'good' ? 'verified' : 'risk'}>
+                {npsCmp.qualityText}
+              </SageBadge>
+            )}
+          </div>
           <div className="kpi-pulse-value-row">
             <strong className="kpi-pulse-value">{fmtNps(kp.own_nps_estimate)}</strong>
           </div>
           <span className="kpi-pulse-sub">
-            {kp.competitor_nps_median !== null && npsCmp ? (
-              <>
-                竞品中位 {fmtNps(kp.competitor_nps_median)} · {npsCmp.shortDirectionText}{' '}
-                {!npsCmp.isFlat && (
-                  <span
-                    className={`metric-cmp-tag ${
-                      npsCmp.qualityTone === 'good' ? 'metric-cmp-tag--good' : 'metric-cmp-tag--bad'
-                    }`}
-                  >
-                    {npsCmp.qualityText}
-                  </span>
-                )}
-              </>
-            ) : (
-              '含星级评价估算'
-            )}
+            {kp.competitor_nps_median !== null && npsCmp
+              ? `竞品中位 ${fmtNps(kp.competitor_nps_median)} · ${npsCmp.shortDirectionText}`
+              : '含星级评价估算'}
           </span>
         </button>
 
         <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
-          <span className="kpi-pulse-label">改良闭环</span>
+          <div className="kpi-pulse-head">
+            <span className="kpi-pulse-label">改良闭环</span>
+            {kp.relapsed_actions_count > 0 && <SageBadge variant="risk">复发 {kp.relapsed_actions_count}</SageBadge>}
+          </div>
           <div className="kpi-pulse-value-row">
             <strong className="kpi-pulse-value">{kp.active_actions_count} 项</strong>
-            {kp.relapsed_actions_count > 0 && <span className="badge badge-danger">复发 {kp.relapsed_actions_count}</span>}
           </div>
           <span className="kpi-pulse-sub">
             {totalActionsCount === 0
@@ -1058,8 +1218,118 @@ export const OverviewPage: React.FC<Props> = ({
     );
   };
 
-  // Compact Horizontal Risk Row (Wireframe 01 left column) — max 1 clickable button inside clickable row
-  const renderRiskRow = (item: FindingItem) => {
+  // Unified 3-layer De-boxed Data Strip renderer (0 nested gray boxes, 0 horizontal divider lines)
+  const renderDeboxedMetricStrip = (opts: {
+    ratePct?: number | null;
+    rateText?: string;
+    rateLabel: string;
+    numerator: number;
+    denominator: number;
+    denominatorUnit: string;
+    compMedianPct?: number | null;
+    higherIsBetter: boolean;
+    allChannelRatePct?: number | null;
+    allChannelRateText?: string;
+    allChannelNumerator?: number;
+    allChannelDenominator?: number;
+    extraRefText?: string | null;
+    hideComp?: boolean;
+    csInfoText?: string | null;
+    insufficient?: boolean;
+    dangerAccent?: boolean;
+    titleTooltip?: string;
+  }) => {
+    const effRate = computeEffectiveRatePct(opts.ratePct, opts.numerator, opts.denominator);
+    const mainDisplay = opts.insufficient
+      ? '样本不足'
+      : effRate !== null && effRate !== undefined
+        ? `${(Math.round((effRate + Number.EPSILON) * 10) / 10).toFixed(1)}%`
+        : opts.rateText || '—';
+
+    const cmp =
+      !opts.insufficient && !opts.hideComp && effRate !== null && effRate !== undefined
+        ? formatComparisonDelta(effRate, opts.compMedianPct, { higherIsBetter: opts.higherIsBetter })
+        : null;
+
+    const hasDistinctAllChannel =
+      !opts.insufficient &&
+      opts.allChannelDenominator !== undefined &&
+      opts.allChannelNumerator !== undefined &&
+      opts.allChannelDenominator > 0 &&
+      opts.allChannelDenominator !== opts.denominator &&
+      ((opts.allChannelRatePct !== null && opts.allChannelRatePct !== undefined) || Boolean(opts.allChannelRateText));
+
+    const allChannelDisplay = hasDistinctAllChannel
+      ? `全渠道参考 ${
+          opts.allChannelRatePct !== null && opts.allChannelRatePct !== undefined
+            ? `${opts.allChannelRatePct.toFixed(2)}%`
+            : opts.allChannelRateText
+        }（${opts.allChannelNumerator}/${opts.allChannelDenominator}）`
+      : null;
+
+    const refParts = [allChannelDisplay, opts.extraRefText].filter((s): s is string => Boolean(s && s.trim()));
+
+    return (
+      <div className="finding-card-metrics" data-testid="metric-compare" title={opts.titleTooltip}>
+        <div className="finding-metric-primary">
+          <span
+            className="finding-metric-rate"
+            style={opts.dangerAccent ? { color: 'var(--signal-risk)' } : undefined}
+          >
+            {mainDisplay}
+          </span>
+          <span className="finding-metric-denom">
+            {opts.rateLabel} · {opts.numerator}/{opts.denominator} {opts.denominatorUnit}
+          </span>
+        </div>
+
+        {opts.hideComp ? (
+          <>
+            <span className="finding-metric-sep" aria-hidden="true" />
+            <span className="finding-metric-cs">{opts.csInfoText || '按本品全渠道客诉统计'}</span>
+          </>
+        ) : (
+          <>
+            <span className="finding-metric-sep" aria-hidden="true" />
+            <span className="finding-metric-bench">
+              竞品中位{' '}
+              <strong>
+                {!opts.insufficient && opts.compMedianPct !== null && opts.compMedianPct !== undefined
+                  ? `${opts.compMedianPct.toFixed(1)}%`
+                  : '—'}
+              </strong>
+            </span>
+
+            <span className="finding-metric-sep" aria-hidden="true" />
+            <span className="finding-metric-gap">
+              {cmp ? (
+                <>
+                  <span>{cmp.directionText}</span>
+                  {!cmp.isFlat && (
+                    <SageBadge variant={cmp.qualityTone === 'good' ? 'verified' : 'risk'}>
+                      {cmp.qualityText}
+                    </SageBadge>
+                  )}
+                </>
+              ) : (
+                <span className="finding-metric-muted">{opts.insufficient ? '暂不对比' : '暂无竞品基准'}</span>
+              )}
+            </span>
+          </>
+        )}
+
+        {refParts.length > 0 && (
+          <>
+            <span className="finding-metric-sep" aria-hidden="true" />
+            <span className="finding-metric-ref">{refParts.join(' · ')}</span>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  // 3-Layer De-boxed Risk Card (Top Fused Header -> Borderless Flat Data Strip -> Borderless #F7F9FC Quote Block)
+  const renderRiskCard = (item: FindingItem) => {
     const spotlight = highlightedFindingId === item.id;
     const oneStarCount = countOneStarQuotes(item);
     const quoteSampleSize = item.quotes.length;
@@ -1102,6 +1372,7 @@ export const OverviewPage: React.FC<Props> = ({
       .filter(Boolean)
       .join(' · ');
 
+    const isHandedOff = item.handoffState === 'in_progress' || item.handoffState === 'closed_improved';
     const secondaryChip =
       item.handoffState === 'in_progress'
         ? `已交接 · ${fmtShortTime(item.activeAction?.created_at)}`
@@ -1115,7 +1386,12 @@ export const OverviewPage: React.FC<Props> = ({
                 : `1★ ${oneStarCount} 条`
               : null;
 
+    const secondaryVariant: SageBadgeVariant = isHandedOff ? 'verified' : 'neutral';
     const quoteLine = q0 ? (q0.zh && q0.zh.trim() ? q0.zh.trim() : q0.original.trim()) : '';
+    const productBilingualOrig =
+      isProductRole && q0 && q0.lang !== 'zh' && q0.original && q0.zh && q0.original.trim() !== q0.zh.trim()
+        ? q0.original.trim()
+        : null;
 
     return (
       <article
@@ -1123,89 +1399,89 @@ export const OverviewPage: React.FC<Props> = ({
         data-finding-id={item.id}
         data-handoff-state={item.handoffState ?? 'none'}
         data-insufficient={item.insufficientSample ? 'true' : 'false'}
-        className={`risk-row-card ${item.isSafety ? 'risk-row-card--p0' : ''} ${spotlight ? 'finding-card-spotlight' : ''}`}
+        className={`sage-finding-card risk-row-card ${item.isSafety ? 'sage-finding-card--p0 risk-row-card--p0' : ''} ${
+          spotlight ? 'finding-card-spotlight' : ''
+        }`}
         onClick={() => selectFinding(item)}
       >
-        <div className="risk-row-identity">
-          <div className="risk-row-badges">
+        {/* 第 1 层：顶部融合行（左徽标+标题+状态，右完整不截断专家归属+操作按钮） */}
+        <div className="finding-card-top">
+          <div className="finding-card-title-group">
             {item.isSafety ? (
-              <span className="badge badge-danger">P0 安全</span>
+              <SageBadge variant="risk">P0 安全</SageBadge>
             ) : item.isBrandCompliance ? (
-              <span className="badge badge-warning">P1 品牌合规</span>
+              <SageBadge variant="amber">P1 品牌合规</SageBadge>
             ) : (
-              <span className="badge badge-warning">{item.priority} 风险</span>
+              <SageBadge variant="amber">{item.priority} 风险</SageBadge>
             )}
-            {secondaryChip && (
-              <span className={`badge ${item.handoffState === 'in_progress' ? 'badge-info' : 'badge-neutral'}`}>
-                {secondaryChip}
-              </span>
-            )}
-            {showPerCardSkuBadge && <span className="badge badge-neutral">{item.sku}</span>}
-            {item.isSample && <span className="sample-note">示例数据</span>}
+            <h3 className="finding-card-title risk-row-title">{item.title}</h3>
+            {secondaryChip && <SageBadge variant={secondaryVariant}>{secondaryChip}</SageBadge>}
+            {showPerCardSkuBadge && <SageBadge variant="neutral">{item.sku}</SageBadge>}
+            {item.isSample && <SageBadge variant="neutral">示例数据</SageBadge>}
           </div>
-          <h3 className="risk-row-title">{item.title}</h3>
+
+          <div className="finding-card-actions">
+            <span className="finding-card-expert risk-row-who">{cardFooterTarget(item)}</span>
+            <SageButton
+              variant={isHandedOff ? 'secondary' : 'primary'}
+              size="sm"
+              className="card-link-btn"
+              aria-label={`${cardCtaLabel(item)}：${item.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                selectFinding(item);
+              }}
+            >
+              {cardCtaLabel(item)}
+            </SageButton>
+          </div>
         </div>
 
-        <MetricCompare
-          variant="row"
-          higherIsBetter={false}
-          insufficient={item.insufficientSample}
-          dangerAccent={item.isSafety}
-          ratePct={usePub ? item.ownPublicRatePct : item.metric.ratePct}
-          rateText={item.metric.rate}
-          rateLabel={item.metric.rateLabel}
-          numerator={usePub ? item.ownPublicNumerator! : item.metric.numerator}
-          denominator={usePub ? item.ownPublicDenominator! : item.metric.denominator}
-          denominatorUnit={usePub ? '公开评论' : '可计数样本'}
-          compMedianPct={item.competitorMedianRatePct}
-          allChannelRatePct={usePub ? item.metric.ratePct : null}
-          allChannelRateText={usePub ? item.metric.rate : undefined}
-          allChannelNumerator={usePub ? item.metric.numerator : undefined}
-          allChannelDenominator={usePub ? item.metric.denominator : undefined}
-          extraRefText={extraRef}
-          hideComp={isCsRole}
-          csInfoText={isCsRole ? csInfo : null}
-          titleTooltip={`${countableHint} · 95% 置信区间 ${primaryCiText}（点开抽屉看完整统计与原话）`}
-        />
+        {/* 第 2 层：无框通栏数据带 */}
+        {renderDeboxedMetricStrip({
+          higherIsBetter: false,
+          insufficient: item.insufficientSample,
+          dangerAccent: item.isSafety,
+          ratePct: usePub ? item.ownPublicRatePct : item.metric.ratePct,
+          rateText: item.metric.rate,
+          rateLabel: item.metric.rateLabel,
+          numerator: usePub ? item.ownPublicNumerator! : item.metric.numerator,
+          denominator: usePub ? item.ownPublicDenominator! : item.metric.denominator,
+          denominatorUnit: usePub ? '公开评论' : '可计数样本',
+          compMedianPct: item.competitorMedianRatePct,
+          allChannelRatePct: usePub ? item.metric.ratePct : null,
+          allChannelRateText: usePub ? item.metric.rate : undefined,
+          allChannelNumerator: usePub ? item.metric.numerator : undefined,
+          allChannelDenominator: usePub ? item.metric.denominator : undefined,
+          extraRefText: extraRef,
+          hideComp: isCsRole,
+          csInfoText: isCsRole ? csInfo : null,
+          titleTooltip: `${countableHint} · 95% 置信区间 ${primaryCiText}（点开抽屉看完整统计与原话）`,
+        })}
 
-        <div className="risk-row-action">
-          <span className="risk-row-who" title={cardFooterTarget(item)}>
-            {cardFooterTarget(item)}
-          </span>
-          <button
-            type="button"
-            className={`btn btn-sm card-link-btn ${
-              item.isSafety && item.handoffState !== 'in_progress' && item.handoffState !== 'closed_improved'
-                ? 'btn-primary'
-                : 'btn-secondary'
-            }`}
-            aria-label={`${cardCtaLabel(item)}：${item.title}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              selectFinding(item);
-            }}
-          >
-            {cardCtaLabel(item)}
-          </button>
-        </div>
-
+        {/* 第 3 层：无框纯浅底原话块 */}
         {quoteLine && (
           <ExpandableQuoteText
             text={quoteLine}
+            originalText={productBilingualOrig}
             lines={2}
             collapseThreshold={WORKBENCH_CONFIG.quoteCollapseChars.compactRow}
-            className="risk-row-quote"
+            className="finding-card-quote risk-row-quote"
           />
         )}
       </article>
     );
   };
 
-  // Compact Opportunity Card (Wireframe 01 right column) — max 1 clickable button inside clickable card
+  // 3-Layer De-boxed Opportunity Card (Identical 3-layer architecture)
   const renderOpportunityCard = (item: FindingItem) => {
     const spotlight = highlightedFindingId === item.id;
     const q0 = item.quotes[0];
     const quoteLine = q0 ? (q0.zh && q0.zh.trim() ? q0.zh.trim() : q0.original.trim()) : '';
+    const productBilingualOrig =
+      isProductRole && q0 && q0.lang !== 'zh' && q0.original && q0.zh && q0.original.trim() !== q0.zh.trim()
+        ? q0.original.trim()
+        : null;
 
     const hasPublic =
       !item.insufficientSample &&
@@ -1221,15 +1497,14 @@ export const OverviewPage: React.FC<Props> = ({
       ? formatComparisonDelta(item.ownPublicRatePct, item.competitorMedianRatePct, { higherIsBetter: true })
       : null;
 
-    // Stage 2 Work Package 1: Polarity badge never contradicts gap direction
     let polarityLabel = item.sellingPointBadgeCn ?? item.opportunityType ?? item.category;
-    let polarityTone = item.isDifferentiatedAdvantage ? 'badge-success' : 'badge-info';
+    let polarityVariant: SageBadgeVariant = 'verified';
     if (cmp?.isWorse && polarityLabel.includes('差异化')) {
       polarityLabel = '观察（低于竞品）';
-      polarityTone = 'badge-neutral';
+      polarityVariant = 'neutral';
     } else if (cmp?.isWorse && polarityLabel === '纯净正向 · 未领先竞品') {
       polarityLabel = '观察（低于竞品）';
-      polarityTone = 'badge-neutral';
+      polarityVariant = 'neutral';
     }
 
     const extraRef =
@@ -1241,183 +1516,180 @@ export const OverviewPage: React.FC<Props> = ({
           }`
         : null;
 
+    const isHandedOff = item.handoffState === 'in_progress' || item.handoffState === 'closed_improved';
+
     return (
       <article
         key={item.id}
         data-finding-id={item.id}
         data-handoff-state={item.handoffState ?? 'none'}
         data-insufficient={item.insufficientSample ? 'true' : 'false'}
-        className={`opp-compact-card ${spotlight ? 'finding-card-spotlight' : ''}`}
+        className={`sage-finding-card opp-compact-card ${spotlight ? 'finding-card-spotlight' : ''}`}
         onClick={() => selectFinding(item)}
       >
-        <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
-          <span className={`badge ${polarityTone}`}>{polarityLabel}</span>
-          {item.handoffState === 'in_progress' && <span className="badge badge-info">已交接</span>}
-          {item.handoffState === 'closed_improved' && <span className="badge badge-success">已闭环</span>}
-          {showPerCardSkuBadge && <span className="badge badge-neutral">{item.sku}</span>}
-          {item.isSample && <span className="sample-note">示例数据</span>}
+        {/* 第 1 层：顶部融合行 */}
+        <div className="finding-card-top">
+          <div className="finding-card-title-group">
+            <SageBadge variant={polarityVariant}>{polarityLabel}</SageBadge>
+            <h3 className="finding-card-title opp-compact-title">{item.title}</h3>
+            {item.handoffState === 'in_progress' && <SageBadge variant="verified">已交接</SageBadge>}
+            {item.handoffState === 'closed_improved' && <SageBadge variant="verified">已闭环</SageBadge>}
+            {showPerCardSkuBadge && <SageBadge variant="neutral">{item.sku}</SageBadge>}
+            {item.isSample && <SageBadge variant="neutral">示例数据</SageBadge>}
+          </div>
+
+          <div className="finding-card-actions">
+            <span className="finding-card-expert opp-compact-who">{cardFooterTarget(item)}</span>
+            <SageButton
+              variant={isHandedOff ? 'secondary' : 'primary'}
+              size="sm"
+              className="card-link-btn"
+              aria-label={`${cardCtaLabel(item)}：${item.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                selectFinding(item);
+              }}
+            >
+              {cardCtaLabel(item)}
+            </SageButton>
+          </div>
         </div>
 
-        <h3 className="opp-compact-title">{item.title}</h3>
+        {/* 第 2 层：无框通栏数据带 */}
+        {renderDeboxedMetricStrip({
+          higherIsBetter: true,
+          insufficient: item.insufficientSample,
+          ratePct: hasPublic ? item.ownPublicRatePct : item.metric.ratePct,
+          rateText: item.metric.rate,
+          rateLabel: '好评提及率',
+          numerator: hasPublic ? item.ownPublicNumerator! : item.metric.numerator,
+          denominator: hasPublic ? item.ownPublicDenominator! : item.metric.denominator,
+          denominatorUnit: hasPublic ? '公开评论' : '可计数样本',
+          compMedianPct: item.competitorMedianRatePct,
+          allChannelRatePct: hasPublic ? item.metric.ratePct : null,
+          allChannelRateText: hasPublic ? item.metric.rate : undefined,
+          allChannelNumerator: hasPublic ? item.metric.numerator : undefined,
+          allChannelDenominator: hasPublic ? item.metric.denominator : undefined,
+          extraRefText: extraRef,
+        })}
 
-        <MetricCompare
-          variant="card"
-          higherIsBetter={true}
-          insufficient={item.insufficientSample}
-          ratePct={hasPublic ? item.ownPublicRatePct : item.metric.ratePct}
-          rateText={item.metric.rate}
-          rateLabel="好评提及率"
-          numerator={hasPublic ? item.ownPublicNumerator! : item.metric.numerator}
-          denominator={hasPublic ? item.ownPublicDenominator! : item.metric.denominator}
-          denominatorUnit={hasPublic ? '公开评论' : '可计数样本'}
-          compMedianPct={item.competitorMedianRatePct}
-          allChannelRatePct={hasPublic ? item.metric.ratePct : null}
-          allChannelRateText={hasPublic ? item.metric.rate : undefined}
-          allChannelNumerator={hasPublic ? item.metric.numerator : undefined}
-          allChannelDenominator={hasPublic ? item.metric.denominator : undefined}
-          extraRefText={extraRef}
-        />
-
+        {/* 第 3 层：无框纯浅底原话块 */}
         {quoteLine && (
           <ExpandableQuoteText
             text={quoteLine}
-            lines={3}
+            originalText={productBilingualOrig}
+            lines={2}
             collapseThreshold={WORKBENCH_CONFIG.quoteCollapseChars.compactCard}
-            className="opp-compact-quote"
+            className="finding-card-quote opp-compact-quote"
           />
         )}
-
-        <div className="opp-compact-footer">
-          <span className="opp-compact-who" title={cardFooterTarget(item)}>
-            交给：{item.handoffTarget}
-          </span>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm card-link-btn"
-            style={{ flexShrink: 0 }}
-            aria-label={`${cardCtaLabel(item)}：${item.title}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              selectFinding(item);
-            }}
-          >
-            {cardCtaLabel(item)}
-          </button>
-        </div>
       </article>
     );
   };
 
-  const matrixLeadStrip = !firstUse ? (() => {
-    const cmp = leadingGap
-      ? formatComparisonDelta(
-          leadingGap.lead_mode === 'positive_mention_lead' ? leadingGap.own_pos_pct : leadingGap.own_neg_pct,
-          leadingGap.lead_mode === 'positive_mention_lead'
-            ? leadingGap.competitor_median_pos_pct
-            : leadingGap.competitor_median_neg_pct,
-          { higherIsBetter: leadingGap.lead_mode === 'positive_mention_lead' }
-        )
-      : null;
-    return (
-      <div className="card-subtle overview-matrix-strip" style={{ padding: '8px 10px', marginTop: 8, fontSize: 'var(--text-xs)' }}>
-        <div className="row-between" style={{ gap: 6 }}>
-          <span style={{ color: 'var(--ink-secondary)' }}>
-            {leadingGap && cmp
-              ? `「${leadingGap.theme_name}」${cmp.directionText}（${cmp.qualityText}）`
-              : '查看 1+10 全维度竞品对比'}
-          </span>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            style={{ padding: '2px 6px', flexShrink: 0 }}
-            onClick={() => onNavigate(buildRouteWithContext('/products', filters, { section: 'matrix' }))}
-          >
-            1+10 对比矩阵 →
-          </button>
-        </div>
-      </div>
-    );
-  })() : null;
+  const matrixLeadStrip = !firstUse
+    ? (() => {
+        const cmp = leadingGap
+          ? formatComparisonDelta(
+              leadingGap.lead_mode === 'positive_mention_lead' ? leadingGap.own_pos_pct : leadingGap.own_neg_pct,
+              leadingGap.lead_mode === 'positive_mention_lead'
+                ? leadingGap.competitor_median_pos_pct
+                : leadingGap.competitor_median_neg_pct,
+              { higherIsBetter: leadingGap.lead_mode === 'positive_mention_lead' }
+            )
+          : null;
+        return (
+          <div className="overview-matrix-bar">
+            <span className="overview-matrix-bar-text">
+              {leadingGap && cmp
+                ? `「${leadingGap.theme_name}」${cmp.directionText}（${cmp.qualityText}）`
+                : '查看 1+10 全维度竞品对比'}
+            </span>
+            <SageButton
+              variant="inline-link"
+              onClick={() => onNavigate(buildRouteWithContext('/products', filters, { section: 'matrix' }))}
+            >
+              1+10 对比矩阵 →
+            </SageButton>
+          </div>
+        );
+      })()
+    : null;
 
-  const effectCompactCard = (
-    <section
-      className="card"
-      aria-label="口碑效果回看"
-      style={{ padding: '10px 12px', marginTop: 10 }}
-    >
-      <div className="row-between" style={{ marginBottom: 4 }}>
-        <strong style={{ fontSize: 'var(--text-sm)' }}>口碑效果回看</strong>
-        <span className={`badge ${activeActionsCount > 0 ? 'badge-info' : 'badge-neutral'}`}>
-          {activeActionsCount} 项进行中
-        </span>
+  const effectReviewSection = (
+    <section className="overview-effect-card" aria-label="口碑效果回看">
+      <div className="overview-effect-head">
+        <div className="finding-card-title-group">
+          <h2 className="section-title">口碑效果回看</h2>
+          <SageBadge variant={activeActionsCount > 0 ? 'verified' : 'neutral'}>
+            {activeActionsCount} 项进行中
+          </SageBadge>
+        </div>
+        <SageButton variant="secondary" size="sm" onClick={() => onNavigate('/actions')}>
+          查看效果回看 →
+        </SageButton>
       </div>
+
       {totalActionsCount === 0 && !(firstUse && showSample) ? (
-        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginBottom: 8 }}>
-          交接后自动追踪 +7/+21/+30 天口碑变化
+        <div className="overview-effect-sub">
+          交接后自动追踪 +7 / +21 / +30 天口碑变化
         </div>
       ) : firstUse && showSample ? (
-        <div className="stack-xs" style={{ marginBottom: 8 }}>
+        <div className="overview-cards-stack">
           {EFFECT_REVIEW_ITEMS.slice(0, 1).map((item) => (
-            <div key={item.id} style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-              <span className="sample-note">示例数据</span> · {item.title}（{item.sentimentDelta21d}）
+            <div key={item.id} className="overview-effect-sub">
+              <SageBadge variant="neutral">示例数据</SageBadge> {item.title}（{item.sentimentDelta21d}）
             </div>
           ))}
         </div>
       ) : (
-        <div style={{ marginBottom: 8 }}>
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', marginBottom: 6 }}>
+        <div>
+          <div className="overview-effect-sub" style={{ marginBottom: 12 }}>
             累计交接 {totalActionsCount} 项 · 已落地追踪 {launchedActionsCount} 项 · 已改善 {improvedActionsCount} 项
             {relapsedActionsCount > 0 ? ` · 复发 ${relapsedActionsCount} 项` : ''}
           </div>
           <LiveActionList
             compact
-            limit={2}
+            limit={3}
             refreshKey={handoffCount + refreshVersion}
             emptyActionLabel="定位 P0 安全项"
             onEmptyAction={jumpToP0}
           />
         </div>
       )}
-      <button
-        type="button"
-        className="btn btn-secondary btn-sm"
-        onClick={() => onNavigate('/actions')}
-      >
-        查看效果回看 →
-      </button>
     </section>
   );
 
-  const urgentColumn = (
-    <section data-section="urgent">
+  const urgentSection = (
+    <section className="overview-section" data-section="urgent">
       <div className="overview-sec-head">
         <h2 className="section-title" id="urgent-heading" tabIndex={-1}>
           <span>{URGENT_SECTION_TITLES[role]}</span>
-          <span className="badge badge-danger">
+          <SageBadge variant="risk">
             {isBrandRole
               ? `共 ${nonSafetyUrgent.length} 项`
               : `P0 ${safetyItems.length} · P1 ${p1UrgentCount} · 共 ${allUrgentCount} 项`}
-          </span>
+          </SageBadge>
         </h2>
-        <div className="row" style={{ gap: 8 }}>
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>P0 固定置顶</span>
+        <div className="overview-sec-tools">
+          <span className="overview-sec-note">P0 固定置顶</span>
           {!firstUse &&
             stats &&
             (isBrandRole ? remainingBrandDetractorCount > 0 || showAllUrgent : remainingUrgentCount > 0 || showAllUrgent) && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
+              <SageButton
+                variant="secondary"
+                size="sm"
                 onClick={() => setShowAllUrgent((v) => !v)}
               >
                 {showAllUrgent
                   ? '收起至重点项'
                   : `查看全部 ${isBrandRole ? nonSafetyUrgent.length : allUrgentCount} 项`}
-              </button>
+              </SageButton>
             )}
         </div>
       </div>
 
-      <div className="stack-sm">
+      <div className="overview-cards-stack">
         {!firstUse && statsRes.state === 'loading' && (
           <StateView kind="loading" variant="block" skeletonRows={2} loadingLabel="正在读取本工作区重点发现…" />
         )}
@@ -1429,10 +1701,10 @@ export const OverviewPage: React.FC<Props> = ({
             message="已收集的可计数样本中暂无明显负面集中项，系统会持续监测并自动置顶任何安全提醒。"
           />
         )}
-        {(isBrandRole ? brandDetractorItems : urgentItems).map(renderRiskRow)}
+        {(isBrandRole ? brandDetractorItems : urgentItems).map(renderRiskCard)}
 
         {!firstUse && !showAllUrgent && !isBrandRole && remainingUrgentCount > 0 && (
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', paddingTop: 2 }}>
+          <div className="overview-folded-hint">
             {hiddenP1Items.length > 0
               ? `+ ${hiddenP1Items.length} 项 P1（${hiddenP1Items
                   .slice(0, 2)
@@ -1445,41 +1717,41 @@ export const OverviewPage: React.FC<Props> = ({
     </section>
   );
 
-  const opportunityColumn = (
-    <section data-section="opportunity">
+  const opportunitySection = (
+    <section className="overview-section" data-section="opportunity">
       <div className="overview-sec-head">
         <h2 className="section-title" id="opportunity-heading" tabIndex={-1}>
           <span>{OPP_SECTION_TITLES[role]}</span>
-          <span className="badge badge-info">共 {allOpportunityCount} 项</span>
+          <SageBadge variant="verified">共 {allOpportunityCount} 项</SageBadge>
         </h2>
-        {!firstUse && stats && (remainingOppCount > 0 || oppMode === 'all' || isCsRole) && (
-          <button
-            type="button"
-            className="btn btn-chip"
-            onClick={() => {
-              if (isCsRole) {
-                setOppDisplayOverride(oppMode === 'collapsed' ? 'all' : 'collapsed');
-              } else {
-                setOppDisplayOverride(oppMode === 'all' ? 'default' : 'all');
-              }
-            }}
-          >
-            {isCsRole
-              ? oppMode === 'collapsed'
-                ? `展开 ${allOpportunityCount} 项`
-                : '折叠'
-              : oppMode === 'all'
-                ? '收起'
-                : `全部 ${allOpportunityCount} 项`}
-          </button>
-        )}
+        <div className="overview-sec-tools">
+          {!firstUse && stats && (remainingOppCount > 0 || oppMode === 'all' || isCsRole) && (
+            <SageButton
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                if (isCsRole) {
+                  setOppDisplayOverride(oppMode === 'collapsed' ? 'all' : 'collapsed');
+                } else {
+                  setOppDisplayOverride(oppMode === 'all' ? 'default' : 'all');
+                }
+              }}
+            >
+              {isCsRole
+                ? oppMode === 'collapsed'
+                  ? `展开 ${allOpportunityCount} 项`
+                  : '折叠'
+                : oppMode === 'all'
+                  ? '收起'
+                  : `全部 ${allOpportunityCount} 项`}
+            </SageButton>
+          )}
+        </div>
       </div>
 
       {isCsRole && oppMode === 'collapsed' && !firstUse ? (
-        <div className="card-subtle" style={{ padding: '10px 12px', fontSize: 'var(--text-xs)' }} data-testid="cs-opp-collapsed-bar">
-          <div style={{ color: 'var(--ink-secondary)' }}>
-            客服视角优先处理客诉；{allOpportunityCount} 项正向卖点可按需展开供售前答疑参考。
-          </div>
+        <div className="overview-cs-collapsed-note" data-testid="cs-opp-collapsed-bar">
+          客服视角优先处理客诉；{allOpportunityCount} 项正向卖点可按需展开供售前答疑参考。
         </div>
       ) : !firstUse && statsRes.state === 'ready' && opportunityItems.length === 0 ? (
         <StateView
@@ -1489,7 +1761,7 @@ export const OverviewPage: React.FC<Props> = ({
           message="随着更多好评与多语种评论入库，系统会自动汇总高频优势主题。"
         />
       ) : (
-        <div className="stack-sm">{opportunityItems.map(renderOpportunityCard)}</div>
+        <div className="overview-cards-stack">{opportunityItems.map(renderOpportunityCard)}</div>
       )}
 
       {matrixLeadStrip}
@@ -1497,12 +1769,14 @@ export const OverviewPage: React.FC<Props> = ({
   );
 
   return (
-    <div>
-      {/* 第 1 层（Header Row）：左侧标题+精简副标题，右侧并排紧凑问数框 + [查数] + [新增监测] */}
-      <div className="page-header-compact" data-testid="page-header-compact">
-        <div style={{ minWidth: 0 }}>
-          <h1 className="page-title">
-            <span>{stats?.workspace_name ? `${stats.workspace_name} · 客户声音总览` : '客户声音总览'}</span>
+    <div className="overview-canvas">
+      {/* 第 1 层（融合页头行）：左侧紧凑单行标题+副标题，右侧轻量问数框 + [查数] + [新增监测] */}
+      <div className="page-header-compact overview-header-row" data-testid="page-header-compact">
+        <div className="overview-header-titles">
+          <div className="overview-title-line">
+            <h1 className="page-title" title={stats?.workspace_name ? `${stats.workspace_name} · 客户声音总览` : '客户声音总览'}>
+              {compactWorkspaceHeading(stats?.workspace_name)}
+            </h1>
             <InfoPopover label="查看总览口径与角色说明" title="口径与当前视角说明">
               <div>
                 <strong>{role}视角：</strong>
@@ -1513,7 +1787,7 @@ export const OverviewPage: React.FC<Props> = ({
                 主对比一律使用公开评论同口径对比有效竞品中位数；安全风险（P0）在任何视角与筛选下固定置顶。
               </div>
             </InfoPopover>
-          </h1>
+          </div>
           <p className="page-subtitle">{compactHeaderSub}</p>
         </div>
 
@@ -1550,322 +1824,389 @@ export const OverviewPage: React.FC<Props> = ({
                     placeholder={roleQueryPlaceholder}
                   />
                 </div>
-                <button type="submit" className="btn btn-primary">
+                <SageButton type="submit" variant="primary">
                   查数
-                </button>
+                </SageButton>
               </form>
 
               {queryFocused && (
                 <div className="quick-query-popover" role="region" aria-label="快捷查数建议">
                   <div className="row-between" style={{ marginBottom: 8, gap: 8 }}>
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 600 }}>
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted-foreground)', fontWeight: 600 }}>
                       快捷查数
                     </span>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
+                    <SageButton
+                      variant="inline-link"
                       onClick={() => {
                         setQueryFocused(false);
                         onNavigate('/workbench/new');
                       }}
                     >
                       前往「查数」页 →
-                    </button>
+                    </SageButton>
                   </div>
-                  <div className="row" style={{ gap: 6 }}>
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                     {quickQueryIntents.map((intent) => (
-                      <button
+                      <SageButton
                         key={intent.label}
-                        type="button"
-                        className="btn btn-chip"
+                        variant="secondary"
+                        size="sm"
                         onClick={() => {
                           setQuery(intent.query);
                           runQuickQuery(intent.query);
                         }}
                       >
                         {intent.label}
-                      </button>
+                      </SageButton>
                     ))}
                   </div>
                 </div>
               )}
             </div>
 
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => onNavigate('/onboarding')}
-            >
+            <SageButton variant="secondary" onClick={() => onNavigate('/onboarding')}>
               新增监测
-            </button>
+            </SageButton>
           </div>
         )}
       </div>
 
-      {/* 第 2 层（Filter Bar）：单张白底 12px 工具条，分段 M 角色视角 + 紧凑筛选 + 过期芯片 */}
+      {/* 第 2 层（极简双行筛选卡片）：行 1 分段视角 + 竖线 + 3 个 SageSelect；行 2 SageCheckbox + 无框浅琥珀提示 + 扩展能力 */}
       {!firstUse && (
-        <ContextBar
-          role={role}
-          onRoleChange={switchRole}
-          filters={filters}
-          onFiltersChange={setFilters}
-          available={stats?.available_filters}
-          vineExcludedCount={stats?.vine_excluded_count}
-          freshness={stats?.data_freshness}
-          syncingFreshness={syncingFreshness}
-          freshnessSyncedMsg={freshnessSyncedMsg}
-          onSyncFreshness={() => void handleRefresh()}
-          ownProducts={showPerCardSkuBadge ? ownProductsList : undefined}
-          selectedOwnProductId={selectedOwnProductId}
-          onOwnProductChange={setSelectedOwnProductId}
-          hitSummary={activeFilterHitSummary}
-          highlightVine={isOpsRole}
-          trailingSlot={
-            stats?.extended_scenarios ? (
-              <button
-                type="button"
-                className="btn btn-chip"
-                onClick={() => onNavigate('/connectors?tab=extended')}
-                title="物流、售前问答与 AI 搜索可见度扩展能力入口"
-              >
-                扩展能力 {extendedLiveCount}/3
-              </button>
-            ) : undefined
-          }
-        />
-      )}
-
-      <div className="stack-md">
-        {handoffPrompt && (
-          <div className="handoff-notice">
-            <div>
-              <div style={{ fontWeight: 700, color: 'var(--chart-blue-6)', marginBottom: 4 }}>
-                检测到执行/撰写需求：「{handoffPrompt}」
-              </div>
-              <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
-                客户声音工作台专注查数、原话核验与效果回看，不直接起草文案或对外发送。你可以将相关原话与指标一键打包交给{' '}
-                <strong>Sage App 的专家</strong> 完成撰写与审批。
-              </p>
-            </div>
-            <div className="row" style={{ flexShrink: 0 }}>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={async () => {
-                  const prompt = handoffPrompt;
-                  setHandoffPrompt(null);
-                  if (!primaryProductId) {
-                    onToast('当前工作区还没有监测商品，请先添加商品后再交给专家。');
-                    return;
-                  }
-                  const result = await postActionHandoff({
-                    product_id: primaryProductId,
-                    title: prompt,
-                    severity: 'P2',
-                    item_type: 'action',
-                  });
-                  if (result.live && result.data) setHandoffCount((n) => n + 1);
-                  onToast(
-                    result.live && result.data
-                      ? `已打包交给专家，当前状态：${result.data.status_cn}。请在 Sage App 中继续起草。`
-                      : failureToastMessage(result.kind, '本次未能交给专家。', '请稍后重试。')
-                  );
-                }}
-              >
-                打包交给专家
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHandoffPrompt(null)}>
-                收起
-              </button>
-            </div>
-          </div>
-        )}
-
-        {statsRes.state === 'failed' && (
-          <FailureState kind={statsRes.kind} what="总览统计" onRetry={reloadStats} variant="bar" />
-        )}
-
-        <DataLineageBar lineage={stats?.data_lineage} />
-
-        {/* Role-Specific 4-Tile KPI Pulse */}
-        {renderRoleKpiGrid()}
-
-        {/* Optional Financial Loss / Ads-Pain Callouts (only when real tables are connected) */}
-        {!firstUse && isBossRole && stats?.financial_loss && (
-          <div
-            className="card-subtle row-between"
-            role="region"
-            aria-label="退货与质保直接损失估算"
-            data-testid="overview-financial-loss"
-            style={{ padding: '10px 14px', gap: 8, border: '1px solid var(--signal-stale-border)', background: 'var(--signal-stale-bg)' }}
-          >
-            <div className="row" style={{ gap: 8 }}>
-              <span className="badge badge-warning">经营损失估算</span>
-              <strong className="mono" style={{ fontSize: 'var(--text-sm)', color: 'var(--status-danger)' }}>
-                {stats.financial_loss.currency}{' '}
-                {stats.financial_loss.estimated_total_loss.toLocaleString('en-US', {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </strong>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                {stats.financial_loss.formula_note}
-              </span>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() =>
-                onNavigate(
-                  buildRouteWithContext(primaryProductId ? `/products/${primaryProductId}` : '/products', filters)
-                )
-              }
-            >
-              单品成本明细 →
-            </button>
-          </div>
-        )}
-
-        {!firstUse && isOpsRole && stats?.ads_pain_cross?.available && stats.ads_pain_cross.leak_terms.length > 0 && (
-          <div
-            className="card-subtle row-between"
-            role="region"
-            aria-label="广告搜索词漏斗预警"
-            data-testid="overview-ads-pain-callout"
-            style={{ padding: '10px 14px', gap: 8, border: '1px solid var(--border-steel-subtle)', background: 'var(--primary-soft)' }}
-          >
-            <div className="row" style={{ gap: 8 }}>
-              <span className="badge badge-info">广告×口碑交叉诊断</span>
-              <strong style={{ fontSize: 'var(--text-xs)' }}>
-                发现 {stats.ads_pain_cross.leak_terms.length} 个高花费低转化预警词关联高频差评
-              </strong>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() =>
-                onNavigate(
-                  buildRouteWithContext(
-                    primaryProductId ? `/products/${primaryProductId}` : '/products',
-                    filters,
-                    { tab: '卖点与竞品对比' }
-                  )
-                )
-              }
-            >
-              查看广告词对照 →
-            </button>
-          </div>
-        )}
-
-        {!firstUse && stats && stats.total_voices === 0 && hasActiveContextFilters(filters) && (
-          <StateView
-            kind="empty"
-            variant="inline"
-            title="当前筛选范围内暂无符合条件的评价"
-            message="当前筛选组合命中 0 条样本，可放宽时间窗、站点或渠道条件查看完整结论。"
-            actionLabel="一键重置筛选"
-            onAction={() => {
-              setSelectedOwnProductId('');
-              setFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
-            }}
-          />
-        )}
-
-        {firstUse && stats && (
-          <section className="stack-md" aria-label="开始使用">
-            <StateView
-              kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
-              tag={setupStage === 'collecting' ? '收集中' : '未接入'}
-              title={setupStage === 'collecting' ? '正在收集第一批评论' : '还没有接入你的商品数据'}
-              message={
-                setupStage === 'collecting'
-                  ? `已监测 ${stats.monitored_products_count} 个商品${
-                      stats.connected_sources_count ? `，已连接 ${stats.connected_sources_count} 个数据源` : ''
-                    }。评论到齐后，这里自动显示结论，通常需要 5–8 分钟。你可以先关掉页面。`
-                  : '贴 1 个商品链接就能开始。接入前这里不显示任何数字，也不会扣费。'
-              }
-              actionLabel={setupStage === 'collecting' ? '查看建档进度' : '贴商品链接开始'}
-              onAction={() => onNavigate('/onboarding')}
-              secondaryLabel={setupStage === 'collecting' ? '连接更多数据源' : '先连接店铺'}
-              onSecondary={() => onNavigate('/connectors')}
+        <div
+          className="overview-filter-card"
+          role="region"
+          aria-label="视角与数据范围筛选"
+          data-testid="unified-context-bar"
+          data-context-bar="v2"
+        >
+          <div className="overview-filter-row1">
+            <SageSegmentedControl
+              options={ROLE_SEGMENT_OPTIONS}
+              value={role}
+              onChange={switchRole}
+              ariaLabel="角色视角切换"
+              dataTestId="global-role-switcher"
             />
-            <div className="card stack-sm">
-              <h2 className="section-title">接入后这里会显示什么</h2>
-              <ol className="first-use-steps">
-                <li>贴 1 个商品链接（Amazon、Shopify 或 Walmart）。系统自动配 3 个竞品，你可以更换。</li>
-                <li>连接店铺（可选）。连上后可以看退货原因、买家消息和客服工单。</li>
-                <li>首批结论出来后，这里自动显示「现在要你处理」和「值得抓住的机会」，安全问题始终排在最前。</li>
-              </ol>
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  aria-expanded={showSample}
-                  onClick={() => setShowSample((v) => !v)}
-                >
-                  {showSample ? '收起示例总览' : '先看示例总览'}
-                </button>
-              </div>
+            <span className="overview-filter-vsep" aria-hidden="true" />
+            <div className="overview-filter-selects">
+              {showPerCardSkuBadge && ownProductsList.length > 1 && (
+                <SageSelect
+                  value={selectedOwnProductId}
+                  options={ownProductSelectOptions}
+                  onChange={setSelectedOwnProductId}
+                  ariaLabel="按本品筛选"
+                />
+              )}
+              <SageSelect
+                value={filters.window_days ? String(filters.window_days) : ''}
+                options={TIME_WINDOW_OPTIONS}
+                onChange={(val) =>
+                  setFilters({
+                    ...filters,
+                    window_days: val ? Number(val) : null,
+                  })
+                }
+                ariaLabel="按时间窗筛选"
+              />
+              <SageSelect
+                value={filters.country ?? ''}
+                options={countrySelectOptions}
+                onChange={(val) => setFilters({ ...filters, country: val || null })}
+                ariaLabel="按站点筛选"
+              />
+              <SageSelect
+                value={filters.source_domain ?? ''}
+                options={sourceSelectOptions}
+                onChange={(val) => setFilters({ ...filters, source_domain: val || null })}
+                ariaLabel="按数据渠道筛选"
+              />
             </div>
-            {showSample && (
-              <div className="card-subtle row-between" role="note" style={{ gap: 8, padding: 12 }}>
-                <div className="row" style={{ gap: 8 }}>
-                  <span className="sample-note">示例数据</span>
-                  <span style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
-                    下面是示例商家「暖芽母婴」的总览，只用来展示接入后的样子，不是你的店铺数据。
-                  </span>
-                </div>
-                <div className="segmented" role="group" aria-label="角色视角切换">
-                  {ROLES.map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      aria-pressed={role === r}
-                      className={`segmented-btn ${role === r ? 'active' : ''}`}
-                      onClick={() => switchRole(r)}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
+          </div>
 
-        {/* Main 2-Column Decision Flow (Wireframe 01) */}
-        {(!firstUse || showSample) && (
-          <div className="overview-two-col">
-            <div className="stack-md">
-              {isBrandRole ? (
-                <>
-                  {safetyItems.length > 0 && (
-                    <section data-section="p0-pin" aria-label="P0 安全红线置顶">
-                      <div className="overview-sec-head">
-                        <h2 className="section-title" id="p0-pin-heading" tabIndex={-1}>
-                          <span>P0 安全红线置顶</span>
-                          <span className="badge badge-danger">{safetyItems.length} 项高危</span>
-                        </h2>
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>P0 固定置顶</span>
-                      </div>
-                      <div className="stack-sm">{safetyItems.map(renderRiskRow)}</div>
-                    </section>
+          <div className="overview-filter-row2">
+            <div className="overview-filter-row2-left">
+              <SageCheckbox
+                className="slice-vine-toggle"
+                checked={excludeVine}
+                onChange={(checked) => setFilters({ ...filters, include_vine: !checked })}
+                ariaLabel="排除 Vine 赠品评价"
+                title={vineTooltip}
+                highlighted={isOpsRole}
+                label={vineLabelText}
+              />
+              {hasActiveContextFilters(filters) && (
+                <div className="overview-filter-active-group">
+                  {activeFilterHitSummary && (
+                    <SageBadge variant="verified" data-testid="slice-hit-summary">
+                      {activeFilterHitSummary}
+                    </SageBadge>
                   )}
-                  {opportunityColumn}
-                </>
-              ) : (
-                urgentColumn
+                  <SageButton variant="ghost" size="sm" onClick={resetAllFilters}>
+                    重置筛选
+                  </SageButton>
+                </div>
               )}
             </div>
 
-            <aside aria-label={isBrandRole ? '品牌口碑减分项与口碑效果回看' : '值得抓住的机会与口碑效果回看'}>
-              {isBrandRole ? urgentColumn : opportunityColumn}
-              {effectCompactCard}
-            </aside>
+            <div className="overview-filter-row2-right">
+              {freshnessSyncedMsg ? (
+                <SageBadge variant="verified" role="status" data-testid="freshness-synced-bar" title={freshnessSyncedMsg}>
+                  已同步 · 刚刚更新
+                </SageBadge>
+              ) : freshnessInfo.isStale ? (
+                <div
+                  className="overview-stale-strip"
+                  data-state="stale"
+                  role="status"
+                  title={`数据过期：${freshnessInfo.staleNames || '已连接数据源'}更新于 ${freshnessInfo.staleAgeText}`}
+                >
+                  <span>
+                    数据过期：{freshnessInfo.staleNames ? `${freshnessInfo.staleNames} ` : ''}
+                    {freshnessInfo.staleAgeText}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <SageButton
+                    variant="inline-link"
+                    tone="amber"
+                    disabled={syncingFreshness}
+                    onClick={() => void handleRefresh()}
+                  >
+                    {syncingFreshness ? '同步中…' : '立即更新（不扣费）'}
+                  </SageButton>
+                </div>
+              ) : null}
+
+              {stats?.extended_scenarios && (
+                <SageButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onNavigate('/connectors?tab=extended')}
+                  title="物流、售前问答与 AI 搜索可见度扩展能力入口"
+                >
+                  扩展能力 {extendedLiveCount}/3
+                </SageButton>
+              )}
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {handoffPrompt && (
+        <div className="handoff-notice">
+          <div>
+            <div style={{ fontWeight: 700, color: 'var(--sage-steel-deep)', marginBottom: 4 }}>
+              检测到执行/撰写需求：「{handoffPrompt}」
+            </div>
+            <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--foreground-secondary)' }}>
+              客户声音工作台专注查数、原话核验与效果回看，不直接起草文案或对外发送。你可以将相关原话与指标一键打包交给{' '}
+              <strong>Sage App 的专家</strong> 完成撰写与审批。
+            </p>
+          </div>
+          <div className="row" style={{ flexShrink: 0, gap: 8 }}>
+            <SageButton
+              variant="primary"
+              size="sm"
+              onClick={async () => {
+                const prompt = handoffPrompt;
+                setHandoffPrompt(null);
+                if (!primaryProductId) {
+                  onToast('当前工作区还没有监测商品，请先添加商品后再交给专家。');
+                  return;
+                }
+                const result = await postActionHandoff({
+                  product_id: primaryProductId,
+                  title: prompt,
+                  severity: 'P2',
+                  item_type: 'action',
+                });
+                if (result.live && result.data) setHandoffCount((n) => n + 1);
+                onToast(
+                  result.live && result.data
+                    ? `已打包交给专家，当前状态：${result.data.status_cn}。请在 Sage App 中继续起草。`
+                    : failureToastMessage(result.kind, '本次未能交给专家。', '请稍后重试。')
+                );
+              }}
+            >
+              打包交给专家
+            </SageButton>
+            <SageButton variant="ghost" size="sm" onClick={() => setHandoffPrompt(null)}>
+              收起
+            </SageButton>
+          </div>
+        </div>
+      )}
+
+      {statsRes.state === 'failed' && (
+        <FailureState kind={statsRes.kind} what="总览统计" onRetry={reloadStats} variant="bar" />
+      )}
+
+      {stats?.data_lineage && <DataLineageBar lineage={stats.data_lineage} />}
+
+      {/* 第 3 层：角色专属 4 卡 KPI 指标网格（≥1024px 四列 / <1024px 紧凑 2×2） */}
+      {renderRoleKpiGrid()}
+
+      {/* Optional Financial Loss / Ads-Pain Callouts (only when real tables are connected) */}
+      {!firstUse && isBossRole && stats?.financial_loss && (
+        <div
+          className="overview-callout-card"
+          role="region"
+          aria-label="退货与质保直接损失估算"
+          data-testid="overview-financial-loss"
+        >
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <SageBadge variant="amber">经营损失估算</SageBadge>
+            <strong className="mono" style={{ fontSize: 'var(--text-sm)', color: 'var(--signal-risk)' }}>
+              {stats.financial_loss.currency}{' '}
+              {stats.financial_loss.estimated_total_loss.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </strong>
+            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--foreground-secondary)' }}>
+              {stats.financial_loss.formula_note}
+            </span>
+          </div>
+          <SageButton
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              onNavigate(
+                buildRouteWithContext(primaryProductId ? `/products/${primaryProductId}` : '/products', filters)
+              )
+            }
+          >
+            单品成本明细 →
+          </SageButton>
+        </div>
+      )}
+
+      {!firstUse && isOpsRole && stats?.ads_pain_cross?.available && stats.ads_pain_cross.leak_terms.length > 0 && (
+        <div
+          className="overview-callout-card"
+          role="region"
+          aria-label="广告搜索词漏斗预警"
+          data-testid="overview-ads-pain-callout"
+        >
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <SageBadge variant="verified">广告×口碑交叉诊断</SageBadge>
+            <strong style={{ fontSize: 'var(--text-xs)' }}>
+              发现 {stats.ads_pain_cross.leak_terms.length} 个高花费低转化预警词关联高频差评
+            </strong>
+          </div>
+          <SageButton
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              onNavigate(
+                buildRouteWithContext(
+                  primaryProductId ? `/products/${primaryProductId}` : '/products',
+                  filters,
+                  { tab: '卖点与竞品对比' }
+                )
+              )
+            }
+          >
+            查看广告词对照 →
+          </SageButton>
+        </div>
+      )}
+
+      {!firstUse && stats && stats.total_voices === 0 && hasActiveContextFilters(filters) && (
+        <StateView
+          kind="empty"
+          variant="inline"
+          title="当前筛选范围内暂无符合条件的评价"
+          message="当前筛选组合命中 0 条样本，可放宽时间窗、站点或渠道条件查看完整结论。"
+          actionLabel="一键重置筛选"
+          onAction={resetAllFilters}
+        />
+      )}
+
+      {firstUse && stats && (
+        <section className="overview-cards-stack" aria-label="开始使用">
+          <StateView
+            kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
+            tag={setupStage === 'collecting' ? '收集中' : '未接入'}
+            title={setupStage === 'collecting' ? '正在收集第一批评论' : '还没有接入你的商品数据'}
+            message={
+              setupStage === 'collecting'
+                ? `已监测 ${stats.monitored_products_count} 个商品${
+                    stats.connected_sources_count ? `，已连接 ${stats.connected_sources_count} 个数据源` : ''
+                  }。评论到齐后，这里自动显示结论，通常需要 5–8 分钟。你可以先关掉页面。`
+                : '贴 1 个商品链接就能开始。接入前这里不显示任何数字，也不会扣费。'
+            }
+            actionLabel={setupStage === 'collecting' ? '查看建档进度' : '贴商品链接开始'}
+            onAction={() => onNavigate('/onboarding')}
+            secondaryLabel={setupStage === 'collecting' ? '连接更多数据源' : '先连接店铺'}
+            onSecondary={() => onNavigate('/connectors')}
+          />
+          <div className="overview-effect-card overview-cards-stack">
+            <h2 className="section-title">接入后这里会显示什么</h2>
+            <ol className="first-use-steps">
+              <li>贴 1 个商品链接（Amazon、Shopify 或 Walmart）。系统自动配 3 个竞品，你可以更换。</li>
+              <li>连接店铺（可选）。连上后可以看退货原因、买家消息和客服工单。</li>
+              <li>首批结论出来后，这里自动显示「现在要你处理」和「值得抓住的机会」，安全问题始终排在最前。</li>
+            </ol>
+            <div>
+              <SageButton
+                variant="secondary"
+                size="sm"
+                aria-expanded={showSample}
+                onClick={() => setShowSample((v) => !v)}
+              >
+                {showSample ? '收起示例总览' : '先看示例总览'}
+              </SageButton>
+            </div>
+          </div>
+          {showSample && (
+            <div className="overview-filter-card row-between" role="note" style={{ gap: 12 }}>
+              <div className="row" style={{ gap: 8 }}>
+                <SageBadge variant="neutral">示例数据</SageBadge>
+                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--foreground-secondary)' }}>
+                  下面是示例商家「暖芽母婴」的总览，只用来展示接入后的样子，不是你的店铺数据。
+                </span>
+              </div>
+              <SageSegmentedControl
+                options={ROLE_SEGMENT_OPTIONS}
+                value={role}
+                onChange={switchRole}
+                ariaLabel="角色视角切换"
+              />
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 第 4–6 层：主区块呼吸序列（28px 区块间距 · 16px 卡片间距） */}
+      {(!firstUse || showSample) && (
+        <>
+          {isBrandRole ? (
+            <>
+              {safetyItems.length > 0 && (
+                <section className="overview-section" data-section="p0-pin" aria-label="P0 安全红线置顶">
+                  <div className="overview-sec-head">
+                    <h2 className="section-title" id="p0-pin-heading" tabIndex={-1}>
+                      <span>P0 安全红线置顶</span>
+                      <SageBadge variant="risk">{safetyItems.length} 项高危</SageBadge>
+                    </h2>
+                    <span className="overview-sec-note">P0 固定置顶</span>
+                  </div>
+                  <div className="overview-cards-stack">{safetyItems.map(renderRiskCard)}</div>
+                </section>
+              )}
+              {opportunitySection}
+              {urgentSection}
+            </>
+          ) : (
+            <>
+              {urgentSection}
+              {opportunitySection}
+            </>
+          )}
+          {effectReviewSection}
+        </>
+      )}
     </div>
   );
 };

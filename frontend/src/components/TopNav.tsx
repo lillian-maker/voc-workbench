@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { SageButton } from './ui/SageButton';
 
 export interface TopNavProps {
   currentPath: string;
@@ -15,12 +16,35 @@ const PRIMARY_NAV = [
   { label: '报告', path: '/reports' },
 ];
 
+function useCompactNav(breakpointPx = 1180): boolean {
+  const [compact, setCompact] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < breakpointPx : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const mq = window.matchMedia(`(max-width: ${breakpointPx - 1}px)`);
+    const update = () => setCompact(window.innerWidth < breakpointPx);
+    update();
+    mq.addEventListener('change', update);
+    window.addEventListener('resize', update);
+    return () => {
+      mq.removeEventListener('change', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [breakpointPx]);
+
+  return compact;
+}
+
 export const TopNav: React.FC<TopNavProps> = ({
   currentPath,
   onNavigate,
   onOpenConnectExpert,
   activeAuthCount,
 }) => {
+  const compact = useCompactNav(1180);
+
   const isNavActive = (path: string) => {
     if (path === '/workbench') return currentPath === '/workbench' || currentPath === '/';
     if (path === '/products') return currentPath === '/products' || currentPath.startsWith('/products/');
@@ -38,8 +62,8 @@ export const TopNav: React.FC<TopNavProps> = ({
             className="brand-ribbon-svg"
             aria-hidden="true"
             focusable="false"
-            width="24"
-            height="26"
+            width="22"
+            height="24"
             viewBox="0 0 128 168"
             fill="none"
           >
@@ -84,7 +108,9 @@ export const TopNav: React.FC<TopNavProps> = ({
               />
             </g>
           </svg>
-          <span className="brand-wordmark">Sage 客户声音工作台</span>
+          <span className="brand-wordmark">
+            {compact ? 'Sage 客户声音' : 'Sage 客户声音工作台'}
+          </span>
           <span className="sr-only">，回到总览</span>
         </button>
 
@@ -103,11 +129,13 @@ export const TopNav: React.FC<TopNavProps> = ({
         </nav>
 
         <div className="nav-actions">
-          <button
-            type="button"
-            className={`icon-link-btn ${currentPath === '/connectors' ? 'active' : ''}`}
+          <SageButton
+            variant="secondary"
+            size="sm"
+            className={`nav-connectors-btn ${currentPath === '/connectors' ? 'is-active' : ''}`}
             onClick={() => onNavigate('/connectors')}
             aria-current={currentPath === '/connectors' ? 'page' : undefined}
+            aria-label="数据源与设置"
           >
             <svg
               aria-hidden="true"
@@ -117,22 +145,22 @@ export const TopNav: React.FC<TopNavProps> = ({
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.8"
+              strokeWidth="1.75"
             >
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
-            <span>数据源与设置</span>
-          </button>
+            <span>{compact ? '数据源' : '数据源与设置'}</span>
+          </SageButton>
 
           <button
             type="button"
-            className="btn btn-status-pill"
+            className="btn-status-pill nav-expert-btn"
             onClick={onOpenConnectExpert}
             aria-haspopup="dialog"
           >
             <i className={`status-pill-dot ${authDotTone}`} aria-hidden="true" />
-            <span>Sage App 专家</span>
+            <span>{compact ? `专家 (${activeAuthCount})` : 'Sage App 专家'}</span>
             <span className="sr-only">，管理专家协作授权，当前已开启 {activeAuthCount} 项数据授权</span>
           </button>
         </div>

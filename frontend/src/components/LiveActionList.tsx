@@ -3,6 +3,7 @@ import { getActions } from '../api/client';
 import { useResource } from '../api/useResource';
 import { formatLocalDateTime } from '../data/format';
 import { FailureState, StateView } from './StateView';
+import { SageBadge } from './ui/SageBadge';
 
 const TYPE_CN: Record<string, string> = {
   risk: '风险处理',
@@ -65,17 +66,17 @@ export const LiveActionList: React.FC<Props> = ({
       <ul className="live-actions-list">
         {shown.map((a) => {
           const isRelapsed = Number(a.is_relapsed) === 1;
+          const sevVariant =
+            a.severity === 'P0' ? 'risk' : a.severity === 'P1' ? 'amber' : 'neutral';
           return (
             <li key={a.action_id} className={`live-action ${isRelapsed ? 'live-action-relapsed' : ''}`}>
               <div className="row-between" style={{ gap: 8 }}>
                 <div className="row" style={{ gap: 6 }}>
-                  <span className={`badge ${a.severity === 'P0' ? 'badge-danger' : a.severity === 'P1' ? 'badge-warning' : 'badge-neutral'}`}>
-                    {a.severity}
-                  </span>
+                  <SageBadge variant={sevVariant}>{a.severity}</SageBadge>
                   {isRelapsed ? (
-                    <span className="badge badge-danger">反弹重开</span>
+                    <SageBadge variant="risk">反弹重开</SageBadge>
                   ) : (
-                    <span className="badge badge-info">{a.status_cn}</span>
+                    <SageBadge variant="verified">{a.status_cn}</SageBadge>
                   )}
                 </div>
                 <span className="live-action-time">{formatTime(a.created_at)}</span>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { WORKBENCH_CONFIG } from '../config/workbenchConfig';
+import { SageButton } from './ui/SageButton';
 
 export interface ExpandableQuoteTextProps {
   text: string;
@@ -10,6 +11,8 @@ export interface ExpandableQuoteTextProps {
   className?: string;
   /** Wrap text in Chinese quotation marks when true. */
   quoted?: boolean;
+  /** Optional multilingual original quote shown above the Chinese translation in Product lens. */
+  originalText?: string | null;
 }
 
 /**
@@ -23,20 +26,30 @@ export const ExpandableQuoteText: React.FC<ExpandableQuoteTextProps> = ({
   collapseThreshold = WORKBENCH_CONFIG.quoteCollapseChars.compactRow,
   className = '',
   quoted = true,
+  originalText = null,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const cleaned = text.trim();
   if (!cleaned) return null;
-  const isLong = cleaned.length > collapseThreshold || cleaned.includes('\n');
+  const cleanedOrig = originalText && originalText.trim() && originalText.trim() !== cleaned ? originalText.trim() : null;
+  const isLong =
+    cleaned.length > collapseThreshold ||
+    cleaned.includes('\n') ||
+    Boolean(cleanedOrig && cleanedOrig.length > collapseThreshold);
   const displayText = quoted ? `“${cleaned}”` : cleaned;
   const clampClass = !expanded && isLong ? `quote-clamp-${lines}` : '';
 
   return (
     <div className={`expandable-quote-wrap ${className}`.trim()}>
+      {cleanedOrig && (
+        <span className={`expandable-quote-orig ${clampClass}`.trim()}>
+          “{cleanedOrig}”
+        </span>
+      )}
       <span className={`expandable-quote-text ${clampClass}`.trim()}>{displayText}</span>
       {isLong && (
-        <button
-          type="button"
+        <SageButton
+          variant="inline-link"
           className="expandable-quote-toggle"
           aria-expanded={expanded}
           onClick={(e) => {
@@ -45,7 +58,7 @@ export const ExpandableQuoteText: React.FC<ExpandableQuoteTextProps> = ({
           }}
         >
           {expanded ? '收起' : '展开全文'}
-        </button>
+        </SageButton>
       )}
     </div>
   );
