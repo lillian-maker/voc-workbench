@@ -129,7 +129,8 @@ export const ActionsPage: React.FC<Props> = ({
   const [overviewRes] = useResource(
     () => getOverview({ ...apiSlice, all: true }),
     [refreshVersion, localVersion, JSON.stringify(apiSlice)],
-    overviewKey
+    overviewKey,
+    { keepPreviousData: true }
   );
   const [actionsRes, reloadActions] = useResource(
     () => getActions(),

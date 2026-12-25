@@ -429,6 +429,11 @@ export const App: React.FC = () => {
   useEffect(() => {
     clearAnnouncements();
     window.scrollTo({ top: 0, behavior: 'auto' });
+    setToast((prev) => {
+      if (!prev || prev.actionId) return prev;
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+      return null;
+    });
     if (currentPath === '/workbench/new' || currentPath === '/query') {
       const hashQuery = window.location.hash.split('?')[1] ?? '';
       if (new URLSearchParams(hashQuery).get('template')) {

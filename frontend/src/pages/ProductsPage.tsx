@@ -1,5 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { BeforeAfterEffectChart, HorizontalBarChart } from '../components/Charts';
+const ProductCompareDrawer = React.lazy(() =>
+  import('../components/ProductCompareDrawer').then((m) => ({ default: m.ProductCompareDrawer }))
+);
 import { BuyerMindsetPanel } from '../components/BuyerMindsetPanel';
 import { hasActiveContextFilters } from '../components/ContextBar';
 import { DataLineageBar } from '../components/DataLineageBar';
@@ -197,6 +200,7 @@ export const ProductsPage: React.FC<Props> = ({
   const [linkedProductId, setLinkedProductId] = useState<string | null>(null);
   const [linkedSource, setLinkedSource] = useState<'scatter' | 'table' | null>(null);
   const [scatterZoomCore, setScatterZoomCore] = useState(false);
+  const [compareCompId, setCompareCompId] = useState<string | null>(null);
   const rankingWrapRef = useRef<HTMLDivElement | null>(null);
   const [rankingScroll, setRankingScroll] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
   const [showNpsCiManual, setShowNpsCiManual] = useState(false);
@@ -225,16 +229,19 @@ export const ProductsPage: React.FC<Props> = ({
     quoteKeyword,
     quoteSort,
   });
-  const [view, loadView] = useResource(
+  const [view, loadView, viewRefreshing] = useResource(
     () => getProducts(filters),
     [filtersKey, refreshVersion],
-    `/api/v1/workbench/products${buildSliceQuery(filters)}`
+    `/api/v1/workbench/products${buildSliceQuery(filters)}`,
+    { keepPreviousData: true }
   );
-  const [overviewRes] = useResource(
+  const [overviewRes, , overviewRefreshing] = useResource(
     () => getOverview({ ...filters, all: true }),
     [filtersKey, refreshVersion],
-    `/api/v1/workbench/overview${buildSliceQuery({ ...filters, all: true })}`
+    `/api/v1/workbench/overview${buildSliceQuery({ ...filters, all: true })}`,
+    { keepPreviousData: true }
   );
+  const isSliceRefreshing = viewRefreshing || overviewRefreshing;
   const detailQuery = productId
     ? {
         ...filters,
@@ -269,6 +276,20 @@ export const ProductsPage: React.FC<Props> = ({
         : [],
     [overviewRes]
   );
+
+  // Clear compare drawer on filter reset or empty-slice transition without violating hook ordering
+  const viewTotalSamples =
+    view.state === 'ready'
+      ? [...(view.data.own_products ?? []), ...(view.data.competitor_products ?? [])].reduce(
+          (acc, item) => acc + (item.samples ?? 0),
+          0
+        )
+      : -1;
+  useEffect(() => {
+    if (viewTotalSamples === 0 && hasActiveContextFilters(filters) && compareCompId) {
+      setCompareCompId(null);
+    }
+  }, [viewTotalSamples, filters, compareCompId]);
 
   // Sync inherited filters whenever hash query params change (fallback only when uncontrolled)
   useEffect(() => {
@@ -338,6 +359,7 @@ export const ProductsPage: React.FC<Props> = ({
     setQuotePage(1);
     setShowNpsCiManual(false);
     setIssuePage(1);
+    setCompareCompId(null);
     if (productId) {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
@@ -2979,8 +3001,13 @@ export const ProductsPage: React.FC<Props> = ({
 
   const isZeroHitEmpty = totalSamplesInSlice === 0 && hasActiveContextFilters(filters);
 
+  const compareCompetitor = compareCompId
+    ? competitorProductsList.find((c) => c.product_id === compareCompId) ?? null
+    : null;
+
   return (
     <div className="os-subpage-shell">
+      {isSliceRefreshing && <div className="os-refresh-bar" data-testid="slice-refresh-bar" aria-hidden="true" />}
       {/* Executive Verdict Header */}
       <div className="os-verdict-spine os-verdict-spine--compact" data-testid="page-header-compact">
         <div className="os-verdict-main">
@@ -3503,8 +3530,8 @@ export const ProductsPage: React.FC<Props> = ({
                           估算 NPS{sortIndicator('nps_estimate')}
                         </button>
                       </th>
-                      <th>首要关注</th>
-                      <th className="col-action" style={{ width: 88 }}>操作</th>
+                      <th style={{ minWidth: 196 }}>首要关注</th>
+                      <th className="col-action" style={{ width: 144 }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3566,7 +3593,7 @@ export const ProductsPage: React.FC<Props> = ({
                             {p.public_review_countable_samples ?? p.countable_samples ?? p.samples}
                           </td>
                           <td className="mono num">{fmtNps(p.nps_estimate)}</td>
-                          <td style={{ minWidth: 208, fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>
+                          <td style={{ minWidth: 196, fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>
                             {p.safety_alerts > 0 && (
                               <span className="badge badge-danger" style={{ fontSize: 'var(--text-xs)', marginRight: 6, whiteSpace: 'nowrap' }}>
                                 安全预警 {p.safety_alerts}
@@ -3579,13 +3606,38 @@ export const ProductsPage: React.FC<Props> = ({
                             </span>
                           </td>
                           <td className="col-action">
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => onNavigate(buildRouteWithContext(`/products/${p.product_id}`, filters))}
-                            >
-                              详情<span className="sr-only">：{p.title}</span> <span aria-hidden="true">→</span>
-                            </button>
+                            <div className="os-ranking-actions">
+                              {p.is_own ? (
+                                topCompItem && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm os-compare-row-btn"
+                                    data-testid="compare-own-vs-top-btn"
+                                    onClick={() => setCompareCompId(topCompItem.product_id)}
+                                  >
+                                    对比 #1
+                                  </button>
+                                )
+                              ) : (
+                                ownProd && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-ghost btn-sm os-compare-row-btn"
+                                    data-testid={`compare-btn-${p.product_id}`}
+                                    onClick={() => setCompareCompId(p.product_id)}
+                                  >
+                                    对比
+                                  </button>
+                                )
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-sm os-detail-row-btn"
+                                onClick={() => onNavigate(buildRouteWithContext(`/products/${p.product_id}`, filters))}
+                              >
+                                详情<span className="sr-only">：{p.title}</span> <span aria-hidden="true">→</span>
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -3990,6 +4042,25 @@ export const ProductsPage: React.FC<Props> = ({
         )}
       </div>
 
+      {compareCompetitor && ownProd && (
+        <Suspense fallback={null}>
+          <ProductCompareDrawer
+            ownProduct={ownProd}
+            competitor={compareCompetitor}
+            allCompetitors={competitorProductsList}
+            rankMap={rankMap}
+            dimensions={v.matrix.dimensions}
+            rows={v.matrix.rows}
+            onChangeCompetitor={(pid) => setCompareCompId(pid)}
+            onOpenCompetitorDetail={(pid) => {
+              setCompareCompId(null);
+              onNavigate(buildRouteWithContext(`/products/${pid}`, filters));
+            }}
+            onOpenDimensionAction={(dim, preferOpp) => openDrawerForDimension(dim, preferOpp)}
+            onClose={() => setCompareCompId(null)}
+          />
+        </Suspense>
+      )}
       {cellModal && (
         <Dialog onClose={() => setCellModal(null)} labelledBy="cell-modal-title">
           <div className="drawer-header">

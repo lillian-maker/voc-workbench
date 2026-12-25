@@ -381,7 +381,8 @@ export const ReportsPage: React.FC<Props> = ({
   const [overviewRes] = useResource(
     () => getOverview({ ...apiSlice, all: true }),
     [refreshVersion, JSON.stringify(apiSlice)],
-    overviewKey
+    overviewKey,
+    { keepPreviousData: true }
   );
 
   useEffect(() => {

@@ -494,16 +494,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const filterSig = JSON.stringify(apiSlice);
   const prevFilterSigRef = useRef<string>(filterSig);
 
-  const [overviewRes, reloadOverview] = useResource(
+  const [overviewRes, reloadOverview, overviewRefreshing] = useResource(
     () => getOverview({ ...apiSlice, all: true }),
     [refreshVersion, JSON.stringify(apiSlice)],
-    `/api/v1/workbench/overview${buildSliceQuery({ ...apiSlice, all: true })}`
+    `/api/v1/workbench/overview${buildSliceQuery({ ...apiSlice, all: true })}`,
+    { keepPreviousData: true }
   );
-  const [productsRes] = useResource(
+  const [productsRes, , productsRefreshing] = useResource(
     () => getProducts(apiSlice),
     [refreshVersion, JSON.stringify(apiSlice)],
-    `/api/v1/workbench/products${buildSliceQuery(apiSlice)}`
+    `/api/v1/workbench/products${buildSliceQuery(apiSlice)}`,
+    { keepPreviousData: true }
   );
+  const isSliceRefreshing = overviewRefreshing || productsRefreshing;
   const [actionsRes] = useResource(
     () => getActions(),
     [refreshVersion],
@@ -998,6 +1001,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   return (
     <div className="os-overview-shell" data-testid="overview-decision-os">
+      {isSliceRefreshing && <div className="os-refresh-bar" data-testid="slice-refresh-bar" aria-hidden="true" />}
       {/* L1 Executive Verdict Spine — Global Macro Strip -> Focused Single-Point */}
       <section className="os-verdict-spine" aria-label="态势诊断头">
         <div className="os-verdict-top-row">
