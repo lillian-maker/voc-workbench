@@ -3,9 +3,10 @@
 Permanent Consolidated Regression Suite for Sage Customer Voice Workbench.
 
 Covers:
-  1. Horizontal overflow gate across 1024x768, 1280x800, 1440x900 on all 8 routes:
+  1. Horizontal overflow gate across 1024x768, 1280x800, 1440x900 on all 11 routes:
      /workbench, /products, /products?section=compare, /products?section=simulator,
-     /query, /actions, /reports, /reports?view=present
+     /products/prod_own_bs03, /query, /actions, /reports, /reports?view=present,
+     /onboarding, /sources
   2. Sprint 4 Item 3: TopNav SKU & Competitor Quick Switcher (BS03 + 10 competitors + .os-prod-avatar -> 1v1 jump)
   3. Sprint 4 Item 2: QueryPage Self-Serve Bench (slice metrics, ! hover popover, competitor 1v1 CTA)
   4. Sprint 4 Item 1: ActionsPage Closure Loop (task switcher, MetricHint, notes display)
@@ -17,7 +18,12 @@ Covers:
      - Products default: hero-open-simulator-btn, .os-prod-avatar in ranking table, first-screen rows visible
      - Products 1v1: compare-vs-hero with avatars & VS tug bar
      - Products simulator: star-lift-simulator lever toggling updates star/health/rank + overtaken chips -> 1v1 jump
-  8. Global hygiene: 0 console errors, 0 page errors, 0 HTTP >= 400
+  8. Sprint 6 Full-Site Commercial Polish:
+     - Item 1: /products/prod_own_bs03 header star threshold, simulator jump, 5 tabs kpi-pulse-tile <= 96px, Tab 5 用户心智 scene draft CTA + quote badges
+     - Item 2: /reports & /reports?view=present 4-cell Executive Commercial Summary Strip with zero overflow
+     - Item 3: /onboarding 1-click sample Amazon parse preview + .os-prod-avatar; /sources health strip with real channel counts
+     - Item 4: SageSelect 5-row integer menuHeight <= 286px (0 overlaps, 0 overflows) & StarLiftSimulator distinct lever badges
+  9. Global hygiene: 0 console errors, 0 page errors, 0 HTTP >= 400
 """
 
 from __future__ import annotations
@@ -48,10 +54,13 @@ MAIN_ROUTES = [
     ("products", "/#/products", '[data-testid="products-health-ranking-table"]'),
     ("products_compare", "/#/products?section=compare", '[data-testid="products-compare-panel"]'),
     ("products_simulator", "/#/products?section=simulator", '[data-testid="star-lift-simulator"]'),
+    ("product_detail", "/#/products/prod_own_bs03", '[data-testid="detail-star-threshold"]'),
     ("query", "/#/query", '[data-testid="query-filter-section"]'),
     ("actions", "/#/actions", '[data-testid="actions-telemetry-strip"]'),
     ("reports", "/#/reports", '[data-testid="report-present-btn"], [data-testid="report-template-workspace"]'),
     ("reports_present", "/#/reports?view=present", '[data-testid="report-present-bar"]'),
+    ("onboarding", "/#/onboarding", '[data-testid="onboarding-page"]'),
+    ("sources", "/#/sources", '[data-testid="sources-health-strip"]'),
 ]
 
 
@@ -217,14 +226,14 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                     )
 
             runner.record(
-                f"[{tag}] Horizontal overflow gate (8 routes, sw <= iw+1)",
+                f"[{tag}] Horizontal overflow gate ({len(MAIN_ROUTES)} routes, sw <= iw+1)",
                 len(overflow_issues) == 0,
                 json.dumps(route_summary, ensure_ascii=False)
                 if not overflow_issues
                 else f"OVERFLOW: {overflow_issues}",
             )
             runner.record(
-                f"[{tag}] TopNav single-row & <=76px height (7 non-present routes)",
+                f"[{tag}] TopNav single-row & <=76px height ({len(MAIN_ROUTES) - 1} non-present routes)",
                 len(topnav_issues) == 0,
                 "all single-row <=76px" if not topnav_issues else f"ISSUES: {topnav_issues}",
             )
@@ -617,6 +626,243 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             len(c5_err) == 0 and len(p5_err) == 0 and len(h5_err) == 0,
             f"console={len(c5_err)}, page={len(p5_err)}, http={len(h5_err)}"
             + (f" | {c5_err[:2]} {p5_err[:2]} {h5_err[:2]}" if (c5_err or p5_err or h5_err) else ""),
+        )
+
+        # ────────────────────────────────────────────────────────────────────
+        # PHASE 4: Sprint 6 Full-Site Polish & Remaining Views Suite (1440x900)
+        # ────────────────────────────────────────────────────────────────────
+        c6_err: list[str] = []
+        p6_err: list[str] = []
+        h6_err: list[str] = []
+        page5.on("console", lambda m: c6_err.append(m.text) if m.type == "error" else None)
+        page5.on("pageerror", lambda e: p6_err.append(str(e)))
+        page5.on(
+            "response",
+            lambda r: h6_err.append(f"{r.status} {r.request.method} {r.url}")
+            if r.status >= 400
+            else None,
+        )
+
+        # 4A. Sprint 6 Item 1: Single-product detail (/products/prod_own_bs03) & Tab 5 用户心智
+        page5.goto(f"{base_url}/#/products/prod_own_bs03", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="detail-star-threshold"]', timeout=15000)
+        page5.wait_for_timeout(300)
+
+        star_pill_visible = page5.locator('[data-testid="detail-star-threshold"]').is_visible()
+        tabs_loc = page5.locator('[role="tablist"][aria-label="单品分析维度"] [role="tab"]')
+        tab_count = tabs_loc.count()
+        tab_kpi_heights: dict[str, list[float]] = {}
+        max_kpi_h = 0.0
+        for ti in range(tab_count):
+            tbtn = tabs_loc.nth(ti)
+            tname = tbtn.inner_text().strip()
+            tbtn.click()
+            page5.wait_for_timeout(260)
+            hs = page5.evaluate(
+                """() => Array.from(document.querySelectorAll('.kpi-pulse-tile'))
+                    .map(el => Math.round(el.getBoundingClientRect().height * 10) / 10)
+                    .filter(h => h > 0)"""
+            )
+            tab_kpi_heights[tname] = hs
+            if hs:
+                max_kpi_h = max(max_kpi_h, max(hs))
+
+        # Test detail-open-simulator-btn navigation
+        page5.locator('[data-testid="detail-open-simulator-btn"]').click()
+        page5.wait_for_selector('[data-testid="star-lift-simulator"]', timeout=10000)
+        page5.wait_for_timeout(250)
+        detail_sim_hash = page5.evaluate("() => window.location.hash")
+        detail_sim_ok = "section=simulator" in detail_sim_hash
+
+        # Navigate directly to ?tab=mindset and capture screenshot
+        page5.goto(f"{base_url}/#/products/prod_own_bs03?tab=mindset", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="mindset-scene-draft-btn"]', timeout=15000)
+        page5.wait_for_timeout(350)
+        mindset_check = page5.evaluate(
+            """() => {
+                const activeTab = document.querySelector('[role="tablist"][aria-label="单品分析维度"] [role="tab"][aria-selected="true"]');
+                const draftBtn = document.querySelector('[data-testid="mindset-scene-draft-btn"]');
+                const chBadges = document.querySelectorAll('.mindset-quote-card .os-quote-channel-badge').length;
+                const starBadges = document.querySelectorAll('.mindset-quote-card .os-quote-star-badge').length;
+                const starPill = document.querySelector('[data-testid="detail-star-threshold"]');
+                const simBtn = document.querySelector('[data-testid="detail-open-simulator-btn"]');
+                return {
+                    activeTabText: activeTab ? activeTab.textContent.trim() : '',
+                    draftBtnVisible: !!(draftBtn && draftBtn.getBoundingClientRect().height > 0),
+                    chBadges,
+                    starBadges,
+                    hasHeaderPill: !!starPill,
+                    hasSimBtn: !!simBtn,
+                };
+            }"""
+        )
+        page5.screenshot(path=str(shot_dir / "sprint6_product_detail_mindset.png"), full_page=True)
+
+        runner.record(
+            "Sprint 6 Item 1 — Product Detail header + simulator jump + 5 tabs (.kpi-pulse-tile <= 96px) + Tab 5 用户心智",
+            star_pill_visible
+            and tab_count == 5
+            and max_kpi_h <= 96.0
+            and detail_sim_ok
+            and mindset_check["activeTabText"] == "用户心智"
+            and mindset_check["draftBtnVisible"]
+            and mindset_check["chBadges"] >= 1
+            and mindset_check["starBadges"] >= 1,
+            f"tabs={tab_count}, maxKpiH={max_kpi_h}, simHash={detail_sim_hash}, mindset={json.dumps(mindset_check, ensure_ascii=False)}",
+        )
+
+        # 4B. Sprint 6 Item 2: Reports & ?view=present 4-cell Executive Commercial Summary Strip
+        page5.goto(f"{base_url}/#/reports", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="report-exec-strip"]', timeout=15000)
+        page5.wait_for_timeout(300)
+        rpt_normal = page5.evaluate(
+            """() => {
+                const strip = document.querySelector('[data-testid="report-exec-strip"]');
+                const cells = strip ? strip.querySelectorAll('.report-exec-cell').length : 0;
+                const sw = document.documentElement.scrollWidth;
+                const iw = window.innerWidth;
+                return { cells, okOverflow: sw <= iw + 1, sw, iw };
+            }"""
+        )
+
+        page5.goto(f"{base_url}/#/reports?view=present", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="report-exec-strip"]', timeout=15000)
+        page5.wait_for_timeout(350)
+        rpt_present = page5.evaluate(
+            """() => {
+                const strip = document.querySelector('[data-testid="report-exec-strip"]');
+                const cells = strip ? strip.querySelectorAll('.report-exec-cell').length : 0;
+                const sw = document.documentElement.scrollWidth;
+                const iw = window.innerWidth;
+                return { cells, okOverflow: sw <= iw + 1, sw, iw };
+            }"""
+        )
+        page5.screenshot(path=str(shot_dir / "sprint6_report_exec_present.png"), full_page=False)
+
+        runner.record(
+            "Sprint 6 Item 2 — Reports & ?view=present 4-cell report-exec-strip (zero overflow)",
+            rpt_normal["cells"] == 4
+            and rpt_normal["okOverflow"]
+            and rpt_present["cells"] == 4
+            and rpt_present["okOverflow"],
+            f"normal={json.dumps(rpt_normal)}, present={json.dumps(rpt_present)}",
+        )
+
+        # 4C. Sprint 6 Item 3: Onboarding 1-click sample Amazon parse & Sources Health Strip
+        page5.goto(f"{base_url}/#/onboarding", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="onboarding-sample-amazon"]', timeout=15000)
+        page5.wait_for_timeout(300)
+        page5.locator('[data-testid="onboarding-sample-amazon"]').click()
+        page5.wait_for_selector('[data-testid="onboarding-parsed-preview"]', timeout=10000)
+        page5.wait_for_timeout(350)
+        onb_check = page5.evaluate(
+            """() => {
+                const preview = document.querySelector('[data-testid="onboarding-parsed-preview"]');
+                const avatars = preview ? preview.querySelectorAll('.os-prod-avatar').length : 0;
+                const text = preview ? preview.innerText.trim() : '';
+                return { visible: !!preview, avatars, textSample: text.slice(0, 60) };
+            }"""
+        )
+        page5.screenshot(path=str(shot_dir / "sprint6_onboarding_parsed.png"), full_page=False)
+
+        page5.goto(f"{base_url}/#/sources", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="sources-health-strip"]', timeout=15000)
+        page5.wait_for_timeout(350)
+        src_check = page5.evaluate(
+            """() => {
+                const strip = document.querySelector('[data-testid="sources-health-strip"]');
+                const vals = strip ? Array.from(strip.querySelectorAll('.sources-health-val')).map(el => el.innerText.trim()) : [];
+                const hasDigits = vals.some(v => /\\d/.test(v));
+                return { visible: !!strip, valCount: vals.length, vals, hasDigits };
+            }"""
+        )
+        page5.screenshot(path=str(shot_dir / "sprint6_sources_health_strip.png"), full_page=False)
+
+        runner.record(
+            "Sprint 6 Item 3 — Onboarding 1-click Amazon parse (.os-prod-avatar) & Sources health strip",
+            onb_check["visible"]
+            and onb_check["avatars"] >= 1
+            and src_check["visible"]
+            and src_check["valCount"] >= 3
+            and src_check["hasDigits"],
+            f"onboarding={json.dumps(onb_check, ensure_ascii=False)}, sources={json.dumps(src_check, ensure_ascii=False)}",
+        )
+
+        # 4D. Sprint 6 Item 4: SageSelect 5-row integer menuHeight <= 286px & StarLiftSimulator distinct lever badges
+        page5.goto(f"{base_url}/#/products?section=compare", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="compare-competitor-select"]', timeout=15000)
+        page5.wait_for_timeout(300)
+        page5.locator('[data-testid="compare-competitor-select"]').click()
+        page5.wait_for_selector('.sage-select-menu [role="option"]', timeout=5000)
+        page5.wait_for_timeout(200)
+        select_check = page5.evaluate(
+            """() => {
+                const menu = document.querySelector('.os-compare-vs-hero .sage-select-menu') || document.querySelector('.sage-select-menu');
+                if (!menu) return { ok: false, error: 'no menu' };
+                const mr = menu.getBoundingClientRect();
+                const opts = Array.from(menu.querySelectorAll('[role="option"]'));
+                let overlaps = 0;
+                for (let i = 1; i < opts.length; i++) {
+                    const prev = opts[i - 1].getBoundingClientRect();
+                    const curr = opts[i].getBoundingClientRect();
+                    if (curr.top < prev.bottom - 0.5) overlaps++;
+                }
+                const horizOverflow = menu.scrollWidth > menu.clientWidth + 1;
+                const vpOverflow = mr.right > window.innerWidth + 1 || mr.bottom > window.innerHeight + 1;
+                return {
+                    menuHeight: Math.round(mr.height * 10) / 10,
+                    optionCount: opts.length,
+                    overlaps,
+                    horizOverflow,
+                    vpOverflow,
+                    ok: mr.height <= 286 && overlaps === 0 && !horizOverflow && !vpOverflow,
+                };
+            }"""
+        )
+        page5.keyboard.press("Escape")
+
+        page5.goto(f"{base_url}/#/products?section=simulator", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="sim-levers-list"]', timeout=15000)
+        page5.wait_for_timeout(300)
+        lever_badges = page5.evaluate(
+            """() => {
+                const rows = Array.from(document.querySelectorAll('[data-testid="sim-levers-list"] .os-sim-lever-row'));
+                const tags = rows.map(r => {
+                    const b = r.querySelector('.sage-badge, [class*="badge"]');
+                    return b ? b.innerText.trim() : '';
+                });
+                const nonP0 = rows
+                    .filter(r => !(r.getAttribute('data-testid') || '').includes('clear_p0'))
+                    .map(r => {
+                        const b = r.querySelector('.sage-badge, [class*="badge"]');
+                        return b ? b.innerText.trim() : '';
+                    })
+                    .filter(Boolean);
+                const c1 = nonP0.filter(t => t === '头号短板').length;
+                const c2 = nonP0.filter(t => t === '第二短板').length;
+                const cRest = nonP0.filter(t => t === '高频短板').length;
+                return {
+                    allTags: tags,
+                    nonP0,
+                    c1,
+                    c2,
+                    cRest,
+                    ok: c1 === 1 && c2 === 1 && cRest === Math.max(0, nonP0.length - 2) && nonP0.length >= 2,
+                };
+            }"""
+        )
+
+        runner.record(
+            "Sprint 6 Item 4 — SageSelect menuHeight<=286 (0 overlaps/overflows) & StarLiftSimulator distinct lever badges",
+            bool(select_check.get("ok")) and bool(lever_badges.get("ok")),
+            f"select={json.dumps(select_check, ensure_ascii=False)}, levers={json.dumps(lever_badges, ensure_ascii=False)}",
+        )
+
+        runner.record(
+            "Sprint 6 Suite (1440x900) — zero console/page/HTTP>=400 errors",
+            len(c6_err) == 0 and len(p6_err) == 0 and len(h6_err) == 0,
+            f"console={len(c6_err)}, page={len(p6_err)}, http={len(h6_err)}"
+            + (f" | {c6_err[:2]} {p6_err[:2]} {h6_err[:2]}" if (c6_err or p6_err or h6_err) else ""),
         )
 
         ctx5.close()

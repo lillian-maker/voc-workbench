@@ -120,7 +120,7 @@ export const StarLiftSimulator: React.FC<StarLiftSimulatorProps> = ({
       .sort((a, b) => b.negCount - a.negCount || b.negRate - a.negRate)
       .slice(0, 4);
 
-    for (const { dim, negCount, negRate } of nonSafetyCandidates) {
+    nonSafetyCandidates.forEach(({ dim, negCount, negRate }, idx) => {
       const starLift = (negCount * 0.6 * 3.0) / ratedSamples;
       const healthLift = Math.min(18, (negCount / denomPublic) * 100 * 0.65);
       const estResolved = Math.max(1, Math.round(negCount * 0.6));
@@ -128,7 +128,7 @@ export const StarLiftSimulator: React.FC<StarLiftSimulatorProps> = ({
         id: dim.theme_id,
         isP0: false,
         label: `${dim.name}（${negCount} 条）`,
-        tag: negRate >= 8 ? '头号短板' : undefined,
+        tag: idx === 0 ? '头号短板' : idx === 1 ? '第二短板' : '高频短板',
         desc: `公开负面占比 ${negRate.toFixed(1)}% · 保守压降 60%（约化解 ${estResolved} 条负评）`,
         liftLabel: `+${starLift.toFixed(2)}★ / +${healthLift.toFixed(1)} 分`,
         starLift,
@@ -136,7 +136,7 @@ export const StarLiftSimulator: React.FC<StarLiftSimulatorProps> = ({
         negCount,
         dim,
       });
-    }
+    });
 
     return items;
   }, [

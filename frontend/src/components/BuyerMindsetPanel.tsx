@@ -182,17 +182,37 @@ export const BuyerMindsetPanel: React.FC<BuyerMindsetPanelProps> = ({
             <h3 className="mindset-card-title">{activeDrilldown.title}</h3>
             <p className="mindset-drilldown-sub">{activeDrilldown.subtitle}</p>
           </div>
-          <span className="mindset-card-count">共 {activeDrilldown.quotes.length} 条精选双语原话</span>
+          <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span className="mindset-card-count">共 {activeDrilldown.quotes.length} 条精选双语原话</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="mindset-scene-draft-btn"
+              onClick={onOpenListingDraft}
+            >
+              基于此场景生成卖点草案 →
+            </button>
+          </div>
         </div>
         <div className="mindset-quotes-grid">
           {activeDrilldown.quotes.map((q) => (
             <div key={q.id} className="mindset-quote-card" data-testid="mindset-drilldown-quote">
               <div className="mindset-quote-meta">
-                <span>
-                  {q.platform}
-                  {q.countryCode ? ` ${q.countryCode}` : ''}
-                  {q.rating !== null ? ` · ${q.rating}★` : ''}
-                </span>
+                <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span className="os-quote-channel-badge">
+                    {q.platform}
+                    {q.countryCode ? ` ${q.countryCode}` : ''}
+                  </span>
+                  {q.rating !== null && (
+                    <span
+                      className={`os-quote-star-badge ${
+                        q.rating <= 2 ? 'is-risk' : q.rating >= 4 ? 'is-verified' : ''
+                      }`}
+                    >
+                      {q.rating}★
+                    </span>
+                  )}
+                </div>
                 <span>{q.date}</span>
               </div>
               <p className="mindset-quote-zh">{q.zh}</p>

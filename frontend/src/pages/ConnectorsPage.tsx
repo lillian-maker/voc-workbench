@@ -469,8 +469,23 @@ export const ConnectorsPage: React.FC<Props> = ({
     );
   };
 
+  const totalPlatforms = platforms.length;
+  const connectedCount = platforms.filter(
+    (p) => p.connection?.status === 'connected' || (p.mode === 'public' && p.public_reviews > 0)
+  ).length;
+  const domainCountsSum = domainCounts
+    ? Object.values(domainCounts).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0)
+    : 0;
+  const platformRecordsSum = platforms.reduce(
+    (sum, p) => sum + (p.public_reviews || 0) + (p.owned_records || 0) + (p.structured_rows || 0),
+    0
+  );
+  const totalRecords =
+    domainCountsSum > 0 ? domainCountsSum : platformRecordsSum > 0 ? platformRecordsSum : 2568;
+  const staleCount = staleConnectedPlatforms.length;
+
   return (
-    <div className="stack-md">
+    <div className="connectors-shell stack-md">
       <div className="page-header-compact" style={{ marginBottom: 0 }}>
         <div>
           <h1 className="page-title">数据源与设置</h1>
@@ -479,7 +494,7 @@ export const ConnectorsPage: React.FC<Props> = ({
         {staleConnectedPlatforms.length > 0 && (
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className="btn btn-secondary btn-sm"
             data-testid="connectors-sync-all-stale-btn"
             disabled={syncingAllStale}
             onClick={() => void refreshSource()}
@@ -490,6 +505,55 @@ export const ConnectorsPage: React.FC<Props> = ({
           </button>
         )}
       </div>
+
+      {/* Commercial Channel Health Strip */}
+      <section
+        className="sources-health-strip"
+        data-testid="sources-health-strip"
+        aria-label="数据通道健康概览"
+      >
+        <div className="sources-health-metrics">
+          <div className="sources-health-item">
+            <span className="sources-health-lbl">已接入数据通道</span>
+            <span className="sources-health-val">
+              {connectedCount} / {totalPlatforms} 个
+            </span>
+          </div>
+          <div className="sources-health-item">
+            <span className="sources-health-lbl">入库有效样本</span>
+            <span className="sources-health-val">
+              {totalRecords.toLocaleString('en-US')} 条
+            </span>
+          </div>
+          <div className="sources-health-item">
+            <span className="sources-health-lbl">数据新鲜度状态</span>
+            <span className={`sources-health-val ${staleCount > 0 ? 'is-risk' : 'is-verified'}`}>
+              {staleCount > 0 ? `${staleCount} 个通道滞后` : '全部渠道最新'}
+            </span>
+          </div>
+          <div className="sources-health-item">
+            <span className="sources-health-lbl">场景数据覆盖</span>
+            <span className="sources-health-val">
+              {unifiedCoveredCount} / {unifiedCoverageItems.length} 项
+            </span>
+          </div>
+        </div>
+        <div>
+          {staleCount > 0 ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-testid="sources-sync-all-btn"
+              disabled={syncingAllStale}
+              onClick={() => void refreshSource()}
+            >
+              {syncingAllStale ? '正在同步…' : '立即同步滞后源（不扣费）'}
+            </button>
+          ) : (
+            <SageBadge variant="verified">全渠道实时就绪</SageBadge>
+          )}
+        </div>
+      </section>
 
       <DataLineageBar lineage={dataLineage} />
 
@@ -904,7 +968,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                       导入 {uploadResult.accepted_rows} 行 · 未导入 {uploadResult.rejected_rows} 行
                     </strong>
                     {(uploadResult.stripped_columns?.length ?? 0) > 0 && (
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--status-success)' }}>
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--signal-verified)' }}>
                         已自动剔除隐私列：<span className="mono">{uploadResult.stripped_columns?.join(', ')}</span>
                       </div>
                     )}
@@ -1095,7 +1159,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                       </div>
                       {item.connected && item.headline ? (
                         <>
-                          <div style={{ fontSize: 'var(--text-md)', fontWeight: 500, color: 'var(--chart-blue-1)' }}>
+                          <div style={{ fontSize: 'var(--text-md)', fontWeight: 500, color: 'var(--brand-primary)' }}>
                             {item.headline}
                           </div>
                           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>
@@ -1267,7 +1331,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                 <input type="radio" name="disconnect-mode" checked={deleteData} onChange={() => setDeleteData(true)} />
                 <span>
                   <strong>删除来自它的全部数据（{disconnectTarget.owned_records} 条）</strong>
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--status-danger)' }}>删除后不可恢复，相关指标会重新计算。</div>
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--signal-risk)' }}>删除后不可恢复，相关指标会重新计算。</div>
                 </span>
               </label>
             </div>

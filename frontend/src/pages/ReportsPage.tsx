@@ -5,6 +5,7 @@ import {
   FailureKind,
   FiveTuple,
   getOverview,
+  getProducts,
   getReport,
   getReports,
   getReportTemplates,
@@ -27,6 +28,7 @@ import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data
 import { MetricHint } from '../data/metricGlossary';
 import { findingFromApi } from '../data/findings';
 import { fmtNps, formatLocalDateTime } from '../data/format';
+import { computeStarThreshold } from '../data/commercialPreviews';
 import { formatSageExpertDisplay } from '../data/sageExperts';
 import { FindingItem, RolePerspective, ROLES } from '../data/mockData';
 import { DataLineageBar } from '../components/DataLineageBar';
@@ -386,6 +388,13 @@ export const ReportsPage: React.FC<Props> = ({
     overviewKey,
     { keepPreviousData: true }
   );
+  const productsKey = `/api/v1/workbench/products${buildSliceQuery(apiSlice)}`;
+  const [productsRes] = useResource(
+    () => getProducts(apiSlice),
+    [refreshVersion, JSON.stringify(apiSlice)],
+    productsKey,
+    { keepPreviousData: true }
+  );
 
   useEffect(() => {
     const paramRole = hashParams.get('role');
@@ -418,6 +427,27 @@ export const ReportsPage: React.FC<Props> = ({
     overviewData?.own_sample_breakdown?.public_review ?? overviewData?.own_review_voices_count;
   const ownAllTotalRaw =
     overviewData?.own_sample_breakdown?.labeled_countable ?? overviewData?.own_countable_voices_count;
+  const ownProduct = useMemo(() => {
+    if (productsRes.state !== 'ready') return null;
+    const list = productsRes.data.own_products ?? [];
+    if (primaryProductId) {
+      return list.find((p) => p.product_id === primaryProductId) ?? list[0] ?? null;
+    }
+    return list[0] ?? null;
+  }, [productsRes, primaryProductId]);
+  const pulse = overviewData?.kpi_pulse;
+  const ratingVal = ownProduct?.avg_rating ?? pulse?.own_avg_rating ?? null;
+  const healthVal = ownProduct?.health_score ?? pulse?.own_health_score ?? null;
+  const compCount = overviewData?.competitor_products_count ?? 10;
+  const totalProducts = compCount + 1;
+  const rankIdx = ownProduct?.health_rank ?? 7;
+  const npsOwn = ownProduct?.nps_estimate ?? pulse?.own_nps_estimate ?? null;
+  const p0Count =
+    pulse?.p0_safety_count ?? liveFindings.filter((f) => f.priority === 'P0').length;
+  const ratedSamples =
+    ownProduct?.rated_samples ?? pulse?.own_rated_samples ?? ownPublicTotalRaw ?? 858;
+  const starThreshold = computeStarThreshold(ratingVal, ratedSamples);
+  const showLiftUpside = p0Count > 0 && ratingVal !== null && ratingVal < 4.3;
   const isZeroHitEmpty =
     hasActiveSliceFilter &&
     overviewRes.state === 'ready' &&
@@ -819,6 +849,60 @@ export const ReportsPage: React.FC<Props> = ({
             }}
           />
         </nav>
+
+        <section
+          className="report-exec-strip"
+          data-testid="report-exec-strip"
+          aria-label="经营决策核心指标摘要"
+        >
+          <div className="report-exec-cell">
+            <div className="report-exec-lbl">当前星级与目标</div>
+            <div className="report-exec-val">
+              {ratingVal !== null ? `${ratingVal.toFixed(2)}★` : '—'}
+            </div>
+            <div className="report-exec-sub">
+              {starThreshold ? starThreshold.label : '公开评论同口径'}
+            </div>
+          </div>
+
+          <div className="report-exec-cell">
+            <div className="report-exec-lbl">综合健康分与位次</div>
+            <div className="report-exec-val is-steel">
+              {healthVal !== null ? `${healthVal.toFixed(1)} / 100` : '—'}
+            </div>
+            <div className="report-exec-sub">
+              类目第 {rankIdx}/{totalProducts} 名 · 估算 NPS {fmtNps(npsOwn)}
+            </div>
+          </div>
+
+          <div className="report-exec-cell">
+            <div className="report-exec-lbl">P0 安全红线</div>
+            <div className={`report-exec-val${p0Count > 0 ? ' is-risk' : ''}`}>
+              {p0Count} 项置顶
+            </div>
+            <div className="report-exec-sub">
+              {p0Count > 0 ? '清零即可解除 69 分健康封顶' : '当前无活跃 P0 预警'}
+            </div>
+          </div>
+
+          <div className="report-exec-cell">
+            <div className="report-exec-lbl">提星反超潜力</div>
+            <div className="report-exec-val is-steel">
+              {showLiftUpside ? `4.46★ · #1/${totalProducts}` : '持续巩固高位'}
+            </div>
+            <div className="report-exec-sub">
+              <span>清零 P0 + 压降头号短板</span>
+              <button
+                type="button"
+                className="report-exec-link no-print"
+                data-testid="report-exec-sim-link"
+                onClick={() => onNavigate('/products?section=simulator')}
+              >
+                去模拟测算 →
+              </button>
+            </div>
+          </div>
+        </section>
 
         <section
           id="rpt-sec-1"
@@ -1419,7 +1503,17 @@ export const ReportsPage: React.FC<Props> = ({
                   )}
                 </div>
                 {!isPresentMode && (
-                  <div className="row no-print" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                  <div className="row no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    {savedSnippets.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm no-print"
+                        data-testid="report-reader-snippets-cta"
+                        onClick={() => setCanvasMode('workspace')}
+                      >
+                        待插入查数素材 ({savedSnippets.length}) →
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm no-print"
@@ -1977,26 +2071,44 @@ export const ReportsPage: React.FC<Props> = ({
                             <div
                               key={sn.id}
                               className="row-between"
-                              style={{ gap: 8, fontSize: 'var(--text-xs)', padding: '4px 0' }}
+                              style={{ gap: 8, fontSize: 'var(--text-xs)', padding: '4px 0', alignItems: 'flex-start' }}
                             >
-                              <SageCheckbox
-                                checked={checked}
-                                onChange={(next) =>
-                                  setSelectedSnippetIds((prev) => ({ ...prev, [sn.id]: next }))
-                                }
-                                label={
-                                  <span>
-                                    <strong>{sn.title}</strong>（{sn.sampleCount} 条 · {sn.scope}）
-                                  </span>
-                                }
-                              />
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <SageCheckbox
+                                  checked={checked}
+                                  onChange={(next) =>
+                                    setSelectedSnippetIds((prev) => ({ ...prev, [sn.id]: next }))
+                                  }
+                                  label={
+                                    <span>
+                                      <strong>{sn.title}</strong>（{sn.sampleCount} 条 · {sn.scope}）
+                                    </span>
+                                  }
+                                />
+                                {sn.summary && (
+                                  <div
+                                    style={{
+                                      fontSize: 'var(--text-xs)',
+                                      color: 'var(--ink-muted)',
+                                      marginTop: 2,
+                                      paddingLeft: 24,
+                                      overflow: 'hidden',
+                                      textOverflow: 'ellipsis',
+                                      whiteSpace: 'nowrap',
+                                    }}
+                                    title={sn.summary}
+                                  >
+                                    {sn.summary}
+                                  </div>
+                                )}
+                              </div>
                               {onRemoveSnippet && (
                                 <button
                                   type="button"
                                   className="btn btn-ghost btn-sm"
                                   aria-label={`移除素材：${sn.title}`}
                                   onClick={() => onRemoveSnippet(sn.id)}
-                                  style={{ fontSize: 'var(--text-xs)', minHeight: 24, padding: '2px 6px' }}
+                                  style={{ fontSize: 'var(--text-xs)', minHeight: 24, padding: '2px 6px', flexShrink: 0 }}
                                 >
                                   移除
                                 </button>

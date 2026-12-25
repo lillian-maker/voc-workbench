@@ -10111,6 +10111,7 @@ body,
 .os-compare-vs-hero .sage-select-menu {
   min-width: max(100%, 272px);
   max-width: min(360px, calc(100vw - 32px));
+  max-height: 284px;
 }
 
 /* Top-of-page breathing spacing across all 6 modules (>= 24px below divider) */
@@ -10798,9 +10799,10 @@ body,
 
 .mindset-drilldown-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .mindset-drilldown-sub {
@@ -14440,6 +14442,217 @@ h4 {
   }
 }
 
+/* ==========================================================================
+   Sprint 6: Detail Header, Report Exec Strip, Onboarding & Sources Polish
+   ========================================================================== */
+
+/* 6.1 Single-Product Detail Header & Competitor Gap Badge */
+.detail-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.detail-comp-gap-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #EFF5FA;
+  border: 1px solid rgba(57, 99, 151, 0.18);
+  color: #2B4C78;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 6.2 Report Executive Commercial Summary Strip */
+.report-exec-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #F4F8FC 0%, #FFFFFF 100%);
+  border: 1px solid rgba(57, 99, 151, 0.14);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.report-exec-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.report-exec-lbl {
+  font-size: 12px;
+  font-weight: 500;
+  color: #4D5966;
+}
+
+.report-exec-val {
+  font-size: 18px;
+  font-weight: 600;
+  color: #17202B;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.report-exec-val.is-steel {
+  color: #2B4C78;
+}
+
+.report-exec-val.is-risk {
+  color: #8D3937;
+}
+
+.report-exec-sub {
+  font-size: 12px;
+  color: #4D5966;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.report-exec-link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: #396397;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.report-exec-link:hover {
+  color: #2B4C78;
+  text-decoration: underline;
+}
+
+.report-exec-link:focus-visible {
+  outline: 2px solid #396397;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 6.3 Onboarding Sample Chips & Sources Health Strip */
+.onboarding-sample-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.onboarding-sample-label {
+  font-size: 12px;
+  color: #64748B;
+}
+
+.onboarding-sample-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(57, 99, 151, 0.18);
+  background: #EFF5FA;
+  color: #2B4C78;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.onboarding-sample-chip:hover {
+  background: #E2EEF8;
+  border-color: rgba(57, 99, 151, 0.32);
+}
+
+.onboarding-sample-chip:focus-visible {
+  outline: 2px solid #396397;
+  outline-offset: 2px;
+}
+
+.sources-health-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, #F4F8FC 0%, #FFFFFF 100%);
+  border: 1px solid rgba(57, 99, 151, 0.12);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sources-health-metrics {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sources-health-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sources-health-lbl {
+  font-size: 12px;
+  color: #4D5966;
+}
+
+.sources-health-val {
+  font-size: 16px;
+  font-weight: 600;
+  color: #17202B;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.sources-health-val.is-risk {
+  color: #8D3937;
+}
+
+.sources-health-val.is-verified {
+  color: #32598A;
+}
+
+/* 6.4 Zero-Overflow Hardening for Onboarding & Sources (1024px / 1280px / 1440px) */
+.grid-2 > *,
+.grid-3 > *,
+.grid-4 > * {
+  min-width: 0;
+}
+
+@media (max-width: 1120px) {
+  .connectors-connected-grid > *,
+  .connectors-unconnected-grid > * {
+    grid-column: span 6 / span 6;
+  }
+}
+
+@media (max-width: 1040px) {
+  .report-exec-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .os-sku-trigger,
   .os-sku-trigger svg,
@@ -14451,7 +14664,8 @@ h4 {
   .os-sim-threshold-proj,
   .os-sim-overtake-chip,
   .os-compare-tug-own,
-  .os-compare-tug-comp {
+  .os-compare-tug-comp,
+  .onboarding-sample-chip {
     transition: none !important;
   }
 }
@@ -14508,6 +14722,14 @@ h4 {
   tr {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .report-exec-strip {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    background: #F8FAFC !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   h1,

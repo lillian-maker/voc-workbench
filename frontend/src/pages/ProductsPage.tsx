@@ -43,6 +43,7 @@ import { LabelFeedback } from '../components/LabelFeedback';
 import type { RbacIdentity } from '../components/TopNav';
 import { WorkspaceFilterTools } from '../components/WorkspaceFilterTools';
 import { SageBadge, SageIconButton, SageSegmentedControl, SageSelect } from '../components/ui';
+import { computeStarThreshold } from '../data/commercialPreviews';
 import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
 import { MetricHint } from '../data/metricGlossary';
@@ -68,6 +69,15 @@ interface Props {
 
 type ProductTab = '健康与问题诊断' | '卖点与竞品对比' | '原话明细库' | '口碑与履约' | '用户心智';
 const PRODUCT_TABS: ProductTab[] = ['健康与问题诊断', '卖点与竞品对比', '原话明细库', '口碑与履约', '用户心智'];
+
+function resolveProductTab(routeSearch: string): ProductTab {
+  const tabParam = parseHashSearchParams(routeSearch).get('tab');
+  if (tabParam === 'mindset' || tabParam === '用户心智') return '用户心智';
+  if (tabParam && (PRODUCT_TABS as readonly string[]).includes(tabParam)) {
+    return tabParam as ProductTab;
+  }
+  return '健康与问题诊断';
+}
 
 type MatrixMode = 'negative' | 'positive' | 'mention';
 const MATRIX_MODES: { key: MatrixMode; label: string; hint: string }[] = [
@@ -186,7 +196,7 @@ export const ProductsPage: React.FC<Props> = ({
   onNavigate,
   onToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<ProductTab>('健康与问题诊断');
+  const [activeTab, setActiveTab] = useState<ProductTab>(() => resolveProductTab(routeSearch));
   const [productsViewTab, setProductsViewTab] = useState<'ranking' | 'matrix' | 'compare' | 'simulator'>(() => {
     const sec = parseHashSearchParams(routeSearch).get('section');
     if (sec === 'matrix') return 'matrix';
@@ -363,15 +373,7 @@ export const ProductsPage: React.FC<Props> = ({
   }, [matrixMode, matrixSort, showNoCompDims, filtersKey, selectedMatrixOwnId]);
 
   useEffect(() => {
-    const sp = parseHashSearchParams(routeSearch);
-    const tabParam = sp.get('tab');
-    const resolvedTab: ProductTab =
-      tabParam === 'mindset' || tabParam === '用户心智'
-        ? '用户心智'
-        : tabParam && (PRODUCT_TABS as readonly string[]).includes(tabParam)
-          ? (tabParam as ProductTab)
-          : '健康与问题诊断';
-    setActiveTab(resolvedTab);
+    setActiveTab(resolveProductTab(routeSearch));
     setQuoteThemeFilter('');
     setQuoteSentFilter('');
     setQuoteRatingFilter('');
@@ -870,6 +872,12 @@ export const ProductsPage: React.FC<Props> = ({
       currentIssuePage * issuesPageSize
     );
     const safetyCountThemes = issues.filter((t) => t.is_safety).length;
+    const detailStarThreshold = p.is_own ? computeStarThreshold(p.avg_rating, ratedTotal) : null;
+    const detailOwnProd = view.state === 'ready' ? view.data.own_products[0] ?? null : null;
+    const compRatingGap =
+      !p.is_own && detailOwnProd?.avg_rating != null && p.avg_rating != null
+        ? p.avg_rating - detailOwnProd.avg_rating
+        : null;
 
     return (
       <div data-testid="product-detail-page">
@@ -889,9 +897,9 @@ export const ProductsPage: React.FC<Props> = ({
                 单品详情
               </span>
             </div>
-            <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10, maxWidth: '100%' }}>
               <ProductBadgeAvatar title={p.title} isOwn={p.is_own} rank={p.health_rank} size="md" />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 780 }}>
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 780, minWidth: 0 }}>
                 {p.title}
               </span>
               <InfoPopover label="查看单品口径与健康分权重" title="单品统计口径说明">
@@ -912,42 +920,74 @@ export const ProductsPage: React.FC<Props> = ({
                 </div>
               </InfoPopover>
             </h1>
-            <p className="page-subtitle">
-              <span className="mono">{p.sku}</span> · {p.is_own ? '本品' : `竞品 ${p.slot_index}`}
-              {p.health_rank && p.total_ranked ? ` · 健康分第 ${p.health_rank}/${p.total_ranked} 名` : ''}
-              {' · '}
-              {p.is_own ? `可计数 ${countableTotal} 条` : `样本 ${countableTotal} 条`}
-              {hasSafetyP0 && (
-                <>
-                  {' · '}
-                  <span className="badge badge-danger">
-                    P0 安全 {safetyCountThemes || p.safety_alerts} 项（{p.safety_voice_count ?? p.safety_alerts} 条高危原话）
-                  </span>
-                </>
-              )}
-            </p>
-          </div>
-          {p.is_own && (hasSafetyP0 || p.top_issue) && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              data-testid="product-detail-header-cta"
-              onClick={() => openDrawerForTopIssue(d)}
+            <div
+              className="page-subtitle"
+              style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
             >
-              {hasSafetyP0 ? '处理 P0 安全项 →' : '核验首要问题并交给专家 →'}
-            </button>
+              <span>
+                <span className="mono">{p.sku}</span> · {p.is_own ? '本品' : `竞品 ${p.slot_index}`}
+                {p.avg_rating !== null ? ` · ${fmtRating(p.avg_rating)}` : ''}
+                {p.health_rank && p.total_ranked ? ` · 健康分第 ${p.health_rank}/${p.total_ranked} 名` : ''}
+              </span>
+              {p.is_own && detailStarThreshold && (
+                <span
+                  className="os-star-target-pill"
+                  data-testid="detail-star-threshold"
+                  title={`约化解 ${detailStarThreshold.estFixes} 条 1★ 差评可跨过 ${detailStarThreshold.target.toFixed(1)}★ 流量门槛`}
+                >
+                  {detailStarThreshold.label}
+                  <MetricHint id="star_threshold" />
+                </span>
+              )}
+              {!p.is_own && compRatingGap !== null && (
+                <span className="detail-comp-gap-badge" data-testid="detail-comp-gap-badge">
+                  较本品 {compRatingGap >= 0 ? '+' : ''}
+                  {compRatingGap.toFixed(2)}★
+                </span>
+              )}
+              <span>· {p.is_own ? `可计数 ${countableTotal} 条` : `样本 ${countableTotal} 条`}</span>
+              {hasSafetyP0 && (
+                <span className="badge badge-danger">
+                  P0 安全 {safetyCountThemes || p.safety_alerts} 项（{p.safety_voice_count ?? p.safety_alerts} 条高危原话）
+                </span>
+              )}
+            </div>
+          </div>
+          {p.is_own && (
+            <div className="detail-header-actions">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-testid="detail-open-simulator-btn"
+                onClick={() => onNavigate(buildRouteWithContext('/products', filters, { section: 'simulator' }))}
+              >
+                测算冲星反超 →
+              </button>
+              {(hasSafetyP0 || p.top_issue) && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  data-testid="product-detail-header-cta"
+                  onClick={() => openDrawerForTopIssue(d)}
+                >
+                  {hasSafetyP0 ? '处理 P0 安全项 →' : '核验首要问题并交给专家 →'}
+                </button>
+              )}
+            </div>
           )}
           {!p.is_own && (
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              data-testid="comp-detail-compare-btn"
-              onClick={() =>
-                onNavigate(buildRouteWithContext('/products', filters, { section: 'compare', comp: p.product_id }))
-              }
-            >
-              与本品对比
-            </button>
+            <div className="detail-header-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-testid="comp-detail-compare-btn"
+                onClick={() =>
+                  onNavigate(buildRouteWithContext('/products', filters, { section: 'compare', comp: p.product_id }))
+                }
+              >
+                与本品对比
+              </button>
+            </div>
           )}
         </div>
 
