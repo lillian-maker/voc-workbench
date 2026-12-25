@@ -3,15 +3,21 @@
 Permanent Consolidated Regression Suite for Sage Customer Voice Workbench.
 
 Covers:
-  1. Horizontal overflow gate across 1024x768, 1280x800, 1440x900 on all 7 routes:
-     /workbench, /products, /products?section=compare, /query, /actions, /reports, /reports?view=present
-  2. Sprint 4 Item 3: TopNav SKU & Competitor Quick Switcher (BS03 + 10 competitors -> 1v1 jump)
+  1. Horizontal overflow gate across 1024x768, 1280x800, 1440x900 on all 8 routes:
+     /workbench, /products, /products?section=compare, /products?section=simulator,
+     /query, /actions, /reports, /reports?view=present
+  2. Sprint 4 Item 3: TopNav SKU & Competitor Quick Switcher (BS03 + 10 competitors + .os-prod-avatar -> 1v1 jump)
   3. Sprint 4 Item 2: QueryPage Self-Serve Bench (slice metrics, ! hover popover, competitor 1v1 CTA)
   4. Sprint 4 Item 1: ActionsPage Closure Loop (task switcher, MetricHint, notes display)
   5. Sprint 4 Item 4: 1024x768 split-screen layout (single-row TopNav <= 76px, zero overflow)
   6. Sprint 3 Regressions: ! hover portal, 1v1 tab, Overview keyboard ArrowDown/ArrowRight,
      5-role focus (品牌), Reports ?view=present hiding TopNav & TOC
-  7. Global hygiene: 0 console errors, 0 page errors, 0 HTTP >= 400
+  7. Sprint 5 Commercial Elevation:
+     - Overview: l1-star-threshold + ! popover, expert-deliverable-preview (2 cards), quote channel/star badges
+     - Products default: hero-open-simulator-btn, .os-prod-avatar in ranking table, first-screen rows visible
+     - Products 1v1: compare-vs-hero with avatars & VS tug bar
+     - Products simulator: star-lift-simulator lever toggling updates star/health/rank + overtaken chips -> 1v1 jump
+  8. Global hygiene: 0 console errors, 0 page errors, 0 HTTP >= 400
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ DEFAULT_BASE = os.environ.get("BASE_URL", "http://localhost:5179").rstrip("/")
 DEFAULT_SHOT_DIR = Path(
     os.environ.get(
         "SHOT_DIR",
-        "/Users/ll/.gemini/antigravity/brain/73311d40-f482-41e9-b197-3abde54b83d3",
+        "/Users/ll/.gemini/antigravity/brain/84ef1e0d-77f3-4426-93ff-350b8676ff58",
     )
 )
 
@@ -41,6 +47,7 @@ MAIN_ROUTES = [
     ("overview", "/#/workbench", '[data-testid="overview-decision-os"]'),
     ("products", "/#/products", '[data-testid="products-health-ranking-table"]'),
     ("products_compare", "/#/products?section=compare", '[data-testid="products-compare-panel"]'),
+    ("products_simulator", "/#/products?section=simulator", '[data-testid="star-lift-simulator"]'),
     ("query", "/#/query", '[data-testid="query-filter-section"]'),
     ("actions", "/#/actions", '[data-testid="actions-telemetry-strip"]'),
     ("reports", "/#/reports", '[data-testid="report-present-btn"], [data-testid="report-template-workspace"]'),
@@ -210,14 +217,14 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                     )
 
             runner.record(
-                f"[{tag}] Horizontal overflow gate (7 routes, sw <= iw+1)",
+                f"[{tag}] Horizontal overflow gate (8 routes, sw <= iw+1)",
                 len(overflow_issues) == 0,
                 json.dumps(route_summary, ensure_ascii=False)
                 if not overflow_issues
                 else f"OVERFLOW: {overflow_issues}",
             )
             runner.record(
-                f"[{tag}] TopNav single-row & <=76px height (6 non-present routes)",
+                f"[{tag}] TopNav single-row & <=76px height (7 non-present routes)",
                 len(topnav_issues) == 0,
                 "all single-row <=76px" if not topnav_issues else f"ISSUES: {topnav_issues}",
             )
@@ -248,6 +255,7 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
 
         comp_1v1_btns = popover.locator('[data-testid^="topnav-comp-compare-"]')
         comp_count = comp_1v1_btns.count()
+        popover_avatar_count = popover.locator(".os-prod-avatar").count()
         own_text = popover.inner_text()
         has_own = "主力本品" in own_text and ("BS03" in own_text or "KleanPal" in own_text)
         page.screenshot(path=str(shot_dir / "sprint4_topnav_sku_switcher.png"), full_page=False)
@@ -262,9 +270,9 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
         nav_ok = "section=compare" in current_hash and f"comp={first_comp_id}" in current_hash
 
         runner.record(
-            "Sprint 4 Item 3 — TopNav SKU Switcher (BS03 + 10 comps -> 1v1 jump)",
-            has_own and comp_count == 10 and nav_ok,
-            f"hasOwn={has_own}, compCount={comp_count}, target={first_comp_id}, hash={current_hash}",
+            "Sprint 4/5 — TopNav SKU Switcher (BS03 + 10 comps + .os-prod-avatar -> 1v1 jump)",
+            has_own and comp_count == 10 and popover_avatar_count >= 11 and nav_ok,
+            f"hasOwn={has_own}, compCount={comp_count}, avatars={popover_avatar_count}, target={first_comp_id}, hash={current_hash}",
         )
 
         # 2B. Sprint 4 Item 2: QueryPage Self-Serve Bench
@@ -422,15 +430,196 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             json.dumps(present_check, ensure_ascii=False),
         )
 
-        # 2G. Zero errors across entire interactive phase
+        # 2F2. Sprint 5: Products default view (1280x800) — hero simulator CTA, avatars, first-screen rows + screenshot
+        page.goto(f"{base_url}/#/products", wait_until="networkidle")
+        page.wait_for_selector('[data-testid="products-health-ranking-table"]', timeout=15000)
+        page.wait_for_timeout(350)
+        prod_default = page.evaluate(
+            """() => {
+                const simBtn = document.querySelector('[data-testid="hero-open-simulator-btn"]');
+                const table = document.querySelector('[data-testid="products-health-ranking-table"]');
+                const avatars = table ? table.querySelectorAll('.os-prod-avatar').length : 0;
+                const rows = table ? Array.from(table.querySelectorAll('tbody tr')) : [];
+                const visibleRows = rows.filter(r => {
+                    const rect = r.getBoundingClientRect();
+                    return rect.height > 0 && rect.top < window.innerHeight && rect.bottom <= window.innerHeight + 6;
+                }).length;
+                const simRect = simBtn ? simBtn.getBoundingClientRect() : null;
+                return {
+                    simBtnVisible: !!(simRect && simRect.width > 0 && simRect.height > 0),
+                    avatars,
+                    totalRows: rows.length,
+                    visibleRows,
+                };
+            }"""
+        )
+        page.screenshot(path=str(shot_dir / "sprint5_products_ranking_avatars.png"), full_page=False)
         runner.record(
-            "Interactive Suite — zero console/page/HTTP>=400 errors",
+            "Sprint 5 — Products default view (hero simulator CTA + .os-prod-avatar + first-screen rows @1280x800)",
+            prod_default["simBtnVisible"] and prod_default["avatars"] >= 11 and prod_default["visibleRows"] >= 2,
+            json.dumps(prod_default, ensure_ascii=False),
+        )
+
+        # 2G. Zero errors across entire 1280x800 interactive phase
+        runner.record(
+            "Interactive Suite (1280x800) — zero console/page/HTTP>=400 errors",
             len(console_errors) == 0 and len(page_errors) == 0 and len(http_errors) == 0,
             f"console={len(console_errors)}, page={len(page_errors)}, http={len(http_errors)}"
             + (f" | {console_errors[:2]} {page_errors[:2]} {http_errors[:2]}" if (console_errors or page_errors or http_errors) else ""),
         )
 
         ctx.close()
+
+        # ────────────────────────────────────────────────────────────────────
+        # PHASE 3: Sprint 5 Commercial Elevation Suite & 1440x900 Screenshots
+        # ────────────────────────────────────────────────────────────────────
+        vw5, vh5 = 1440, 900
+        ctx5 = browser.new_context(viewport={"width": vw5, "height": vh5})
+        page5 = ctx5.new_page()
+        c5_err, p5_err, h5_err = attach_error_listeners(page5)
+
+        # 3A. Sprint 5 Overview: star threshold pill + ! popover + 2 deliverable cards + quote badges
+        page5.goto(f"{base_url}/#/workbench", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="l1-star-threshold"]', timeout=15000)
+        page5.wait_for_selector('[data-testid="expert-deliverable-preview"]', timeout=10000)
+        page5.wait_for_timeout(350)
+
+        ov_s5 = page5.evaluate(
+            """() => {
+                const pill = document.querySelector('[data-testid="l1-star-threshold"]');
+                const deliv = document.querySelector('[data-testid="expert-deliverable-preview"]');
+                const delivCards = deliv ? deliv.querySelectorAll('.os-deliverable-card').length : 0;
+                const chBadge = document.querySelector('.os-quote-channel-badge');
+                const starBadge = document.querySelector('.os-quote-star-badge');
+                const focusBox = document.querySelector('.os-lower-summary--focus');
+                const strip = document.querySelector('[data-testid="overview-telemetry-strip"]');
+                const stripRect = strip ? strip.getBoundingClientRect() : null;
+                return {
+                    pillText: pill ? pill.innerText.trim() : '',
+                    delivCards,
+                    chBadgeText: chBadge ? chBadge.innerText.trim() : '',
+                    starBadgeText: starBadge ? starBadge.innerText.trim() : '',
+                    hasFocusBox: !!focusBox,
+                    stripHeight: stripRect ? Math.round(stripRect.height * 10) / 10 : null,
+                };
+            }"""
+        )
+        page5.screenshot(path=str(shot_dir / "sprint5_overview_commercial.png"), full_page=False)
+
+        star_hint_btn = page5.locator('[data-testid="l1-star-threshold"] [data-testid="metric-hint-star_threshold"]').first
+        star_hint_res = verify_popover_in_viewport(page5, star_hint_btn, vw5, vh5)
+
+        runner.record(
+            "Sprint 5 — Overview commercial (l1-star-threshold + ! popover + 2 deliverables + quote badges)",
+            bool(ov_s5["pillText"])
+            and star_hint_res["ok"]
+            and ov_s5["delivCards"] == 2
+            and bool(ov_s5["chBadgeText"])
+            and bool(ov_s5["starBadgeText"])
+            and (ov_s5["stripHeight"] is not None and ov_s5["stripHeight"] <= 36),
+            f"{json.dumps(ov_s5, ensure_ascii=False)}, starHintOk={star_hint_res['ok']}",
+        )
+
+        # 3B. Sprint 5 Products 1v1 对比: compare-vs-hero with avatars & VS tug bar
+        page5.goto(f"{base_url}/#/products?section=compare", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="compare-vs-hero"]', timeout=15000)
+        page5.wait_for_timeout(350)
+        vs_hero = page5.evaluate(
+            """() => {
+                const hero = document.querySelector('[data-testid="compare-vs-hero"]');
+                if (!hero) return { ok: false };
+                const avatars = hero.querySelectorAll('.os-prod-avatar').length;
+                const tug = hero.querySelector('.os-compare-score-tug');
+                const tugOwn = hero.querySelector('.os-compare-tug-own');
+                const tugComp = hero.querySelector('.os-compare-tug-comp');
+                const vsBadge = hero.querySelector('.os-compare-vs-badge');
+                const tugRect = tug ? tug.getBoundingClientRect() : null;
+                return {
+                    ok: avatars >= 2 && !!tug && !!tugOwn && !!tugComp && !!vsBadge && tugRect.width >= 60,
+                    avatars,
+                    vsText: vsBadge ? vsBadge.innerText.trim() : '',
+                    tugWidth: tugRect ? Math.round(tugRect.width) : 0,
+                };
+            }"""
+        )
+        page5.screenshot(path=str(shot_dir / "sprint5_products_vs_hero.png"), full_page=False)
+        runner.record(
+            "Sprint 5 — Products 1v1 compare-vs-hero (avatars + VS badge + score tug bar)",
+            bool(vs_hero.get("ok")),
+            json.dumps(vs_hero, ensure_ascii=False),
+        )
+
+        # 3C. Sprint 5 Products 提星模拟: dynamic lever toggle + overtaken chips -> 1v1 jump
+        page5.goto(f"{base_url}/#/products?section=simulator", wait_until="networkidle")
+        page5.wait_for_selector('[data-testid="star-lift-simulator"]', timeout=15000)
+        page5.wait_for_timeout(350)
+
+        # Capture simulator screenshot with default checked levers (P0 + #1 dim)
+        page5.locator('[data-testid="star-lift-simulator"]').scroll_into_view_if_needed()
+        page5.wait_for_timeout(200)
+        page5.screenshot(path=str(shot_dir / "sprint5_star_lift_simulator.png"), full_page=False)
+
+        def read_sim_state():
+            return page5.evaluate(
+                """() => {
+                    const r = document.querySelector('[data-testid="sim-projected-rating"] .os-sim-kpi-val')?.textContent?.trim() || '';
+                    const h = document.querySelector('[data-testid="sim-projected-health"] .os-sim-kpi-val')?.textContent?.trim() || '';
+                    const rk = document.querySelector('[data-testid="sim-projected-rank"] .os-sim-kpi-val')?.textContent?.trim() || '';
+                    const chips = document.querySelectorAll('[data-testid^="sim-overtake-"]').length;
+                    return { rating: r, health: h, rank: rk, overtakes: chips };
+                }"""
+            )
+
+        state_default = read_sim_state()
+        page5.locator('[data-testid="sim-reset-btn"]').click()
+        page5.wait_for_timeout(200)
+        state_reset = read_sim_state()
+
+        page5.locator('[data-testid="sim-select-all-btn"]').click()
+        page5.wait_for_timeout(200)
+        state_all = read_sim_state()
+
+        # Toggle individual lever off to confirm per-lever reactivity
+        first_lever = page5.locator('[data-testid^="sim-lever-"]').first
+        first_lever.click()
+        page5.wait_for_timeout(200)
+        state_toggled = read_sim_state()
+
+        # Re-select all and click first overtaken competitor chip -> jumps to 1v1 compare
+        page5.locator('[data-testid="sim-select-all-btn"]').click()
+        page5.wait_for_timeout(200)
+        first_chip = page5.locator('[data-testid^="sim-overtake-"]').first
+        chip_id = (first_chip.get_attribute("data-testid") or "").replace("sim-overtake-", "")
+        first_chip.click()
+        page5.wait_for_selector('[data-testid="compare-vs-hero"]', timeout=10000)
+        page5.wait_for_timeout(250)
+        sim_jump_hash = page5.evaluate("() => window.location.hash")
+        sim_jump_ok = "section=compare" in sim_jump_hash and f"comp={chip_id}" in sim_jump_hash
+
+        sim_ok = (
+            state_default["rating"] != state_reset["rating"]
+            and state_default["health"] != state_reset["health"]
+            and state_default["rank"] != state_reset["rank"]
+            and state_default["overtakes"] > 0
+            and state_reset["overtakes"] == 0
+            and state_all["overtakes"] >= state_default["overtakes"]
+            and state_toggled["health"] != state_all["health"]
+            and sim_jump_ok
+        )
+        runner.record(
+            "Sprint 5 — StarLiftSimulator lever toggle (star/health/rank/overtakes) + chip -> 1v1 jump",
+            sim_ok,
+            f"default={state_default}, reset={state_reset}, all={state_all}, toggled={state_toggled}, jumpHash={sim_jump_hash}",
+        )
+
+        runner.record(
+            "Sprint 5 Suite (1440x900) — zero console/page/HTTP>=400 errors",
+            len(c5_err) == 0 and len(p5_err) == 0 and len(h5_err) == 0,
+            f"console={len(c5_err)}, page={len(p5_err)}, http={len(h5_err)}"
+            + (f" | {c5_err[:2]} {p5_err[:2]} {h5_err[:2]}" if (c5_err or p5_err or h5_err) else ""),
+        )
+
+        ctx5.close()
         browser.close()
 
     total = runner.passed + runner.failed

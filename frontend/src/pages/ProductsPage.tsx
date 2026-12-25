@@ -3,6 +3,10 @@ import { BeforeAfterEffectChart, HorizontalBarChart } from '../components/Charts
 const ProductComparePanel = React.lazy(() =>
   import('../components/ProductCompareDrawer').then((m) => ({ default: m.ProductComparePanel }))
 );
+const StarLiftSimulator = React.lazy(() =>
+  import('../components/StarLiftSimulator').then((m) => ({ default: m.StarLiftSimulator }))
+);
+import { ProductBadgeAvatar } from '../components/ProductBadgeAvatar';
 import { BuyerMindsetPanel } from '../components/BuyerMindsetPanel';
 import { hasActiveContextFilters } from '../components/ContextBar';
 import { DataLineageBar } from '../components/DataLineageBar';
@@ -183,10 +187,11 @@ export const ProductsPage: React.FC<Props> = ({
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<ProductTab>('健康与问题诊断');
-  const [productsViewTab, setProductsViewTab] = useState<'ranking' | 'matrix' | 'compare'>(() => {
+  const [productsViewTab, setProductsViewTab] = useState<'ranking' | 'matrix' | 'compare' | 'simulator'>(() => {
     const sec = parseHashSearchParams(routeSearch).get('section');
     if (sec === 'matrix') return 'matrix';
     if (sec === 'compare') return 'compare';
+    if (sec === 'simulator') return 'simulator';
     return 'ranking';
   });
   const [matrixMode, setMatrixMode] = useState<MatrixMode>('negative');
@@ -329,7 +334,7 @@ export const ProductsPage: React.FC<Props> = ({
     };
   }, [productId, productsViewTab, view.state, filtersKey]);
 
-  // Switch directly to 1+10 Matrix or 1v1 Compare tab when navigated via ?section=matrix|compare (&comp=...).
+  // Switch directly to 1+10 Matrix, 1v1 Compare, or Simulator tab when navigated via ?section=matrix|compare|simulator (&comp=...).
   useEffect(() => {
     if (productId) return;
     const sp = parseHashSearchParams(routeSearch);
@@ -346,6 +351,9 @@ export const ProductsPage: React.FC<Props> = ({
     }
     if (sec === 'compare') {
       setProductsViewTab('compare');
+    }
+    if (sec === 'simulator') {
+      setProductsViewTab('simulator');
     }
     return undefined;
   }, [productId, routeSearch]);
@@ -881,8 +889,9 @@ export const ProductsPage: React.FC<Props> = ({
                 单品详情
               </span>
             </div>
-            <h1 className="page-title">
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 820 }}>
+            <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <ProductBadgeAvatar title={p.title} isOwn={p.is_own} rank={p.health_rank} size="md" />
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 780 }}>
                 {p.title}
               </span>
               <InfoPopover label="查看单品口径与健康分权重" title="单品统计口径说明">
@@ -3134,17 +3143,34 @@ export const ProductsPage: React.FC<Props> = ({
                 <span><i className="os-root-dot is-risk-dot" />安全扣分 12%</span>
               </div>
             </div>
-            <div className="os-products-card-foot">
+            <div className="os-products-card-foot" style={{ gap: '6px 10px', paddingTop: 8 }}>
               <span className="os-products-sub-meta">
-                估算 NPS {fmtNps(ownProd.nps_estimate)} · P0 安全 {ownProd.safety_alerts} 项（封顶 ≤ 69）
+                NPS {fmtNps(ownProd.nps_estimate)} · P0 {ownProd.safety_alerts} 项（≤69）
               </span>
-              <button
-                type="button"
-                className="os-pill-primary is-sm"
-                onClick={() => onNavigate(buildRouteWithContext(`/products/${ownProd.product_id}`, filters))}
-              >
-                进入本品详情 →
-              </button>
+              <div className="row" style={{ gap: 8, flexWrap: 'nowrap', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="os-dock-anchor-link"
+                  data-testid="hero-open-simulator-btn"
+                  onClick={() => {
+                    setProductsViewTab('simulator');
+                    window.setTimeout(() => {
+                      document
+                        .getElementById('products-tabpanel')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }, 40);
+                  }}
+                >
+                  测算冲星反超 →
+                </button>
+                <button
+                  type="button"
+                  className="os-pill-primary is-sm"
+                  onClick={() => onNavigate(buildRouteWithContext(`/products/${ownProd.product_id}`, filters))}
+                >
+                  进入本品详情 →
+                </button>
+              </div>
             </div>
           </div>
 
@@ -3473,15 +3499,18 @@ export const ProductsPage: React.FC<Props> = ({
               ? 'ranking'
               : productsViewTab === 'compare'
                 ? 'compare'
-                : matrixMode === 'positive'
-                  ? 'positive'
-                  : 'matrix'
+                : productsViewTab === 'simulator'
+                  ? 'simulator'
+                  : matrixMode === 'positive'
+                    ? 'positive'
+                    : 'matrix'
           }
           options={[
             { value: 'ranking', label: '健康排行' },
             { value: 'matrix', label: '1+10 短板矩阵' },
             { value: 'positive', label: '卖点对比' },
             { value: 'compare', label: '1v1 对比' },
+            { value: 'simulator', label: '提星模拟' },
           ]}
           onChange={(next) => {
             if (next === 'ranking') {
@@ -3492,6 +3521,8 @@ export const ProductsPage: React.FC<Props> = ({
                 const defaultCompId = topCompItem?.product_id ?? competitorProductsList[0]?.product_id ?? null;
                 if (defaultCompId) setCompareCompId(defaultCompId);
               }
+            } else if (next === 'simulator') {
+              setProductsViewTab('simulator');
             } else if (next === 'positive') {
               setProductsViewTab('matrix');
               setMatrixMode('positive');
@@ -3520,7 +3551,9 @@ export const ProductsPage: React.FC<Props> = ({
             ? 'products-tab-ranking'
             : productsViewTab === 'compare'
               ? 'products-tab-compare'
-              : 'products-tab-matrix'
+              : productsViewTab === 'simulator'
+                ? 'products-tab-simulator'
+                : 'products-tab-matrix'
         }
       >
         {/* TAB 1: 商品健康排行 */}
@@ -3628,16 +3661,21 @@ export const ProductsPage: React.FC<Props> = ({
                         >
                           <td className="mono">{rank}</td>
                           <td style={{ minWidth: 210 }}>
-                            <div style={{ fontWeight: 500 }}>
-                              {p.title}
-                              {p.is_own && (
-                                <SageBadge variant="verified" style={{ marginLeft: 6 }}>
-                                  本品
-                                </SageBadge>
-                              )}
-                            </div>
-                            <div className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                              {p.sku}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                              <ProductBadgeAvatar title={p.title} isOwn={p.is_own} rank={rank} size="sm" />
+                              <div style={{ minWidth: 0 }}>
+                                <div style={{ fontWeight: 500 }}>
+                                  {p.title}
+                                  {p.is_own && (
+                                    <SageBadge variant="verified" style={{ marginLeft: 6 }}>
+                                      本品
+                                    </SageBadge>
+                                  )}
+                                </div>
+                                <div className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                                  {p.sku}
+                                </div>
+                              </div>
                             </div>
                           </td>
                           <td className="mono num" style={{ fontWeight: 500, color: 'var(--chart-blue-1)' }}>
@@ -4110,6 +4148,43 @@ export const ProductsPage: React.FC<Props> = ({
                 kind="empty"
                 title="暂无可对比的竞品"
                 message="接入至少 1 款本品与 1 款竞品后即可展开 1v1 同口径对比。"
+                actionLabel="去添加商品"
+                onAction={() => onNavigate('/onboarding')}
+              />
+            )}
+          </section>
+        )}
+
+        {/* TAB 5: 提星与类目反超模拟器 */}
+        {productsViewTab === 'simulator' && (
+          <section className="stack-sm" aria-label="提星与类目反超模拟器">
+            {ownProd ? (
+              <Suspense fallback={null}>
+                <StarLiftSimulator
+                  ownProduct={ownProd}
+                  allProducts={allProductsRaw}
+                  dimensions={v.matrix.dimensions}
+                  rows={v.matrix.rows}
+                  onDispatchLever={(dim, summaryNote) => {
+                    if (dim) {
+                      openDrawerForDimension(dim, false);
+                      onToast(`已按模拟组合带入重点改善项：${summaryNote}`);
+                    } else {
+                      onToast(summaryNote);
+                    }
+                  }}
+                  onOpenCompare={(compId) => {
+                    setCompareCompId(compId);
+                    setProductsViewTab('compare');
+                    onNavigate(buildRouteWithContext('/products', filters, { section: 'compare', comp: compId }));
+                  }}
+                />
+              </Suspense>
+            ) : (
+              <StateView
+                kind="empty"
+                title="暂无可模拟的本品数据"
+                message="接入至少 1 款本品后即可进行提星与类目排名反超推演。"
                 actionLabel="去添加商品"
                 onAction={() => onNavigate('/onboarding')}
               />

@@ -113,6 +113,16 @@ export const METRIC_GLOSSARY = {
     formula: '统计各业务主题下命中的去重已打标原话总条数，条形色段分别映射该主题负面与正面占比。',
     caliber: '默认覆盖全库本品与 10 款竞品已打标样本，点击任意主题行即可直接下钻查看对应双语原话。',
   },
+  star_threshold: {
+    title: '星级流量门槛测算',
+    formula: '展示当前公开星级距下一关键转化门槛（4.3★ / 4.5★）的差值，并按当前含星样本量保守推算需化解的 1★ 差评参考条数。',
+    caliber: '跨境平台类目搜索与点击转化通常在 4.3★ 与 4.5★ 存在明显分水岭，用于把口碑指标翻译为清晰的经营目标。',
+  },
+  star_lift_simulator: {
+    title: '提星与类目反超测算口径',
+    formula: '按勾选短板的真实公开负面条数与本品含星样本量，静态推演压降 60% 对应差评后的预期星级与健康分，并与 10 款竞品实际健康分实时重排。',
+    caliber: '勾选清零 P0 安全红线后将同步解除 ≤ 69 分健康分封顶；本工具为静态敏感度测算，不代表上线后确定承诺。',
+  },
 } as const satisfies Record<string, MetricGlossaryEntry>;
 
 export type MetricHintId = keyof typeof METRIC_GLOSSARY;

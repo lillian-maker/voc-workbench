@@ -583,6 +583,11 @@ export const ActionsPage: React.FC<Props> = ({
                       </div>
                       <h2 className="actions-card-title">{shortActionTitle(activeAction.title)}</h2>
                       <div className="actions-card-sub">协作专家：{extractExpertLabel(activeAction)}</div>
+                      <span className="actions-biz-goal-chip" data-testid="actions-biz-goal-chip">
+                        {activeAction.severity === 'P0'
+                          ? '经营目标：清零 P0 解除 69 分封顶 · 严防公开差评外溢'
+                          : '经营目标：压降核心短板差评率 · 助力冲刺 4.3★ 流量线'}
+                      </span>
                     </div>
                     <button
                       type="button"

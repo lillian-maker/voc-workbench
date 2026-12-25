@@ -26,6 +26,7 @@ import { FailureState, StateView } from '../components/StateView';
 import type { RbacIdentity } from '../components/TopNav';
 import { SageCheckbox, SageIconButton, SageSegmentedControl, SageSelect } from '../components/ui';
 import { MetricHint } from '../data/metricGlossary';
+import { buildCommercialDeliverables, computeStarThreshold } from '../data/commercialPreviews';
 
 export interface OverviewPageProps {
   refreshVersion?: number;
@@ -245,29 +246,6 @@ function buildRootCauseBreakdown(item: FindingItem): { label: string; pct: numbe
     { label: '核心功能停摆', pct: 48 },
     { label: '水路与部件故障', pct: 32 },
     { label: '使用体验衰减', pct: 20 },
-  ];
-}
-
-/** Compact 11-13 char preview steps tuned to stay crisp on a single line with zero orphan characters */
-function buildPreviewSteps(item: FindingItem, isOpportunity: boolean, count: number): string[] {
-  if (isOpportunity) {
-    return [
-      `提炼 ${count} 条高星原话买点`,
-      '生成五点草案并校验合规',
-      '同步品牌团队追踪转化',
-    ];
-  }
-  if (item.isSafety) {
-    return [
-      `聚合 ${count} 条原话定位节点`,
-      '对标竞品基线输出核查单',
-      '启动 21 天回看追踪走势',
-    ];
-  }
-  return [
-    `拆解 ${count} 条反馈锁定短板`,
-    '协同研发核对公差与质检',
-    '落地后追踪星级净变化',
   ];
 }
 
@@ -986,9 +964,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     ? deltaVsComp !== null && deltaVsComp >= 0
     : deltaVsComp !== null && deltaVsComp <= 0;
   const rootCauses = activeFinding ? buildRootCauseBreakdown(activeFinding) : [];
-  const previewSteps = activeFinding
-    ? buildPreviewSteps(activeFinding, Boolean(isOpportunity), activeFinding.totalQuotesCount || quoteList.length)
+  const deliverableCards = activeFinding
+    ? buildCommercialDeliverables(
+        activeFinding,
+        Boolean(isOpportunity),
+        activeFinding.totalQuotesCount || quoteList.length
+      )
     : [];
+  const starThreshold = computeStarThreshold(ratingVal, npsSamples || ownPublicTotal);
 
   const privSummary = (actionsRes.state === 'ready'
     ? actionsRes.data.attribution?.private_channel_summary ?? null
@@ -1163,6 +1146,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <span className="os-telemetry-item is-strong">
               {ratingVal !== null ? `${ratingVal.toFixed(2)}★` : '星级 —'}
             </span>
+            {starThreshold && !isZeroHitEmpty && (
+              <span
+                className="os-star-target-pill"
+                data-testid="l1-star-threshold"
+                title={`约化解 ${starThreshold.estFixes} 条 1★ 差评可跨过 ${starThreshold.target.toFixed(1)}★ 流量门槛`}
+              >
+                {starThreshold.label}
+                <MetricHint id="star_threshold" />
+              </span>
+            )}
             <span className="os-telemetry-sep">·</span>
             <span className="os-telemetry-item os-telemetry-health">
               <span>
@@ -1536,7 +1529,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     <div className="os-impact-strip" data-testid="dossier-impact-strip" role="region" aria-label="定量影响与渠道波及">
                       <div className="os-impact-cell">
                         <span className="os-impact-label">
-                          公开同口径占比
+                          本品提及占比
                           <MetricHint id="public_issue_rate" />
                         </span>
                         <div className="os-impact-val-row">
@@ -1544,13 +1537,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                             {(activeFinding.ownPublicRatePct ?? activeFinding.metric.ratePct ?? 0).toFixed(1)}%
                           </span>
                           <span className="os-impact-sub">
-                            {activeFinding.ownPublicNumerator ?? activeFinding.metric.numerator}/{activeFinding.ownPublicDenominator ?? ownPublicTotal}
+                            公开 {activeFinding.ownPublicNumerator ?? activeFinding.metric.numerator}/{activeFinding.ownPublicDenominator ?? ownPublicTotal}
                           </span>
                         </div>
                       </div>
                       <div className="os-impact-cell">
                         <span className="os-impact-label">
-                          10 竞品中位
+                          10 竞品基线
                           <MetricHint id="comp_median" />
                         </span>
                         <div className="os-impact-val-row">
@@ -1567,18 +1560,18 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         </div>
                       </div>
                       <div className="os-impact-cell">
-                        <span className="os-impact-label">全渠道波及样本</span>
+                        <span className="os-impact-label">全渠道波及</span>
                         <div className="os-impact-val-row">
                           <span className="os-impact-val">
                             {activeFinding.totalQuotesCount || quoteList.length} 条
                           </span>
                           <span className="os-impact-sub">
-                            全渠道 {(activeFinding.metric.ratePct ?? 0).toFixed(2)}%
+                            占全渠道 {(activeFinding.metric.ratePct ?? 0).toFixed(2)}%
                           </span>
                         </div>
                       </div>
                       <div className="os-impact-cell">
-                        <span className="os-impact-label">渠道与站点</span>
+                        <span className="os-impact-label">来源渠道与站点</span>
                         <div className="os-impact-val-col">
                           <span className="os-impact-meta-main">{channelSpread.chSummary}</span>
                           {channelSpread.ccSummary && (
@@ -1680,10 +1673,26 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           </div>
                           <div className="os-quote-footer os-quote-footer--inline" data-testid="dossier-quote-footer">
                             <div className="os-quote-meta-inline">
-                              <span className="os-quote-source">
+                              <span className="os-quote-channel-badge">
                                 {`${activeQuote.platform || localizeDomainCn(activeQuote.sourceDomain || 'review')}${
                                   activeQuote.countryCode ? ` ${activeQuote.countryCode}` : ''
-                                }${activeQuote.rating !== null ? ` · ${activeQuote.rating}★` : ''} · 第 ${safeQuoteIdx + 1}/${quoteList.length} 条原话`}
+                                }`}
+                              </span>
+                              {activeQuote.rating !== null && (
+                                <span
+                                  className={`os-quote-star-badge ${
+                                    activeQuote.rating <= 2
+                                      ? 'is-risk'
+                                      : activeQuote.rating >= 4
+                                        ? 'is-verified'
+                                        : ''
+                                  }`}
+                                >
+                                  {activeQuote.rating}★
+                                </span>
+                              )}
+                              <span className="os-quote-source">
+                                {`第 ${safeQuoteIdx + 1}/${quoteList.length} 条原话`}
                               </span>
                               {quoteEnglishOriginal && (
                                 <button
@@ -1881,7 +1890,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       </div>
                     </div>
 
-                    {/* Row 2: Horizontal 3-Column Preview Steps (A/C) OR 4-Node Horizontal Track (B) */}
+                    {/* Row 2: 2-Column AI Commercial Deliverable Preview (A/C) OR 4-Node Horizontal Track (B) */}
                     {podState === 'B' ? (
                       <div className="os-lower-track" data-testid="expert-state-b">
                         {[
@@ -1908,26 +1917,31 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         ))}
                       </div>
                     ) : (
-                      <ol
-                        className="os-h-preview-grid"
-                        data-testid={podState === 'C' ? 'expert-state-c' : 'expert-state-a'}
-                      >
-                        {previewSteps.map((step, idx) => (
-                          <li
-                            key={`${activeFinding.id}-${idx}`}
-                            className="os-h-preview-item os-stagger-item"
-                            style={{ animationDelay: `${idx * 45}ms` }}
-                          >
-                            <span className="os-step-num">0{idx + 1}</span>
-                            <span className="os-step-text os-step-text--compact">{step}</span>
-                          </li>
-                        ))}
-                      </ol>
+                      <div data-testid="expert-deliverable-preview">
+                        <div
+                          className="os-deliverable-grid"
+                          data-testid={podState === 'C' ? 'expert-state-c' : 'expert-state-a'}
+                        >
+                          {deliverableCards.map((card, idx) => (
+                            <div
+                              key={`${activeFinding.id}-deliv-${idx}`}
+                              className={`os-deliverable-card is-${card.kind} os-stagger-item`}
+                              style={{ animationDelay: `${idx * 45}ms` }}
+                            >
+                              <div className="os-deliverable-head">
+                                <span className={`os-deliverable-tag is-${card.kind}`}>{card.tag}</span>
+                                <span className="os-deliverable-title">{card.title}</span>
+                              </div>
+                              <p className="os-deliverable-detail">{card.detail}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     )}
 
                     {/* Row 3: AI Summary + Dual Full-Pill CTAs */}
                     <div className="os-lower-footer">
-                      <div className="os-lower-summary">
+                      <div className="os-lower-summary os-lower-summary--focus">
                         <span className="os-summary-spark" aria-hidden="true">✦</span>
                         <span className="os-lower-summary-text" data-testid="expert-summary-text">
                           {executiveSummaryText}
@@ -1956,7 +1970,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                             data-testid="expert-primary-cta"
                             onClick={() => onSelectFinding(activeFinding, 'listing_draft')}
                           >
-                            交给立言放大卖点 →
+                            生成五点与主图脚本 →
                           </button>
                         ) : (
                           <button
@@ -1965,7 +1979,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                             data-testid="expert-primary-cta"
                             onClick={() => onSelectFinding(activeFinding, 'summary')}
                           >
-                            核验并交给专家 →
+                            审阅并签发方案 →
                           </button>
                         )}
                         <button

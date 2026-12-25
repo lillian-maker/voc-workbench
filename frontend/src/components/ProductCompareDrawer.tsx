@@ -4,6 +4,7 @@ import { localizeDomainCn } from '../config/workbenchConfig';
 import { fmtNps } from '../data/format';
 import { MetricHint } from '../data/metricGlossary';
 import { Dialog } from './Dialog';
+import { ProductBadgeAvatar } from './ProductBadgeAvatar';
 import { SageBadge, SageIconButton, SageSegmentedControl, SageSelect } from './ui';
 
 export interface ProductComparePanelProps {
@@ -418,41 +419,78 @@ export const ProductComparePanel: React.FC<ProductComparePanelProps> = ({
   ) : null;
 
   if (embedded) {
+    const ownScoreVal = Math.max(0, ownProduct.health_score ?? 0);
+    const compScoreVal = Math.max(0, competitor.health_score ?? 0);
+    const tugTotal = ownScoreVal + compScoreVal > 0 ? ownScoreVal + compScoreVal : 1;
+    const ownTugPct = (ownScoreVal / tugTotal) * 100;
+    const compTugPct = 100 - ownTugPct;
+
     return (
       <div className="os-compare-embedded" data-testid="products-compare-panel">
-        <div className="os-compare-embedded-bar">
-          <div className="os-compare-matchup">
-            <span className="os-compare-own-chip">
-              本品：{ownShort}{ownRank ? `（#${ownRank}）` : ''}
-            </span>
-            <span className="os-compare-vs">vs</span>
-            <SageSelect
-              ariaLabel="选择对标竞品"
-              dataTestId="compare-competitor-select"
-              value={competitor.product_id}
-              options={competitorOptions}
-              onChange={onChangeCompetitor}
-            />
+        <div className="os-compare-vs-hero" data-testid="compare-vs-hero">
+          <div className="os-compare-side is-own">
+            <ProductBadgeAvatar title={ownProduct.title} isOwn rank={ownRank} size="md" />
+            <div className="os-compare-side-meta">
+              <div className="os-compare-side-name">
+                <span>{ownShort}</span>
+                <SageBadge variant="verified">本品</SageBadge>
+              </div>
+              <div className="os-compare-side-sub">
+                排名 {ownRank ? `#${ownRank}` : '—'} · {fmtRating(ownProduct.avg_rating)} · 健康分{' '}
+                {fmtHealth(ownProduct.health_score)}
+              </div>
+            </div>
           </div>
-          <div className="os-compare-embedded-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              data-testid="compare-open-detail-btn"
-              onClick={() => onOpenCompetitorDetail(competitor.product_id)}
+
+          <div className="os-compare-vs-center">
+            <span className="os-compare-vs-badge">VS</span>
+            <div
+              className="os-compare-score-tug"
+              aria-label={`健康分对比：本品 ${fmtHealth(ownProduct.health_score)} 对 竞品 ${fmtHealth(competitor.health_score)}`}
             >
-              查看竞品详情 →
-            </button>
-            {selectedItem && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                data-testid="compare-handoff-btn"
-                onClick={() => onOpenDimensionAction(selectedItem.dim, mode === 'lead')}
-              >
-                交给专家处理「{selectedShortLabel}」→
-              </button>
+              <span className="os-compare-tug-own" style={{ width: `${ownTugPct.toFixed(1)}%` }} />
+              <span className="os-compare-tug-comp" style={{ width: `${compTugPct.toFixed(1)}%` }} />
+            </div>
+            {healthDiff !== null && (
+              <span className={`os-compare-delta ${healthDiff < 0 ? 'is-risk' : 'is-lead'}`}>
+                {fmtSigned(healthDiff, ' 分')}
+              </span>
             )}
+          </div>
+
+          <div className="os-compare-side is-comp">
+            <ProductBadgeAvatar title={competitor.title} rank={compRank} size="md" />
+            <div className="os-compare-side-meta" style={{ flex: 1, minWidth: 0 }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <SageSelect
+                  ariaLabel="选择对标竞品"
+                  dataTestId="compare-competitor-select"
+                  value={competitor.product_id}
+                  options={competitorOptions}
+                  onChange={onChangeCompetitor}
+                />
+                <div className="os-compare-embedded-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    data-testid="compare-open-detail-btn"
+                    onClick={() => onOpenCompetitorDetail(competitor.product_id)}
+                  >
+                    查看竞品详情 →
+                  </button>
+                  {selectedItem && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      data-testid="compare-handoff-btn"
+                      onClick={() => onOpenDimensionAction(selectedItem.dim, mode === 'lead')}
+                    >
+                      交给专家处理「{selectedShortLabel}」→
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 

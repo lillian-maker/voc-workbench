@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { DataFreshness } from '../api/client';
 import { RolePerspective, ROLES } from '../data/mockData';
 import { formatAge } from './StateView';
+import { ProductBadgeAvatar } from './ProductBadgeAvatar';
 import { SageSelect, SageSelectOption } from './ui';
 
 export type RbacIdentity = 'boss' | 'product' | 'brand' | 'ops' | 'cs';
@@ -365,6 +366,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                       const badge = formatOwnMetricBadge(p, totalRankedCount);
                       return (
                         <div key={p.product_id} className="os-sku-row is-own">
+                          <ProductBadgeAvatar title={p.title || activeSkuLabel} isOwn rank={p.health_rank} size="sm" />
                           <button
                             type="button"
                             className="os-sku-row-main"
@@ -406,6 +408,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                     })
                   ) : (
                     <div className="os-sku-row is-own">
+                      <ProductBadgeAvatar title={activeSkuLabel} isOwn size="sm" />
                       <button
                         type="button"
                         className="os-sku-row-main"
@@ -428,8 +431,9 @@ export const TopNav: React.FC<TopNavProps> = ({
                       </div>
                       <div className="os-sku-comp-list">
                         {competitorProducts.map((p) => {
-                          const rankPrefix =
-                            typeof p.health_rank === 'number' && p.health_rank > 0 ? `#${p.health_rank} ` : '';
+                          const rankNum =
+                            typeof p.health_rank === 'number' && p.health_rank > 0 ? p.health_rank : null;
+                          const rankPrefix = rankNum !== null ? `#${rankNum} ` : '';
                           const ratingText =
                             typeof p.avg_rating === 'number' && Number.isFinite(p.avg_rating)
                               ? `${p.avg_rating.toFixed(2)}★`
@@ -438,6 +442,7 @@ export const TopNav: React.FC<TopNavProps> = ({
                             typeof p.samples === 'number' && p.samples > 0 ? ` · ${p.samples} 条` : '';
                           return (
                             <div key={p.product_id} className="os-sku-row">
+                              <ProductBadgeAvatar title={p.title} rank={rankNum} size="sm" />
                               <button
                                 type="button"
                                 className="os-sku-row-main"
