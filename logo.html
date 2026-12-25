@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="./brand/sage-favicon.svg" />
+  <title>Sage 客户声音工作台 · Logo 衍生方案展板</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: Inter, "PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: #F6F8FB;
+      color: #17202B;
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.5;
+    }
+    .wrap {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 36px 24px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #396397;
+    }
+    h1 {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      margin-top: 4px;
+      color: #17202B;
+    }
+    .sub {
+      font-size: 14px;
+      color: #4D5966;
+      margin-top: 6px;
+    }
+    .top-actions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 38px;
+      padding: 0 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      border: none;
+      white-space: nowrap;
+      transition: background-color 150ms ease, transform 150ms ease, border-color 150ms ease;
+    }
+    .btn-primary { background: #396397; color: #FFFFFF; box-shadow: 0 6px 16px -6px rgba(7,41,79,0.28); }
+    .btn-primary:hover { background: #2F5585; transform: translateY(-1px); }
+    .btn-sec { background: #FFFFFF; color: #17202B; border: 1px solid #D5DEE8; }
+    .btn-sec:hover { background: #EFF5FA; border-color: rgba(57,99,151,0.3); color: #2B4C78; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 18px;
+    }
+    @media (max-width: 1024px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+
+    .card {
+      background: #FFFFFF;
+      border-radius: 20px;
+      border: 1px solid rgba(15,23,42,0.08);
+      box-shadow: 0 1px 2px rgba(15,23,42,0.03), 0 12px 28px -12px rgba(15,23,42,0.07);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .card.is-origin { background: #F8FAFC; border-style: dashed; border-color: rgba(15,23,42,0.18); box-shadow: none; }
+    .card.is-primary { border-color: rgba(57,99,151,0.42); box-shadow: 0 16px 36px -16px rgba(57,99,151,0.26); }
+    .stage {
+      height: 220px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      background: #F6F8FB;
+      border-bottom: 1px solid rgba(15,23,42,0.06);
+      transition: background-color 200ms ease;
+    }
+    .card.is-origin .stage { background: #FFFFFF; }
+    .card.is-primary .stage { background: linear-gradient(180deg, #FFFFFF 0%, #EFF5FA 100%); }
+    body.is-dark-stage .stage {
+      background: linear-gradient(145deg, #17202B 0%, #1E324D 60%, #2B4C78 100%) !important;
+      border-bottom-color: rgba(174,200,226,0.16);
+    }
+    .badge {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 9999px;
+      background: #FFFFFF;
+      color: #4D5966;
+      border: 1px solid rgba(15,23,42,0.08);
+    }
+    .card.is-primary .badge { background: #396397; color: #FFFFFF; border-color: #396397; }
+    .meta {
+      padding: 18px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+    .meta h2 { font-size: 16px; font-weight: 600; color: #17202B; }
+    .tagline { font-size: 12px; font-weight: 500; color: #396397; }
+    .desc { font-size: 13px; color: #4D5966; line-height: 1.6; }
+    .card-foot {
+      margin-top: auto;
+      padding-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .size-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #F6F8FB;
+      border-radius: 10px;
+      padding: 8px 14px;
+    }
+    body.is-dark-stage .size-strip { background: #17202B; }
+    .size-strip span { font-size: 12px; color: #64748B; }
+    body.is-dark-stage .size-strip span { color: #AEC8E2; }
+    .foot-links { display: flex; gap: 8px; }
+    .foot-links .btn { flex: 1; height: 34px; font-size: 12px; padding: 0 10px; border-radius: 8px; }
+
+    .surface-card {
+      background: #FFFFFF;
+      border-radius: 20px;
+      border: 1px solid rgba(15,23,42,0.07);
+      padding: 20px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .compare-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+    .compare-item { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #4D5966; }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">Sage 3D Ribbon Family · Pure Graphic Symbol Review</div>
+        <h1>Sage 客户声音工作台 · Logo 衍生方案比选展板</h1>
+        <p class="sub">「换骨不换血」：100% 沿袭母标 3D 扁平折叠丝带工艺与 ✦ 星芒，彻底重构一级大轮廓、无全拼字标，支持点击在真实工作台顶栏中实时切换预览。</p>
+      </div>
+      <div class="top-actions">
+        <button id="toggle-bg" type="button" class="btn btn-sec">切换深钢蓝底预览</button>
+        <a href="/#/workbench?review=logo&logo=a" class="btn btn-primary">进入工作台实景切换 →</a>
+      </div>
+    </header>
+
+    <section class="grid">
+      <article class="card is-origin">
+        <div class="stage">
+          <span class="badge">母标基准</span>
+          <img src="./brand/sage-mother-ref.jpg" width="136" height="136" style="border-radius:12px" alt="Sage 母标参考" />
+        </div>
+        <div class="meta">
+          <h2>Sage 官方母标</h2>
+          <div class="tagline">纵向 3D 折叠 S + ✦</div>
+          <p class="desc">家族工艺基准：冰川亮面翻折深钢暗面、捏合折痕与右上凹弧四角星芒。</p>
+          <div class="card-foot">
+            <div class="size-strip">
+              <img src="./brand/sage-mother-ref.jpg" width="28" height="28" style="border-radius:6px" alt="28px" />
+              <img src="./brand/sage-mother-ref.jpg" width="20" height="20" style="border-radius:4px" alt="20px" />
+              <span>母体原图</span>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card is-primary">
+        <div class="stage">
+          <span class="badge">方案 A · 主推已实装</span>
+          <img id="img-a" src="./brand/sage-voc-mark.svg" width="136" height="136" alt="方案 A 回响声腔" />
+        </div>
+        <div class="meta">
+          <h2>回响声腔 · Voice Chamber</h2>
+          <div class="tagline">环抱对话气泡 + 中央 ılı + ✦</div>
+          <p class="desc">用同款 3D 丝带折出带左下尾尖的对话声腔，中央嵌三柱声波，0.1 秒直觉识别客户原声 AI。</p>
+          <div class="card-foot">
+            <div class="size-strip">
+              <img src="./brand/sage-voc-mark.svg" width="32" height="32" alt="32px" />
+              <img src="./brand/sage-favicon.svg" width="24" height="24" alt="24px" />
+              <img src="./brand/sage-favicon.svg" width="16" height="16" alt="16px" />
+              <span>16–32px</span>
+            </div>
+            <div class="foot-links">
+              <a href="/#/workbench?review=logo&logo=a" class="btn btn-primary">顶栏实景预览</a>
+              <a href="./brand/sage-voc-mark.svg" download class="btn btn-sec">下载 SVG</a>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="stage">
+          <span class="badge">方案 B · 备选</span>
+          <img src="./brand/sage-voc-concept-b.svg" width="136" height="136" alt="方案 B 声浪折带" />
+        </div>
+        <div class="meta">
+          <h2>声浪折带 · Sonic Wave</h2>
+          <div class="tagline">横向起伏 3D 脉冲波 + ✦</div>
+          <p class="desc">由竖向 S 转为横向单根 3D 莫比乌斯声波曲线（峰 → 谷 → 回弹），横竖强对比、动感十足。</p>
+          <div class="card-foot">
+            <div class="size-strip">
+              <img src="./brand/sage-voc-concept-b.svg" width="32" height="32" alt="32px" />
+              <img src="./brand/sage-voc-concept-b.svg" width="24" height="24" alt="24px" />
+              <img src="./brand/sage-voc-concept-b.svg" width="16" height="16" alt="16px" />
+              <span>16–32px</span>
+            </div>
+            <div class="foot-links">
+              <a href="/#/workbench?review=logo&logo=b" class="btn btn-primary">顶栏实景预览</a>
+              <a href="./brand/sage-voc-concept-b.svg" download class="btn btn-sec">下载 SVG</a>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="stage">
+          <span class="badge">方案 C · 备选</span>
+          <img src="./brand/sage-voc-concept-c.svg" width="136" height="136" alt="方案 C 声翼折带" />
+        </div>
+        <div class="meta">
+          <h2>声翼折带 · Vocal V-Wing</h2>
+          <div class="tagline">3D 折叠 V 翼 + 跃升声柱 + ✦</div>
+          <p class="desc">折出昂扬向上的立体 V 字（Voice）声翼，谷底托起双阶声频柱，利落锐利、极简有力。</p>
+          <div class="card-foot">
+            <div class="size-strip">
+              <img src="./brand/sage-voc-concept-c.svg" width="32" height="32" alt="32px" />
+              <img src="./brand/sage-voc-concept-c.svg" width="24" height="24" alt="24px" />
+              <img src="./brand/sage-voc-concept-c.svg" width="16" height="16" alt="16px" />
+              <span>16–32px</span>
+            </div>
+            <div class="foot-links">
+              <a href="/#/workbench?review=logo&logo=c" class="btn btn-primary">顶栏实景预览</a>
+              <a href="./brand/sage-voc-concept-c.svg" download class="btn btn-sec">下载 SVG</a>
+            </div>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section class="surface-card">
+      <div class="compare-row">
+        <strong style="font-size:13px;color:#17202B">28px 小尺寸一眼区分测试：</strong>
+        <div class="compare-item"><img src="./brand/sage-mother-ref.jpg" width="28" height="28" style="border-radius:6px" alt="S" /> 母标 S</div>
+        <span style="color:#94A3B8">vs</span>
+        <div class="compare-item"><img src="./brand/sage-voc-mark.svg" width="28" height="28" alt="A" /> A 回响声腔</div>
+        <div class="compare-item"><img src="./brand/sage-voc-concept-b.svg" width="28" height="28" alt="B" /> B 声浪折带</div>
+        <div class="compare-item"><img src="./brand/sage-voc-concept-c.svg" width="28" height="28" alt="C" /> C 声翼折带</div>
+      </div>
+      <a href="/#/workbench" class="btn btn-sec">打开纯净工作台首页 →</a>
+    </section>
+  </main>
+  <script>
+    var btn = document.getElementById('toggle-bg');
+    var imgA = document.getElementById('img-a');
+    var dark = false;
+    btn.addEventListener('click', function () {
+      dark = !dark;
+      document.body.classList.toggle('is-dark-stage', dark);
+      btn.textContent = dark ? '切换浅瓷白底预览' : '切换深钢蓝底预览';
+      imgA.src = dark ? './brand/sage-voc-mark-dark.svg' : './brand/sage-voc-mark.svg';
+    });
+  </script>
+</body>
+</html>
