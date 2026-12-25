@@ -1031,8 +1031,10 @@ button.brand-mark,
 }
 
 .sage-select-option {
-  height: 34px;
-  padding: 0 10px;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 10px;
+  flex-shrink: 0;
   border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
@@ -3857,7 +3859,11 @@ body,
 }
 
 .sage-select-menu {
-  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 320px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 12px;
   background: var(--surface-base);
   box-shadow: var(--shadow-window);
@@ -3865,7 +3871,10 @@ body,
 }
 
 .sage-select-option {
-  height: 32px;
+  min-height: 34px;
+  height: auto;
+  padding: 6px 10px;
+  flex-shrink: 0;
   border-radius: 8px;
   font-size: 13px;
   font-weight: 400;
@@ -10060,18 +10069,48 @@ body,
   color: #17202B;
 }
 
+.sage-select-option.has-subtitle {
+  min-height: 52px;
+  padding: 8px 12px;
+  align-items: center;
+}
+
 .sage-select-option-content {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
+  flex: 1;
+}
+
+.sage-select-option-label {
+  display: block;
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sage-select-option.is-selected .sage-select-option-label {
+  font-weight: 600;
+  color: var(--sage-steel-deep);
 }
 
 .sage-select-option-sub {
+  display: block;
   font-size: 12px;
   line-height: 1.35;
   color: #64748B;
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.os-compare-vs-hero .sage-select-menu {
+  min-width: max(100%, 272px);
+  max-width: min(360px, calc(100vw - 32px));
 }
 
 /* Top-of-page breathing spacing across all 6 modules (>= 24px below divider) */

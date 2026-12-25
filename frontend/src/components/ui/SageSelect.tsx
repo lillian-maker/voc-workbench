@@ -202,7 +202,7 @@ export const SageSelect: React.FC<SageSelectProps> = ({
                 data-value={opt.value}
                 aria-selected={isSelected}
                 aria-disabled={opt.disabled || undefined}
-                className={`sage-select-option ${isSelected ? 'is-selected' : ''} ${
+                className={`sage-select-option ${opt.subtitle ? 'has-subtitle' : ''} ${isSelected ? 'is-selected' : ''} ${
                   isActive ? 'is-active' : ''
                 } ${opt.disabled ? 'is-disabled' : ''}`}
                 onMouseEnter={() => setActiveIdx(idx)}
