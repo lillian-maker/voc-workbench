@@ -15,6 +15,7 @@ export interface TopNavOwnProduct {
 export interface TopNavProps {
   currentPath: string;
   onNavigate: (path: string) => void;
+  onPrefetchRoute?: (path: string) => void;
   onOpenConnectExpert: () => void;
   onOpenCommandQuery: () => void;
   onAddMonitor?: () => void;
@@ -65,6 +66,7 @@ function compactSourceName(name: string): string {
 export const TopNav: React.FC<TopNavProps> = ({
   currentPath,
   onNavigate,
+  onPrefetchRoute,
   onOpenConnectExpert,
   onOpenCommandQuery,
   onAddMonitor,
@@ -107,6 +109,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   const isNavActive = (path: string) => {
     if (path === '/workbench') return currentPath === '/workbench' || currentPath === '/';
     if (path === '/products') return currentPath === '/products' || currentPath.startsWith('/products/');
+    if (path === '/workbench/new') return currentPath === '/workbench/new' || currentPath === '/query';
     return currentPath === path;
   };
 
@@ -295,6 +298,8 @@ export const TopNav: React.FC<TopNavProps> = ({
                 type="button"
                 className={`os-nav-pill ${active ? 'is-active' : ''}`}
                 aria-current={active ? 'page' : undefined}
+                onMouseEnter={() => onPrefetchRoute?.(item.path)}
+                onFocus={() => onPrefetchRoute?.(item.path)}
                 onClick={() => onNavigate(item.path)}
               >
                 {item.label}

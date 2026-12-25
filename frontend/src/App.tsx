@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { CommandQueryModal } from './components/CommandQueryModal';
 import { ConnectExpertModal, ExpertAuthLevels } from './components/ConnectExpertModal';
-import { FindingDrawer, HandoffSubmitOptions } from './components/FindingDrawer';
+import type { HandoffSubmitOptions } from './components/FindingDrawer';
 import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
 import { RbacIdentity, TopNav, TopNavOwnProduct } from './components/TopNav';
@@ -29,17 +29,87 @@ import {
   SavedReportSnippet,
   SliceFilters,
 } from './api/client';
-import { parseHashSearchParams, parseSliceFiltersFromHash } from './api/routeParams';
+import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash } from './api/routeParams';
 import { failureToastMessage, OfflineBanner, StateView } from './components/StateView';
 import { FindingItem, RolePerspective, ROLES } from './data/mockData';
-import { ActionsPage } from './pages/ActionsPage';
-import { ConnectorsPage } from './pages/ConnectorsPage';
-import { OnboardingPage } from './pages/OnboardingPage';
-import { OverviewPage } from './pages/OverviewPage';
-import { ProductsPage } from './pages/ProductsPage';
-import { QueryPage } from './pages/QueryPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SsoPage } from './pages/SsoPage';
+
+const loadOverviewPage = () => import('./pages/OverviewPage');
+const loadProductsPage = () => import('./pages/ProductsPage');
+const loadQueryPage = () => import('./pages/QueryPage');
+const loadActionsPage = () => import('./pages/ActionsPage');
+const loadReportsPage = () => import('./pages/ReportsPage');
+const loadConnectorsPage = () => import('./pages/ConnectorsPage');
+const loadOnboardingPage = () => import('./pages/OnboardingPage');
+const loadSsoPage = () => import('./pages/SsoPage');
+const loadFindingDrawer = () => import('./components/FindingDrawer');
+
+const OverviewPage = React.lazy(() => loadOverviewPage().then((m) => ({ default: m.OverviewPage })));
+const ProductsPage = React.lazy(() => loadProductsPage().then((m) => ({ default: m.ProductsPage })));
+const QueryPage = React.lazy(() => loadQueryPage().then((m) => ({ default: m.QueryPage })));
+const ActionsPage = React.lazy(() => loadActionsPage().then((m) => ({ default: m.ActionsPage })));
+const ReportsPage = React.lazy(() => loadReportsPage().then((m) => ({ default: m.ReportsPage })));
+const ConnectorsPage = React.lazy(() => loadConnectorsPage().then((m) => ({ default: m.ConnectorsPage })));
+const OnboardingPage = React.lazy(() => loadOnboardingPage().then((m) => ({ default: m.OnboardingPage })));
+const SsoPage = React.lazy(() => loadSsoPage().then((m) => ({ default: m.SsoPage })));
+const FindingDrawer = React.lazy(() => loadFindingDrawer().then((m) => ({ default: m.FindingDrawer })));
+
+function preloadRoute(path: string): void {
+  const pathOnly = path.split('?')[0] || '/workbench';
+  if (pathOnly === '/' || pathOnly === '/workbench') void loadOverviewPage();
+  else if (pathOnly === '/products' || pathOnly.startsWith('/products/')) void loadProductsPage();
+  else if (pathOnly === '/workbench/new' || pathOnly === '/query') void loadQueryPage();
+  else if (pathOnly === '/actions') void loadActionsPage();
+  else if (pathOnly === '/reports') void loadReportsPage();
+  else if (pathOnly === '/connectors' || pathOnly === '/sources') void loadConnectorsPage();
+  else if (pathOnly === '/onboarding') void loadOnboardingPage();
+  else if (pathOnly === '/sso') void loadSsoPage();
+}
+
+function sameSliceFilters(a: SliceFilters, b: SliceFilters): boolean {
+  return (
+    (a.window_days ?? null) === (b.window_days ?? null) &&
+    (a.country ?? null) === (b.country ?? null) &&
+    (a.source_domain ?? null) === (b.source_domain ?? null) &&
+    Boolean(a.include_vine) === Boolean(b.include_vine)
+  );
+}
+
+function isFilterAwareRoute(path: string): boolean {
+  return (
+    path === '/' ||
+    path === '/workbench' ||
+    path === '/products' ||
+    path.startsWith('/products/') ||
+    path === '/workbench/new' ||
+    path === '/query' ||
+    path === '/actions' ||
+    path === '/reports'
+  );
+}
+
+function syncSliceFiltersToHashUrl(next: SliceFilters): string {
+  const rawHash = window.location.hash.replace(/^#/, '');
+  const qIdx = rawHash.indexOf('?');
+  const rawPath = qIdx >= 0 ? rawHash.slice(0, qIdx) : rawHash;
+  const rawQuery = qIdx >= 0 ? rawHash.slice(qIdx + 1) : '';
+  const pathPart = rawPath && rawPath !== '/' ? rawPath : '/workbench';
+  const sp = new URLSearchParams(rawQuery);
+  if (next.window_days && next.window_days > 0) sp.set('window_days', String(next.window_days));
+  else sp.delete('window_days');
+  if (next.country) sp.set('country', next.country);
+  else sp.delete('country');
+  if (next.source_domain) sp.set('source_domain', next.source_domain);
+  else sp.delete('source_domain');
+  if (next.include_vine) sp.set('include_vine', '1');
+  else sp.delete('include_vine');
+  const nextQs = sp.toString();
+  const nextSearch = nextQs ? `?${nextQs}` : '';
+  const nextHash = `#${pathPart}${nextSearch}`;
+  if (window.location.hash !== nextHash) {
+    window.history.replaceState(null, '', nextHash);
+  }
+  return nextSearch;
+}
 
 const ROLE_STORAGE_KEY = 'wb_active_role';
 const RBAC_STORAGE_KEY = 'wb_rbac_identity';
@@ -216,6 +286,12 @@ export const App: React.FC = () => {
     });
     const warmTimer = window.setTimeout(() => {
       if (cancelled) return;
+      void loadOverviewPage();
+      void loadProductsPage();
+      void loadQueryPage();
+      void loadActionsPage();
+      void loadReportsPage();
+      void loadFindingDrawer();
       if (currentPath !== '/actions') {
         void getActions();
       }
@@ -330,21 +406,17 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onHashChange = () => {
+      const nextPath = parseHashPath();
       const nextSearch = parseHashSearch();
-      setCurrentPath(parseHashPath());
+      setCurrentPath(nextPath);
       setHashSearch(nextSearch);
       const urlRbac = readRbacFromUrl(nextSearch);
       if (urlRbac) {
         setRbacIdentity(urlRbac);
       }
-      const sp = parseHashSearchParams(nextSearch);
-      if (
-        sp.has('window_days') ||
-        sp.has('country') ||
-        sp.has('source_domain') ||
-        sp.has('include_vine')
-      ) {
-        setSliceFilters(parseSliceFiltersFromHash(nextSearch));
+      if (isFilterAwareRoute(nextPath)) {
+        const parsed = parseSliceFiltersFromHash(nextSearch);
+        setSliceFilters((prev) => (sameSliceFilters(prev, parsed) ? prev : parsed));
       }
       setSelectedFinding(null);
       setConnectModalOpen(false);
@@ -357,7 +429,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     clearAnnouncements();
     window.scrollTo({ top: 0, behavior: 'auto' });
-    if (currentPath === '/workbench/new') {
+    if (currentPath === '/workbench/new' || currentPath === '/query') {
       const hashQuery = window.location.hash.split('?')[1] ?? '';
       if (new URLSearchParams(hashQuery).get('template')) {
         const nextHash = `#/reports?new=1&${hashQuery}`;
@@ -384,40 +456,32 @@ export const App: React.FC = () => {
     setSelectedFinding(finding);
   };
 
+  const updateSliceFilters = useCallback(
+    (next: SliceFilters) => {
+      setSliceFilters((prev) => (sameSliceFilters(prev, next) ? prev : next));
+      if (isFilterAwareRoute(currentPath)) {
+        const nextSearch = syncSliceFiltersToHashUrl(next);
+        setHashSearch(nextSearch);
+      }
+    },
+    [currentPath]
+  );
+
   const navigate = (path: string, query?: string) => {
     if (query !== undefined) setPendingQuery(query);
-    else if (!path.startsWith('/workbench/new')) setPendingQuery('');
+    else if (!path.startsWith('/workbench/new') && !path.startsWith('/query')) setPendingQuery('');
     const idx = path.indexOf('?');
     const pathOnly = idx >= 0 ? path.slice(0, idx) || '/workbench' : path || '/workbench';
     const searchOnly = idx >= 0 ? path.slice(idx) : '';
+    if (isFilterAwareRoute(pathOnly)) {
+      const parsed = parseSliceFiltersFromHash(searchOnly);
+      setSliceFilters((prev) => (sameSliceFilters(prev, parsed) ? prev : parsed));
+    }
     window.location.hash = `#${path}`;
     setCurrentPath(pathOnly);
     setHashSearch(searchOnly);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
-
-  // Persist overview sliceFilters into hash URL (without firing hashchange or resetting ProductsPage tabs)
-  useEffect(() => {
-    if (!isOverviewRoute) return;
-    const rawHash = window.location.hash.replace(/^#/, '');
-    const [rawPath, rawQuery = ''] = rawHash.split('?');
-    const pathPart = rawPath && rawPath !== '/' ? rawPath : '/workbench';
-    const sp = new URLSearchParams(rawQuery);
-    if (sliceFilters.window_days) sp.set('window_days', String(sliceFilters.window_days));
-    else sp.delete('window_days');
-    if (sliceFilters.country) sp.set('country', sliceFilters.country);
-    else sp.delete('country');
-    if (sliceFilters.source_domain) sp.set('source_domain', sliceFilters.source_domain);
-    else sp.delete('source_domain');
-    if (sliceFilters.include_vine) sp.set('include_vine', '1');
-    else sp.delete('include_vine');
-    const nextQs = sp.toString();
-    const nextSearch = nextQs ? `?${nextQs}` : '';
-    const nextHash = `#${pathPart}${nextSearch}`;
-    if (nextSearch === rawQuery || (nextQs === rawQuery)) return;
-    window.history.replaceState(null, '', nextHash);
-    setHashSearch(nextSearch);
-  }, [isOverviewRoute, sliceFilters]);
 
   const handleHandoff = async (
     finding: FindingItem,
@@ -485,7 +549,9 @@ export const App: React.FC = () => {
     return (
       <NavigateContext.Provider value={navigate}>
         <main id="main-content" className="page-container">
-          <SsoPage />
+          <Suspense fallback={<div className="os-route-suspense" aria-busy="true" aria-label="页面加载中" />}>
+            <SsoPage />
+          </Suspense>
         </main>
         <LiveAnnouncer />
       </NavigateContext.Provider>
@@ -506,13 +572,8 @@ export const App: React.FC = () => {
           onRoleChange={setActiveRole}
           availableFilters={availableFilters}
           vineExcludedCount={vineExcludedCount}
-          externalFilters={{
-            window_days: sliceFilters.window_days ?? undefined,
-            country: sliceFilters.country ?? undefined,
-            source_domain: sliceFilters.source_domain ?? undefined,
-            include_vine: sliceFilters.include_vine,
-          }}
-          onExternalFiltersChange={(next) => setSliceFilters(next)}
+          externalFilters={sliceFilters}
+          onExternalFiltersChange={updateSliceFilters}
           onSelectFinding={(f, tab) => openFinding(f, tab ?? 'summary')}
           onDataMutated={bumpDataVersion}
           onNavigate={navigate}
@@ -532,13 +593,8 @@ export const App: React.FC = () => {
           onRoleChange={setActiveRole}
           availableFilters={availableFilters}
           vineExcludedCount={vineExcludedCount}
-          externalFilters={{
-            window_days: sliceFilters.window_days ?? undefined,
-            country: sliceFilters.country ?? undefined,
-            source_domain: sliceFilters.source_domain ?? undefined,
-            include_vine: sliceFilters.include_vine,
-          }}
-          onExternalFiltersChange={(next) => setSliceFilters(next)}
+          externalFilters={sliceFilters}
+          onExternalFiltersChange={updateSliceFilters}
           onSelectFinding={(f, tab) => openFinding(f, tab ?? 'summary')}
           onDataMutated={bumpDataVersion}
           onNavigate={navigate}
@@ -546,7 +602,7 @@ export const App: React.FC = () => {
         />
       );
     }
-    if (currentPath === '/workbench/new') {
+    if (currentPath === '/workbench/new' || currentPath === '/query') {
       const hashQuery = window.location.hash.split('?')[1] ?? '';
       if (new URLSearchParams(hashQuery).get('template')) {
         return (
@@ -554,7 +610,12 @@ export const App: React.FC = () => {
             routeSearch={`?new=1&${hashQuery}`}
             refreshVersion={overviewVersion}
             activeRole={activeRole}
+            rbacIdentity={rbacIdentity}
             onRoleChange={setActiveRole}
+            externalFilters={sliceFilters}
+            onExternalFiltersChange={updateSliceFilters}
+            availableFilters={availableFilters}
+            vineExcludedCount={vineExcludedCount}
             savedSnippets={savedSnippets}
             onRemoveSnippet={removeReportSnippet}
             onSelectFinding={(f) => openFinding(f, 'summary')}
@@ -571,13 +632,8 @@ export const App: React.FC = () => {
           refreshVersion={overviewVersion}
           activeRole={activeRole}
           onRoleChange={setActiveRole}
-          externalFilters={{
-            window_days: sliceFilters.window_days ?? undefined,
-            country: sliceFilters.country ?? undefined,
-            source_domain: sliceFilters.source_domain ?? undefined,
-            include_vine: sliceFilters.include_vine,
-          }}
-          onExternalFiltersChange={(next) => setSliceFilters(next)}
+          externalFilters={sliceFilters}
+          onExternalFiltersChange={updateSliceFilters}
           savedSnippetsCount={savedSnippets.length}
           onSelectFinding={(f) => openFinding(f, 'summary')}
           onSaveReportSnippet={addReportSnippet}
@@ -597,7 +653,7 @@ export const App: React.FC = () => {
           rbacIdentity={rbacIdentity}
           onRoleChange={setActiveRole}
           externalFilters={sliceFilters}
-          onExternalFiltersChange={setSliceFilters}
+          onExternalFiltersChange={updateSliceFilters}
           availableFilters={availableFilters}
           vineExcludedCount={vineExcludedCount}
           l4AutoEffectSync={authLevels.l4AutoEffectSync}
@@ -616,7 +672,7 @@ export const App: React.FC = () => {
           rbacIdentity={rbacIdentity}
           onRoleChange={setActiveRole}
           externalFilters={sliceFilters}
-          onExternalFiltersChange={setSliceFilters}
+          onExternalFiltersChange={updateSliceFilters}
           availableFilters={availableFilters}
           vineExcludedCount={vineExcludedCount}
           savedSnippets={savedSnippets}
@@ -648,7 +704,7 @@ export const App: React.FC = () => {
           rbacIdentity={rbacIdentity}
           onRoleChange={setActiveRole}
           externalFilters={sliceFilters}
-          onExternalFiltersChange={setSliceFilters}
+          onExternalFiltersChange={updateSliceFilters}
           availableFilters={availableFilters}
           vineExcludedCount={vineExcludedCount}
           selectedOwnProductId={selectedOwnProductId}
@@ -689,7 +745,8 @@ export const App: React.FC = () => {
         </a>
         <TopNav
           currentPath={currentPath}
-          onNavigate={(p) => navigate(p)}
+          onNavigate={(p) => navigate(isFilterAwareRoute(p) ? buildRouteWithContext(p, sliceFilters) : p)}
+          onPrefetchRoute={preloadRoute}
           onOpenConnectExpert={() => setConnectModalOpen(true)}
           onOpenCommandQuery={() => setCommandQueryOpen(true)}
           onAddMonitor={() => navigate('/onboarding')}
@@ -714,36 +771,42 @@ export const App: React.FC = () => {
         >
           <OfflineBanner />
           <RouteErrorBoundary resetKey={currentPath} onRetry={bumpDataVersion}>
-            {renderPage()}
+            <Suspense fallback={<div className="os-route-suspense" aria-busy="true" aria-label="页面加载中" />}>
+              {renderPage()}
+            </Suspense>
           </RouteErrorBoundary>
         </main>
 
-        <FindingDrawer
-          finding={selectedFinding}
-          sourcePage={pageKey(currentPath)}
-          activeRole={activeRole}
-          authLevels={authLevels}
-          refreshVersion={overviewVersion}
-          freshness={freshness}
-          initialTab={drawerInitialTab}
-          allFindings={allOverviewFindings}
-          onClose={() => setSelectedFinding(null)}
-          onToast={showToast}
-          onNavigate={(path) => {
-            setSelectedFinding(null);
-            navigate(path);
-          }}
-          onHandoff={handleHandoff}
-          onNoteAppended={() => {
-            bumpDataVersion();
-            showToast('已将补充原话与说明追加到当前交接单，未重复建单。');
-          }}
-          onCauseConfirmed={bumpDataVersion}
-          onLabelCorrected={() => {
-            bumpDataVersion();
-            showToast('标签已人工改判并写入，全工作台指标已实时重算。');
-          }}
-        />
+        <Suspense fallback={null}>
+          {selectedFinding && (
+            <FindingDrawer
+              finding={selectedFinding}
+              sourcePage={pageKey(currentPath)}
+              activeRole={activeRole}
+              authLevels={authLevels}
+              refreshVersion={overviewVersion}
+              freshness={freshness}
+              initialTab={drawerInitialTab}
+              allFindings={allOverviewFindings}
+              onClose={() => setSelectedFinding(null)}
+              onToast={showToast}
+              onNavigate={(path) => {
+                setSelectedFinding(null);
+                navigate(path);
+              }}
+              onHandoff={handleHandoff}
+              onNoteAppended={() => {
+                bumpDataVersion();
+                showToast('已将补充原话与说明追加到当前交接单，未重复建单。');
+              }}
+              onCauseConfirmed={bumpDataVersion}
+              onLabelCorrected={() => {
+                bumpDataVersion();
+                showToast('标签已人工改判并写入，全工作台指标已实时重算。');
+              }}
+            />
+          )}
+        </Suspense>
 
         <CommandQueryModal
           open={commandQueryOpen}

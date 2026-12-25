@@ -194,8 +194,11 @@ export const ProductsPage: React.FC<Props> = ({
     dir: 'desc',
   });
   const [matrixHighlighted, setMatrixHighlighted] = useState(false);
-  const [hoveredScatterId, setHoveredScatterId] = useState<string | null>(null);
+  const [linkedProductId, setLinkedProductId] = useState<string | null>(null);
+  const [linkedSource, setLinkedSource] = useState<'scatter' | 'table' | null>(null);
   const [scatterZoomCore, setScatterZoomCore] = useState(false);
+  const rankingWrapRef = useRef<HTMLDivElement | null>(null);
+  const [rankingScroll, setRankingScroll] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
   const [showNpsCiManual, setShowNpsCiManual] = useState(false);
   const [issuePage, setIssuePage] = useState<number>(1);
 
@@ -267,14 +270,37 @@ export const ProductsPage: React.FC<Props> = ({
     [overviewRes]
   );
 
-  // Sync inherited filters whenever hash query params change
+  // Sync inherited filters whenever hash query params change (fallback only when uncontrolled)
   useEffect(() => {
-    if (!routeSearch) return;
-    const sp = parseHashSearchParams(routeSearch);
-    if (sp.has('window_days') || sp.has('country') || sp.has('source_domain') || sp.has('include_vine')) {
-      setFilters(parseSliceFiltersFromHash(routeSearch));
+    if (externalFilters) return;
+    setInternalFilters(parseSliceFiltersFromHash(routeSearch));
+  }, [routeSearch, externalFilters]);
+
+  // Track horizontal scroll bounds for the health ranking table so narrow viewports show clear affordance
+  useEffect(() => {
+    if (productId || productsViewTab !== 'ranking') {
+      setRankingScroll({ left: false, right: false });
+      return undefined;
     }
-  }, [routeSearch]);
+    const el = rankingWrapRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      setRankingScroll({
+        left: el.scrollLeft > 2,
+        right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2,
+      });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    el.addEventListener('scroll', measure, { passive: true });
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', measure);
+      window.removeEventListener('resize', measure);
+    };
+  }, [productId, productsViewTab, view.state, filtersKey]);
 
   // Switch directly to 1+10 Competitor Matrix tab when navigated via ?section=matrix.
   useEffect(() => {
@@ -319,10 +345,6 @@ export const ProductsPage: React.FC<Props> = ({
 
   const resetFilters = () => {
     setFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
-    if (routeSearch) {
-      const targetPath = productId ? `#/products/${encodeURIComponent(productId)}` : '#/products';
-      window.history.replaceState(null, '', targetPath);
-    }
   };
 
   const openCell = (row: { product_id: string; title: string }, dim: MatrixDimension, cell: MatrixCell) => {
@@ -3071,7 +3093,8 @@ export const ProductsPage: React.FC<Props> = ({
                     data-testid="scatter-zoom-toggle"
                     aria-pressed={activeZoomCore}
                     onClick={() => {
-                      setHoveredScatterId(null);
+                      setLinkedProductId(null);
+                      setLinkedSource(null);
                       setScatterZoomCore((v) => !v);
                     }}
                   >
@@ -3137,25 +3160,49 @@ export const ProductsPage: React.FC<Props> = ({
                 .map((n) => {
                   const p = n.product;
                   const isTop = topCompItem && p.product_id === topCompItem.product_id;
-                  const isHovered = hoveredScatterId === p.product_id;
+                  const hasLinkedInChart = Boolean(linkedProductId && scatterNodeById.has(linkedProductId));
+                  const isHighlighted = linkedProductId === p.product_id;
+                  const isDimmed = hasLinkedInChart && !isHighlighted;
                   return (
-                    <g key={p.product_id}>
+                    <g key={p.product_id} style={{ opacity: isDimmed ? 0.45 : 1, transition: 'opacity 140ms ease' }}>
+                      {isHighlighted && (
+                        <circle
+                          cx={n.x}
+                          cy={n.y}
+                          r={n.r + 5.5}
+                          fill="rgba(57, 99, 151, 0.16)"
+                          pointerEvents="none"
+                        />
+                      )}
                       <circle
                         cx={n.x}
                         cy={n.y}
-                        r={isHovered ? n.r + 2 : n.r}
+                        r={isHighlighted ? n.r + 2.2 : n.r}
                         className="os-scatter-dot"
-                        fill={isHovered ? 'rgba(50, 89, 138, 0.38)' : isTop ? 'rgba(50, 89, 138, 0.28)' : 'rgba(115, 150, 187, 0.26)'}
-                        stroke={isHovered ? '#2B4C78' : isTop ? '#32598A' : 'rgba(115, 150, 187, 0.65)'}
-                        strokeWidth={isHovered ? '2' : isTop ? '1.4' : '1.1'}
+                        fill={isHighlighted ? 'rgba(50, 89, 138, 0.38)' : isTop ? 'rgba(50, 89, 138, 0.28)' : 'rgba(115, 150, 187, 0.26)'}
+                        stroke={isHighlighted ? '#2B4C78' : isTop ? '#32598A' : 'rgba(115, 150, 187, 0.65)'}
+                        strokeWidth={isHighlighted ? '2.2' : isTop ? '1.4' : '1.1'}
                         tabIndex={0}
                         role="button"
                         aria-label={`${p.title}，星级 ${fmtRating(p.avg_rating)}，估算 NPS ${fmtNps(p.nps_estimate)}`}
                         data-testid={`scatter-bubble-${p.product_id}`}
-                        onMouseEnter={() => setHoveredScatterId(p.product_id)}
-                        onMouseLeave={() => setHoveredScatterId((cur) => (cur === p.product_id ? null : cur))}
-                        onFocus={() => setHoveredScatterId(p.product_id)}
-                        onBlur={() => setHoveredScatterId((cur) => (cur === p.product_id ? null : cur))}
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        onMouseEnter={() => {
+                          setLinkedProductId(p.product_id);
+                          setLinkedSource('scatter');
+                        }}
+                        onMouseLeave={() => {
+                          setLinkedProductId((cur) => (cur === p.product_id ? null : cur));
+                          setLinkedSource((s) => (s === 'scatter' ? null : s));
+                        }}
+                        onFocus={() => {
+                          setLinkedProductId(p.product_id);
+                          setLinkedSource('scatter');
+                        }}
+                        onBlur={() => {
+                          setLinkedProductId((cur) => (cur === p.product_id ? null : cur));
+                          setLinkedSource((s) => (s === 'scatter' ? null : s));
+                        }}
                         onClick={() => onNavigate(buildRouteWithContext(`/products/${p.product_id}`, filters))}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
@@ -3184,7 +3231,9 @@ export const ProductsPage: React.FC<Props> = ({
                 .filter((n) => n.product.is_own)
                 .map((n) => {
                   const p = n.product;
-                  const isHovered = hoveredScatterId === p.product_id;
+                  const hasLinkedInChart = Boolean(linkedProductId && scatterNodeById.has(linkedProductId));
+                  const isHighlighted = linkedProductId === p.product_id;
+                  const isDimmed = hasLinkedInChart && !isHighlighted;
                   const pillW = 104;
                   const pillH = 22;
                   const clampX = (raw: number) =>
@@ -3225,24 +3274,37 @@ export const ProductsPage: React.FC<Props> = ({
                   const pillX = best.x;
                   const pillY = best.y;
                   return (
-                    <g key={p.product_id}>
-                      <circle cx={n.x} cy={n.y} r={isHovered ? n.r + 5 : n.r + 3.5} fill="rgba(57, 99, 151, 0.14)" pointerEvents="none" />
+                    <g key={p.product_id} style={{ opacity: isDimmed ? 0.55 : 1, transition: 'opacity 140ms ease' }}>
+                      <circle cx={n.x} cy={n.y} r={isHighlighted ? n.r + 5.5 : n.r + 3.5} fill={isHighlighted ? 'rgba(57, 99, 151, 0.22)' : 'rgba(57, 99, 151, 0.14)'} pointerEvents="none" />
                       <circle
                         cx={n.x}
                         cy={n.y}
-                        r={isHovered ? n.r + 1.5 : n.r}
+                        r={isHighlighted ? n.r + 2 : n.r}
                         className="os-scatter-dot"
                         fill="#396397"
-                        stroke={isHovered ? '#2B4C78' : '#FFFFFF'}
-                        strokeWidth={isHovered ? '2.5' : '2'}
+                        stroke={isHighlighted ? '#2B4C78' : '#FFFFFF'}
+                        strokeWidth={isHighlighted ? '2.5' : '2'}
                         tabIndex={0}
                         role="button"
                         aria-label={`${p.title}（本品），星级 ${fmtRating(p.avg_rating)}，估算 NPS ${fmtNps(p.nps_estimate)}`}
                         data-testid={`scatter-bubble-${p.product_id}`}
-                        onMouseEnter={() => setHoveredScatterId(p.product_id)}
-                        onMouseLeave={() => setHoveredScatterId((cur) => (cur === p.product_id ? null : cur))}
-                        onFocus={() => setHoveredScatterId(p.product_id)}
-                        onBlur={() => setHoveredScatterId((cur) => (cur === p.product_id ? null : cur))}
+                        data-highlighted={isHighlighted ? 'true' : undefined}
+                        onMouseEnter={() => {
+                          setLinkedProductId(p.product_id);
+                          setLinkedSource('scatter');
+                        }}
+                        onMouseLeave={() => {
+                          setLinkedProductId((cur) => (cur === p.product_id ? null : cur));
+                          setLinkedSource((s) => (s === 'scatter' ? null : s));
+                        }}
+                        onFocus={() => {
+                          setLinkedProductId(p.product_id);
+                          setLinkedSource('scatter');
+                        }}
+                        onBlur={() => {
+                          setLinkedProductId((cur) => (cur === p.product_id ? null : cur));
+                          setLinkedSource((s) => (s === 'scatter' ? null : s));
+                        }}
                         onClick={() => onNavigate(buildRouteWithContext(`/products/${p.product_id}`, filters))}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
@@ -3277,7 +3339,8 @@ export const ProductsPage: React.FC<Props> = ({
                 })}
             </svg>
             {(() => {
-              const hoveredNode = hoveredScatterId ? scatterNodeById.get(hoveredScatterId) : null;
+              const hoveredNode =
+                linkedSource === 'scatter' && linkedProductId ? scatterNodeById.get(linkedProductId) : null;
               if (!hoveredNode) return null;
               const hoveredItem = hoveredNode.product;
               const cx = hoveredNode.x;
@@ -3379,15 +3442,22 @@ export const ProductsPage: React.FC<Props> = ({
         {/* TAB 1: 商品健康排行 */}
             {productsViewTab === 'ranking' && (
               <section className="stack-sm">
-                <div
-                  style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', padding: '0 2px' }}
-                  data-testid="ranking-weight-subtitle"
-                >
-                  当前生效健康分权重：
-                  {ownProd?.health_weight_note_cn ||
-                    (ownProd?.health_has_return_data
-                      ? '基础口碑 45% + 负面控制 35% + 安全保障 12% + 退货控制 8%（存在 P0 安全风险时封顶 ≤ 69）'
-                      : '基础口碑 49.5% + 负面控制 38.5% + 安全保障 12%（无退货数据已等比回补，存在 P0 安全风险时封顶 ≤ 69）')}
+                <div className="os-ranking-meta-row">
+                  <div
+                    style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', padding: '0 2px' }}
+                    data-testid="ranking-weight-subtitle"
+                  >
+                    当前生效健康分权重：
+                    {ownProd?.health_weight_note_cn ||
+                      (ownProd?.health_has_return_data
+                        ? '基础口碑 45% + 负面控制 35% + 安全保障 12% + 退货控制 8%（存在 P0 安全风险时封顶 ≤ 69）'
+                        : '基础口碑 49.5% + 负面控制 38.5% + 安全保障 12%（无退货数据已等比回补，存在 P0 安全风险时封顶 ≤ 69）')}
+                  </div>
+                  {(rankingScroll.left || rankingScroll.right) && (
+                    <span className="os-ranking-scroll-hint" data-testid="ranking-scroll-hint">
+                      可左右滑动查看全部列
+                    </span>
+                  )}
                 </div>
             {sortedProducts.length === 0 ? (
               <StateView
@@ -3398,11 +3468,15 @@ export const ProductsPage: React.FC<Props> = ({
                 onAction={() => onNavigate('/onboarding')}
               />
             ) : (
-              <div className="table-wrap">
+              <div
+                ref={rankingWrapRef}
+                className={`table-wrap os-ranking-table-wrap ${rankingScroll.left ? 'has-scroll-left' : ''} ${rankingScroll.right ? 'has-scroll-right' : ''}`}
+                data-testid="ranking-table-scroll-wrap"
+              >
                 <table className="data-table" data-testid="products-health-ranking-table">
                   <thead>
                     <tr>
-                      <th style={{ width: 64 }}>排名</th>
+                      <th style={{ width: 52 }}>排名</th>
                       <th>商品</th>
                       <th className="num" aria-sort={rankSort.key === 'health_score' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
                         <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('health_score')}>
@@ -3430,21 +3504,39 @@ export const ProductsPage: React.FC<Props> = ({
                         </button>
                       </th>
                       <th>首要关注</th>
-                      <th style={{ width: 88 }}>操作</th>
+                      <th className="col-action" style={{ width: 88 }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
                     {sortedProducts.map((p) => {
                       const rank = p.health_rank ?? rankMap.get(p.product_id) ?? 1;
+                      const isLinkedRow = linkedProductId === p.product_id;
                       return (
                         <tr
                           key={p.product_id}
                           data-product-id={p.product_id}
-                          className={p.is_own ? 'is-own-row' : undefined}
+                          data-linked={isLinkedRow ? 'true' : undefined}
+                          className={[p.is_own ? 'is-own-row' : '', isLinkedRow ? 'is-linked-row' : ''].filter(Boolean).join(' ') || undefined}
                           style={p.is_own ? { fontWeight: 600 } : undefined}
+                          onMouseEnter={() => {
+                            setLinkedProductId(p.product_id);
+                            setLinkedSource('table');
+                          }}
+                          onMouseLeave={() => {
+                            setLinkedProductId((cur) => (cur === p.product_id ? null : cur));
+                            setLinkedSource((s) => (s === 'table' ? null : s));
+                          }}
+                          onFocus={() => {
+                            setLinkedProductId(p.product_id);
+                            setLinkedSource('table');
+                          }}
+                          onBlur={() => {
+                            setLinkedProductId((cur) => (cur === p.product_id ? null : cur));
+                            setLinkedSource((s) => (s === 'table' ? null : s));
+                          }}
                         >
                           <td className="mono">{rank}</td>
-                          <td>
+                          <td style={{ minWidth: 210 }}>
                             <div style={{ fontWeight: 500 }}>
                               {p.title}
                               {p.is_own && (
@@ -3474,9 +3566,9 @@ export const ProductsPage: React.FC<Props> = ({
                             {p.public_review_countable_samples ?? p.countable_samples ?? p.samples}
                           </td>
                           <td className="mono num">{fmtNps(p.nps_estimate)}</td>
-                          <td style={{ minWidth: 204, fontSize: 'var(--text-xs)' }}>
+                          <td style={{ minWidth: 208, fontSize: 'var(--text-xs)', whiteSpace: 'nowrap' }}>
                             {p.safety_alerts > 0 && (
-                              <span className="badge badge-danger" style={{ fontSize: 'var(--text-xs)', marginRight: 6 }}>
+                              <span className="badge badge-danger" style={{ fontSize: 'var(--text-xs)', marginRight: 6, whiteSpace: 'nowrap' }}>
                                 安全预警 {p.safety_alerts}
                               </span>
                             )}
@@ -3486,7 +3578,7 @@ export const ProductsPage: React.FC<Props> = ({
                                 : p.top_issue ?? '暂无'}
                             </span>
                           </td>
-                          <td>
+                          <td className="col-action">
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"

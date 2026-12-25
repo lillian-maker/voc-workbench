@@ -284,9 +284,6 @@ export const ReportsPage: React.FC<Props> = ({
   };
   const handleResetFilters = () => {
     applyFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
-    if (routeSearch && (routeSearch.includes('window_days') || routeSearch.includes('country') || routeSearch.includes('source_domain') || routeSearch.includes('include_vine'))) {
-      window.history.replaceState(null, '', '#/reports');
-    }
   };
   const apiSlice = useMemo<SliceFilters>(
     () => ({

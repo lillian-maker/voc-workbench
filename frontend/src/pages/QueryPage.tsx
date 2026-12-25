@@ -12,6 +12,7 @@ import {
   QueryFilters,
   QueryQuote,
   SavedReportSnippet,
+  SliceFilters,
   themesPath,
 } from '../api/client';
 import { DOMAIN_LABELS_CN, localizeDomainCn, localizeLangCn } from '../config/workbenchConfig';
@@ -34,8 +35,8 @@ interface Props {
   refreshVersion?: number;
   activeRole?: RolePerspective;
   onRoleChange?: (role: RolePerspective) => void;
-  externalFilters?: { window_days?: number; country?: string; source_domain?: string; include_vine?: boolean };
-  onExternalFiltersChange?: (next: { window_days?: number; country?: string; source_domain?: string; include_vine?: boolean }) => void;
+  externalFilters?: SliceFilters;
+  onExternalFiltersChange?: (next: SliceFilters) => void;
   savedSnippetsCount?: number;
   onSelectFinding?: (finding: FindingItem) => void;
   onSaveReportSnippet?: (snippet: Omit<SavedReportSnippet, 'id' | 'createdAt'>) => void;
@@ -312,9 +313,9 @@ export const QueryPage: React.FC<Props> = ({
     const d = overrides?.sourceDomain !== undefined ? overrides.sourceDomain : sourceDomain;
     const v = overrides?.includeVine !== undefined ? overrides.includeVine : includeVine;
     onExternalFiltersChange({
-      window_days: w && /^\d+$/.test(w) ? Number(w) : undefined,
-      country: c || undefined,
-      source_domain: d || undefined,
+      window_days: w && /^\d+$/.test(w) ? Number(w) : null,
+      country: c || null,
+      source_domain: d || null,
       include_vine: v,
     });
   };
@@ -496,7 +497,10 @@ export const QueryPage: React.FC<Props> = ({
           : '';
       if (prodParam) sp.set('product', prodParam);
       const qs = sp.toString();
-      window.history.replaceState(null, '', qs ? `#/workbench/new?${qs}` : '#/workbench/new');
+      const baseHashPath = window.location.hash.startsWith('#/query') ? '#/query' : '#/workbench/new';
+      const nextSearch = qs ? `?${qs}` : '';
+      lastAutoQuery.current = `${text.trim()}|${nextSearch}`;
+      window.history.replaceState(null, '', `${baseHashPath}${nextSearch}`);
     } catch {
       // Ignore history restrictions
     }
@@ -532,13 +536,14 @@ export const QueryPage: React.FC<Props> = ({
     const paramVine = sp.get('include_vine') === '1' || sp.get('include_vine') === 'true';
 
     if (paramRole) setInheritedRole(paramRole);
-    if (paramCountry) setCountry(paramCountry);
-    if (paramWin) setWindowDays(paramWin);
-    if (paramSource) setSourceDomain(paramSource);
-    if (paramTheme) setThemeId(paramTheme);
-    if (paramSentiment) setSentiment(paramSentiment);
-    if (paramRating) setRating(paramRating);
-    if (paramVine) setIncludeVine(true);
+    else setInheritedRole('');
+    setCountry(paramCountry);
+    setWindowDays(paramWin);
+    setSourceDomain(paramSource);
+    setThemeId(paramTheme);
+    setSentiment(paramSentiment);
+    setRating(paramRating);
+    setIncludeVine(paramVine);
     const resolvedProductSel =
       paramProduct === 'all'
         ? SCOPE_ALL
@@ -547,13 +552,13 @@ export const QueryPage: React.FC<Props> = ({
           : paramProduct === 'own'
             ? SCOPE_OWN
             : paramProduct || '';
-    if (resolvedProductSel) setProductSelection(resolvedProductSel);
+    setProductSelection(resolvedProductSel || SCOPE_OWN);
 
     const hasRestoreParam = Boolean(
-      effectiveQ || paramTheme || paramSentiment || paramRating || paramSource || paramCountry || paramWin || paramProduct || paramPage > 1
+      effectiveQ || paramTheme || paramSentiment || paramRating || paramSource || paramCountry || paramWin || paramProduct || paramVine || paramPage > 1
     );
     if (hasRestoreParam) {
-      if (effectiveQ) setQuery(effectiveQ);
+      setQuery(effectiveQ);
       const runKey = `${effectiveQ}|${routeSearch}`;
       if (effectiveQ && isExecutionCommand(effectiveQ)) {
         setHandoffPrompt(effectiveQ);
@@ -571,13 +576,13 @@ export const QueryPage: React.FC<Props> = ({
         const effTheme = paramTheme || '';
 
         setProductSelection(effScope);
-        if (effCountry) setCountry(effCountry);
-        if (effWin) setWindowDays(effWin);
-        if (effSource) setSourceDomain(effSource);
-        if (effSent) setSentiment(effSent);
-        if (effRating) setRating(effRating);
-        if (effKw) setKeyword(effKw);
-        if (effTheme) setThemeId(effTheme);
+        setCountry(effCountry);
+        setWindowDays(effWin);
+        setSourceDomain(effSource);
+        setSentiment(effSent);
+        setRating(effRating);
+        setKeyword(effKw);
+        setThemeId(effTheme);
 
         const inheritedFilters = buildApiFilters({
           productSelection: effScope,
@@ -593,6 +598,13 @@ export const QueryPage: React.FC<Props> = ({
         });
         void runLiveQuery(effectiveQ || '按筛选条件检索原话', inheritedFilters);
       }
+    } else if (lastAutoQuery.current !== null) {
+      lastAutoQuery.current = null;
+      setQuery('');
+      setKeyword('');
+      setHandoffPrompt(null);
+      setLiveQuotes(null);
+      setServerAggregations(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery, routeSearch]);
@@ -1767,8 +1779,11 @@ export const QueryPage: React.FC<Props> = ({
                 onClick={() => {
                   setLiveQuotes(null);
                   setServerAggregations(null);
+                  lastAutoQuery.current = null;
+                  handleResetFilters();
                   try {
-                    window.history.replaceState(null, '', '#/workbench/new');
+                    const baseHashPath = window.location.hash.startsWith('#/query') ? '#/query' : '#/workbench/new';
+                    window.history.replaceState(null, '', baseHashPath);
                   } catch {
                     // Ignore history restrictions
                   }

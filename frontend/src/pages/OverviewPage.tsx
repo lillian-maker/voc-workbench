@@ -17,7 +17,7 @@ import {
   SliceFilters,
 } from '../api/client';
 import { localizeDomainCn } from '../config/workbenchConfig';
-import { parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
+import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { clearAnnouncements } from '../a11y/announce';
 import { OpticalBeamConnectors } from '../components/OpticalBeamConnectors';
@@ -1080,7 +1080,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               type="button"
               className="os-l1-pill"
               data-testid="l1-pill-rank"
-              onClick={() => onNavigate('/products')}
+              onClick={() => onNavigate(buildRouteWithContext('/products', localFilters))}
             >
               {isZeroHitEmpty || ownProduct?.health_rank == null
                 ? '排名 — ›'
@@ -1103,7 +1103,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               className="os-l1-pill is-risk"
               data-testid="l1-pill-private"
               title={hasActiveSliceFilter ? '私有负面工单统计为全周期口径，不受上方时间/站点筛选影响' : undefined}
-              onClick={() => onNavigate('/actions')}
+              onClick={() => onNavigate(buildRouteWithContext('/actions', localFilters))}
             >
               私有负面 {privNeg} 条 · {privNegPct.toFixed(1)}%{hasActiveSliceFilter ? ' · 全周期' : ''} ›
             </button>
@@ -1113,9 +1113,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               data-testid="l1-pill-closure"
               onClick={() =>
                 onNavigate(
-                  firstActiveAction?.action_id
-                    ? `/actions?action_id=${encodeURIComponent(firstActiveAction.action_id)}`
-                    : '/actions'
+                  buildRouteWithContext(
+                    '/actions',
+                    localFilters,
+                    firstActiveAction?.action_id ? { action_id: firstActiveAction.action_id } : undefined
+                  )
                 )
               }
             >

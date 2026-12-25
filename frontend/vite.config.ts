@@ -102,6 +102,18 @@ function workbenchDevReadCache(): Plugin {
 export default defineConfig({
   base: process.env.VITE_BASE || '/',
   plugins: [react(), workbenchDevReadCache()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
+            return 'vendor-react';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

@@ -33,7 +33,7 @@ export const LENS_KEY: Record<RolePerspective, string> = {
 export function pageKey(path: string): string {
   if (path.startsWith('/products')) return 'products';
   if (path === '/actions') return 'actions';
-  if (path === '/workbench/new') return 'query';
+  if (path === '/workbench/new' || path === '/query') return 'query';
   if (path === '/reports') return 'reports';
   if (path === '/connectors') return 'connectors';
   if (path === '/onboarding') return 'onboarding';

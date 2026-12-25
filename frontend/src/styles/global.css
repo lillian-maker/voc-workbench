@@ -8149,7 +8149,7 @@ body,
 .os-scatter-dot {
   cursor: pointer;
   outline: none;
-  transition: r 120ms ease, stroke-width 120ms ease, fill 120ms ease;
+  transition: r 120ms ease, stroke-width 120ms ease, fill 120ms ease, opacity 140ms ease;
 }
 
 .os-scatter-dot:focus-visible {
@@ -8344,10 +8344,92 @@ body,
 
 .os-products-table-card .data-table tbody tr td {
   border-bottom: 1px solid rgba(15, 23, 42, 0.04);
+  transition: background-color 140ms ease;
 }
 
 .os-products-table-card .data-table tbody tr.is-own-row td {
   background: #EFF5FA;
+}
+
+.os-products-table-card .data-table tbody tr.is-linked-row td {
+  background: #EEF4FA;
+}
+
+.os-products-table-card .data-table tbody tr.is-own-row.is-linked-row td {
+  background: #E5EFF8;
+}
+
+.os-products-table-card .data-table tbody tr.is-linked-row td:first-child {
+  box-shadow: inset 3px 0 0 #396397;
+}
+
+.os-ranking-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.os-ranking-scroll-hint {
+  font-size: 12px;
+  color: #64748B;
+  white-space: nowrap;
+}
+
+.os-ranking-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.os-ranking-table-wrap .data-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.os-ranking-table-wrap .data-table th.col-action,
+.os-ranking-table-wrap .data-table td.col-action {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: #FFFFFF;
+  background-clip: border-box;
+  padding-right: 16px;
+}
+
+.os-ranking-table-wrap .data-table thead th.col-action {
+  background: #F8FAFC;
+  z-index: 3;
+}
+
+.os-ranking-table-wrap .data-table tbody tr.is-own-row td.col-action {
+  background: #EFF5FA;
+}
+
+.os-ranking-table-wrap .data-table tbody tr.is-linked-row td.col-action {
+  background: #EEF4FA;
+}
+
+.os-ranking-table-wrap .data-table tbody tr.is-own-row.is-linked-row td.col-action {
+  background: #E5EFF8;
+}
+
+.os-ranking-table-wrap.has-scroll-right .data-table th.col-action,
+.os-ranking-table-wrap.has-scroll-right .data-table td.col-action {
+  box-shadow: -8px 0 14px -10px rgba(15, 23, 42, 0.16), 2px 0 0 0 #FFFFFF;
+  border-left: 1px solid rgba(15, 23, 42, 0.05);
+}
+
+.os-ranking-table-wrap.has-scroll-right .data-table thead th.col-action {
+  box-shadow: -8px 0 14px -10px rgba(15, 23, 42, 0.16), 2px 0 0 0 #F8FAFC;
+}
+
+.os-ranking-table-wrap.has-scroll-right .data-table tbody tr.is-own-row td.col-action {
+  box-shadow: -8px 0 14px -10px rgba(15, 23, 42, 0.16), 2px 0 0 0 #EFF5FA;
+}
+
+.os-route-suspense {
+  min-height: calc(100dvh - 140px);
 }
 
 /* Tighten Actions chart cards so title + inline legend sit cleanly on 1 line */
