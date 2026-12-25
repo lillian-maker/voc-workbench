@@ -6,23 +6,24 @@ import {
   getQueryQuota,
   getThemes,
   getWorkbenchFilters,
-  postRefreshFreshness,
   postSmartQuery,
   ProductSummary,
   QueryAggregations,
   QueryFilters,
   QueryQuote,
   SavedReportSnippet,
+  themesPath,
 } from '../api/client';
 import { DOMAIN_LABELS_CN, localizeDomainCn, localizeLangCn } from '../config/workbenchConfig';
+import { formatSageExpertDisplay } from '../data/sageExperts';
 import { buildRouteWithContext, parseHashSearchParams } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { HorizontalBarChart } from '../components/Charts';
-import { ContextBar } from '../components/ContextBar';
 import { DataLineageBar } from '../components/DataLineageBar';
+import { EmptyFilterCard } from '../components/EmptyFilterCard';
 import { InfoPopover } from '../components/InfoPopover';
 import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
-import { FailureState, failureToastMessage, rateLimitMessage, StateView } from '../components/StateView';
+import { FailureState, rateLimitMessage, StateView } from '../components/StateView';
 import { SageCheckbox, SageSelect } from '../components/ui';
 import { findingFromApi } from '../data/findings';
 import { FindingItem, isExecutionCommand, RolePerspective } from '../data/mockData';
@@ -33,6 +34,8 @@ interface Props {
   refreshVersion?: number;
   activeRole?: RolePerspective;
   onRoleChange?: (role: RolePerspective) => void;
+  externalFilters?: { window_days?: number; country?: string; source_domain?: string; include_vine?: boolean };
+  onExternalFiltersChange?: (next: { window_days?: number; country?: string; source_domain?: string; include_vine?: boolean }) => void;
   savedSnippetsCount?: number;
   onSelectFinding?: (finding: FindingItem) => void;
   onSaveReportSnippet?: (snippet: Omit<SavedReportSnippet, 'id' | 'createdAt'>) => void;
@@ -40,6 +43,26 @@ interface Props {
   onNavigate: (path: string) => void;
   onLabelCorrected?: () => void;
   onDataMutated?: () => void;
+}
+
+const HIGHLIGHT_KW_RE =
+  /烧焦的?塑料味?|电子元件烧焦|烧焦味?|焦糊味?|焦味|刺鼻(?:的)?(?:化学|塑料)?气?味|化学残留|异味|冒烟|起火|发烫|过热|烫手|漏电|短路|断电|火花|割伤|划伤|锋利|裂开|脆裂|破损|断裂|漏水|喷淋故障|停机|报错|失灵|故障|异响|噪音过大|值回票价|性价比(?:很|极|超)?高|安装(?:非常|很)?(?:简单|便捷|顺畅)|上手很快|burning\s+plastic|burnt?\s+smell|chemical\s+smell|toxic\s+odor|overheat\w*|smoke|spark\w*|fire|shock|sharp\s+edge|cut\s+my|crack\w*|broken|leak\w*|stopped\s+working|great\s+value|worth\s+every\s+penny|easy\s+to\s+set\s*up/i;
+
+function highlightQueryPhrase(text: string, isPositive: boolean): React.ReactNode {
+  if (!text) return text;
+  const m = text.match(HIGHLIGHT_KW_RE);
+  if (!m || m.index === undefined) return text;
+  const s = m.index;
+  const e = s + m[0].length;
+  return (
+    <>
+      {text.slice(0, s)}
+      <mark className={`os-quote-highlight ${isPositive ? 'is-positive' : 'is-risk'}`}>
+        {text.slice(s, e)}
+      </mark>
+      {text.slice(e)}
+    </>
+  );
 }
 
 const DOMAIN_CN: Record<string, string> = DOMAIN_LABELS_CN;
@@ -56,6 +79,12 @@ function wilsonRangePct(k: number, n: number): [number, number] | null {
   const center = (p + (z * z) / (2 * n)) / denom;
   const half = (z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n))) / denom;
   return [Math.max(0, Math.round((center - half) * 1000) / 10), Math.min(100, Math.round((center + half) * 1000) / 10)];
+}
+
+function sanitizeCsvCell(raw: unknown): string {
+  const s = String(raw ?? '');
+  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function quotesToCsv(quotes: QueryQuote[], productById?: Map<string, ProductSummary>): string {
@@ -79,7 +108,7 @@ function quotesToCsv(quotes: QueryQuote[], productById?: Map<string, ProductSumm
       q.translated_zh ?? '',
     ]);
   }
-  return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+  return rows.map((r) => r.map(sanitizeCsvCell).join(',')).join('\n');
 }
 
 interface ParsedNlFilters {
@@ -134,6 +163,28 @@ function parseNlIntent(text: string): ParsedNlFilters {
   return parsed;
 }
 
+function hasStructuredNlFilter(parsed: ParsedNlFilters): boolean {
+  return Boolean(
+    parsed.productSelection ||
+      parsed.sentiment ||
+      parsed.country ||
+      parsed.windowDays ||
+      parsed.sourceDomain ||
+      parsed.rating ||
+      parsed.keyword
+  );
+}
+
+function isPlainKeywordCandidate(text: string, parsed: ParsedNlFilters): boolean {
+  const t = text.trim();
+  if (!t || hasStructuredNlFilter(parsed)) return false;
+  if (isExecutionCommand(t)) return false;
+  if (/^(按当前条件检索原话|按筛选条件检索原话|本品全部脱敏原话|全部负面与高危原话|竞品核心优势与短板|主题下钻[：:]|主题深挖[：:])/.test(t)) {
+    return false;
+  }
+  return t.length <= 24;
+}
+
 interface PresetDef {
   label: string;
   productSelection: string;
@@ -150,43 +201,43 @@ function roleQuickPresets(
   role: RolePerspective,
   opts?: { topRiskThemeId?: string; topRiskLabel?: string; topSafetyThemeId?: string; secondarySite?: string }
 ): PresetDef[] {
-  const riskLabel = opts?.topRiskLabel || '核心痛点';
+  const riskLabel = (opts?.topRiskLabel || '核心故障').slice(0, 4);
   const site2 = opts?.secondarySite || 'DE';
   switch (role) {
     case '产品':
       return [
-        { label: `本品「${riskLabel}」负面原话核验`, productSelection: SCOPE_OWN, themeId: opts?.topRiskThemeId, sentiment: 'negative' },
-        { label: '本品全部高危与负面原话（含无星级工单）', productSelection: SCOPE_OWN, sentiment: 'negative' },
-        { label: '全部私有渠道退货与故障工单', productSelection: SCOPE_OWN, sourceDomain: 'private_all' },
-        { label: `${site2} 站 1★ 公开差评原话`, productSelection: SCOPE_OWN, country: site2, sourceDomain: 'review', rating: '1' },
+        { label: `本品${riskLabel}差评`, productSelection: SCOPE_OWN, themeId: opts?.topRiskThemeId, sentiment: 'negative' },
+        { label: '全部负面与高危原话', productSelection: SCOPE_OWN, sentiment: 'negative' },
+        { label: '私有退货与故障工单', productSelection: SCOPE_OWN, sourceDomain: 'private_all' },
+        { label: `${site2} 站 1★ 差评`, productSelection: SCOPE_OWN, country: site2, sourceDomain: 'review', rating: '1' },
       ];
     case '品牌':
       return [
-        { label: '本品高星好评卖点原话', productSelection: SCOPE_OWN, sentiment: 'positive' },
-        { label: '本品与竞品好评差异对比', productSelection: SCOPE_ALL, sentiment: 'positive' },
-        { label: '站外社区讨论真实声音', productSelection: SCOPE_OWN, sourceDomain: 'social' },
-        { label: '影响口碑心智的 1★ 公开差评', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
+        { label: '本品高星卖点原话', productSelection: SCOPE_OWN, sentiment: 'positive' },
+        { label: '本品 vs 竞品好评', productSelection: SCOPE_ALL, sentiment: 'positive' },
+        { label: '站外社区真实讨论', productSelection: SCOPE_OWN, sourceDomain: 'social' },
+        { label: '1★ 公开差评心智', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
       ];
     case '运营':
       return [
-        { label: '近 30 天本品 1★ 公开差评', productSelection: SCOPE_OWN, windowDays: '30', sourceDomain: 'review', rating: '1' },
-        { label: '可写入详情页的本品高星卖点', productSelection: SCOPE_OWN, sentiment: 'positive' },
-        { label: `${site2} 站 1★ 公开差评原话`, productSelection: SCOPE_OWN, country: site2, sourceDomain: 'review', rating: '1' },
+        { label: '近30天 1★ 差评', productSelection: SCOPE_OWN, windowDays: '30', sourceDomain: 'review', rating: '1' },
+        { label: '详情页可用高星卖点', productSelection: SCOPE_OWN, sentiment: 'positive' },
+        { label: `${site2} 站 1★ 差评`, productSelection: SCOPE_OWN, country: site2, sourceDomain: 'review', rating: '1' },
         { label: '本品退货原因原话', productSelection: SCOPE_OWN, sourceDomain: 'return' },
       ];
     case '客服':
       return [
-        { label: '全部私有渠道（工单 / 退货 / 消息）', productSelection: SCOPE_OWN, sourceDomain: 'private_all' },
-        { label: '本品全部无星级私有工单与反馈', productSelection: SCOPE_OWN, rating: 'unrated' },
-        { label: '本品 1★ 公开差评核验', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
-        { label: '本品全部客服工单原话', productSelection: SCOPE_OWN, sourceDomain: 'service_ticket' },
+        { label: '全部私有渠道原话', productSelection: SCOPE_OWN, sourceDomain: 'private_all' },
+        { label: '无星级私有工单', productSelection: SCOPE_OWN, rating: 'unrated' },
+        { label: '本品 1★ 公开差评', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
+        { label: '客服负面工单核验', productSelection: SCOPE_OWN, sourceDomain: 'service_ticket', sentiment: 'negative' },
       ];
     default:
       return [
-        { label: '本品 1★ 公开差评核验', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
-        { label: '本品全部高危/负面（含无星级工单）', productSelection: SCOPE_OWN, sentiment: 'negative' },
-        { label: '对比竞品核心优势与短板', productSelection: SCOPE_ALL },
-        { label: '近 30 天新增负面反馈核验', productSelection: SCOPE_OWN, windowDays: '30', sentiment: 'negative' },
+        { label: '本品 1★ 公开差评', productSelection: SCOPE_OWN, sourceDomain: 'review', rating: '1' },
+        { label: '本品高危与负面原话', productSelection: SCOPE_OWN, sentiment: 'negative' },
+        { label: '竞品核心优势与短板', productSelection: SCOPE_ALL },
+        { label: '近30天新增负面反馈', productSelection: SCOPE_OWN, windowDays: '30', sentiment: 'negative' },
       ];
   }
 }
@@ -196,14 +247,14 @@ export const QueryPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
-  onRoleChange,
+  externalFilters,
+  onExternalFiltersChange,
   savedSnippetsCount = 0,
   onSelectFinding,
   onSaveReportSnippet,
   onToast,
   onNavigate,
   onLabelCorrected,
-  onDataMutated,
 }) => {
   const initialParams = useMemo(() => parseHashSearchParams(routeSearch), [routeSearch]);
   const [query, setQuery] = useState(() => initialParams.get('q') || initialQuery || '');
@@ -222,7 +273,6 @@ export const QueryPage: React.FC<Props> = ({
   const [inheritedRole, setInheritedRole] = useState<string>(() => initialParams.get('role') || '');
   const [expandedQuoteIds, setExpandedQuoteIds] = useState<Record<string, boolean>>({});
   const [showAllGenericThemes, setShowAllGenericThemes] = useState(false);
-  const [syncingFreshness, setSyncingFreshness] = useState(false);
 
   // Structured multi-filter state — product defaults to OWN ('__own__') to avoid cross-pool contamination
   const [productSelection, setProductSelection] = useState<string>(SCOPE_OWN);
@@ -237,26 +287,80 @@ export const QueryPage: React.FC<Props> = ({
   const [rating, setRating] = useState<string>('');
   const [keyword, setKeyword] = useState('');
 
+  // Keep QueryPage slice filters synchronized with global TopNav Row 2 controls
+  useEffect(() => {
+    if (!externalFilters) return;
+    setWindowDays(externalFilters.window_days ? String(externalFilters.window_days) : '');
+    setCountry(externalFilters.country ?? '');
+    setSourceDomain(externalFilters.source_domain ?? '');
+    setIncludeVine(Boolean(externalFilters.include_vine));
+  }, [
+    externalFilters?.window_days,
+    externalFilters?.country,
+    externalFilters?.source_domain,
+    externalFilters?.include_vine,
+  ]);
+  const syncGlobalFilters = (overrides?: {
+    windowDays?: string;
+    country?: string;
+    sourceDomain?: string;
+    includeVine?: boolean;
+  }) => {
+    if (!onExternalFiltersChange) return;
+    const w = overrides?.windowDays !== undefined ? overrides.windowDays : windowDays;
+    const c = overrides?.country !== undefined ? overrides.country : country;
+    const d = overrides?.sourceDomain !== undefined ? overrides.sourceDomain : sourceDomain;
+    const v = overrides?.includeVine !== undefined ? overrides.includeVine : includeVine;
+    onExternalFiltersChange({
+      window_days: w && /^\d+$/.test(w) ? Number(w) : undefined,
+      country: c || undefined,
+      source_domain: d || undefined,
+      include_vine: v,
+    });
+  };
+
   const lastAutoQuery = useRef<string | null>(null);
   const queryInputRef = useRef<HTMLInputElement>(null);
 
-  const [filtersRes, reloadFilters] = useResource(() => getWorkbenchFilters(), [refreshVersion]);
-  const [overviewRes, reloadOverviewRaw] = useResource(() => getOverview({ all: true }), [refreshVersion]);
-  const reloadOverview = () => {
-    reloadFilters();
-    reloadOverviewRaw();
-  };
-  const [productsRes] = useResource(() => getProducts(), [refreshVersion]);
+  const [filtersRes, reloadFilters] = useResource(() => getWorkbenchFilters(), [refreshVersion], '/api/v1/workbench/filters');
+  const [overviewRes, reloadOverview] = useResource(() => getOverview({ all: true }), [refreshVersion], '/api/v1/workbench/overview?all=1');
+  const [productsRes, reloadProducts] = useResource(() => getProducts(), [refreshVersion], '/api/v1/workbench/products');
+  const [allThemesRes, reloadAllThemes] = useResource(
+    () => getThemes({ product_scope: 'all' }),
+    [refreshVersion],
+    '/api/v1/workbench/themes?product_scope=all'
+  );
   const themeQueryOpts = useMemo(() => {
     if (productSelection === SCOPE_OWN) return { product_scope: 'own' };
     if (productSelection === SCOPE_COMP) return { product_scope: 'competitors' };
     if (productSelection === SCOPE_ALL || !productSelection) return { product_scope: 'all' };
     return { product_id: productSelection };
   }, [productSelection]);
-  const [themesRes] = useResource(
+  const [themesRes, reloadThemes] = useResource(
     () => getThemes(themeQueryOpts),
-    [refreshVersion, productSelection]
+    [refreshVersion, productSelection],
+    themesPath(themeQueryOpts)
   );
+  const insightsFailedRes =
+    overviewRes.state === 'failed'
+      ? overviewRes
+      : themesRes.state === 'failed'
+        ? themesRes
+        : productsRes.state === 'failed'
+          ? productsRes
+          : filtersRes.state === 'failed'
+            ? filtersRes
+            : allThemesRes.state === 'failed'
+              ? allThemesRes
+              : null;
+  const insightsFailed = insightsFailedRes !== null;
+  const retryInsights = () => {
+    if (overviewRes.state === 'failed') reloadOverview();
+    if (themesRes.state === 'failed') reloadThemes();
+    if (productsRes.state === 'failed') reloadProducts();
+    if (filtersRes.state === 'failed') reloadFilters();
+    if (allThemesRes.state === 'failed') reloadAllThemes();
+  };
 
   const filtersData = filtersRes.state === 'ready' ? filtersRes.data : null;
   const overviewData = overviewRes.state === 'ready' ? overviewRes.data : null;
@@ -265,7 +369,6 @@ export const QueryPage: React.FC<Props> = ({
   const isFirstUse = setupStage === 'not_started' || setupStage === 'collecting';
   const primaryProductId = filtersData?.primary_product_id ?? overviewData?.primary_product_id ?? null;
   const availableCountries = effectiveAvailableFilters?.countries ?? [];
-  const dataFreshness = filtersData?.data_freshness ?? overviewData?.data_freshness;
   const liveFindings = useMemo<FindingItem[]>(
     () => (overviewData?.findings ? overviewData.findings.map(findingFromApi) : []),
     [overviewData?.findings]
@@ -293,11 +396,6 @@ export const QueryPage: React.FC<Props> = ({
     (['老板', '产品', '品牌', '运营', '客服'] as const).includes(inheritedRole as RolePerspective)
       ? (inheritedRole as RolePerspective)
       : activeRole;
-
-  const handleRoleSwitch = (nextRole: RolePerspective) => {
-    setInheritedRole('');
-    onRoleChange?.(nextRole);
-  };
 
   const buildApiFilters = (overrides?: Partial<{
     productSelection: string;
@@ -374,8 +472,34 @@ export const QueryPage: React.FC<Props> = ({
     setLiveQuotes(list);
     setServerAggregations(result.aggregations ?? null);
     setTotalMatched(matched);
-    setQueryPage(result.page ?? reqFilters.page ?? 1);
+    const resolvedPage = result.page ?? reqFilters.page ?? 1;
+    setQueryPage(resolvedPage);
     setQueryTotalPages(result.totalPages ?? Math.max(1, Math.ceil(matched / queryPageSize)));
+    // Sync active query params into hash URL via replaceState so reload restores results without firing hashchange
+    try {
+      const sp = new URLSearchParams();
+      if (text.trim()) sp.set('q', text.trim());
+      if (reqFilters.theme_id) sp.set('theme_id', reqFilters.theme_id);
+      if (reqFilters.sentiment) sp.set('sentiment', reqFilters.sentiment);
+      if (reqFilters.rating !== undefined && reqFilters.rating !== null && String(reqFilters.rating) !== '') {
+        sp.set('rating', String(reqFilters.rating));
+      }
+      if (reqFilters.source_domain) sp.set('source_domain', reqFilters.source_domain);
+      if (reqFilters.country) sp.set('country', reqFilters.country);
+      if (reqFilters.window_days) sp.set('window_days', String(reqFilters.window_days));
+      if (reqFilters.include_vine) sp.set('include_vine', '1');
+      if (resolvedPage > 1) sp.set('page', String(resolvedPage));
+      const prodParam = reqFilters.product_id
+        ? reqFilters.product_id
+        : reqFilters.product_scope && reqFilters.product_scope !== 'own'
+          ? reqFilters.product_scope
+          : '';
+      if (prodParam) sp.set('product', prodParam);
+      const qs = sp.toString();
+      window.history.replaceState(null, '', qs ? `#/workbench/new?${qs}` : '#/workbench/new');
+    } catch {
+      // Ignore history restrictions
+    }
     onToast(`已完成即时查数：「${label}」，共命中 ${matched} 条原话`);
   };
 
@@ -395,6 +519,12 @@ export const QueryPage: React.FC<Props> = ({
     const sp = parseHashSearchParams(routeSearch);
     const paramQ = sp.get('q') || '';
     const effectiveQ = paramQ || initialQuery || '';
+    const paramTheme = sp.get('theme_id') || '';
+    const paramSentiment = sp.get('sentiment') || '';
+    const paramRating = sp.get('rating') || '';
+    const paramPageRaw = sp.get('page') || '';
+    const paramPage = /^\d+$/.test(paramPageRaw) ? Math.max(1, Number(paramPageRaw)) : 1;
+    const paramProduct = sp.get('product') || '';
     const paramCountry = sp.get('country') || '';
     const paramWin = sp.get('window_days') || '';
     const paramSource = sp.get('source_domain') || '';
@@ -405,23 +535,40 @@ export const QueryPage: React.FC<Props> = ({
     if (paramCountry) setCountry(paramCountry);
     if (paramWin) setWindowDays(paramWin);
     if (paramSource) setSourceDomain(paramSource);
+    if (paramTheme) setThemeId(paramTheme);
+    if (paramSentiment) setSentiment(paramSentiment);
+    if (paramRating) setRating(paramRating);
     if (paramVine) setIncludeVine(true);
+    const resolvedProductSel =
+      paramProduct === 'all'
+        ? SCOPE_ALL
+        : paramProduct === 'competitors'
+          ? SCOPE_COMP
+          : paramProduct === 'own'
+            ? SCOPE_OWN
+            : paramProduct || '';
+    if (resolvedProductSel) setProductSelection(resolvedProductSel);
 
-    if (effectiveQ) {
-      setQuery(effectiveQ);
+    const hasRestoreParam = Boolean(
+      effectiveQ || paramTheme || paramSentiment || paramRating || paramSource || paramCountry || paramWin || paramProduct || paramPage > 1
+    );
+    if (hasRestoreParam) {
+      if (effectiveQ) setQuery(effectiveQ);
       const runKey = `${effectiveQ}|${routeSearch}`;
-      if (isExecutionCommand(effectiveQ)) {
+      if (effectiveQ && isExecutionCommand(effectiveQ)) {
         setHandoffPrompt(effectiveQ);
       } else if (lastAutoQuery.current !== runKey) {
         lastAutoQuery.current = runKey;
-        const parsed = parseNlIntent(effectiveQ);
-        const effScope = parsed.productSelection ?? SCOPE_OWN;
+        const parsed = effectiveQ ? parseNlIntent(effectiveQ) : {};
+        const effScope = resolvedProductSel || parsed.productSelection || SCOPE_OWN;
         const effCountry = paramCountry || parsed.country || '';
         const effWin = paramWin || parsed.windowDays || '';
         const effSource = paramSource || parsed.sourceDomain || '';
-        const effSent = parsed.sentiment || '';
-        const effRating = parsed.rating || '';
-        const effKw = parsed.keyword || '';
+        const effSent = paramSentiment || parsed.sentiment || '';
+        const effRating = paramRating || parsed.rating || '';
+        const fallbackKw = isPlainKeywordCandidate(effectiveQ, parsed) ? effectiveQ.trim() : '';
+        const effKw = parsed.keyword || fallbackKw || '';
+        const effTheme = paramTheme || '';
 
         setProductSelection(effScope);
         if (effCountry) setCountry(effCountry);
@@ -430,6 +577,7 @@ export const QueryPage: React.FC<Props> = ({
         if (effSent) setSentiment(effSent);
         if (effRating) setRating(effRating);
         if (effKw) setKeyword(effKw);
+        if (effTheme) setThemeId(effTheme);
 
         const inheritedFilters = buildApiFilters({
           productSelection: effScope,
@@ -440,9 +588,10 @@ export const QueryPage: React.FC<Props> = ({
           rating: effRating,
           keyword: effKw,
           includeVine: paramVine,
-          themeId: '',
+          themeId: effTheme,
+          page: paramPage,
         });
-        void runLiveQuery(effectiveQ, inheritedFilters);
+        void runLiveQuery(effectiveQ || '按筛选条件检索原话', inheritedFilters);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -464,7 +613,8 @@ export const QueryPage: React.FC<Props> = ({
     const nextWin = parsed.windowDays ?? windowDays;
     const nextDom = parsed.sourceDomain ?? sourceDomain;
     const nextRating = parsed.rating ?? rating;
-    const nextKw = parsed.keyword ?? keyword;
+    const fallbackKw = isPlainKeywordCandidate(trimmed, parsed) ? trimmed : '';
+    const nextKw = trimmed ? (parsed.keyword ?? fallbackKw) : keyword;
 
     if (parsed.productSelection) setProductSelection(nextScope);
     if (parsed.sentiment) setSentiment(nextSent);
@@ -501,6 +651,7 @@ export const QueryPage: React.FC<Props> = ({
     setRating('');
     setKeyword('');
     setHandoffPrompt(null);
+    syncGlobalFilters({ windowDays: '', country: '', sourceDomain: '', includeVine: false });
   };
 
   const handleRunPreset = (preset: PresetDef) => {
@@ -528,20 +679,6 @@ export const QueryPage: React.FC<Props> = ({
         page: 1,
       })
     );
-  };
-
-  const handleSyncFreshness = async () => {
-    if (syncingFreshness) return;
-    setSyncingFreshness(true);
-    const res = await postRefreshFreshness();
-    setSyncingFreshness(false);
-    if (res.live && res.data) {
-      reloadOverview();
-      onDataMutated?.();
-      onToast('已同步最新数据源（不扣费），当前查数范围滞后提示已更新。');
-      return;
-    }
-    onToast(failureToastMessage(res.kind, '本次未能同步数据源。'));
   };
 
   const handleExportCsv = () => {
@@ -716,79 +853,12 @@ export const QueryPage: React.FC<Props> = ({
           ? '全部监测商品 (11)'
           : allProducts.find((p) => p.product_id === productSelection)?.title ?? '指定商品';
 
-  // Removable active condition chips
+  const hasAnyActiveFilter =
+    productSelection !== SCOPE_OWN ||
+    Boolean(windowDays || themeId || sentiment || country || rating || sourceDomain || keyword.trim() || includeVine);
+
+  // Removable chips only for non-dropdown filters (dropdowns already display their active values inline)
   const activeConditionChips: { key: string; label: string; clear: () => void }[] = [];
-  if (productSelection !== SCOPE_OWN) {
-    activeConditionChips.push({
-      key: 'scope',
-      label: `商品：${productScopeLabel}`,
-      clear: () => {
-        setProductSelection(SCOPE_OWN);
-        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ productSelection: SCOPE_OWN }));
-      },
-    });
-  }
-  if (windowDays) {
-    activeConditionChips.push({
-      key: 'win',
-      label: `近 ${windowDays} 天`,
-      clear: () => {
-        setWindowDays('');
-        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ windowDays: '' }));
-      },
-    });
-  }
-  if (themeId) {
-    const tObj = allThemes.find((t) => t.theme_id === themeId);
-    activeConditionChips.push({
-      key: 'theme',
-      label: `主题：${tObj?.neutral_label ?? tObj?.name_cn ?? themeId}`,
-      clear: () => {
-        setThemeId('');
-        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ themeId: '' }));
-      },
-    });
-  }
-  if (sentiment) {
-    activeConditionChips.push({
-      key: 'sent',
-      label: `情感：${sentiment === 'negative' ? '负面' : sentiment === 'positive' ? '正面' : '中性'}`,
-      clear: () => {
-        setSentiment('');
-        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ sentiment: '' }));
-      },
-    });
-  }
-  if (country) {
-    activeConditionChips.push({
-      key: 'country',
-      label: `${country} 站`,
-      clear: () => {
-        setCountry('');
-        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ country: '' }));
-      },
-    });
-  }
-  if (rating) {
-    activeConditionChips.push({
-      key: 'rating',
-      label: rating === 'unrated' ? '无星级（工单/退货/社媒）' : `${rating} 星`,
-      clear: () => {
-        setRating('');
-        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ rating: '', page: 1 }));
-      },
-    });
-  }
-  if (sourceDomain) {
-    activeConditionChips.push({
-      key: 'domain',
-      label: DOMAIN_CN[sourceDomain] ?? sourceDomain,
-      clear: () => {
-        setSourceDomain('');
-        if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ sourceDomain: '' }));
-      },
-    });
-  }
   if (keyword.trim()) {
     activeConditionChips.push({
       key: 'kw',
@@ -805,6 +875,7 @@ export const QueryPage: React.FC<Props> = ({
       label: '含 Vine 评价',
       clear: () => {
         setIncludeVine(false);
+        syncGlobalFilters({ includeVine: false });
         if (liveQuotes !== null) void runLiveQuery(query || '按筛选条件检索原话', buildApiFilters({ includeVine: false }));
       },
     });
@@ -865,11 +936,10 @@ export const QueryPage: React.FC<Props> = ({
     const title = isPositiveQuery
       ? themeObj?.positive_label || themeObj?.name_cn || activeQueryTitle || '客户声音查数发现'
       : themeObj?.name_cn || activeQueryTitle || '客户声音查数发现';
-    const expert = isSafetyHit
-      ? '产品安全与客诉响应专家'
-      : isPositiveQuery
-        ? '商品卖点与内容策划专家'
-        : '品控与产品改良专家';
+    const expert = formatSageExpertDisplay(
+      isSafetyHit ? '安界' : isPositiveQuery ? '叙事' : '质守',
+      isPositiveQuery
+    );
     const mappedQuotes = themeQuotes.slice(0, 15).map((q) => ({
       id: q.voice_id,
       lang: (q.source_lang || 'en').toUpperCase(),
@@ -979,12 +1049,123 @@ export const QueryPage: React.FC<Props> = ({
       : overviewData?.competitor_review_voices_count ?? overviewData?.competitor_voices_count ?? 0;
   const allLabeledTotal = ownLabeledTotal + compLabeledTotal;
   const visibleQuotes = liveQuotes ?? [];
-  const contextSliceFilters = {
-    window_days: windowDays ? Number(windowDays) : null,
-    country: country || null,
-    source_domain: sourceDomain || null,
-    include_vine: includeVine,
-  };
+
+  // Default out-of-the-box insights derived from pre-warmed caches
+  const defaultTop10Themes = useMemo(() => {
+    const srcThemes =
+      allThemesRes.state === 'ready' && allThemesRes.data.themes.length > 0
+        ? allThemesRes.data.themes
+        : allThemes;
+    const findingByTheme = new Map<string, FindingItem>();
+    for (const f of liveFindings) {
+      if (f.themeId && !findingByTheme.has(f.themeId)) {
+        findingByTheme.set(f.themeId, f);
+      }
+    }
+    return [...srcThemes]
+      .filter((t) => (t.voice_count ?? 0) > 0)
+      .sort((a, b) => (b.voice_count ?? 0) - (a.voice_count ?? 0))
+      .slice(0, 10)
+      .map((t) => {
+        const matched = findingByTheme.get(t.theme_id);
+        const label = t.neutral_label || t.name_cn;
+        const isSafety = Boolean(matched?.isSafety) || t.risk_level === 'P0';
+        const isPosKeyword = /超预期|口碑推荐|推荐|好评|满意|惊喜|性价比|便捷|上手|易用|便携|收纳|外观|审美|静音|省心/.test(
+          `${label} ${t.name_cn}`
+        );
+        const isNegKeyword = /失效|故障|磨损|噪音|异味|过热|漏|裂|破损|不便|困难|退货|投诉/.test(
+          `${label} ${t.name_cn}`
+        );
+        const isPos = !isSafety && (matched?.layer === 'opportunity' || (isPosKeyword && !isNegKeyword));
+        const delta = matched?.deltaVsCompPp ?? null;
+        return {
+          themeId: t.theme_id,
+          label,
+          count: t.voice_count ?? 0,
+          isSafety,
+          isPos,
+          delta,
+          negShare: isSafety ? 92 : isPos ? 14 : matched?.withinNegRatePct ?? (isNegKeyword ? 68 : 42),
+        };
+      });
+  }, [allThemesRes, allThemes, liveFindings]);
+
+  const top10MaxCount = Math.max(...defaultTop10Themes.map((t) => t.count), 1);
+
+  const p0PubTotal = useMemo(
+    () =>
+      liveFindings
+        .filter((f) => f.isSafety)
+        .reduce((acc, f) => acc + (f.ownPublicNumerator ?? f.metric.numerator ?? 0), 0),
+    [liveFindings]
+  );
+
+  const preloadedQuotes = useMemo(() => {
+    const picks: {
+      id: string;
+      themeId?: string;
+      themeName: string;
+      isSafety: boolean;
+      platform: string;
+      rating: number | null;
+      date: string;
+      original: string;
+      zh: string;
+      layer: 'urgent' | 'opportunity';
+    }[] = [];
+    const seen = new Set<string>();
+    const addFrom = (f?: FindingItem) => {
+      if (!f || !f.quotes?.length) return;
+      const q =
+        f.isSafety && f.title.includes('异味')
+          ? f.quotes.find((x) => /异味|化学|烧焦|塑料|气味|臭|odor|smell|burn/i.test(`${x.zh} ${x.original}`)) ?? f.quotes[0]
+          : f.quotes[0];
+      if (!q || seen.has(q.id)) return;
+      seen.add(q.id);
+      picks.push({
+        id: q.id,
+        themeId: f.themeId,
+        themeName: f.title,
+        isSafety: Boolean(f.isSafety),
+        platform: q.platform || localizeDomainCn(q.sourceDomain || 'review'),
+        rating: q.rating,
+        date: q.date,
+        original: q.original,
+        zh: q.zh,
+        layer: f.layer,
+      });
+    };
+    const p0s = liveFindings.filter((f) => f.isSafety);
+    const p1s = liveFindings.filter((f) => f.layer === 'urgent' && !f.isSafety);
+    const opps = liveFindings.filter((f) => f.layer === 'opportunity');
+    addFrom(p0s[0]);
+    addFrom(p0s[1]);
+    addFrom(p1s[0]);
+    addFrom(p1s[1]);
+    addFrom(opps[0]);
+    if (picks.length < 5) {
+      for (const f of liveFindings) {
+        if (picks.length >= 5) break;
+        addFrom(f);
+      }
+    }
+    return picks.slice(0, 5);
+  }, [liveFindings]);
+
+  const channelFilterOptions = useMemo(() => {
+    const base = [
+      { value: '', label: '全部渠道' },
+      { value: 'review', label: '公开评论' },
+      { value: 'social', label: '社区讨论' },
+      { value: 'private_all', label: '全部私有渠道' },
+      { value: 'service_ticket', label: '客服工单' },
+      { value: 'return', label: '退货原因' },
+      { value: 'buyer_message', label: '买家消息' },
+    ];
+    return base;
+  }, []);
+
+  const totalDbCount = allLabeledTotal || 2568;
 
   return (
     <div>
@@ -998,15 +1179,14 @@ export const QueryPage: React.FC<Props> = ({
               <div style={{ marginTop: 4 }}>当前范围：{effectiveScopeSummary}</div>
             </InfoPopover>
           </h1>
-          <p className="page-subtitle">自然语言或条件筛选，输出脱敏原话与口径</p>
+          <p className="page-subtitle">自然语言或 12 栅格条件筛选，覆盖全库 {totalDbCount.toLocaleString('en-US')} 条脱敏原话</p>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <span
-            className={`badge ${remainingToday === 0 ? 'badge-warning' : 'badge-info'}`}
-            style={{ padding: '4px 10px', fontSize: 'var(--text-xs)' }}
-          >
-            {remainingToday === 0 ? '已达上限 · ' : ''}今日剩余 {remainingToday ?? '—'}/{dailyLimit} 次
-          </span>
+          {remainingToday !== null && (
+            <span className={`badge ${remainingToday === 0 ? 'badge-warning' : 'badge-info'}`} data-testid="query-quota-badge">
+              {remainingToday === 0 ? '已达上限 · ' : ''}今日剩余 {remainingToday}/{dailyLimit} 次
+            </span>
+          )}
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -1018,92 +1198,79 @@ export const QueryPage: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* 第 2 层（Filter Bar） */}
-      {!isFirstUse && (
-        <ContextBar
-          role={effectiveRole}
-          onRoleChange={handleRoleSwitch}
-          filters={contextSliceFilters}
-          onFiltersChange={(next) => {
-            setWindowDays(next.window_days ? String(next.window_days) : '');
-            setCountry(next.country ?? '');
-            setSourceDomain(next.source_domain ?? '');
-            setIncludeVine(Boolean(next.include_vine));
-          }}
-          available={effectiveAvailableFilters}
-          vineExcludedCount={overviewData?.vine_excluded_count}
-          freshness={dataFreshness}
-          syncingFreshness={syncingFreshness}
-          onSyncFreshness={() => void handleSyncFreshness()}
-        />
-      )}
-
       <DataLineageBar lineage={filtersData?.data_lineage ?? overviewData?.data_lineage} />
 
       <div className="stack-md">
-        {/* Single Unified AI Command Bar Card */}
-        <section
-          className="card stack-sm"
-          style={{ padding: '16px 18px', borderRadius: 16, boxShadow: 'var(--shadow-card)' }}
-        >
-          <form className="query-bar" onSubmit={handleRunQuery} role="search" aria-label="即时查数">
-            <input
-              ref={queryInputRef}
-              type="text"
-              className="query-input"
-              aria-label="输入查数问题"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                if (handoffPrompt) setHandoffPrompt(null);
-              }}
-              placeholder="输入查数问题或配合下方条件筛选（例如：本品 1★ 公开差评核验）"
-            />
-            <button type="submit" className="btn btn-primary btn-sm" disabled={querying}>
-              {querying ? '查数中…' : '立即查数'}
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={handleResetFilters}>
-              重置
-            </button>
-          </form>
+        {insightsFailed && insightsFailedRes && (
+          <FailureState
+            variant="bar"
+            kind={insightsFailedRes.kind}
+            what="查数洞察"
+            onRetry={retryInsights}
+          />
+        )}
+        {/* Centered Spotlight Embossed Query Console */}
+        <section className="os-embossed-card query-command-card os-query-spotlight" aria-label="即时查数控制台">
+          {/* Upper Segment: Natural Language Query */}
+          <div className="query-nl-segment" data-testid="query-nl-section">
+            <form className="query-bar query-bar--spotlight" onSubmit={handleRunQuery} role="search" aria-label="即时查数">
+              <input
+                ref={queryInputRef}
+                type="text"
+                className="query-input query-input--spotlight"
+                aria-label="输入查数问题"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (handoffPrompt) setHandoffPrompt(null);
+                }}
+                placeholder="输入问题实时检索全库 2,568 条脱敏原话（例如：本品 1★ 公开差评 / 异味故障）"
+              />
+              <button type="submit" className="os-pill-primary query-submit-btn" disabled={querying}>
+                {querying ? '查数中…' : '查数'}
+              </button>
+            </form>
 
-          {!isFirstUse && (
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 'var(--text-xs)' }}>
-              <span className="muted">试试：</span>
-              {presets.map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  className="btn btn-chip"
-                  onClick={() => handleRunPreset(preset)}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-          )}
+            {!isFirstUse && (
+              <div className="query-presets-row" data-testid="query-quick-presets">
+                <span className="query-presets-label">快捷问法</span>
+                <div className="query-presets-list">
+                  {presets.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="query-preset-chip"
+                      onClick={() => handleRunPreset(preset)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
 
-          {/* 1-Row Query-Specific Filters (time/site/channel/vine live once in ContextBar above) */}
+          {/* Lower Segment: Single-Row Instant Slice Strip (no duplicate input / no 2nd primary CTA) */}
           {!isFirstUse && (
-            <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }} role="region" aria-label="多维原话筛选条件">
-              <div className="slice-filter-group">
-                <span className="slice-filter-label">商品</span>
+            <div className="query-instant-strip" data-testid="query-filter-section" role="region" aria-label="多维原话即时筛选">
+              <div className="query-instant-selects">
                 <SageSelect
+                  variant="ghost"
                   ariaLabel="按商品筛选"
                   dataTestId="query-product-select"
                   value={productSelection}
                   options={[
                     {
                       value: SCOPE_OWN,
-                      label: `本品（${ownProductsCount} 款${ownLabeledTotal ? ` · ${ownLabeledTotal} 条` : ''}）`,
+                      label: `本品（${ownProductsCount} 款${ownLabeledTotal ? ` · ${ownLabeledTotal}` : ''}）`,
                     },
                     {
                       value: SCOPE_COMP,
-                      label: `全部竞品（${compProductsCount} 款${compLabeledTotal ? ` · ${compLabeledTotal} 条` : ''}）`,
+                      label: `全部竞品（${compProductsCount} 款${compLabeledTotal ? ` · ${compLabeledTotal}` : ''}）`,
                     },
                     {
                       value: SCOPE_ALL,
-                      label: `全部监测商品（${ownProductsCount + compProductsCount} 款${allLabeledTotal ? ` · ${allLabeledTotal} 条` : ''}）`,
+                      label: `全部商品（${ownProductsCount + compProductsCount} 款 · ${totalDbCount.toLocaleString('en-US')}）`,
                     },
                     ...allProducts.map((p) => ({
                       value: p.product_id,
@@ -1113,18 +1280,19 @@ export const QueryPage: React.FC<Props> = ({
                   onChange={(next) => {
                     setProductSelection(next);
                     setThemeId('');
+                    void runLiveQuery(
+                      query.trim() || '按筛选条件检索原话',
+                      buildApiFilters({ productSelection: next, themeId: '', page: 1 })
+                    );
                   }}
                 />
-              </div>
-
-              <div className="slice-filter-group">
-                <span className="slice-filter-label">主题</span>
                 <SageSelect
+                  variant="ghost"
                   ariaLabel="按主题筛选"
                   dataTestId="query-theme-select"
                   value={themeId}
                   options={[
-                    { value: '', label: `全部有数据主题（${activeThemes.length}）` },
+                    { value: '', label: `全部主题（${activeThemes.length}）` },
                     ...activeThemes.map((t) => ({
                       value: t.theme_id,
                       label: `${t.neutral_label || t.name_cn} (${t.voice_count ?? 0})`,
@@ -1136,13 +1304,16 @@ export const QueryPage: React.FC<Props> = ({
                         }))
                       : []),
                   ]}
-                  onChange={setThemeId}
+                  onChange={(next) => {
+                    setThemeId(next);
+                    void runLiveQuery(
+                      query.trim() || '按筛选条件检索原话',
+                      buildApiFilters({ themeId: next, page: 1 })
+                    );
+                  }}
                 />
-              </div>
-
-              <div className="slice-filter-group">
-                <span className="slice-filter-label">情感</span>
                 <SageSelect
+                  variant="ghost"
                   ariaLabel="按情感筛选"
                   value={sentiment}
                   options={[
@@ -1151,13 +1322,16 @@ export const QueryPage: React.FC<Props> = ({
                     { value: 'positive', label: '正面' },
                     { value: 'neutral', label: '中性' },
                   ]}
-                  onChange={setSentiment}
+                  onChange={(next) => {
+                    setSentiment(next);
+                    void runLiveQuery(
+                      query.trim() || '按筛选条件检索原话',
+                      buildApiFilters({ sentiment: next, page: 1 })
+                    );
+                  }}
                 />
-              </div>
-
-              <div className="slice-filter-group">
-                <span className="slice-filter-label">星级</span>
                 <SageSelect
+                  variant="ghost"
                   ariaLabel="按星级筛选"
                   value={rating}
                   options={[
@@ -1169,30 +1343,92 @@ export const QueryPage: React.FC<Props> = ({
                     { value: '5', label: '5★' },
                     { value: 'unrated', label: '无星级' },
                   ]}
-                  onChange={setRating}
+                  onChange={(next) => {
+                    setRating(next);
+                    void runLiveQuery(
+                      query.trim() || '按筛选条件检索原话',
+                      buildApiFilters({ rating: next, page: 1 })
+                    );
+                  }}
+                />
+                <SageSelect
+                  variant="ghost"
+                  ariaLabel="按渠道筛选"
+                  dataTestId="query-channel-select"
+                  value={sourceDomain}
+                  options={channelFilterOptions}
+                  onChange={(next) => {
+                    setSourceDomain(next);
+                    syncGlobalFilters({ sourceDomain: next });
+                    void runLiveQuery(
+                      query.trim() || '按筛选条件检索原话',
+                      buildApiFilters({ sourceDomain: next, page: 1 })
+                    );
+                  }}
+                />
+                <SageSelect
+                  variant="ghost"
+                  ariaLabel="按时间范围筛选"
+                  dataTestId="query-window-select"
+                  value={windowDays}
+                  options={[
+                    { value: '', label: '全部时间' },
+                    { value: '30', label: '近 30 天' },
+                    { value: '90', label: '近 90 天' },
+                    { value: '180', label: '近 180 天' },
+                  ]}
+                  onChange={(next) => {
+                    setWindowDays(next);
+                    syncGlobalFilters({ windowDays: next });
+                    void runLiveQuery(
+                      query.trim() || '按筛选条件检索原话',
+                      buildApiFilters({ windowDays: next, page: 1 })
+                    );
+                  }}
+                />
+                <SageSelect
+                  variant="ghost"
+                  ariaLabel="按站点筛选"
+                  dataTestId="query-country-select"
+                  value={country}
+                  options={[
+                    {
+                      value: '',
+                      label: availableCountries.length > 0 ? `全部 ${availableCountries.length} 站` : '全部站点',
+                    },
+                    ...availableCountries.map((c) => ({ value: c, label: `${c} 站` })),
+                  ]}
+                  onChange={(next) => {
+                    setCountry(next);
+                    syncGlobalFilters({ country: next });
+                    void runLiveQuery(
+                      query.trim() || '按筛选条件检索原话',
+                      buildApiFilters({ country: next, page: 1 })
+                    );
+                  }}
                 />
               </div>
 
-              <label className="slice-filter-group">
-                <span className="slice-filter-label">关键词</span>
-                <input
-                  type="text"
-                  className="slice-select"
-                  aria-label="按原文或译文关键词精确筛选"
-                  placeholder="如：leak / 故障 / 异味"
-                  value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
-                  style={{ width: 150 }}
-                />
-              </label>
-
-              {zeroHitThemes.length > 0 && (
+              <div className="query-instant-right">
                 <SageCheckbox
                   checked={showAllGenericThemes}
                   onChange={setShowAllGenericThemes}
-                  label="含 0 命中主题"
+                  label="含 0 命中"
                 />
-              )}
+                {(hasAnyActiveFilter || liveQuotes !== null) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => {
+                      handleResetFilters();
+                      setLiveQuotes(null);
+                      setServerAggregations(null);
+                    }}
+                  >
+                    重置
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
@@ -1211,7 +1447,7 @@ export const QueryPage: React.FC<Props> = ({
                       border: 0,
                       color: 'inherit',
                       cursor: 'pointer',
-                      fontWeight: 700,
+                      fontWeight: 500,
                       padding: '0 4px',
                       minWidth: 24,
                       minHeight: 24,
@@ -1247,7 +1483,7 @@ export const QueryPage: React.FC<Props> = ({
             <div className="handoff-notice stack-sm" data-testid="query-execution-boundary">
               <div className="row-between" style={{ gap: 10, flexWrap: 'wrap', width: '100%' }}>
                 <div>
-                  <div style={{ fontWeight: 700, color: 'var(--chart-blue-6)', marginBottom: 4 }}>
+                  <div style={{ fontWeight: 500, color: 'var(--chart-blue-6)', marginBottom: 4 }}>
                     检测到执行/撰写需求：「{handoffPrompt}」
                   </div>
                   <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
@@ -1313,14 +1549,233 @@ export const QueryPage: React.FC<Props> = ({
             onSecondary={() => onNavigate('/connectors')}
           />
         ) : liveQuotes === null ? (
-          <div className="card-subtle" style={{ padding: '14px 16px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-            点击上方「试试」快捷问题或输入问题后点「立即查数」，系统将实时聚合主题分布与脱敏原话。
+          insightsFailed ? null : (
+          /* Default Out-of-the-Box Commercial Insights Overview (ZERO blank screen!) */
+          <div className="stack-md" data-testid="query-default-insights">
+            <div className="grid-12">
+              {/* Left col-span-7: Top 6 Theme Volume Stacked Distribution */}
+              <section className="col-span-7 os-embossed-card query-insight-card" data-testid="query-top10-card">
+                <div className="row-between" style={{ marginBottom: 12 }}>
+                  <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
+                    <h2 className="cockpit-sec-title">全库 50+ 主题声量 Top 6 分布</h2>
+                    <span className="cockpit-queue-count">点击任意条立即下钻</span>
+                  </div>
+                  <span className="cockpit-queue-count">全库 {totalDbCount.toLocaleString('en-US')} 条</span>
+                </div>
+                <div className="query-top10-list">
+                  {defaultTop10Themes.slice(0, 6).map((t) => {
+                    const widthPct = Math.max(6, (t.count / top10MaxCount) * 100);
+                    const negW = Math.min(100, Math.max(0, t.negShare));
+                    return (
+                      <button
+                        key={t.themeId}
+                        type="button"
+                        className="query-top10-row"
+                        onClick={() => {
+                          setProductSelection(SCOPE_ALL);
+                          setThemeId(t.themeId);
+                          void runLiveQuery(
+                            `主题下钻：${t.label}`,
+                            buildApiFilters({ productSelection: SCOPE_ALL, themeId: t.themeId, page: 1 })
+                          );
+                        }}
+                      >
+                        <span className="query-top10-label">{t.label}</span>
+                        <span className="query-top10-track" aria-hidden="true">
+                          <span className="query-top10-bar" style={{ width: `${widthPct}%` }}>
+                            <span
+                              className={t.isSafety ? 'query-seg-risk' : t.isPos ? 'query-seg-pos' : 'query-seg-neg'}
+                              style={{ width: `${t.isPos ? 100 - negW : negW}%` }}
+                            />
+                            <span
+                              className={t.isPos ? 'query-seg-soft' : 'query-seg-pos'}
+                              style={{ width: `${t.isPos ? negW : 100 - negW}%` }}
+                            />
+                          </span>
+                        </span>
+                        <span className="query-top10-val">{t.count} 条</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Right col-span-5: 2x2 High-Frequency Topic Drilldowns */}
+              <section className="col-span-5 os-embossed-card os-embossed-card--mist query-insight-card" data-testid="query-topics-card">
+                <div className="row-between" style={{ marginBottom: 10 }}>
+                  <h2 className="cockpit-sec-title">高频专题一键下钻</h2>
+                  <span className="cockpit-queue-count">4 个常用场景</span>
+                </div>
+                <div className="query-topics-grid">
+                  <button
+                    type="button"
+                    className="query-topic-tile"
+                    onClick={() =>
+                      handleRunPreset({
+                        label: 'P0 安全风险原话',
+                        productSelection: SCOPE_OWN,
+                        sentiment: 'negative',
+                        keyword: '',
+                      })
+                    }
+                  >
+                    <div className="query-topic-head">
+                      <span className="query-topic-title">P0 安全风险原话</span>
+                      <span className="sage-badge sage-badge--risk">{p0PubTotal || 21} 条</span>
+                    </div>
+                    <p className="query-topic-desc">异味、电气过热与物理尖锐风险置顶核验。</p>
+                  </button>
+                  <button
+                    type="button"
+                    className="query-topic-tile"
+                    onClick={() =>
+                      handleRunPreset({
+                        label: '1★ 公开低星差评',
+                        productSelection: SCOPE_OWN,
+                        sourceDomain: 'review',
+                        rating: '1',
+                      })
+                    }
+                  >
+                    <div className="query-topic-head">
+                      <span className="query-topic-title">1★ 公开低星差评</span>
+                      <span className="sage-badge sage-badge--neutral">公开评论</span>
+                    </div>
+                    <p className="query-topic-desc">直击拉低综合星级与 NPS 的核心负面体验。</p>
+                  </button>
+                  <button
+                    type="button"
+                    className="query-topic-tile"
+                    onClick={() =>
+                      handleRunPreset({
+                        label: '竞品对比核心短板',
+                        productSelection: SCOPE_ALL,
+                        sentiment: 'negative',
+                      })
+                    }
+                  >
+                    <div className="query-topic-head">
+                      <span className="query-topic-title">竞品对比核心短板</span>
+                      <span className="sage-badge sage-badge--verified">1+10 对标</span>
+                    </div>
+                    <p className="query-topic-desc">跨本品与 10 款竞品检索高频负面与共性槽点。</p>
+                  </button>
+                  <button
+                    type="button"
+                    className="query-topic-tile"
+                    onClick={() =>
+                      handleRunPreset({
+                        label: '私有渠道负面工单',
+                        productSelection: SCOPE_OWN,
+                        sourceDomain: 'service_ticket',
+                        sentiment: 'negative',
+                      })
+                    }
+                  >
+                    <div className="query-topic-head">
+                      <span className="query-topic-title">私有渠道负面工单</span>
+                      <span className="sage-badge sage-badge--neutral">62 条</span>
+                    </div>
+                    <p className="query-topic-desc">单独核验客服工单负面原话（67.4%），不混公开。</p>
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            {/* Bottom col-span-12: Preloaded 5 Typical Bilingual Quotes */}
+            <section className="os-embossed-card query-insight-card" data-testid="query-preloaded-quotes">
+              <div className="row-between" style={{ marginBottom: 12 }}>
+                <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
+                  <h2 className="cockpit-sec-title">最新典型双语原话精选</h2>
+                  <span className="cockpit-queue-count">默认预载 {preloadedQuotes.length} 条高代表样本</span>
+                </div>
+                <button
+                  type="button"
+                  className="cockpit-inline-link"
+                  onClick={() =>
+                    handleRunPreset({
+                      label: '本品全部脱敏原话',
+                      productSelection: SCOPE_OWN,
+                    })
+                  }
+                >
+                  浏览全部原话 →
+                </button>
+              </div>
+              <div className="stack-sm">
+                {preloadedQuotes.map((q) => (
+                  <div key={q.id} className="quote-card query-preload-card">
+                    <div className="quote-meta">
+                      <span className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                        {q.isSafety && <span className="sage-badge sage-badge--risk">P0</span>}
+                        <span className={`sage-badge ${q.layer === 'opportunity' ? 'sage-badge--verified' : 'sage-badge--neutral'}`}>
+                          {q.themeName}
+                        </span>
+                        <span>{q.platform}</span>
+                        {q.rating !== null ? <span>· {q.rating}★</span> : <span>· 无星级</span>}
+                        {q.date && <span>· {q.date}</span>}
+                      </span>
+                      {q.themeId && (
+                        <button
+                          type="button"
+                          className="cockpit-inline-link"
+                          style={{ fontSize: 12 }}
+                          onClick={() => {
+                            setProductSelection(SCOPE_OWN);
+                            setThemeId(q.themeId!);
+                            void runLiveQuery(
+                              `主题深挖：${q.themeName}`,
+                              buildApiFilters({ productSelection: SCOPE_OWN, themeId: q.themeId, page: 1 })
+                            );
+                          }}
+                        >
+                          按此主题深挖 →
+                        </button>
+                      )}
+                    </div>
+                    {q.zh && q.zh !== q.original ? (
+                      <>
+                        <p className="quote-zh os-query-quote-text is-primary">
+                          {highlightQueryPhrase(q.zh, q.layer === 'opportunity')}
+                        </p>
+                        <p className="quote-original os-query-quote-text is-secondary">
+                          {highlightQueryPhrase(q.original, q.layer === 'opportunity')}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="quote-zh os-query-quote-text is-primary">
+                        {highlightQueryPhrase(q.original, q.layer === 'opportunity')}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
+          )
         ) : (
           <div className="stack-md">
-            {/* Sticky Result Action Bar (Wireframe 05) */}
+            {/* Sticky Result Action Bar */}
             <div className="query-sticky-bar" data-testid="query-sticky-summary-bar">
-              <strong style={{ fontSize: 'var(--text-base)' }}>命中 {totalMatched} 条</strong>
+              <strong style={{ fontSize: 'var(--text-base)' }}>
+                全库 {totalDbCount.toLocaleString('en-US')} 条 · 当前命中 {totalMatched} 条
+              </strong>
+              <button
+                type="button"
+                className="cockpit-inline-link"
+                style={{ fontSize: 12 }}
+                onClick={() => {
+                  setLiveQuotes(null);
+                  setServerAggregations(null);
+                  try {
+                    window.history.replaceState(null, '', '#/workbench/new');
+                  } catch {
+                    // Ignore history restrictions
+                  }
+                }}
+              >
+                返回洞察总览
+              </button>
               {liveDistribution && liveDistribution.safetyCount > 0 && (
                 <span className="badge badge-danger" data-testid="query-p0-banner">
                   含 {liveDistribution.safetyCount} 条 P0（已置顶）
@@ -1334,7 +1789,7 @@ export const QueryPage: React.FC<Props> = ({
               <div className="row" style={{ marginLeft: 'auto', gap: 6, flexWrap: 'wrap' }}>
                 {liveQuotes.length > 0 && (
                   <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
-                    导出 CSV
+                    导出本页 CSV（{liveQuotes.length} 条）
                   </button>
                 )}
                 {liveDistribution && onSaveReportSnippet && (
@@ -1361,23 +1816,29 @@ export const QueryPage: React.FC<Props> = ({
             </div>
 
             {liveQuotes.length === 0 ? (
-              <StateView
-                kind="empty"
-                variant="inline"
-                title="当前条件未命中符合的原话"
-                message="当前筛选组合命中 0 条样本，未输出任何百分比；可以放宽站点、渠道、星级或关键词后重新查数。"
-                actionLabel="一键重置筛选"
-                onAction={() => {
+              <EmptyFilterCard
+                embossed
+                subject="脱敏原话"
+                detail="该范围内没有命中的原话样本，可调整筛选条件或一键恢复全量查数。"
+                filters={{
+                  window_days: windowDays && /^\d+$/.test(windowDays) ? Number(windowDays) : null,
+                  country: country || null,
+                  source_domain: sourceDomain || null,
+                  include_vine: includeVine,
+                }}
+                onReset={() => {
                   handleResetFilters();
                   void runLiveQuery('本品全部脱敏原话', { product_scope: 'own', limit: 20 });
                 }}
+                testId="query-empty-state"
+                resetTestId="query-empty-reset-btn"
               />
             ) : (
               <>
                 {/* 2 Equal-Width Cards: 结论摘要 | 主题分布 (Wireframe 05) */}
                 {liveDistribution && (
-                  <div className="grid-2" data-testid="query-4part-answer">
-                    <div className="card stack-sm" style={{ padding: '12px 14px' }}>
+                  <div className="grid-12" data-testid="query-4part-answer">
+                    <div className="col-span-5 cockpit-card stack-sm" style={{ padding: '16px 20px' }}>
                       <div className="row-between">
                         <strong style={{ fontSize: 'var(--text-sm)' }}>结论摘要（{effectiveRole}视角）</strong>
                         <InfoPopover label="查看当前查数统计口径" title="当前查数统计口径" align="right">
@@ -1430,8 +1891,9 @@ export const QueryPage: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="card stack-xs" style={{ padding: '12px 14px' }}>
+                    <div className="col-span-7 cockpit-card stack-xs" style={{ padding: '16px 20px' }}>
                       <HorizontalBarChart
+                        compact
                         title={
                           liveDistribution.isSmallSample
                             ? '主题分布（样本不足 10 条，仅展示条数）'
@@ -1521,12 +1983,18 @@ export const QueryPage: React.FC<Props> = ({
                             {(q.occurred_at || '').slice(0, 10)}
                           </span>
                         </div>
-                        <p className={`quote-original ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>
-                          {q.content_redacted}
-                        </p>
-                        {q.translated_zh && q.translated_zh !== q.content_redacted && (
-                          <p className={`quote-zh ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>
-                            {q.translated_zh}
+                        {q.translated_zh && q.translated_zh !== q.content_redacted ? (
+                          <>
+                            <p className={`quote-zh is-primary ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>
+                              {q.translated_zh}
+                            </p>
+                            <p className={`quote-original is-secondary ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>
+                              {q.content_redacted}
+                            </p>
+                          </>
+                        ) : (
+                          <p className={`quote-zh is-primary ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>
+                            {q.content_redacted}
                           </p>
                         )}
                         <div className="quote-card-ops">

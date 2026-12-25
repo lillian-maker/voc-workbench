@@ -1,6 +1,7 @@
 import { OverviewFinding, OverviewQuote } from '../api/client';
 import { FindingItem, OriginalQuote, RolePerspective, ROLES } from './mockData';
 import { filterSubIssuesForFinding } from './subIssueFilter';
+import { formatSageExpertDisplay } from './sageExperts';
 
 function roleRecord<T>(src: Record<string, T> | undefined, fallback: T): Record<RolePerspective, T> {
   const out = {} as Record<RolePerspective, T>;
@@ -29,8 +30,32 @@ function mapQuote(q: OverviewQuote, fallbackTitle: string): OriginalQuote {
   };
 }
 
+function alignRepresentativeQuotes(
+  quotes: OriginalQuote[],
+  themeId: string,
+  title: string
+): OriginalQuote[] {
+  if (quotes.length <= 1) return quotes;
+  if (themeId !== 'THM-PQ-03' && !title.includes('异味')) return quotes;
+  const odorRe = /异味|气味|怪味|刺鼻|塑料味|化学味|焦味|臭味|味道|smell|odor|odour|fume/i;
+  const fireRe = /起火|fire/i;
+  const scored = quotes.map((q, idx) => {
+    const text = `${q.zh || ''} ${q.original || ''}`;
+    const hasOdor = odorRe.test(text);
+    const hasFire = fireRe.test(text);
+    const score = (hasOdor ? 10 : 0) + (hasOdor && !hasFire ? 4 : 0) + (q.rating === 1 ? 2 : 0);
+    return { q, idx, score, hasOdor };
+  });
+  if (!scored.some((item) => item.hasOdor)) return quotes;
+  return scored
+    .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+    .map((item) => item.q);
+}
+
 export function findingFromApi(item: OverviewFinding): FindingItem {
   const insufficient = Boolean(item.insufficient_sample);
+  const mappedQuotes = item.quotes.map((q) => mapQuote(q, item.product_title));
+  const alignedQuotes = alignRepresentativeQuotes(mappedQuotes, item.theme_id, item.title);
   return {
     id: item.finding_id,
     productId: item.product_id,
@@ -97,7 +122,7 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
     competitorPainRatePct: item.competitor_pain_rate_pct ?? null,
     competitorPainQuotes: (item.competitor_pain_quotes ?? []).map((q) => mapQuote(q, item.product_title)),
     totalQuotesCount: item.total_quotes_count ?? item.quotes.length,
-    quotes: item.quotes.map((q) => mapQuote(q, item.product_title)),
+    quotes: alignedQuotes,
     counterQuotes: (item.counter_quotes ?? []).map((q) => mapQuote(q, item.product_title)),
     weeklyTrend: (item.weekly_trend ?? []).map((pt) => ({
       label: pt.label,
@@ -116,6 +141,6 @@ export function findingFromApi(item: OverviewFinding): FindingItem {
     actionStatusLabel: item.action_status_cn ?? null,
     handoffState: item.handoff_state ?? 'none',
     activeAction: item.active_action ?? null,
-    handoffTarget: item.handoff_target,
+    handoffTarget: formatSageExpertDisplay(item.handoff_target, item.layer === 'opportunity'),
   };
 }

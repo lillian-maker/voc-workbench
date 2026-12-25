@@ -169,7 +169,7 @@ export const ISOLATED_SAMPLE_PREVIEWS: Record<IsolatedSamplePreview['key'], Isol
     highlights: [
       { label: '履约异常分布', value: '外箱压损 14 条 · 配件缺失 6 条', note: '按站点 × 承运商自动归因，快速定位脆弱包装环节' },
       { label: '批次质量溯源（RR）', value: 'BCH-2026-04（RR 1.85 · p < 0.05）', note: '叠加样本量 ≥ 5 且统计显著门禁，避免小样本误报' },
-      { label: '一键交接路径', value: '供应链与物流履约专家', note: '附脱敏履约记录与对应批次号，交接后追踪 21 天破损率变化' },
+      { label: '一键交接路径', value: '行舟 · 仓储履约与退货处置', note: '附脱敏履约记录与对应批次号，交接后追踪 21 天破损率变化' },
     ],
     connectHint: '前往「数据源与设置」上传物流履约 CSV 或生产批次表即可点亮真实监测。',
   },
@@ -181,7 +181,7 @@ export const ISOLATED_SAMPLE_PREVIEWS: Record<IsolatedSamplePreview['key'], Isol
     highlights: [
       { label: '高频售前顾虑', value: '兼容性规格（18 次）· 耗材更换周期（11 次）', note: '提前把高频疑问写进附图与五点描述，减少买错即退' },
       { label: '详情页信息盲区', value: '3 项核心规格在主图未清晰标注', note: '自动联动《卖点矩阵与 Listing 优化包》输出改写建议' },
-      { label: '一键交接路径', value: '商品卖点与内容策划专家', note: '同步多语种原话与站内高频问答，直接输出 FAQ 补充方案' },
+      { label: '一键交接路径', value: '叙事 · 内容与创意策划', note: '同步多语种原话与站内高频问答，直接输出 FAQ 补充方案' },
     ],
     connectHint: '前往「数据源与设置」连接客服工单通道或接入站内问答后即可实时启用。',
   },
@@ -193,7 +193,7 @@ export const ISOLATED_SAMPLE_PREVIEWS: Record<IsolatedSamplePreview['key'], Isol
     highlights: [
       { label: '跨平台综合可见率', value: '62.5%（75 / 120 问）', note: '覆盖 ChatGPT / Perplexity / Gemini / Google AI 四大入口' },
       { label: '引用来源拆解', value: '社区讨论 41% · 评测媒体 34% · 电商评论 25%', note: '识别哪些站外真实内容在直接影响 AI 推荐排序' },
-      { label: '一键交接路径', value: '品牌增长与详情页专家', note: '配合《AI 搜索口碑可见度报告》定位低可见问题群组并补齐权威口碑内容' },
+      { label: '一键交接路径', value: '立言 · 品牌战略与传播', note: '配合《AI 搜索口碑可见度报告》定位低可见问题群组并补齐权威口碑内容' },
     ],
     connectHint: '前往「数据源与设置」上传 AI 搜索可见性采样表或配置定期跑测后即可点亮。',
   },
@@ -215,7 +215,7 @@ export const ISOLATED_SAMPLE_PREVIEWS: Record<IsolatedSamplePreview['key'], Isol
     summary: '连接 Amazon Ads 或上传搜索词报告后，用相对基准识别高花费低转化漏损词，并按语义关联对应的真实口碑短板或竞品反击点。',
     highlights: [
       { label: '高花费漏损词识别', value: '仅标记显著高于本品均值 ACoS / 低 CVR 词', note: '绝不误杀低 ACoS 的高回报赚钱词' },
-      { label: '语义精准分流', value: '功能词→对应痛点 · 竞品词→竞品短板对比', note: '一键交给定价与转化优化专家优化否定词与承接页' },
+      { label: '语义精准分流', value: '功能词→对应痛点 · 竞品词→竞品短板对比', note: '一键交给衡价（定价促销与商品组合）优化否定词与承接页' },
     ],
     connectHint: '前往「数据源与设置」授权 Amazon Ads 或上传广告搜索词表即可点亮。',
   },

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="vbMid" x1="20" y1="14" x2="39" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2B4C78"/>
+      <stop offset="50%" stop-color="#396397"/>
+      <stop offset="100%" stop-color="#5B85B4"/>
+    </linearGradient>
+    <linearGradient id="vbLeft" x1="6" y1="45" x2="24" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#AEC8E2"/>
+      <stop offset="52%" stop-color="#A6C4DF"/>
+      <stop offset="100%" stop-color="#7FA6CB"/>
+    </linearGradient>
+    <linearGradient id="vbRight" x1="31" y1="52" x2="54" y2="23" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#396397"/>
+      <stop offset="52%" stop-color="#6B94BF"/>
+      <stop offset="100%" stop-color="#96B8D8"/>
+    </linearGradient>
+    <linearGradient id="vbSpark" x1="47" y1="6" x2="59" y2="18" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7396BC"/>
+      <stop offset="100%" stop-color="#396397"/>
+    </linearGradient>
+  </defs>
+  <path d="M19.8 12.6 C24.8 11.4 28.8 16.4 31.8 25.4 C34.8 34.4 36.8 41.6 41.8 45.2 C39.2 50.8 34.6 53.6 30.8 51.8 C26.4 49.6 24.4 42.6 21.8 33.4 C19.2 24.2 17.6 17.2 19.8 12.6 Z" fill="url(#vbMid)"/>
+  <path d="M8.4 46.8 C6.2 46.6 5.0 43.2 6.0 37.8 C8.4 24.8 14.2 12.8 21.6 12.4 C24.8 12.2 26.8 14.2 27.6 17.0 C24.4 16.8 21.6 19.8 19.4 26.8 C16.8 35.2 14.6 47.0 8.4 46.8 Z" fill="url(#vbLeft)"/>
+  <path d="M30.8 51.8 C35.2 54.0 41.8 51.2 46.2 42.2 C49.4 35.6 51.2 29.8 54.8 27.4 C56.8 26.0 55.2 21.6 51.2 21.6 C46.0 21.6 42.6 28.2 39.8 36.6 C37.6 43.2 34.8 49.4 30.8 51.8 Z" fill="url(#vbRight)"/>
+  <path d="M53 5.8 Q54.25 10.75 59.2 12 Q54.25 13.25 53 18.2 Q51.75 13.25 46.8 12 Q51.75 10.75 53 5.8 Z" fill="url(#vbSpark)"/>
+</svg>

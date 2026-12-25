@@ -31,7 +31,7 @@ export const LiveActionList: React.FC<Props> = ({
   emptyActionLabel,
   onEmptyAction,
 }) => {
-  const [resource, reload] = useResource(getActions, [refreshKey]);
+  const [resource, reload] = useResource(getActions, [refreshKey], '/api/v1/workbench/actions');
 
   if (resource.state === 'loading') {
     return <StateView kind="loading" variant="inline" loadingLabel="正在读取交接记录…" />;

@@ -1,6 +1,6 @@
 # 客户声音工作台 · 真实上线数据需求文档
 
-> 本文档依据工作台现有数据库结构（[0001_cr01_to_cr14.sql](file:///Users/ll/Documents/Sage/voc-workbench/backend/migrations/0001_cr01_to_cr14.sql)、[0005_connector_b4.sql](file:///Users/ll/Documents/Sage/voc-workbench/backend/migrations/0005_connector_b4.sql)、[0009_collection_jobs.sql](file:///Users/ll/Documents/Sage/voc-workbench/backend/migrations/0009_collection_jobs.sql)）、数据集注册表（[dataset_registry.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/core/dataset_registry.py)）、平台适配器（[adapters.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/connectors/adapters.py)）、隐私脱敏引擎（[pii.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/core/pii.py)）与模型门禁工具（[golden_eval.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/nlp/golden_eval.py)）编写，所有字段名与阈值均与现行代码一一对应。【实证】
+> 本文档依据工作台现有数据库结构（[0001_cr01_to_cr14.sql](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/migrations/0001_cr01_to_cr14.sql)、[0005_connector_b4.sql](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/migrations/0005_connector_b4.sql)、[0009_collection_jobs.sql](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/migrations/0009_collection_jobs.sql)）、数据集注册表（[dataset_registry.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/core/dataset_registry.py)）、平台适配器（[adapters.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/connectors/adapters.py)）、隐私脱敏引擎（[pii.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/core/pii.py)）与模型门禁工具（[golden_eval.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/nlp/golden_eval.py)）编写，所有字段名与阈值均与现行代码一一对应。【实证】
 
 ---
 
@@ -35,7 +35,7 @@
 
 ### 2.2 8 类标准报告 × 数据源就绪矩阵
 
-系统在 `GET /api/v1/workbench/reports/templates`（[server.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/api/server.py#L1495-L1570)）按真实入库数据自动判定每类报告的可生成状态：【实证】
+系统在 `GET /api/v1/workbench/reports/templates`（[server.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/api/server.py#L1495-L1570)）按真实入库数据自动判定每类报告的可生成状态：【实证】
 
 | 编号 | 报告名称 | 所属分组 | 必需数据源（缺失即阻断生成） | 增强数据源（缺失则标「部分维度待接入」或声明局限） |
 |---|---|---|---|---|
@@ -62,14 +62,14 @@
 
 文件编码 `UTF-8`，每行一条完整 JSON 对象，禁止空行混入非法文本：
 
-| 字段名 | 类型 | 必填 | 允许值与校验规则（[golden_eval.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/nlp/golden_eval.py#L135-L210)） | 说明 |
+| 字段名 | 类型 | 必填 | 允许值与校验规则（[golden_eval.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/nlp/golden_eval.py#L135-L210)） | 说明 |
 |---|---|---|---|---|
 | `review_id` | string | **必填** | 全文件唯一，不可重复，不可含连续 11 位手机号样数字 | 单条样本唯一编号，建议前缀 `gold_` |
 | `text` | string | **必填** | 非空字符串，**必须已完成个人信息脱敏** | 买家真实原话（评论/退货原因/脱敏工单） |
 | `language` | string | **必填** | ISO 语言代码，如 `en` / `de` / `ja` / `fr` / `zh` | 原文语种 |
 | `golden_overall_sentiment` | string | **必填** | 严格枚举：`positive` / `neutral` / `negative` | 人工仲裁后的整条情感极性 |
 | `golden_proxy_nps` | string | **必填** | 严格枚举：`promoter` / `passive` / `detractor` | 人工仲裁后的推荐意愿分层 |
-| `golden_first_theme` | string | **必填** | 必须是 [themes_60_core.json](file:///Users/ll/Documents/Sage/voc-workbench/backend/nlp/themes_60_core.json) 中的合法 `theme_id`（如 `THM-PQ-01`） | 人工仲裁后的**首要核心主题**（须包含在 `golden_labels` 内） |
+| `golden_first_theme` | string | **必填** | 必须是 [themes_60_core.json](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/nlp/themes_60_core.json) 中的合法 `theme_id`（如 `THM-PQ-01`） | 人工仲裁后的**首要核心主题**（须包含在 `golden_labels` 内） |
 | `golden_labels` | string[] | **必填** | 非空数组，每项须在 60 主题闭集内，且包含 `golden_first_theme` | 人工仲裁后的全部适用主题标签（允许 1–3 个） |
 | `annotator_a_first_theme` | string | **必填** | 60 主题闭集内合法 `theme_id` | 标注员 A **独立盲标（仲裁前）**的首要主题 |
 | `annotator_b_first_theme` | string | **必填** | 60 主题闭集内合法 `theme_id` | 标注员 B **独立盲标（仲裁前）**的首要主题 |
@@ -101,7 +101,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
   --out artifacts/a7_deepseek_receipt.json
 ```
 
-通过后，后端配置 `VOC_REAL_TAGGER_ENABLED=true` 与 `VOC_TAGGER_GATE_RECEIPT=artifacts/a7_deepseek_receipt.json`，即可在服务层指纹校验一致后自动写入 `is_countable=1` 真实标签（[serving.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/nlp/serving.py)）。
+通过后，后端配置 `VOC_REAL_TAGGER_ENABLED=true` 与 `VOC_TAGGER_GATE_RECEIPT=artifacts/a7_deepseek_receipt.json`，即可在服务层指纹校验一致后自动写入 `is_countable=1` 真实标签（[serving.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/nlp/serving.py)）。
 
 ---
 
@@ -125,7 +125,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ### 4.2 公开商品评论（`D01` Amazon / `D02` Walmart / `D03`&`D11` 独立站）
 
-工作台已内置租户隔离批量入库接口 `POST /api/v1/workbench/collections/ingest`（[onboarding.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/connectors/onboarding.py#L277-L420)），本地真实评论清洗成 JSON 后可直接调用该接口入库，自动执行脱敏双检与去重。
+工作台已内置租户隔离批量入库接口 `POST /api/v1/workbench/collections/ingest`（[onboarding.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/connectors/onboarding.py#L277-L420)），本地真实评论清洗成 JSON 后可直接调用该接口入库，自动执行脱敏双检与去重。
 
 #### 字段规范
 
@@ -148,10 +148,10 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 | 维度 | 硬底线（低于则降级/阻断） | 上线推荐值 | 对应规则出处 |
 |---|---|---|---|
-| **单本品可计数样本** | `< 5` 条报告自检硬阻断；`< 10` 条总览发现不出比例、仅显条数 | **≥ 30–100 条/本品**（过 X1 推荐底线 30 条，95% 置信区间更收敛） | [sound_base.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/analytics/sound_base.py#L326-L345)、[workspace_views.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/analytics/workspace_views.py#L30) |
-| **单款竞品样本** | 单个主题单元格 `< 3` 条降级显示「样本不足」不出比例 | **≥ 15–30 条/竞品**，10 款竞品合计 **≥ 150–300 条** | [workspace_views.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/analytics/workspace_views.py#L28) |
-| **时间跨度与连续性** | 连续断档 `> 7 天` 触发 X4 软降级告警 | 覆盖 **近 90–180 天** 连续周次（保证 12 周走势与近 21 天环比均有样本） | [sound_base.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/analytics/sound_base.py#L402-L421) |
-| **重复 / 水军比例** | `> 15%` 软降级，`> 35%` 硬阻断 | 入库前完成基础去重，重复率 `< 5%` | [sound_base.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/analytics/sound_base.py#L378-L400) |
+| **单本品可计数样本** | `< 5` 条报告自检硬阻断；`< 10` 条总览发现不出比例、仅显条数 | **≥ 30–100 条/本品**（过 X1 推荐底线 30 条，95% 置信区间更收敛） | [sound_base.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/analytics/sound_base.py#L326-L345)、[workspace_views.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/analytics/workspace_views.py#L30) |
+| **单款竞品样本** | 单个主题单元格 `< 3` 条降级显示「样本不足」不出比例 | **≥ 15–30 条/竞品**，10 款竞品合计 **≥ 150–300 条** | [workspace_views.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/analytics/workspace_views.py#L28) |
+| **时间跨度与连续性** | 连续断档 `> 7 天` 触发 X4 软降级告警 | 覆盖 **近 90–180 天** 连续周次（保证 12 周走势与近 21 天环比均有样本） | [sound_base.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/analytics/sound_base.py#L402-L421) |
+| **重复 / 水军比例** | `> 15%` 软降级，`> 35%` 硬阻断 | 入库前完成基础去重，重复率 `< 5%` | [sound_base.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/analytics/sound_base.py#L378-L400) |
 
 #### 批量入库报文示例（`POST /api/v1/workbench/collections/ingest`）
 
@@ -183,7 +183,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ### 5.1 Amazon 过渡期 CSV 与 Shopify 订单/退货（`D09` / `D10` / `D16`）
 
-连接页「上传数据文件」已支持直接上传这 3 类报表（[adapters.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/connectors/adapters.py#L253-L257)），**列名不区分大小写，但必须精确匹配以下英文表头**：
+连接页「上传数据文件」已支持直接上传这 3 类报表（[adapters.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/connectors/adapters.py#L253-L257)），**列名不区分大小写，但必须精确匹配以下英文表头**：
 
 | 数据集代码 | 业务名称 | 必填列名（缺一即报 `missing_columns`） | 推荐可选列 | 说明与校验规则 |
 |---|---|---|---|---|
@@ -205,7 +205,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ### 5.3 卖家内部运营补充表（4 张可选 CSV，已内置解析器）
 
-对应连接页上传通道与 [adapters.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/connectors/adapters.py#L434-L439)：
+对应连接页上传通道与 [adapters.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/connectors/adapters.py#L434-L439)：
 
 | 数据集代码 | 表名 | 必填列名 | 可选列 | 解锁的分析能力 |
 |---|---|---|---|---|
@@ -228,7 +228,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ### 6.2 站外社媒公开讨论（`D06`，解锁报告 `#6 《品牌心智与社媒舆情月报》`）
 
-- **支持平台**：`reddit`、`tiktok`、`youtube`、`instagram`（工作台代码识别上述 4 个平台名自动点亮报告 `#6` 就绪态，见 [server.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/api/server.py#L1490)）。【实证】
+- **支持平台**：`reddit`、`tiktok`、`youtube`、`instagram`（工作台代码识别上述 4 个平台名自动点亮报告 `#6` 就绪态，见 [server.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/api/server.py#L1490)）。【实证】
 - **需求字段**：`platform`、`external_review_id`（帖子或评论 ID）、`sku`（关联本品或竞品）、`text`（标题 + 正文/高赞评论，已去作者用户名如 `u/xxx`）、`occurred_at`、`language`、`country_code`、`source_domain="review"`（或后续独立 `social` 映射）。
 - **最小可用量**：建议本品 + 竞品合计 ≥ 30 条近 90–180 天真实讨论。
 
@@ -240,7 +240,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ### 6.4 站内广告搜索词报表（`D13` / `D26`，点亮连接页「广告搜索词」基石）
 
-对应数据库 `ad_search_term_rows` 表（[0005_connector_b4.sql](file:///Users/ll/Documents/Sage/voc-workbench/backend/migrations/0005_connector_b4.sql#L95-L126)），与买家声量分开存储：
+对应数据库 `ad_search_term_rows` 表（[0005_connector_b4.sql](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/migrations/0005_connector_b4.sql#L95-L126)），与买家声量分开存储：
 
 - **必填字段**：`ad_product`（`SPONSORED_PRODUCTS` / `SPONSORED_BRANDS`）、`report_date`、`campaign_id`、`ad_group_id`、`search_term`（买家搜索词，入库脱敏并存哈希）、`impressions`（曝光）、`clicks`（点击）、`cost`（花费）、`purchases`（订单数）、`sales`（销售额）、`units_sold`（销量）、`currency`。
 - **归因口径**：商品推广（SP）默认 7 天归因窗，品牌推广（SB）默认 14 天归因窗。
@@ -248,7 +248,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ### 6.5 AI 搜索可见性采样数据（`D34`，解锁总览 AI 可见度卡与报告 `#8`）
 
-对应 `ai_visibility_prompts`、`ai_visibility_runs`、`ai_visibility_answers` 三张表（[0001_cr01_to_cr14.sql](file:///Users/ll/Documents/Sage/voc-workbench/backend/migrations/0001_cr01_to_cr14.sql#L332-L370)）：
+对应 `ai_visibility_prompts`、`ai_visibility_runs`、`ai_visibility_answers` 三张表（[0001_cr01_to_cr14.sql](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/migrations/0001_cr01_to_cr14.sql#L332-L370)）：
 
 - **采样矩阵**：针对品类的 **30 条冻结固定提问**（`buying` 选购 / `pain_point` 痛点 / `comparison` 对比各 10 条）× **4 大平台**（`chatgpt` / `perplexity` / `gemini` / `google_ai_overview`）× **每问独立采样 3 次**（`run_number = 1..3`，≥ 2/3 多数决）= **单期 360 条原始回答**。
 - **回答表必填字段**：`prompt_id`、`product_id`、`platform`、`run_number`、`raw_answer_redacted`（完整原始回答文本）、`citation_urls_json`（引用 URL 列表）、`brand_mentioned`（是否提及品牌 `0/1`）、`brand_cited`（是否引用官网/商品页链接 `0/1`）。
@@ -258,7 +258,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ## 7. 数据质量门禁（X1–X6）与诚实显示规则
 
-所有真实数据入库并生成报告时，必须通过代码内置的 6 项自动数据自检（[sound_base.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/analytics/sound_base.py#L318-L460)）：【实证】
+所有真实数据入库并生成报告时，必须通过代码内置的 6 项自动数据自检（[sound_base.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/analytics/sound_base.py#L318-L460)）：【实证】
 
 | 检查项 | 含义（通俗说明） | 软降级阈值（打警示标、放宽区间） | 硬阻断阈值（拒绝生成报告且不扣费） |
 |---|---|---|---|
@@ -278,7 +278,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ## 8. 个人信息脱敏与安全红线（PII-First 双检）
 
-任何真实数据在入库前与出接口前均强制执行**两道防线**（[pii.py](file:///Users/ll/Documents/Sage/voc-workbench/backend/core/pii.py)）：【实证】
+任何真实数据在入库前与出接口前均强制执行**两道防线**（[pii.py](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/core/pii.py)）：【实证】
 
 1. **字段黑名单硬剥离**：嵌套 JSON 中只要出现以下 9 个键名（不区分大小写），入库前一律删除：`author`、`author_name`、`buyer_name`、`customer_name`、`email`、`phone`、`address`、`shipping_address`、`reviewer_id`。
 2. **正文 6 类敏感信息正则替换**：
@@ -329,7 +329,7 @@ python3 -m backend.nlp.golden_eval <本地246条金标.jsonl> \
 
 ## 附录：60 个跨品类核心主题目录（v7.5.1 速查表）
 
-供准备 246 条金标或核对本地已有标签映射时直接查阅（共 6 大域 60 主题，其中 **5 个标粗 `P0` 主题** 触发全站安全与合规强制置顶；完整中英文定义见 [themes_60_core.json](file:///Users/ll/Documents/Sage/voc-workbench/backend/nlp/themes_60_core.json)）：【实证】
+供准备 246 条金标或核对本地已有标签映射时直接查阅（共 6 大域 60 主题，其中 **5 个标粗 `P0` 主题** 触发全站安全与合规强制置顶；完整中英文定义见 [themes_60_core.json](file:///Users/ll/Documents/Sage/VOC工作台/voc-workbench/backend/nlp/themes_60_core.json)）：【实证】
 
 ### 1. 产品品质与安全（Product Quality & Safety，12 项）
 

@@ -1,7 +1,7 @@
 import React from 'react';
 import { ISOLATED_SAMPLE_PREVIEWS, IsolatedSamplePreview } from '../config/workbenchConfig';
 import { Dialog } from './Dialog';
-import { SageBadge, SageButton } from './ui';
+import { SageBadge, SageButton, SageIconButton } from './ui';
 
 interface Props {
   previewKey: IsolatedSamplePreview['key'] | null;
@@ -34,15 +34,11 @@ export const SamplePreviewModal: React.FC<Props> = ({ previewKey, onClose, onGoC
               {spec.title}
             </h3>
           </div>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
+          <SageIconButton
+            icon="close"
+            ariaLabel="收起示例预览"
             onClick={onClose}
-            aria-label="关闭示例预览"
-            style={{ flexShrink: 0, width: 32, height: 32, padding: 0, borderRadius: 'var(--radius-sm)' }}
-          >
-            ×
-          </button>
+          />
         </div>
 
         <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)', lineHeight: 1.6 }}>

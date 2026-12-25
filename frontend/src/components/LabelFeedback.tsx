@@ -180,7 +180,7 @@ export const LabelFeedback: React.FC<Props> = ({
       {activeState === 'wrong_cause' && (
         <div
           className="card stack-xs"
-          style={{ padding: 12, border: '1px solid var(--signal-stale-border)', background: 'var(--signal-stale-bg)' }}
+          style={{ padding: 12, border: '1px solid var(--signal-gate-border)', background: 'var(--signal-gate-bg)' }}
           data-testid="wrong-cause-panel"
         >
           <label htmlFor={`wrong-reason-${claimId}`} style={{ fontWeight: 600, color: 'var(--ink-secondary)' }}>

@@ -1,14 +1,37 @@
-import React, { useEffect, useState } from 'react';
-import { SageButton } from './ui/SageButton';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DataFreshness } from '../api/client';
+import { RolePerspective, ROLES } from '../data/mockData';
+import { formatAge } from './StateView';
+import { SageSelect, SageSelectOption } from './ui';
+
+export type RbacIdentity = 'boss' | 'product' | 'brand' | 'ops' | 'cs';
+
+export interface TopNavOwnProduct {
+  product_id: string;
+  title: string;
+  sku: string;
+}
 
 export interface TopNavProps {
   currentPath: string;
   onNavigate: (path: string) => void;
   onOpenConnectExpert: () => void;
+  onOpenCommandQuery: () => void;
+  onAddMonitor?: () => void;
   activeAuthCount: number;
+  activeRole?: RolePerspective;
+  rbacIdentity?: RbacIdentity;
+  onRoleChange?: (role: RolePerspective) => void;
+  workspaceName?: string;
+  ownProducts?: TopNavOwnProduct[];
+  selectedOwnProductId?: string;
+  onOwnProductChange?: (productId: string) => void;
+  freshness?: DataFreshness;
+  syncingFreshness?: boolean;
+  onSyncFreshness?: () => void;
 }
 
-const PRIMARY_NAV = [
+const PRIMARY_NAV: { label: string; path: string }[] = [
   { label: '总览', path: '/workbench' },
   { label: '商品', path: '/products' },
   { label: '查数', path: '/workbench/new' },
@@ -16,34 +39,70 @@ const PRIMARY_NAV = [
   { label: '报告', path: '/reports' },
 ];
 
-function useCompactNav(breakpointPx = 1180): boolean {
-  const [compact, setCompact] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < breakpointPx : false
-  );
+function deriveShortSkuLabel(workspaceName?: string, product?: TopNavOwnProduct | null): string {
+  if (workspaceName) {
+    const m = workspaceName.trim().match(/^([A-Za-z]+\s+[A-Z]{1,4}\d{2,4})\b/);
+    if (m?.[1]) return m[1];
+    const cleaned = workspaceName
+      .replace(/\s*Launch\s+Workspace$/i, '')
+      .replace(/\s+Workspace$/i, '')
+      .trim();
+    if (cleaned) return cleaned.length > 18 ? `${cleaned.slice(0, 16)}…` : cleaned;
+  }
+  if (product?.title) {
+    const code = product.title.match(/\(([A-Z0-9-]{3,10})\)/)?.[1];
+    const brand = product.title.split(/\s+/)[0];
+    if (brand && code) return `${brand} ${code}`;
+    return product.title.length > 18 ? `${product.title.slice(0, 16)}…` : product.title;
+  }
+  return '主力本品';
+}
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const mq = window.matchMedia(`(max-width: ${breakpointPx - 1}px)`);
-    const update = () => setCompact(window.innerWidth < breakpointPx);
-    update();
-    mq.addEventListener('change', update);
-    window.addEventListener('resize', update);
-    return () => {
-      mq.removeEventListener('change', update);
-      window.removeEventListener('resize', update);
-    };
-  }, [breakpointPx]);
-
-  return compact;
+function compactSourceName(name: string): string {
+  return name.replace(/\s*(独立站|客服工单)$/, '').trim() || name;
 }
 
 export const TopNav: React.FC<TopNavProps> = ({
   currentPath,
   onNavigate,
   onOpenConnectExpert,
+  onOpenCommandQuery,
+  onAddMonitor,
   activeAuthCount,
+  activeRole = '老板',
+  rbacIdentity = 'boss',
+  onRoleChange,
+  workspaceName,
+  ownProducts = [],
+  selectedOwnProductId = '',
+  onOwnProductChange,
+  freshness,
+  syncingFreshness = false,
+  onSyncFreshness,
 }) => {
-  const compact = useCompactNav(1180);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const sourcesRef = useRef<HTMLDivElement | null>(null);
+  const dockRef = useRef<HTMLElement | null>(null);
+  const pillRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [slider, setSlider] = useState<{ x: number; w: number; ready: boolean }>({ x: 0, w: 0, ready: false });
+
+  useEffect(() => {
+    if (!sourcesOpen) return undefined;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (sourcesRef.current && !sourcesRef.current.contains(ev.target as Node)) {
+        setSourcesOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setSourcesOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sourcesOpen]);
 
   const isNavActive = (path: string) => {
     if (path === '/workbench') return currentPath === '/workbench' || currentPath === '/';
@@ -51,117 +110,328 @@ export const TopNav: React.FC<TopNavProps> = ({
     return currentPath === path;
   };
 
-  const authDotTone =
-    activeAuthCount === 4 ? 'is-ok' : activeAuthCount > 0 ? 'is-partial' : 'is-off';
+  const activeNavPath = PRIMARY_NAV.find((item) => isNavActive(item.path))?.path ?? '';
+
+  useLayoutEffect(() => {
+    const dock = dockRef.current;
+    if (!dock) return undefined;
+    const measure = () => {
+      const btn = activeNavPath ? pillRefs.current[activeNavPath] : null;
+      if (!btn) {
+        setSlider((prev) => (prev.ready ? { ...prev, ready: false } : prev));
+        return;
+      }
+      setSlider({ x: btn.offsetLeft, w: btn.offsetWidth, ready: true });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(dock);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [activeNavPath]);
+
+  const skuOptions = useMemo<SageSelectOption[]>(() => {
+    if (ownProducts.length === 0) {
+      return [{ value: '', label: deriveShortSkuLabel(workspaceName, null) }];
+    }
+    return ownProducts.map((p) => {
+      const code = p.title.match(/\(([A-Z0-9-]{3,10})\)/)?.[1] || '';
+      const subtitle =
+        /KleanPal/i.test(p.title) || code === 'BS03'
+          ? 'KleanPal Pro 洗奶瓶消毒烘干一体机'
+          : p.title;
+      return {
+        value: p.product_id,
+        label: deriveShortSkuLabel(ownProducts.length === 1 ? workspaceName : undefined, p),
+        subtitle,
+      };
+    });
+  }, [ownProducts, workspaceName]);
+
+  const activeSkuVal =
+    selectedOwnProductId && ownProducts.some((p) => p.product_id === selectedOwnProductId)
+      ? selectedOwnProductId
+      : skuOptions[0]?.value ?? '';
+
+  const roleOptions = useMemo<SageSelectOption[]>(
+    () => ROLES.map((r) => ({ value: r, label: `视角：${r}` })),
+    []
+  );
+
+  const staleSummary = useMemo(() => {
+    if (!freshness?.is_stale) return null;
+    const list = freshness.stale_sources ?? [];
+    if (list.length > 0) {
+      const names = list.map((s) => compactSourceName(s.name_cn)).join('、');
+      const maxAge = Math.max(...list.map((s) => s.age_hours ?? 0));
+      return `${names} 更新于 ${formatAge(maxAge)}`;
+    }
+    return `数据更新于 ${formatAge(freshness.age_hours)}`;
+  }, [freshness]);
+
+  const isSourcesRoute = currentPath === '/connectors' || currentPath === '/sources';
 
   return (
-    <header className="top-nav">
-      <div className="top-nav-inner">
-        <button type="button" className="brand-mark" onClick={() => onNavigate('/workbench')}>
-          <svg
-            className="brand-ribbon-svg"
-            aria-hidden="true"
-            focusable="false"
-            width="22"
-            height="24"
-            viewBox="0 0 128 168"
-            fill="none"
-          >
-            <defs>
-              <linearGradient id="wb-ribbon-body" x1="19" y1="55" x2="133" y2="193" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#AEC8E2" />
-                <stop offset="1" stopColor="#7396BC" />
-              </linearGradient>
-              <linearGradient id="wb-ribbon-upper" x1="61" y1="89" x2="117" y2="27" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#396397" />
-                <stop offset="1" stopColor="#7396BC" />
-              </linearGradient>
-              <linearGradient id="wb-ribbon-fold" x1="68" y1="94" x2="96" y2="146" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#7396BC" />
-                <stop offset="1" stopColor="#396397" />
-              </linearGradient>
-              <linearGradient id="wb-ribbon-lower" x1="17" y1="207" x2="99" y2="151" gradientUnits="userSpaceOnUse">
-                <stop stopColor="#7396BC" />
-                <stop offset="1" stopColor="#396397" />
-              </linearGradient>
-            </defs>
-            <g transform="translate(4 4) scale(.76 .72)">
-              <path
-                fill="url(#wb-ribbon-body)"
-                d="M101 27C72 32 38 49 18 72C3 89 3 108 20 121C35 133 58 141 79 147C54 157 28 164 12 176C-7 189-3 209 16 217C39 227 85 213 117 194C142 179 151 160 139 143C128 126 104 112 63 95C85 85 111 76 125 61C143 42 132 22 101 27Z"
-              />
-              <path
-                fill="url(#wb-ribbon-upper)"
-                d="M101 27C87 29 76 33 65 39C43 52 34 69 43 82C47 88 54 92 63 95C85 85 111 76 125 61C143 42 132 22 101 27Z"
-              />
-              <path
-                fill="url(#wb-ribbon-fold)"
-                d="M63 95C84 103 107 112 117 120C124 133 106 145 79 147C85 136 57 109 63 95Z"
-              />
-              <path
-                fill="url(#wb-ribbon-lower)"
-                d="M79 147C105 153 120 165 112 183C104 201 76 212 45 219C33 222 23 220 16 217C-3 209-7 189 12 176C28 164 54 157 79 147Z"
-              />
-              <path
-                fill="#7396BC"
-                d="M144 0C148 15 150 18 165 22C150 26 148 29 144 44C140 29 138 26 123 22C138 18 140 15 144 0Z"
-              />
-            </g>
-          </svg>
-          <span className="brand-wordmark">
-            {compact ? 'Sage 客户声音' : 'Sage 客户声音工作台'}
-          </span>
-          <span className="sr-only">，回到总览</span>
-        </button>
-
-        <nav className="nav-links" aria-label="主导航">
-          {PRIMARY_NAV.map((item) => (
-            <button
-              key={item.path}
-              type="button"
-              className={`nav-item ${isNavActive(item.path) ? 'active' : ''}`}
-              aria-current={isNavActive(item.path) ? 'page' : undefined}
-              onClick={() => onNavigate(item.path)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-
-        <div className="nav-actions">
-          <SageButton
-            variant="secondary"
-            size="sm"
-            className={`nav-connectors-btn ${currentPath === '/connectors' || currentPath === '/sources' ? 'is-active' : ''}`}
-            onClick={() => onNavigate('/connectors')}
-            aria-current={currentPath === '/connectors' || currentPath === '/sources' ? 'page' : undefined}
-            aria-label="数据源与设置"
+    <header className="top-nav os-topnav">
+      <div className="os-topnav-inner">
+        {/* Left: Pure Graphic 3D Voice Chamber Ribbon Mark + SKU Switcher */}
+        <div className="os-topnav-left">
+          <button
+            type="button"
+            className="os-logo-btn"
+            aria-label="Sage 客户声音工作台 · 回到总览"
+            data-testid="topnav-sage-logo-btn"
+            onClick={() => onNavigate('/workbench')}
           >
             <svg
-              aria-hidden="true"
-              focusable="false"
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
+              width="36"
+              height="36"
+              viewBox="0 0 64 64"
               fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
+              aria-hidden="true"
+              className="os-logo-mark-svg"
+              data-testid="topnav-sage-logo"
             >
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              <defs>
+                <linearGradient id="sgTopIn" x1="20" y1="18" x2="44" y2="12" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#2B4C78" />
+                  <stop offset="52%" stopColor="#4C77AA" />
+                  <stop offset="100%" stopColor="#7396BC" />
+                </linearGradient>
+                <linearGradient id="sgTail" x1="8" y1="56" x2="22" y2="46" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#4E79AA" />
+                  <stop offset="100%" stopColor="#2B4C78" />
+                </linearGradient>
+                <linearGradient id="sgLeft" x1="8" y1="16" x2="24" y2="52" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#AEC8E2" />
+                  <stop offset="52%" stopColor="#9ABBD9" />
+                  <stop offset="100%" stopColor="#7396BC" />
+                </linearGradient>
+                <linearGradient id="sgRight" x1="18" y1="54" x2="54" y2="28" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#396397" />
+                  <stop offset="54%" stopColor="#5B85B4" />
+                  <stop offset="100%" stopColor="#87ACD1" />
+                </linearGradient>
+                <linearGradient id="sgBarMid" x1="30" y1="23" x2="30" y2="42" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#396397" />
+                  <stop offset="100%" stopColor="#2B4C78" />
+                </linearGradient>
+                <linearGradient id="sgSpark" x1="46" y1="7" x2="57" y2="19" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#7396BC" />
+                  <stop offset="100%" stopColor="#396397" />
+                </linearGradient>
+              </defs>
+              <path
+                d="M19.8 14.2 C28.0 9.6 39.2 9.4 44.6 13.0 C46.2 14.4 45.2 18.2 40.8 19.6 C34.2 21.6 26.8 20.6 20.4 22.8 C17.6 20.4 17.8 16.0 19.8 14.2 Z"
+                fill="url(#sgTopIn)"
+              />
+              <path
+                d="M16.4 43.8 C11.8 47.0 8.6 51.6 8.2 56.0 C12.8 56.2 19.0 54.4 24.8 51.2 C21.6 48.2 18.6 45.8 16.4 43.8 Z"
+                fill="url(#sgTail)"
+              />
+              <path
+                d="M11.6 53.6 C17.6 56.1 24.8 56.8 31.8 56.0 C46.6 54.2 55.6 43.2 54.6 30.8 C54.2 26.2 50.6 24.2 47.2 25.4 C44.2 26.4 43.6 30.0 43.4 33.4 C42.8 41.6 36.8 47.2 28.8 47.4 C23.2 47.6 18.8 45.6 15.6 42.6 C13.6 46.4 12.2 50.2 11.6 53.6 Z"
+                fill="url(#sgRight)"
+              />
+              <path
+                d="M43.2 12.2 C36.8 8.4 24.6 8.2 15.8 14.8 C6.6 21.8 4.4 34.8 9.8 45.2 C10.8 47.2 11.6 50.0 11.6 53.6 C14.8 50.2 18.2 46.8 21.2 44.8 C16.2 40.4 14.6 33.2 17.2 26.8 C19.8 20.4 26.4 16.6 34.6 17.0 C38.8 17.2 42.4 17.4 44.0 15.2 C44.8 14.0 44.4 13.0 43.2 12.2 Z"
+                fill="url(#sgLeft)"
+              />
+              <path
+                d="M11.6 53.6 C14.8 50.2 18.2 46.8 21.2 44.8 C19.2 46.6 16.8 48.2 14.6 47.2 C12.8 49.4 11.8 51.8 11.6 53.6 Z"
+                fill="#396397"
+                opacity="0.22"
+              />
+              <rect x="22" y="28.3" width="4" height="9" rx="2" fill="#7396BC" />
+              <rect x="28.2" y="24" width="4" height="17.6" rx="2" fill="url(#sgBarMid)" />
+              <rect x="34.4" y="28.3" width="4" height="9" rx="2" fill="#7396BC" />
+              <path
+                d="M51.4 6.2 Q52.88 11.52 58.2 13 Q52.88 14.48 51.4 19.8 Q49.92 14.48 44.6 13 Q49.92 11.52 51.4 6.2 Z"
+                fill="url(#sgSpark)"
+              />
             </svg>
-            <span>{compact ? '数据源' : '数据源与设置'}</span>
-          </SageButton>
+          </button>
+          <div className="os-topnav-brand-meta">
+            <SageSelect
+              variant="ghost"
+              className="os-topnav-sku-select"
+              ariaLabel="切换监测本品"
+              dataTestId="topnav-sku-select"
+              value={activeSkuVal}
+              options={skuOptions}
+              onChange={(next) => onOwnProductChange?.(next)}
+            />
+            <span className="os-topnav-subtitle">客户声音工作台</span>
+          </div>
+        </div>
+
+        {/* Center: Apple Segmented Capsule Dock with Sliding Indicator */}
+        <nav
+          ref={dockRef}
+          className={`os-nav-dock ${slider.ready ? 'has-slider' : ''}`}
+          aria-label="主导航"
+        >
+          <span
+            className="os-nav-slider"
+            data-testid="topnav-slider"
+            aria-hidden="true"
+            style={{
+              width: `${slider.w}px`,
+              transform: `translate3d(${slider.x}px, 0, 0)`,
+              opacity: slider.ready ? 1 : 0,
+            }}
+          />
+          {PRIMARY_NAV.map((item) => {
+            const active = isNavActive(item.path);
+            return (
+              <button
+                key={item.path}
+                ref={(el) => {
+                  pillRefs.current[item.path] = el;
+                }}
+                type="button"
+                className={`os-nav-pill ${active ? 'is-active' : ''}`}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => onNavigate(item.path)}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Quiet Borderless Typographic Triggers + RBAC + Sole Solid Pill */}
+        <div className="os-topnav-right">
+          <button
+            type="button"
+            className="os-util-trigger os-util-cmdk"
+            data-testid="topnav-cmdk-btn"
+            aria-label="问数（⌘K）"
+            title="问数（⌘K）"
+            onClick={onOpenCommandQuery}
+          >
+            <svg className="os-util-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <line x1="20" y1="20" x2="16.2" y2="16.2" />
+            </svg>
+            <span className="os-util-label">问数</span>
+            <kbd className="os-cmdk-kbd">⌘K</kbd>
+          </button>
+
+          <div className="top-nav-popover-wrap" ref={sourcesRef}>
+            <button
+              type="button"
+              className={`os-util-trigger ${isSourcesRoute ? 'is-active' : ''}`}
+              data-testid="topnav-sources-btn"
+              aria-label={freshness?.is_stale ? '数据源（部分滞后）' : '数据源'}
+              title={staleSummary ? `数据源：${staleSummary}` : '数据源'}
+              aria-haspopup="true"
+              aria-expanded={sourcesOpen}
+              onClick={() => setSourcesOpen((v) => !v)}
+            >
+              <svg className="os-util-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <ellipse cx="12" cy="5" rx="8" ry="3" />
+                <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+                <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+              </svg>
+              {freshness?.is_stale && <i className="os-micro-dot is-alert" aria-hidden="true" />}
+              <span className="os-util-label">数据源</span>
+            </button>
+            {sourcesOpen && (
+              <div className="top-nav-popover os-popover" data-testid="topnav-sources-popover" role="region" aria-label="数据源状态">
+                <div className="top-nav-popover-title">数据源同步状态</div>
+                {staleSummary ? (
+                  <div className="top-nav-stale-row">
+                    <span className="top-nav-stale-text">
+                      <i className="os-micro-dot is-alert" aria-hidden="true" />
+                      {staleSummary}
+                    </span>
+                    {onSyncFreshness && (
+                      <button
+                        type="button"
+                        className="top-nav-inline-action"
+                        disabled={syncingFreshness}
+                        onClick={() => {
+                          onSyncFreshness();
+                          setSourcesOpen(false);
+                        }}
+                      >
+                        {syncingFreshness ? '同步中…' : '立即更新（不扣费）'}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="top-nav-ok-text">
+                    <i className="os-micro-dot is-online" aria-hidden="true" />
+                    全部数据源已同步
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="top-nav-popover-link"
+                  onClick={() => {
+                    setSourcesOpen(false);
+                    onNavigate('/sources');
+                  }}
+                >
+                  进入数据源设置 →
+                </button>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
-            className="btn-status-pill nav-expert-btn"
-            onClick={onOpenConnectExpert}
+            className="os-util-trigger"
+            data-testid="topnav-expert-btn"
+            aria-label={`专家授权（已开启 ${activeAuthCount} 项）`}
+            title={`专家授权（已开启 ${activeAuthCount} 项）`}
             aria-haspopup="dialog"
+            onClick={onOpenConnectExpert}
           >
-            <i className={`status-pill-dot ${authDotTone}`} aria-hidden="true" />
-            <span>{compact ? `专家 (${activeAuthCount})` : 'Sage App 专家'}</span>
-            <span className="sr-only">，管理专家协作授权，当前已开启 {activeAuthCount} 项数据授权</span>
+            <svg className="os-util-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z" />
+            </svg>
+            <i
+              className={`os-micro-dot ${activeAuthCount > 0 ? 'is-online' : 'is-alert'}`}
+              aria-hidden="true"
+            />
+            <span className="os-util-label">专家 {activeAuthCount}</span>
+          </button>
+
+          {rbacIdentity === 'boss' ? (
+            <SageSelect
+              variant="ghost"
+              className="os-util-role-select"
+              ariaLabel="切换角色视角"
+              dataTestId="overview-role-select"
+              value={activeRole}
+              options={roleOptions}
+              onChange={(next) => onRoleChange?.(next as RolePerspective)}
+            />
+          ) : (
+            <span
+              className="os-role-locked"
+              data-testid="overview-role-locked"
+              title="当前账号权限仅限查看本角色视角"
+            >
+              {activeRole}视角
+            </span>
+          )}
+
+          <button
+            type="button"
+            className="os-cta-add-btn"
+            data-testid="topnav-add-monitor-btn"
+            aria-label="新增监测"
+            title="新增监测"
+            onClick={() => (onAddMonitor ? onAddMonitor() : onNavigate('/onboarding'))}
+          >
+            <span className="os-cta-add-plus" aria-hidden="true">+</span>
+            <span className="os-util-label"> 新增监测</span>
           </button>
         </div>
       </div>

@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-# Ensure /Users/ll/Documents/Sage/voc-workbench is on sys.path for `backend.*` imports
+# Ensure /Users/ll/Documents/Sage/VOC工作台/voc-workbench is on sys.path for `backend.*` imports
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))

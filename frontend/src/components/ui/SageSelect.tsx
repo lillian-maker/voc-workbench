@@ -3,6 +3,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 export interface SageSelectOption {
   value: string;
   label: string;
+  subtitle?: string;
   disabled?: boolean;
 }
 
@@ -13,6 +14,9 @@ export interface SageSelectProps {
   ariaLabel: string;
   placeholder?: string;
   prefix?: string;
+  displayPrefix?: string;
+  variant?: 'tonal' | 'ghost';
+  disabled?: boolean;
   dataTestId?: string;
   className?: string;
 }
@@ -24,6 +28,9 @@ export const SageSelect: React.FC<SageSelectProps> = ({
   ariaLabel,
   placeholder,
   prefix,
+  displayPrefix,
+  variant = 'tonal',
+  disabled = false,
   dataTestId,
   className = '',
 }) => {
@@ -132,10 +139,16 @@ export const SageSelect: React.FC<SageSelectProps> = ({
       : ariaLabel;
 
   return (
-    <div className={`sage-select ${className}`.trim()} ref={rootRef}>
+    <div
+      className={`sage-select ${variant === 'ghost' ? 'sage-select--ghost' : ''} ${
+        disabled ? 'is-disabled' : ''
+      } ${className}`.trim()}
+      ref={rootRef}
+    >
       <button
         ref={triggerRef}
         type="button"
+        disabled={disabled}
         className={`sage-select-trigger ${open ? 'is-open' : ''}`}
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -143,13 +156,15 @@ export const SageSelect: React.FC<SageSelectProps> = ({
         aria-label={triggerAccessibleLabel}
         data-testid={dataTestId}
         data-value={value}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          if (!disabled) setOpen((prev) => !prev);
+        }}
         onKeyDown={handleKeyDown}
       >
         <span className="sage-select-text">
           {prefix && <span className="sage-select-prefix">{prefix}</span>}
           <span className="sage-select-value">
-            {selectedOption?.label ?? placeholder ?? ''}
+            {displayPrefix ? `${displayPrefix}${visibleLabel}` : visibleLabel}
           </span>
         </span>
         <svg
@@ -196,7 +211,12 @@ export const SageSelect: React.FC<SageSelectProps> = ({
                   if (!opt.disabled) commit(opt.value);
                 }}
               >
-                <span className="sage-select-option-label">{opt.label}</span>
+                <span className="sage-select-option-content">
+                  <span className="sage-select-option-label">{opt.label}</span>
+                  {opt.subtitle && (
+                    <span className="sage-select-option-sub">{opt.subtitle}</span>
+                  )}
+                </span>
                 {isSelected && (
                   <svg
                     className="sage-select-check"

@@ -1,11 +1,14 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AvailableFilters,
+  buildSliceQuery,
   FailureKind,
   FiveTuple,
   getOverview,
   getReport,
   getReports,
   getReportTemplates,
+  peekCachedGet,
   postActionHandoff,
   postGenerateReport,
   postReportAppeal,
@@ -14,27 +17,36 @@ import {
   ReportSummary,
   ReportTier,
   SavedReportSnippet,
+  SliceFilters,
   TemplateTierInfo,
 } from '../api/client';
 import { REPORT_TIER_DETAILS } from '../config/workbenchConfig';
-import { parseHashSearchParams } from '../api/routeParams';
+import { parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data/reportCatalog';
 import { findingFromApi } from '../data/findings';
 import { fmtNps, formatLocalDateTime } from '../data/format';
+import { formatSageExpertDisplay } from '../data/sageExperts';
 import { FindingItem, RolePerspective, ROLES } from '../data/mockData';
 import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
-import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
+import { EmptyFilterCard } from '../components/EmptyFilterCard';
+import type { RbacIdentity } from '../components/TopNav';
+import { WorkspaceFilterTools } from '../components/WorkspaceFilterTools';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
-import { SageBadge, SageBadgeVariant, SageCheckbox, SageSegmentedControl, SageSelect } from '../components/ui';
+import { SageCheckbox, SageIconButton, SageSegmentedControl, SageSelect } from '../components/ui';
 import { announce } from '../a11y/announce';
 
 interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  rbacIdentity?: RbacIdentity;
   onRoleChange?: (role: RolePerspective) => void;
+  externalFilters?: SliceFilters;
+  onExternalFiltersChange?: (next: SliceFilters) => void;
+  availableFilters?: AvailableFilters;
+  vineExcludedCount?: number;
   savedSnippets?: SavedReportSnippet[];
   onRemoveSnippet?: (id: string) => void;
   onSelectFinding?: (finding: FindingItem) => void;
@@ -246,7 +258,12 @@ export const ReportsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
+  rbacIdentity = 'boss',
   onRoleChange,
+  externalFilters,
+  onExternalFiltersChange,
+  availableFilters,
+  vineExcludedCount = 0,
   savedSnippets = [],
   onRemoveSnippet,
   onSelectFinding,
@@ -255,6 +272,34 @@ export const ReportsPage: React.FC<Props> = ({
   onNavigate,
 }) => {
   const hashParams = useMemo(() => parseHashSearchParams(routeSearch), [routeSearch]);
+  const [localFilters, setLocalFilters] = useState<SliceFilters>(() =>
+    externalFilters ?? parseSliceFiltersFromHash(routeSearch)
+  );
+  useEffect(() => {
+    if (externalFilters) setLocalFilters(externalFilters);
+  }, [externalFilters]);
+  const applyFilters = (next: SliceFilters) => {
+    setLocalFilters(next);
+    onExternalFiltersChange?.(next);
+  };
+  const handleResetFilters = () => {
+    applyFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
+    if (routeSearch && (routeSearch.includes('window_days') || routeSearch.includes('country') || routeSearch.includes('source_domain') || routeSearch.includes('include_vine'))) {
+      window.history.replaceState(null, '', '#/reports');
+    }
+  };
+  const apiSlice = useMemo<SliceFilters>(
+    () => ({
+      window_days: localFilters.window_days ?? null,
+      country: localFilters.country ?? null,
+      source_domain: localFilters.source_domain ?? null,
+      include_vine: localFilters.include_vine,
+    }),
+    [localFilters]
+  );
+  const hasActiveSliceFilter = Boolean(
+    localFilters.window_days || localFilters.country || localFilters.source_domain || localFilters.include_vine
+  );
   const initialTplParam = Number(readHashParam('template'));
   const hasExplicitTplParam = REPORT_CATALOG.some((c) => c.code === initialTplParam);
   const roleDefaultCode = (ROLE_RECOMMENDED_TEMPLATES[activeRole] ?? [3, 7])[0];
@@ -297,10 +342,50 @@ export const ReportsPage: React.FC<Props> = ({
   const [expandedReportQuotes, setExpandedReportQuotes] = useState<Record<string, boolean>>({});
   const [showSampleStructure, setShowSampleStructure] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const generatingRef = useRef(false);
   const [generateFailure, setGenerateFailure] = useState<FailureKind | null>(null);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [reportMoreOpen, setReportMoreOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const reportMoreRef = useRef<HTMLDivElement | null>(null);
 
-  const [templatesRes, reloadTemplates] = useResource(getReportTemplates, [refreshVersion]);
-  const [overviewRes] = useResource(() => getOverview({ all: true }), [refreshVersion]);
+  useEffect(() => {
+    if (!exportMenuOpen && !reportMoreOpen) return undefined;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (exportMenuOpen && exportMenuRef.current && !exportMenuRef.current.contains(ev.target as Node)) {
+        setExportMenuOpen(false);
+      }
+      if (reportMoreOpen && reportMoreRef.current && !reportMoreRef.current.contains(ev.target as Node)) {
+        setReportMoreOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setExportMenuOpen(false);
+        setReportMoreOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportMenuOpen, reportMoreOpen]);
+
+  const [templatesRes, reloadTemplates] = useResource(
+    getReportTemplates,
+    [refreshVersion],
+    '/api/v1/workbench/reports/templates'
+  );
+  const overviewKey = hasActiveSliceFilter
+    ? `/api/v1/workbench/overview${buildSliceQuery({ ...apiSlice, all: true })}`
+    : '/api/v1/workbench/overview?all=1';
+  const [overviewRes] = useResource(
+    () => getOverview({ ...apiSlice, all: true }),
+    [refreshVersion, JSON.stringify(apiSlice)],
+    overviewKey
+  );
 
   useEffect(() => {
     const paramRole = hashParams.get('role');
@@ -329,6 +414,16 @@ export const ReportsPage: React.FC<Props> = ({
     () => (overviewData?.findings ? overviewData.findings.map(findingFromApi) : []),
     [overviewData?.findings]
   );
+  const ownPublicTotalRaw =
+    overviewData?.own_sample_breakdown?.public_review ?? overviewData?.own_review_voices_count;
+  const ownAllTotalRaw =
+    overviewData?.own_sample_breakdown?.labeled_countable ?? overviewData?.own_countable_voices_count;
+  const isZeroHitEmpty =
+    hasActiveSliceFilter &&
+    overviewRes.state === 'ready' &&
+    overviewData?.setup_stage !== 'not_started' &&
+    overviewData?.setup_stage !== 'collecting' &&
+    (liveFindings.length === 0 || (ownAllTotalRaw === 0 && ownPublicTotalRaw === 0));
 
   const tierInfo: TemplateTierInfo[] | null =
     templatesRes.state === 'ready' ? templatesRes.data.templates : null;
@@ -397,7 +492,13 @@ export const ReportsPage: React.FC<Props> = ({
   };
 
   const loadList = useCallback(async (selectId?: string) => {
-    setListState('loading');
+    const cachedList = peekCachedGet<{ reports: ReportSummary[] }>('/api/v1/workbench/reports');
+    if (cachedList?.data && !cachedList.kind) {
+      setReports(cachedList.data.reports);
+      setListState('ready');
+    } else {
+      setListState((prev) => (prev === 'ready' ? prev : 'loading'));
+    }
     const res = await getReports();
     if (!res.data || res.kind) {
       setListFailure(res.kind ?? 'network');
@@ -442,7 +543,13 @@ export const ReportsPage: React.FC<Props> = ({
       return;
     }
     let cancelled = false;
-    setDetailState('loading');
+    const cachedDetail = peekCachedGet<ReportDetail>(`/api/v1/workbench/reports/${encodeURIComponent(activeId)}`);
+    if (cachedDetail?.data && !cachedDetail.kind) {
+      setDetail(cachedDetail.data);
+      setDetailState('ready');
+    } else {
+      setDetailState('loading');
+    }
     void getReport(activeId).then((res) => {
       if (cancelled) return;
       if (res.data && !res.kind) {
@@ -466,21 +573,28 @@ export const ReportsPage: React.FC<Props> = ({
   );
 
   const handleGenerate = async () => {
+    if (generatingRef.current) return;
     if (selectedReadiness.status === 'blocked') {
       onToast(`《${selectedTemplate.title}》所需数据源尚未接入，请先前往「数据源与设置」开通。`);
       return;
     }
+    generatingRef.current = true;
     setGenerating(true);
     setGenerateFailure(null);
-    const res = await postGenerateReport(selectedCode, budgetTier, {
-      role_lens: reportRole,
-      window_days: windowDays ? Number(windowDays) : null,
-      country: country || null,
-      source_domain: sourceDomain || null,
-      include_unconnected_plan: includeUnconnectedPlan,
-      saved_snippets: checkedSnippets.map((s) => ({ title: s.title, summary: s.summary })),
-    });
-    setGenerating(false);
+    let res;
+    try {
+      res = await postGenerateReport(selectedCode, budgetTier, {
+        role_lens: reportRole,
+        window_days: windowDays ? Number(windowDays) : null,
+        country: country || null,
+        source_domain: sourceDomain || null,
+        include_unconnected_plan: includeUnconnectedPlan,
+        saved_snippets: checkedSnippets.map((s) => ({ title: s.title, summary: s.summary })),
+      });
+    } finally {
+      generatingRef.current = false;
+      setGenerating(false);
+    }
     if (res.status === 200 && res.data?.report_id) {
       const freeNote = res.data.budget?.is_first_free ? '（首份试用免扣点数）' : '';
       onToast(`《${res.data.template_name_cn ?? selectedTemplate.title}》（${ROLE_REPORT_LABELS[reportRole]}）已生成并发布${freeNote}。`);
@@ -663,21 +777,16 @@ export const ReportsPage: React.FC<Props> = ({
     return (
       <div className="stack-md">
         <nav className="report-chapter-nav no-print" aria-label="报告六段目录">
-          <div className="segmented">
-            {REPORT_SECTIONS.map((sec) => (
-              <button
-                key={sec.id}
-                type="button"
-                className={`segmented-btn ${activeChapterId === sec.id ? 'active' : ''}`}
-                onClick={() => {
-                  setActiveChapterId(sec.id);
-                  scrollToSection(sec.id);
-                }}
-              >
-                {sec.label}
-              </button>
-            ))}
-          </div>
+          <SageSegmentedControl
+            ariaLabel="报告六段目录切换"
+            dataTestId="report-chapter-segmented"
+            value={activeChapterId}
+            options={REPORT_SECTIONS.map((sec) => ({ value: sec.id, label: sec.label }))}
+            onChange={(nextId) => {
+              setActiveChapterId(nextId);
+              scrollToSection(nextId);
+            }}
+          />
         </nav>
 
         <section
@@ -731,7 +840,7 @@ export const ReportsPage: React.FC<Props> = ({
                             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>{breakdownCn}</div>
                           )}
                         </td>
-                        <td className="mono" style={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
+                        <td className="mono" style={{ fontWeight: 500, whiteSpace: 'nowrap' }}>
                           {formatValue(t.metric_name, t.value)}
                         </td>
                         <td className="mono" style={{ whiteSpace: 'nowrap' }}>
@@ -1086,6 +1195,51 @@ export const ReportsPage: React.FC<Props> = ({
           </div>
         </section>
 
+        {/* Embedded Compact 3D Buyer Mindset Summary linked to Product Detail Tab 5 */}
+        <section
+          className="card-subtle report-mindset-card"
+          data-testid="report-mindset-summary"
+          aria-label="买家心智三维摘要"
+        >
+          <div className="row-between" style={{ gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+            <div>
+              <h3 className="report-section-title" style={{ margin: 0 }}>
+                买家心智三维摘要（场景 × 画像 × 改款机会）
+              </h3>
+              <p className="report-mindset-sub">
+                基于 BS03 全渠道 1,134 条 / 公开 858 条真实双语原话聚合
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm no-print"
+              data-testid="report-goto-mindset-btn"
+              onClick={() =>
+                onNavigate(`/products/${primaryProductId || 'prod_own_bs03'}?tab=mindset`)
+              }
+            >
+              查看单品完整用户心智图谱 →
+            </button>
+          </div>
+          <div className="report-mindset-grid">
+            <div className="report-mindset-col">
+              <div className="report-mindset-label">Top 使用场景</div>
+              <div className="report-mindset-val">产后 / 夜间高频洗烘解放双手</div>
+              <div className="report-mindset-note">365 条相关评价 · 长期维护场景紧随其后</div>
+            </div>
+            <div className="report-mindset-col">
+              <div className="report-mindset-label">Top 核心画像</div>
+              <div className="report-mindset-val">产后恢复期新手妈妈（约 38%）</div>
+              <div className="report-mindset-note">关注省时、快速上手与泵件同仓洁净</div>
+            </div>
+            <div className="report-mindset-col">
+              <div className="report-mindset-label">Top 改款机会</div>
+              <div className="report-mindset-val">烘干温控保护与无异味材质升级</div>
+              <div className="report-mindset-note">交叉覆盖 P0 安全红线，建议优先协同研发</div>
+            </div>
+          </div>
+        </section>
+
         <section id="rpt-sec-4" className="card-subtle">
           <h3 className="report-section-title">4. 竞品与市场对照</h3>
           {bench.length === 0 ? (
@@ -1128,7 +1282,7 @@ export const ReportsPage: React.FC<Props> = ({
                     </span>
                     {(a.handoff_target || (a.target_owner && OWNER_LABELS[a.target_owner])) && (
                       <span className="badge badge-info" style={{ fontWeight: 500 }}>
-                        推荐交给：{a.handoff_target || (a.target_owner ? OWNER_LABELS[a.target_owner] : '')}
+                        推荐交给：{formatSageExpertDisplay(a.handoff_target || a.target_owner)}
                       </span>
                     )}
                   </div>
@@ -1174,14 +1328,24 @@ export const ReportsPage: React.FC<Props> = ({
           </p>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
+          {onRoleChange && (
+            <WorkspaceFilterTools
+              activeRole={activeRole}
+              rbacIdentity={rbacIdentity}
+              onRoleChange={onRoleChange}
+              filters={localFilters}
+              onFiltersChange={applyFilters}
+              availableFilters={availableFilters ?? overviewData?.available_filters}
+              vineExcludedCount={vineExcludedCount || (overviewData?.vine_excluded_count ?? 0)}
+            />
+          )}
           {canvasMode === 'reader' ? (
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="os-pill-primary is-sm"
               onClick={() => setCanvasMode('workspace')}
             >
-              新建报告
+              + 配置生成
             </button>
           ) : (
             reports.length > 0 && (
@@ -1216,9 +1380,20 @@ export const ReportsPage: React.FC<Props> = ({
         <FailureState kind={listFailure} what="报告列表" onRetry={() => void loadList()} variant="bar" />
       )}
 
-      {/* Narrow Left TOC (260px) + Wide Right Reader / Generator Canvas (Wireframe 06) */}
-      <div className="reports-layout">
-        <section className="stack-sm" aria-label="报告目录">
+      {/* Left 280px Ice-Porcelain Embossed TOC Shelf + Right Pure-White Reading Canvas */}
+      {isZeroHitEmpty && canvasMode === 'reader' ? (
+        <EmptyFilterCard
+          embossed
+          subject="报告数据"
+          detail="该范围内没有命中的客户声音与报告支撑样本，可调整条件或一键恢复全量视图。"
+          filters={localFilters}
+          onReset={handleResetFilters}
+          testId="reports-empty-state"
+          resetTestId="reports-empty-reset-btn"
+        />
+      ) : (
+      <div className="reports-layout os-reports-layout">
+        <section className="os-embossed-card os-embossed-card--mist os-reports-toc stack-sm" aria-label="报告目录">
           <div className="slice-filter-group" aria-label="报告分组">
             <span className="slice-filter-label">分组</span>
             <SageSelect
@@ -1264,17 +1439,10 @@ export const ReportsPage: React.FC<Props> = ({
                 >
                   <div className="row-between" style={{ gap: 6, width: '100%' }}>
                     <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 500 }}>{c.group}</span>
-                    <SageBadge
-                      variant={
-                        (rd.status === 'ready'
-                          ? 'verified'
-                          : rd.status === 'partial'
-                            ? 'amber'
-                            : 'neutral') as SageBadgeVariant
-                      }
-                    >
-                      {rd.label}
-                    </SageBadge>
+                    <span className={`report-toc-dot-label ${rd.status === 'ready' ? 'is-ready' : rd.status === 'partial' ? 'is-partial' : ''}`}>
+                      <i className="report-toc-dot" aria-hidden="true" />
+                      {rd.status === 'ready' ? '可生成' : rd.status === 'partial' ? '待补源' : '未就绪'}
+                    </span>
                   </div>
                   <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)', color: 'var(--ink-primary)', lineHeight: 1.38 }}>
                     {c.title}
@@ -1292,7 +1460,7 @@ export const ReportsPage: React.FC<Props> = ({
         </section>
 
         {/* Right Main Canvas: Template Workspace (new/config) OR Published Report Reader */}
-        <article className="card stack-md" aria-label={canvasMode === 'workspace' ? '报告模板工作台' : '报告正文'}>
+        <article className="os-embossed-card os-reports-reader stack-md" aria-label={canvasMode === 'workspace' ? '报告模板工作台' : '报告正文'}>
           {canvasMode === 'workspace' ? (
             <div className="stack-md" data-testid="report-template-workspace">
               <div
@@ -1315,7 +1483,7 @@ export const ReportsPage: React.FC<Props> = ({
                       <span className="badge badge-success">试用首份免扣点数</span>
                     )}
                   </div>
-                  <h2 style={{ margin: 0, fontSize: 'var(--text-lg)' }}>《{selectedTemplate.title}》</h2>
+                  <h2 style={{ margin: 0, fontSize: 'var(--text-md)', fontWeight: 600 }}>《{selectedTemplate.title}》</h2>
                   <p className="page-subtitle" style={{ marginTop: 4 }}>
                     {selectedTemplate.scope}
                   </p>
@@ -1340,7 +1508,7 @@ export const ReportsPage: React.FC<Props> = ({
                     selectedReadiness.status === 'ready'
                       ? 'var(--signal-verified-border)'
                       : selectedReadiness.status === 'partial'
-                        ? 'var(--signal-stale-border)'
+                        ? 'var(--signal-gate-border)'
                         : 'var(--border-input)'
                   }`,
                 }}
@@ -1557,7 +1725,7 @@ export const ReportsPage: React.FC<Props> = ({
 
                   {/* Budget Tier Selection */}
                   <div className="stack-xs">
-                    <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                    <div style={{ fontSize: 'var(--text-xs)', fontWeight: 500, color: 'var(--ink-secondary)' }}>
                       分析深度档位与计费说明
                     </div>
                     <div className="grid-3" data-testid="report-tier-selector">
@@ -1669,18 +1837,9 @@ export const ReportsPage: React.FC<Props> = ({
                         {checks.length > 0 && (
                           <button
                             type="button"
-                            className="btn btn-ghost btn-sm no-print"
+                            className="btn btn-ghost btn-sm no-print report-self-check-btn"
                             data-testid="report-self-checks-toggle"
                             aria-expanded={showSelfChecks}
-                            style={{
-                              padding: '2px 8px',
-                              fontSize: 'var(--text-xs)',
-                              minHeight: 24,
-                              border: '1px solid var(--status-success-border)',
-                              background: 'var(--status-success-bg)',
-                              color: 'var(--status-success)',
-                              fontWeight: 700,
-                            }}
                             onClick={() => setShowSelfChecks((v) => !v)}
                           >
                             自检 {passedCnt}/{checks.length} 通过 {showSelfChecks ? '▴' : '▾'}
@@ -1692,33 +1851,104 @@ export const ReportsPage: React.FC<Props> = ({
                           </span>
                         )}
                       </div>
-                      <div className="row no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyMarkdown}>
-                          复制摘要
-                        </button>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => window.print()}>
-                          PDF
-                        </button>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
-                          CSV
-                        </button>
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyLink}>
-                          链接
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-danger-outline btn-sm"
-                          title="报告发布后 72 小时内如对数据口径或样本归类有疑问，可提交人工复核"
-                          onClick={() => {
-                            setAppealOpen(true);
-                            setAppealText('');
-                          }}
-                        >
-                          数据异议申诉
-                        </button>
+                      <div className="row no-print" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                        <div className="report-menu-wrap" ref={exportMenuRef}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm report-export-trigger"
+                            data-testid="report-export-menu-btn"
+                            aria-haspopup="menu"
+                            aria-expanded={exportMenuOpen}
+                            onClick={() => {
+                              setReportMoreOpen(false);
+                              setExportMenuOpen((v) => !v);
+                            }}
+                          >
+                            <span>导出与分享</span>
+                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                              <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </button>
+                          {exportMenuOpen && (
+                            <div className="side-peek-more-menu" role="menu" aria-label="导出与分享选项">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="side-peek-more-item"
+                                onClick={() => {
+                                  setExportMenuOpen(false);
+                                  handleCopyMarkdown();
+                                }}
+                              >
+                                复制报告摘要
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="side-peek-more-item"
+                                onClick={() => {
+                                  setExportMenuOpen(false);
+                                  window.print();
+                                }}
+                              >
+                                导出 PDF
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="side-peek-more-item"
+                                onClick={() => {
+                                  setExportMenuOpen(false);
+                                  handleExportCsv();
+                                }}
+                              >
+                                导出数据 CSV
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="side-peek-more-item"
+                                onClick={() => {
+                                  setExportMenuOpen(false);
+                                  handleCopyLink();
+                                }}
+                              >
+                                复制分享链接
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <div className="report-menu-wrap" ref={reportMoreRef}>
+                          <SageIconButton
+                            icon="more"
+                            ariaLabel="更多报告操作"
+                            dataTestId="report-more-btn"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              setReportMoreOpen((v) => !v);
+                            }}
+                          />
+                          {reportMoreOpen && (
+                            <div className="side-peek-more-menu" role="menu" aria-label="更多报告操作">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="side-peek-more-item is-risk-text"
+                                title="报告发布后 72 小时内如对数据口径或样本归类有疑问，可提交人工复核"
+                                onClick={() => {
+                                  setReportMoreOpen(false);
+                                  setAppealOpen(true);
+                                  setAppealText('');
+                                }}
+                              >
+                                数据异议申诉
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
-                    <h2 style={{ margin: '4px 0 0', fontSize: 'var(--text-lg)' }}>{detail.body.title}</h2>
+                    <h2 style={{ margin: '4px 0 0', fontSize: 'var(--text-md)', fontWeight: 600 }}>{detail.body.title}</h2>
                     {showSelfChecks && checks.length > 0 && (
                       <div
                         className="card-subtle"
@@ -1743,6 +1973,7 @@ export const ReportsPage: React.FC<Props> = ({
           )}
         </article>
       </div>
+      )}
 
       {appealOpen && detail && (
         <Dialog onClose={() => setAppealOpen(false)} labelledBy="appeal-title">
@@ -1753,9 +1984,11 @@ export const ReportsPage: React.FC<Props> = ({
               </h2>
               <p className="page-subtitle">针对《{detail.body.title}》，发布后 72 小时内可申请数据口径复核</p>
             </div>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAppealOpen(false)} aria-label="关闭申诉（Esc）">
-              关闭
-            </button>
+            <SageIconButton
+              icon="close"
+              ariaLabel="收起申诉弹窗"
+              onClick={() => setAppealOpen(false)}
+            />
           </div>
           <div className="drawer-body stack-sm">
             <label htmlFor="appeal-text" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>

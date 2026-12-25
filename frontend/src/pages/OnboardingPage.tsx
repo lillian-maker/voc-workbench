@@ -43,7 +43,7 @@ const FALLBACK_GOALS: OnboardingGoal[] = [
 ];
 
 export const OnboardingPage: React.FC<Props> = ({ onNavigate, onToast, onDataMutated }) => {
-  const [statusRes, reloadStatus] = useResource(getOnboardingStatus);
+  const [statusRes, reloadStatus] = useResource(getOnboardingStatus, [], '/api/v1/workbench/onboarding');
   const status = statusRes.state === 'ready' ? statusRes.data : null;
 
   const [ownUrl, setOwnUrl] = useState('');

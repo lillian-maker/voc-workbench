@@ -310,6 +310,7 @@ export const FailureState: React.FC<{
   onEmptyAction?: () => void;
 }> = ({ kind, what, onRetry, variant, emptyMessage, emptyActionLabel, onEmptyAction }) => {
   const state = stateForFailure(kind);
+  const navigate = useNavigate();
   if (state === 'error') {
     const copy = ERROR_COPY[kind] ?? ERROR_COPY.server_error!;
     return (
@@ -336,7 +337,17 @@ export const FailureState: React.FC<{
     );
   }
   if (state === 'forbidden') {
-    return <StateView kind="forbidden" variant={variant} title={`暂无权限查看${what}`} requestSubject={what} />;
+    return (
+      <StateView
+        kind="forbidden"
+        variant={variant}
+        title={`暂无权限查看${what}`}
+        message="你的角色看不到此内容，可向工作区管理员申请开通，或前往数据源与设置核对账号权限。"
+        requestSubject={what}
+        secondaryLabel="前往数据源与设置"
+        onSecondary={() => navigate('/sources')}
+      />
+    );
   }
   if (state === 'unauthorized') {
     return <StateView kind="unauthorized" variant={variant} title={`需要重新授权才能查看${what}`} />;

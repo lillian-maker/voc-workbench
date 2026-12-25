@@ -5,6 +5,7 @@ import {
   FailureKind,
   getConnections,
   getUploads,
+  peekCachedGet,
   PlatformConnection,
   postConnectionSync,
   postDisconnect,
@@ -22,12 +23,16 @@ import { DataLineageBar } from '../components/DataLineageBar';
 import { Dialog } from '../components/Dialog';
 import { SamplePreviewModal } from '../components/SamplePreviewModal';
 import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
-import { SageBadge, SageBadgeVariant, SageSelect } from '../components/ui';
+import { SageBadge, SageBadgeVariant, SageIconButton, SageSegmentedControl, SageSelect } from '../components/ui';
 import { parseHashSearchParams } from '../api/routeParams';
+import { useNavigate } from '../a11y/navigate';
+import type { RbacIdentity } from '../components/TopNav';
 
 interface Props {
   routeSearch?: string;
   refreshVersion?: number;
+  rbacIdentity?: RbacIdentity;
+  onRbacIdentityChange?: (next: RbacIdentity) => void;
   onDataMutated?: () => void;
   onToast: (msg: string) => void;
 }
@@ -85,9 +90,12 @@ const badgeFor = (state: string) =>
 export const ConnectorsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
+  rbacIdentity = 'boss',
+  onRbacIdentityChange,
   onDataMutated,
   onToast,
 }) => {
+  const navigate = useNavigate();
   const focusKey = parseHashSearchParams(routeSearch).get('focus') || '';
   const tabParam = parseHashSearchParams(routeSearch).get('tab') || '';
   const focusMeta = focusKey ? FOCUS_META[focusKey] ?? FOCUS_META.extensible : null;
@@ -101,16 +109,32 @@ export const ConnectorsPage: React.FC<Props> = ({
   });
   const coverageRef = useRef<HTMLElement | null>(null);
   const extensibleRef = useRef<HTMLElement | null>(null);
-  const [platforms, setPlatforms] = useState<PlatformConnection[] | null>(null);
-  const [domainCounts, setDomainCounts] = useState<Record<string, number> | null>(null);
-  const [dataLineage, setDataLineage] = useState<DataLineageMeta | null>(null);
-  const [extendedScenarios, setExtendedScenarios] = useState<ExtendedScenariosMeta | null>(null);
+  const cachedConn = peekCachedGet<{
+    platforms: PlatformConnection[];
+    domain_counts?: Record<string, number>;
+    data_lineage?: DataLineageMeta;
+    extended_scenarios?: ExtendedScenariosMeta;
+  }>('/api/v1/workbench/connections')?.data;
+  const cachedUp = peekCachedGet<{
+    datasets: UploadDataset[];
+    uploads: UploadRecord[];
+    hidden_calibrated_uploads_count?: number;
+  }>('/api/v1/workbench/uploads')?.data;
+  const [platforms, setPlatforms] = useState<PlatformConnection[] | null>(cachedConn?.platforms ?? null);
+  const [domainCounts, setDomainCounts] = useState<Record<string, number> | null>(cachedConn?.domain_counts ?? null);
+  const [dataLineage, setDataLineage] = useState<DataLineageMeta | null>(cachedConn?.data_lineage ?? null);
+  const [extendedScenarios, setExtendedScenarios] = useState<ExtendedScenariosMeta | null>(
+    cachedConn?.extended_scenarios ?? null
+  );
   const [failure, setFailure] = useState<FailureKind | null>(null);
-  const [datasets, setDatasets] = useState<UploadDataset[]>([]);
-  const [uploads, setUploads] = useState<UploadRecord[]>([]);
-  const [hiddenCalibratedUploadsCount, setHiddenCalibratedUploadsCount] = useState<number>(0);
+  const [datasets, setDatasets] = useState<UploadDataset[]>(cachedUp?.datasets ?? []);
+  const [uploads, setUploads] = useState<UploadRecord[]>(cachedUp?.uploads ?? []);
+  const [hiddenCalibratedUploadsCount, setHiddenCalibratedUploadsCount] = useState<number>(
+    cachedUp?.hidden_calibrated_uploads_count ?? 0
+  );
   const [uploadsFailure, setUploadsFailure] = useState<FailureKind | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [cardMenuId, setCardMenuId] = useState<string | null>(null);
   const [samplePreviewKey, setSamplePreviewKey] = useState<IsolatedSamplePreview['key'] | null>(null);
   const [syncingAllStale, setSyncingAllStale] = useState(false);
   const [disconnectTarget, setDisconnectTarget] = useState<PlatformConnection | null>(null);
@@ -402,6 +426,49 @@ export const ConnectorsPage: React.FC<Props> = ({
     return age === null || age > STALE_AFTER_HOURS;
   });
 
+  const renderConnectorIcon = (platform: string) => {
+    const k = platform.toLowerCase();
+    if (k.includes('zendesk') || k.includes('edesk') || k.includes('ticket')) {
+      return (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      );
+    }
+    if (k.includes('reddit') || k.includes('social')) {
+      return (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+          <line x1="9" y1="9" x2="9.01" y2="9" />
+          <line x1="15" y1="9" x2="15.01" y2="9" />
+        </svg>
+      );
+    }
+    if (k.includes('ads')) {
+      return (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 11l18-5v12L3 14v-3z" />
+          <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+        </svg>
+      );
+    }
+    if (k.includes('message') || k.includes('mail')) {
+      return (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="2" />
+          <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+        </svg>
+      );
+    }
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        <polyline points="9 22 9 12 15 12 15 22" />
+      </svg>
+    );
+  };
+
   return (
     <div className="stack-md">
       <div className="page-header-compact" style={{ marginBottom: 0 }}>
@@ -430,10 +497,10 @@ export const ConnectorsPage: React.FC<Props> = ({
         <FailureState kind={uploadsFailure} what="上传记录" onRetry={() => void load()} variant="bar" />
       )}
 
-      {/* Single Unified Coverage Progress Strip (Wireframe 08) */}
+      {/* Single Unified Coverage Progress Strip */}
       <section
         ref={coverageRef}
-        className="card connectors-coverage-strip"
+        className="os-embossed-card os-embossed-card--mist connectors-coverage-strip"
         aria-label="数据覆盖进度"
         data-testid="connectors-unified-coverage"
       >
@@ -552,8 +619,11 @@ export const ConnectorsPage: React.FC<Props> = ({
                     return (
                       <div key={p.platform} data-platform={p.platform} className="card connectors-connected-card">
                         <div className="stack-xs">
-                          <div className="row-between" style={{ gap: 6 }}>
-                            <strong style={{ fontSize: 'var(--text-sm)' }}>{p.name_cn}</strong>
+                          <div className="row-between" style={{ gap: 8 }}>
+                            <div className="row" style={{ gap: 8, minWidth: 0, alignItems: 'center' }}>
+                              <span className="connector-icon-box">{renderConnectorIcon(p.platform)}</span>
+                              <strong style={{ fontSize: 'var(--text-sm)', whiteSpace: 'nowrap' }}>{p.name_cn}</strong>
+                            </div>
                             <SageBadge variant={statusBadgeVariant}>{statusLabel}</SageBadge>
                           </div>
                           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
@@ -573,63 +643,88 @@ export const ConnectorsPage: React.FC<Props> = ({
                         </div>
 
                         <div className="stack-xs" style={{ marginTop: 10 }}>
-                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                            {canSyncTokenOrAds && (
-                              <button
-                                type="button"
-                                className={`btn ${stale ? 'btn-primary' : 'btn-secondary'} btn-sm`}
-                                disabled={syncing === p.platform}
-                                onClick={() => void handleSync(p)}
-                                aria-label={`立即同步：${p.name_cn}`}
-                              >
-                                {syncing === p.platform ? '同步中…' : '立即同步'}
-                              </button>
-                            )}
-                            {canSyncOauth && (
-                              <button
-                                type="button"
-                                className={`btn ${stale ? 'btn-primary' : 'btn-secondary'} btn-sm`}
-                                disabled={syncingAllStale}
-                                onClick={() => void refreshSource(p)}
-                                aria-label={`立即同步：${p.name_cn}`}
-                              >
-                                {syncingAllStale ? '同步中…' : '立即同步'}
-                              </button>
-                            )}
-                            {p.mode === 'approval' && (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => setActiveTab('upload')}
-                              >
-                                上传 CSV
-                              </button>
-                            )}
-                            {(connected || pendingRelay || (expired && p.mode === 'token')) && (
-                              <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => {
-                                  setDeleteData(false);
-                                  setDisconnectTarget(p);
-                                }}
-                                aria-haspopup="dialog"
-                                aria-label={`断开连接：${p.name_cn}`}
-                              >
-                                断开连接
-                              </button>
-                            )}
-                            {p.unlocks_cn.length > 0 && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                style={{ color: 'var(--brand-primary)', padding: '3px 6px' }}
-                                aria-expanded={expanded === p.platform}
-                                aria-label={`${p.name_cn}：能补齐哪些结论`}
-                                onClick={() => setExpanded(expanded === p.platform ? null : p.platform)}
-                              >
-                                能补齐哪些结论 →
-                              </button>
+                          <div className="row-between" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                              {canSyncTokenOrAds && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={syncing === p.platform}
+                                  onClick={() => void handleSync(p)}
+                                  aria-label={`立即同步：${p.name_cn}`}
+                                >
+                                  {syncing === p.platform ? '同步中…' : '立即同步'}
+                                </button>
+                              )}
+                              {canSyncOauth && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  disabled={syncingAllStale}
+                                  onClick={() => void refreshSource(p)}
+                                  aria-label={`立即同步：${p.name_cn}`}
+                                >
+                                  {syncingAllStale ? '同步中…' : '立即同步'}
+                                </button>
+                              )}
+                              {p.mode === 'approval' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => setActiveTab('upload')}
+                                >
+                                  上传 CSV
+                                </button>
+                              )}
+                              {!hasOwnedSource && isPublicActive && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => navigate('/workbench/new?source_domain=social')}
+                                >
+                                  在查数中浏览 →
+                                </button>
+                              )}
+                            </div>
+                            {(connected || pendingRelay || (expired && p.mode === 'token') || p.unlocks_cn.length > 0) && (
+                              <div className="report-menu-wrap">
+                                <SageIconButton
+                                  icon="more"
+                                  ariaLabel={`${p.name_cn}更多操作`}
+                                  onClick={() => setCardMenuId((cur) => (cur === p.platform ? null : p.platform))}
+                                />
+                                {cardMenuId === p.platform && (
+                                  <div className="side-peek-more-menu" role="menu">
+                                    {p.unlocks_cn.length > 0 && (
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        className="side-peek-more-item"
+                                        onClick={() => {
+                                          setCardMenuId(null);
+                                          setExpanded(expanded === p.platform ? null : p.platform);
+                                        }}
+                                      >
+                                        {expanded === p.platform ? '收起可补齐结论' : '能补齐哪些结论'}
+                                      </button>
+                                    )}
+                                    {(connected || pendingRelay || (expired && p.mode === 'token')) && (
+                                      <button
+                                        type="button"
+                                        role="menuitem"
+                                        className="side-peek-more-item is-risk-text"
+                                        onClick={() => {
+                                          setCardMenuId(null);
+                                          setDeleteData(false);
+                                          setDisconnectTarget(p);
+                                        }}
+                                      >
+                                        断开连接
+                                      </button>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </div>
                           {expanded === p.platform && (
@@ -662,13 +757,19 @@ export const ConnectorsPage: React.FC<Props> = ({
                         className="card connectors-compact-card"
                         style={isComingSoon ? { background: 'var(--bg-surface)', borderStyle: 'dashed' } : undefined}
                       >
-                        <div>
-                          <strong style={{ fontSize: 'var(--text-xs)' }}>{p.name_cn}</strong>
-                          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                            {isComingSoon ? '即将开放' : p.state_cn}
+                        <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                          <span className="connector-icon-box is-muted">{renderConnectorIcon(p.platform)}</span>
+                          <div>
+                            <strong style={{ fontSize: 'var(--text-sm)' }}>{p.name_cn}</strong>
+                            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 1 }}>
+                              {isComingSoon ? '即将开放' : p.state_cn}
+                            </div>
                           </div>
                         </div>
                         <div className="row" style={{ gap: 6 }}>
+                          {isComingSoon && (
+                            <span className="connector-planned-tag">规划接入中</span>
+                          )}
                           {(p.mode === 'relay' || p.mode === 'token') && (
                             <button
                               type="button"
@@ -994,7 +1095,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                       </div>
                       {item.connected && item.headline ? (
                         <>
-                          <div style={{ fontSize: 'var(--text-md)', fontWeight: 700, color: 'var(--chart-blue-1)' }}>
+                          <div style={{ fontSize: 'var(--text-md)', fontWeight: 500, color: 'var(--chart-blue-1)' }}>
                             {item.headline}
                           </div>
                           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', flex: 1 }}>
@@ -1045,9 +1146,11 @@ export const ConnectorsPage: React.FC<Props> = ({
                   : '填写只读 API 令牌。令牌加密保存，之后不再显示。'}
               </p>
             </div>
-            <button type="button" className="btn btn-ghost btn-sm" onClick={closeSetup} aria-label="关闭连接设置（Esc）">
-              关闭
-            </button>
+            <SageIconButton
+              icon="close"
+              ariaLabel="收起连接设置"
+              onClick={closeSetup}
+            />
           </div>
           <div className="drawer-body stack-sm">
             {setupTarget.mode === 'relay' && !relayAddress && (
@@ -1146,9 +1249,11 @@ export const ConnectorsPage: React.FC<Props> = ({
                 </h2>
                 <p className="page-subtitle">断开后停止同步并作废授权。请选择如何处理已同步的数据：</p>
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDisconnectTarget(null)} aria-label="关闭断开设置（Esc）">
-                关闭
-              </button>
+              <SageIconButton
+                icon="close"
+                ariaLabel="收起断开设置"
+                onClick={() => setDisconnectTarget(null)}
+              />
             </div>
             <div className="drawer-body stack-sm">
               <label className="card-subtle row" style={{ gap: 8, cursor: 'pointer' }}>
@@ -1184,6 +1289,68 @@ export const ConnectorsPage: React.FC<Props> = ({
         onClose={() => setSamplePreviewKey(null)}
         onGoConnect={() => uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
       />
+
+      {onRbacIdentityChange && (
+        <section
+          className="connectors-rbac-card"
+          aria-label="测试身份权限切换"
+          data-testid="connectors-rbac-switcher"
+        >
+          <div className="row-between" style={{ gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--ink-primary)' }}>
+                身份与视角权限（测试切换）
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ink-muted)', marginTop: 2 }}>
+                老板身份可切换全部 5 个视角；其余角色锁定仅可查看自身视角。
+              </div>
+            </div>
+            <SageSegmentedControl
+              ariaLabel="测试身份权限"
+              value={rbacIdentity}
+              options={[
+                { value: 'boss', label: '老板' },
+                { value: 'product', label: '产品' },
+                { value: 'brand', label: '品牌' },
+                { value: 'ops', label: '运营' },
+                { value: 'cs', label: '客服' },
+              ]}
+              onChange={(next) => {
+                onRbacIdentityChange(next);
+                onToast(`已切换当前身份为「${next === 'boss' ? '老板（全视角）' : next}」`);
+              }}
+            />
+          </div>
+        </section>
+      )}
+      {/* RBAC Test Identity Switcher */}
+      <div className="grid-12" style={{ marginTop: 4 }}>
+        <section className="col-span-7 os-embossed-card" style={{ padding: '20px 24px' }} aria-label="数据扩展说明">
+          <div className="os-card-eyebrow" style={{ marginBottom: 6 }}>安全与脱敏边界</div>
+          <p style={{ margin: 0, fontSize: 14, lineHeight: 1.75, color: 'var(--ink-body)' }}>
+            所有公开评论、客服工单与退货原因均采用只读连接，入库前自动执行 PII 脱敏（如 <code>[姓名]</code>）；Sage App 专家仅接收你授权的脱敏摘要与原话包，绝不直接越权发送对外消息。
+          </p>
+        </section>
+        <section className="col-span-5 os-embossed-card os-embossed-card--mist" style={{ padding: '20px 24px' }} aria-label="测试角色视角权限">
+          <div className="os-card-eyebrow" style={{ marginBottom: 8 }}>RBAC 权限视角预览</div>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {(['boss', 'product', 'brand', 'ops', 'cs'] as const).map((rid) => {
+              const labelMap: Record<string, string> = { boss: '老板（全部）', product: '产品', brand: '品牌', ops: '运营', cs: '客服' };
+              const active = rbacIdentity === rid;
+              return (
+                <button
+                  key={rid}
+                  type="button"
+                  className={active ? 'os-pill-primary is-sm' : 'os-pill-secondary is-sm'}
+                  onClick={() => onRbacIdentityChange?.(rid)}
+                >
+                  {labelMap[rid]}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
     </div>
   );
 };

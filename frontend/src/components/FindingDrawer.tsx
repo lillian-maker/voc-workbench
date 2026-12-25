@@ -3,7 +3,6 @@ import {
   DataFreshness,
   FindingQuotesPageResponse,
   getFindingQuotes,
-  getOverview,
   isPrivateSourceDomain,
   OverviewQuote,
   postActionNote,
@@ -11,6 +10,7 @@ import {
 import { DOMAIN_LABELS_CN, localizeDomainCn } from '../config/workbenchConfig';
 import { FeedbackType, postEvent, trackEvent } from '../api/events';
 import { formatLocalDateTime } from '../data/format';
+import { formatSageExpertDisplay } from '../data/sageExperts';
 import { FindingItem, OriginalQuote, RolePerspective } from '../data/mockData';
 import { filterSubIssuesForFinding } from '../data/subIssueFilter';
 import { TrendLineChart } from './Charts';
@@ -18,9 +18,10 @@ import { ExpertAuthLevels, UNIFIED_EXPERT_OPTIONS } from './ConnectExpertModal';
 import { Dialog } from './Dialog';
 import { InlineLabelCorrector } from './InlineLabelCorrector';
 import { LabelFeedback } from './LabelFeedback';
+import { ListingDraftView } from './ListingDraftView';
 import { MetricCompare } from './MetricCompare';
 import { formatAge } from './StateView';
-import { SageCheckbox, SageSelect } from './ui';
+import { SageCheckbox, SageIconButton, SageSelect } from './ui';
 
 export interface HandoffSubmitOptions {
   forceDuplicate?: boolean;
@@ -36,13 +37,17 @@ interface Props {
   activeRole?: RolePerspective;
   authLevels?: ExpertAuthLevels;
   refreshVersion?: number;
+  freshness?: DataFreshness;
+  initialTab?: 'listing_draft' | 'summary' | 'quotes' | 'handoff';
+  allFindings?: FindingItem[];
   onClose: () => void;
   onNavigate?: (path: string) => void;
+  onToast?: (msg: string) => void;
   onHandoff: (
     finding: FindingItem,
     confirmedCauseNote?: string,
     opts?: HandoffSubmitOptions
-  ) => void;
+  ) => Promise<boolean>;
   onNoteAppended?: () => void;
   onCauseConfirmed?: (findingId: string) => void;
   onLabelCorrected?: () => void;
@@ -176,10 +181,16 @@ function renderQuoteRatingAndDate(q: OriginalQuote) {
   );
 }
 
-type DrawerTab = 'summary' | 'quotes' | 'handoff';
+type DrawerTab = 'listing_draft' | 'summary' | 'quotes' | 'handoff';
 
-const DRAWER_TABS: { key: DrawerTab; label: string }[] = [
+const STANDARD_DRAWER_TABS: { key: DrawerTab; label: string }[] = [
   { key: 'summary', label: '概览与趋势' },
+  { key: 'quotes', label: '原话核验' },
+  { key: 'handoff', label: '交接任务包' },
+];
+
+const OPPORTUNITY_DRAWER_TABS: { key: DrawerTab; label: string }[] = [
+  { key: 'listing_draft', label: '卖点与合规草案' },
   { key: 'quotes', label: '原话核验' },
   { key: 'handoff', label: '交接任务包' },
 ];
@@ -196,9 +207,13 @@ export const FindingDrawer: React.FC<Props> = ({
   sourcePage,
   activeRole = '老板',
   authLevels,
-  refreshVersion = 0,
+  refreshVersion: _refreshVersion = 0,
+  freshness,
+  initialTab = 'summary',
+  allFindings,
   onClose,
   onNavigate,
+  onToast,
   onHandoff,
   onNoteAppended,
   onCauseConfirmed,
@@ -225,13 +240,16 @@ export const FindingDrawer: React.FC<Props> = ({
   const [noteStatusMsg, setNoteStatusMsg] = useState<string | null>(null);
   const [showForceReopen, setShowForceReopen] = useState(false);
   const [duplicateReason, setDuplicateReason] = useState('');
-  const [liveFreshness, setLiveFreshness] = useState<DataFreshness | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const liveFreshness: DataFreshness | null = freshness ?? null;
   const trackedId = useRef<string | null>(null);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setActiveTab('summary');
+    setActiveTab(initialTab);
     setStatDetailsOpen(activeRole === '产品');
     setDomainFilter('ALL');
     setLangFilter('ALL');
@@ -243,6 +261,9 @@ export const FindingDrawer: React.FC<Props> = ({
     setNoteStatusMsg(null);
     setShowForceReopen(false);
     setDuplicateReason('');
+    setSubmitting(false);
+    setSubmitError(null);
+    submittingRef.current = false;
     setConfirmedCause(Boolean(finding?.causeConfirmed));
     setRejectedCause(false);
     selectedQuotesCacheRef.current = new Map();
@@ -255,7 +276,8 @@ export const FindingDrawer: React.FC<Props> = ({
     for (const q of finding.quotes) {
       selectedQuotesCacheRef.current.set(q.id, q);
     }
-    setSelectedExpert(finding.handoffTarget);
+    const normalizedTarget = formatSageExpertDisplay(finding.handoffTarget, finding.layer === 'opportunity');
+    setSelectedExpert(normalizedTarget);
     setSelectedQuoteIds(finding.quotes.slice(0, 3).map((q) => q.id));
     if (trackedId.current === finding.id) return;
     trackedId.current = finding.id;
@@ -267,25 +289,6 @@ export const FindingDrawer: React.FC<Props> = ({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [finding?.id, finding?.causeConfirmed, activeRole]);
-
-  useEffect(() => {
-    if (!finding) {
-      setLiveFreshness(null);
-      return;
-    }
-    let cancelled = false;
-    void getOverview({ all: false }).then((res) => {
-      if (cancelled) return;
-      if (res.live && res.data?.data_freshness) {
-        setLiveFreshness(res.data.data_freshness);
-      } else {
-        setLiveFreshness(null);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [finding?.id, refreshVersion]);
 
   useEffect(() => {
     if (!finding || activeTab !== 'quotes' || finding.isSample || !finding.productId || !finding.themeId) {
@@ -339,12 +342,17 @@ export const FindingDrawer: React.FC<Props> = ({
     return Array.from(new Set(finding.quotes.map((q) => q.lang).filter(Boolean)));
   }, [finding, pagedQuotesData]);
 
-  const expertChoices = useMemo(() => {
-    if (!finding) return EXPERT_OPTIONS;
-    return EXPERT_OPTIONS.includes(finding.handoffTarget)
-      ? EXPERT_OPTIONS
-      : [finding.handoffTarget, ...EXPERT_OPTIONS];
+  const normalizedDefaultExpert = useMemo(() => {
+    if (!finding) return '';
+    return formatSageExpertDisplay(finding.handoffTarget, finding.layer === 'opportunity');
   }, [finding]);
+
+  const expertChoices = useMemo(() => {
+    if (!normalizedDefaultExpert) return EXPERT_OPTIONS;
+    return EXPERT_OPTIONS.includes(normalizedDefaultExpert)
+      ? EXPERT_OPTIONS
+      : [normalizedDefaultExpert, ...EXPERT_OPTIONS];
+  }, [normalizedDefaultExpert]);
 
   const serverPagedQuotes: OriginalQuote[] | null = useMemo(() => {
     if (!finding || !pagedQuotesData) return null;
@@ -401,7 +409,7 @@ export const FindingDrawer: React.FC<Props> = ({
       .filter((s) => !(finding.isSafety && (s === '安全风险置顶' || s === '硬件/人身安全置顶')));
     return parts.join(' · ');
   })();
-  const effectiveExpert = selectedExpert || finding.handoffTarget;
+  const effectiveExpert = selectedExpert || normalizedDefaultExpert;
   const actionsTargetRoute = finding.activeAction?.action_id
     ? `/actions?action_id=${encodeURIComponent(finding.activeAction.action_id)}`
     : '/actions';
@@ -483,8 +491,13 @@ export const FindingDrawer: React.FC<Props> = ({
     }
   };
 
+  const drawerTabs =
+    finding?.layer === 'opportunity' || initialTab === 'listing_draft'
+      ? OPPORTUNITY_DRAWER_TABS
+      : STANDARD_DRAWER_TABS;
+
   const onTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    const last = DRAWER_TABS.length - 1;
+    const last = drawerTabs.length - 1;
     let next = -1;
     if (e.key === 'ArrowRight') next = idx === last ? 0 : idx + 1;
     else if (e.key === 'ArrowLeft') next = idx === 0 ? last : idx - 1;
@@ -492,14 +505,18 @@ export const FindingDrawer: React.FC<Props> = ({
     else if (e.key === 'End') next = last;
     if (next < 0) return;
     e.preventDefault();
-    const key = DRAWER_TABS[next].key;
+    const key = drawerTabs[next].key;
     switchTab(key);
     tabRefs.current[key]?.focus();
   };
 
-  const submitPrimaryHandoff = (extra?: { forceDuplicate?: boolean; duplicateReason?: string }) => {
+  const submitPrimaryHandoff = async (extra?: { forceDuplicate?: boolean; duplicateReason?: string }) => {
+    if (submittingRef.current) return;
     if (rejectedCause && !extra?.forceDuplicate) return;
     if (authLevels && !authLevels.l1Summary) return;
+    submittingRef.current = true;
+    setSubmitting(true);
+    setSubmitError(null);
     if (!confirmedCause && !finding.isSample) {
       setConfirmedCause(true);
       onCauseConfirmed?.(finding.id);
@@ -509,11 +526,21 @@ export const FindingDrawer: React.FC<Props> = ({
         feedback_type: 'confirm_cause',
       });
     }
-    onHandoff(finding, causeNote.trim() || undefined, {
-      ...extra,
-      selectedQuoteIds: selectedQuoteIds.length > 0 ? selectedQuoteIds : finding.quotes.slice(0, 3).map((q) => q.id),
-      expertName: effectiveExpert,
-    });
+    try {
+      const ok = await onHandoff(finding, causeNote.trim() || undefined, {
+        ...extra,
+        selectedQuoteIds: selectedQuoteIds.length > 0 ? selectedQuoteIds : finding.quotes.slice(0, 3).map((q) => q.id),
+        expertName: activeTab === 'listing_draft' ? formatSageExpertDisplay('立言', true) : effectiveExpert,
+      });
+      if (!ok) {
+        setSubmitError('交接提交未成功，已保留你的补充说明，请检查网络或权限后重试。');
+      }
+    } catch {
+      setSubmitError('交接提交出现异常，已保留你的补充说明，请稍后重试。');
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   };
 
   const selectedQuotesPreview = selectedQuoteIds
@@ -530,7 +557,7 @@ export const FindingDrawer: React.FC<Props> = ({
   const stalePrivateAgeText = formatAge(stalePrivateAgeHours);
   const effectiveRoleActionText = adaptRoleNoteForExpert(
     finding.roleNote[activeRole],
-    finding.handoffTarget,
+    normalizedDefaultExpert,
     effectiveExpert
   );
   const l1Disabled = Boolean(authLevels && !authLevels.l1Summary);
@@ -586,15 +613,12 @@ export const FindingDrawer: React.FC<Props> = ({
                 finding.actionStatusLabel && <span className="badge badge-info">{finding.actionStatusLabel}</span>
               )}
             </div>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              style={{ flexShrink: 0, width: 32, height: 32, padding: 0, borderRadius: 'var(--radius-sm)' }}
+            <SageIconButton
+              icon="close"
+              ariaLabel="收起核验抽屉"
+              dataTestId="finding-drawer-close-btn"
               onClick={onClose}
-              aria-label="关闭发现详情（Esc）"
-            >
-              ×
-            </button>
+            />
           </div>
 
           <h2 id="finding-drawer-title" className="drawer-title-text">
@@ -682,7 +706,7 @@ export const FindingDrawer: React.FC<Props> = ({
         </nav>
 
         <div className="tabs-bar drawer-tabs" role="tablist" aria-label="发现核验分区">
-          {DRAWER_TABS.map((t, idx) => (
+          {drawerTabs.map((t, idx) => (
             <button
               key={t.key}
               ref={(el) => {
@@ -724,7 +748,7 @@ export const FindingDrawer: React.FC<Props> = ({
             }}
           >
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--chart-blue-6)', fontWeight: 600 }}>
-              该议题已于 {fmtSubmittedAt(finding.activeAction.created_at)} 交给 {finding.handoffTarget}（进行中 · {finding.activeAction.status_cn}）
+              该议题已于 {fmtSubmittedAt(finding.activeAction.created_at)} 交给 {normalizedDefaultExpert}（进行中 · {finding.activeAction.status_cn}）
             </span>
             <button
               type="button"
@@ -737,6 +761,13 @@ export const FindingDrawer: React.FC<Props> = ({
               追加补充说明 / 新原话 →
             </button>
           </div>
+        )}
+
+        {activeTab === 'listing_draft' && (
+          <ListingDraftView
+            findings={allFindings && allFindings.length > 0 ? allFindings : [finding]}
+            onCopySuccess={onToast}
+          />
         )}
 
         {activeTab === 'summary' && (
@@ -759,7 +790,7 @@ export const FindingDrawer: React.FC<Props> = ({
 
             {subIssues.length > 0 && (
               <div className="card-subtle stack-xs" style={{ padding: 12 }} data-testid="drawer-sub-issues">
-                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                <div style={{ fontSize: 'var(--text-xs)', fontWeight: 500, color: 'var(--ink-secondary)' }}>
                   {isOpportunity ? '高频具体卖点拆解' : '高频具体子问题拆解'}
                 </div>
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -775,7 +806,7 @@ export const FindingDrawer: React.FC<Props> = ({
             {/* Role-aware Collapsible Statistical Caliber Details */}
             <div className="card-subtle stack-xs" style={{ padding: 12 }} data-testid="drawer-stat-details">
               <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: 'var(--ink-secondary)' }}>
+                <span style={{ fontSize: 'var(--text-xs)', fontWeight: 500, color: 'var(--ink-secondary)' }}>
                   {finding.insufficientSample
                     ? '统计口径明细（当前样本不足，仅展示条数与原话，不出比例）'
                     : '统计口径明细（样本拆分 · 统计时间窗 · 95% 置信区间）'}
@@ -908,12 +939,18 @@ export const FindingDrawer: React.FC<Props> = ({
                     </span>
                     {renderQuoteRatingAndDate(firstQuote)}
                   </div>
-                  <p className={`quote-original ${!expandedQuoteIds[`preview-${firstQuote.id}`] && firstQuote.original.length > 260 ? 'quote-clamp-3' : ''}`}>
-                    {firstQuote.original}
-                  </p>
-                  {safeZhDisplay(firstQuote) && (
-                    <p className={`quote-zh ${!expandedQuoteIds[`preview-${firstQuote.id}`] && (safeZhDisplay(firstQuote) ?? '').length > 200 ? 'quote-clamp-3' : ''}`}>
-                      {safeZhDisplay(firstQuote)}
+                  {safeZhDisplay(firstQuote) ? (
+                    <>
+                      <p className={`quote-zh is-primary ${!expandedQuoteIds[`preview-${firstQuote.id}`] && (safeZhDisplay(firstQuote) ?? '').length > 200 ? 'quote-clamp-3' : ''}`}>
+                        {safeZhDisplay(firstQuote)}
+                      </p>
+                      <p className={`quote-original is-secondary ${!expandedQuoteIds[`preview-${firstQuote.id}`] && firstQuote.original.length > 260 ? 'quote-clamp-3' : ''}`}>
+                        {firstQuote.original}
+                      </p>
+                    </>
+                  ) : (
+                    <p className={`quote-original ${!expandedQuoteIds[`preview-${firstQuote.id}`] && firstQuote.original.length > 260 ? 'quote-clamp-3' : ''}`}>
+                      {firstQuote.original}
                     </p>
                   )}
                   {(firstQuote.original.length > 260 || (safeZhDisplay(firstQuote) ?? '').length > 200) && (
@@ -1079,9 +1116,13 @@ export const FindingDrawer: React.FC<Props> = ({
                           </span>
                           {renderQuoteRatingAndDate(q)}
                         </div>
-                        <p className={`quote-original ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>{q.original}</p>
-                        {showTranslation && zhText && (
-                          <p className={`quote-zh ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>{zhText}</p>
+                        {showTranslation && zhText ? (
+                          <>
+                            <p className={`quote-zh is-primary ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>{zhText}</p>
+                            <p className={`quote-original is-secondary ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>{q.original}</p>
+                          </>
+                        ) : (
+                          <p className={`quote-original ${!isExpanded && isLong ? 'quote-clamp-2' : ''}`}>{q.original}</p>
                         )}
                         {isLong && (
                           <button
@@ -1155,16 +1196,20 @@ export const FindingDrawer: React.FC<Props> = ({
                 </div>
                 <div className="stack-sm">
                   {compPainQuotes.map((q) => (
-                    <div key={`comp-${q.id}`} className="quote-card" style={{ border: '1px solid var(--signal-stale-border)' }}>
+                    <div key={`comp-${q.id}`} className="quote-card" style={{ border: '1px solid var(--signal-gate-border)' }}>
                       <div className="quote-meta">
                         <span>
                           <strong>{q.sku}</strong> · {quoteChannelLabel(q)} · {q.langLabel}
                         </span>
                         {renderQuoteRatingAndDate(q)}
                       </div>
-                      <p className="quote-original">{q.original}</p>
-                      {showTranslation && safeZhDisplay(q) && (
-                        <p className="quote-zh">{safeZhDisplay(q)}</p>
+                      {showTranslation && safeZhDisplay(q) ? (
+                        <>
+                          <p className="quote-zh is-primary">{safeZhDisplay(q)}</p>
+                          <p className="quote-original is-secondary">{q.original}</p>
+                        </>
+                      ) : (
+                        <p className="quote-original">{q.original}</p>
                       )}
                     </div>
                   ))}
@@ -1195,9 +1240,13 @@ export const FindingDrawer: React.FC<Props> = ({
                         </span>
                         {renderQuoteRatingAndDate(q)}
                       </div>
-                      <p className="quote-original">{q.original}</p>
-                      {showTranslation && safeZhDisplay(q) && (
-                        <p className="quote-zh">{safeZhDisplay(q)}</p>
+                      {showTranslation && safeZhDisplay(q) ? (
+                        <>
+                          <p className="quote-zh is-primary">{safeZhDisplay(q)}</p>
+                          <p className="quote-original is-secondary">{q.original}</p>
+                        </>
+                      ) : (
+                        <p className="quote-original">{q.original}</p>
                       )}
                     </div>
                   ))}
@@ -1217,8 +1266,8 @@ export const FindingDrawer: React.FC<Props> = ({
                 style={{
                   padding: '10px 14px',
                   gap: 8,
-                  border: '1px solid var(--signal-stale-border)',
-                  background: 'var(--signal-stale-bg)',
+                  border: '1px solid var(--signal-gate-border)',
+                  background: 'var(--signal-gate-bg)',
                   flexWrap: 'wrap',
                 }}
               >
@@ -1255,7 +1304,7 @@ export const FindingDrawer: React.FC<Props> = ({
               >
                 <div className="row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--chart-blue-6)' }}>
-                    该议题已于 {fmtSubmittedAt(finding.activeAction.created_at)} 交给 {finding.handoffTarget}（进行中 · {finding.activeAction.status_cn}）
+                    该议题已于 {fmtSubmittedAt(finding.activeAction.created_at)} 交给 {normalizedDefaultExpert}（进行中 · {finding.activeAction.status_cn}）
                   </strong>
                   <span className="badge badge-info">防重拦截 · 进行中</span>
                 </div>
@@ -1296,15 +1345,15 @@ export const FindingDrawer: React.FC<Props> = ({
                       <button
                         type="button"
                         className="btn btn-danger-outline btn-sm"
-                        disabled={!duplicateReason.trim()}
+                        disabled={!duplicateReason.trim() || submitting}
                         onClick={() =>
-                          submitPrimaryHandoff({
+                          void submitPrimaryHandoff({
                             forceDuplicate: true,
                             duplicateReason: duplicateReason.trim(),
                           })
                         }
                       >
-                        确认重新发起交接
+                        {submitting ? '提交中…' : '确认重新发起交接'}
                       </button>
                     </div>
                   </div>
@@ -1324,7 +1373,7 @@ export const FindingDrawer: React.FC<Props> = ({
                       value={effectiveExpert}
                       options={expertChoices.map((exp) => ({
                         value: exp,
-                        label: exp === finding.handoffTarget ? `${exp}（推荐）` : exp,
+                        label: exp === normalizedDefaultExpert ? `${exp}（推荐）` : exp,
                       }))}
                       onChange={setSelectedExpert}
                     />
@@ -1464,8 +1513,8 @@ export const FindingDrawer: React.FC<Props> = ({
                   padding: '10px 14px',
                   fontSize: 'var(--text-xs)',
                   color: 'var(--status-warning)',
-                  border: '1px solid var(--signal-stale-border)',
-                  background: 'var(--signal-stale-bg)',
+                  border: '1px solid var(--signal-gate-border)',
+                  background: 'var(--signal-gate-bg)',
                 }}
               >
                 提示：当前已关闭 L2 原话与指标包授权，本次交接仅发送基础摘要，不会随包附带上述原话片段。
@@ -1480,8 +1529,8 @@ export const FindingDrawer: React.FC<Props> = ({
                   padding: '10px 14px',
                   fontSize: 'var(--text-xs)',
                   color: 'var(--status-warning)',
-                  border: '1px solid var(--signal-stale-border)',
-                  background: 'var(--signal-stale-bg)',
+                  border: '1px solid var(--signal-gate-border)',
+                  background: 'var(--signal-gate-bg)',
                 }}
               >
                 提示：当前在「Sage App 专家」中关闭了 L4 自动回传，交接后需在「效果回看」手动登记落地节点以追踪 21 天口碑变化。
@@ -1539,6 +1588,18 @@ export const FindingDrawer: React.FC<Props> = ({
         )}
       </div>
 
+      {activeTab === 'listing_draft' && (
+        <div className="listing-guardrail-bar" data-testid="listing-physical-guardrail">
+          <span>写前物理拦截：仅生成可复制草案与原话依据，绝不自动写入线上店铺。</span>
+        </div>
+      )}
+
+      {submitError && (
+        <div role="alert" className="drawer-inline-error" data-testid="drawer-submit-error">
+          {submitError}
+        </div>
+      )}
+
       <div className="drawer-footer">
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           {confirmedCause && <span className="badge badge-success">原因已确认</span>}
@@ -1553,10 +1614,12 @@ export const FindingDrawer: React.FC<Props> = ({
           ) : (
             <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
               {isActiveHandedOff
-                ? `已交给：${finding.handoffTarget}（${finding.activeAction?.status_cn}）`
+                ? `已交给：${normalizedDefaultExpert}（${finding.activeAction?.status_cn}）`
                 : isClosedImproved
-                  ? `已闭环：${finding.handoffTarget}`
-                  : `交给：${effectiveExpert}（附 ${l2Disabled ? 0 : selectedQuoteIds.length} 条原话）`}
+                  ? `已闭环：${normalizedDefaultExpert}`
+                  : activeTab === 'listing_draft'
+                    ? `交给：${formatSageExpertDisplay('立言', true)}（5 点草案 · ${totalQuotes} 条原话）`
+                    : `交给：${effectiveExpert}（附 ${l2Disabled ? 0 : selectedQuoteIds.length} 条原话）`}
             </span>
           )}
         </div>
@@ -1583,11 +1646,20 @@ export const FindingDrawer: React.FC<Props> = ({
               前往效果回看查看进度
             </button>
           </div>
+        ) : activeTab === 'listing_draft' ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={rejectedCause || l1Disabled || submitting}
+            data-testid="listing-confirm-handoff-btn"
+            onClick={() => void submitPrimaryHandoff()}
+          >
+            {submitting ? '提交中…' : '确认交接立言继续深化 →'}
+          </button>
         ) : activeTab !== 'handoff' ? (
           <button
             type="button"
             className="btn btn-primary"
-            style={{ minHeight: 44 }}
             disabled={rejectedCause}
             data-testid="drawer-next-handoff-btn"
             onClick={() => switchTab('handoff')}
@@ -1598,12 +1670,11 @@ export const FindingDrawer: React.FC<Props> = ({
           <button
             type="button"
             className="btn btn-primary"
-            style={{ minHeight: 44 }}
-            disabled={rejectedCause || l1Disabled}
+            disabled={rejectedCause || l1Disabled || submitting}
             data-testid="drawer-confirm-handoff-btn"
-            onClick={() => submitPrimaryHandoff()}
+            onClick={() => void submitPrimaryHandoff()}
           >
-            确认交给专家
+            {submitting ? '提交中…' : '确认交给专家'}
           </button>
         )}
       </div>

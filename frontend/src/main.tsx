@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import './styles/sage-tokens.css';
 import './styles/tokens.css';
+import './styles/sage-tokens.css';
 import './styles/global.css';
 import App from './App';
 

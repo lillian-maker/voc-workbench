@@ -1,21 +1,21 @@
-/* Semantic aliases mapped 1:1 to `sage-tokens.css` (6-digit hex bases preserved for WCAG contrast gate) */
+/* Semantic aliases mapped 1:1 to Stitch `sage_web_new` cool steel-blue palette (6-digit hex bases for WCAG AA contrast check) */
 :root {
   --bg-canvas: #FFFFFF;
-  --bg-app: #F6F8FB;
-  --bg-surface: #F7F9FC;
-  --bg-surface-hover: #EEF2F6;
+  --bg-app: #FFFFFF;
+  --bg-surface: #F6F8FB;
+  --bg-surface-hover: #EFF5FA;
   --bg-subtle-blue: #EFF5FA;
-  --bg-overlay: rgba(15, 23, 42, 0.38);
+  --bg-overlay: rgba(15, 23, 42, 0.36);
 
-  --border-hairline: #E1E6EB;
+  --border-hairline: #E8EDF3;
   --border-strong: #B9C5D2;
   --border-focus: #396397;
-  --border-control: #778699;
+  --border-control: #7396BB;
 
   --ink-primary: #17202B;
-  --ink-secondary: #334155;
+  --ink-secondary: #4D5966;
   --ink-muted: #4D5966;
-  --ink-subtle: #586574;
+  --ink-subtle: #64748B;
   --ink-inverse: #FFFFFF;
 
   --chart-blue-1: #396397;
@@ -31,15 +31,16 @@
   --brand-accent: var(--chart-blue-2);
   --brand-soft: #EBF2F9;
 
+  /* Strictly Stitch cool steel-blue & brick risk — zero green, zero amber */
   --status-danger: #8D3937;
   --status-danger-bg: #FCF6F6;
-  --status-danger-border: #E8CECD;
-  --status-warning: #8A5A12;
-  --status-warning-bg: #FDF8EE;
-  --status-warning-border: #E7D6BE;
-  --status-success: #23684E;
-  --status-success-bg: #F2F8F5;
-  --status-success-border: #C7DFD4;
+  --status-danger-border: #E5C6C5;
+  --status-warning: #122135;
+  --status-warning-bg: #EFF2F6;
+  --status-warning-border: #CBD5E1;
+  --status-success: #32598A;
+  --status-success-bg: #EBF2F9;
+  --status-success-border: #C8D9EC;
   --status-info: #32598A;
   --status-info-bg: #EBF2F9;
   --status-info-border: #C8D9EC;

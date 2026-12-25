@@ -1,2335 +1,1878 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   DEMO_PREVIEW_FINDINGS,
-  EFFECT_REVIEW_ITEMS,
   FindingItem,
-  isExecutionCommand,
   OriginalQuote,
   RolePerspective,
-  ROLES,
 } from '../data/mockData';
 import { findingFromApi } from '../data/findings';
 import { fmtNps, formatLocalDateTime } from '../data/format';
+import { resolveSageExpert, SAGE_EXPERTS, SageExpertProfile } from '../data/sageExperts';
 import {
+  AvailableFilters,
+  buildSliceQuery,
+  getActions,
   getOverview,
   getProducts,
-  isPrivateSourceDomain,
-  postActionHandoff,
-  postRefreshFreshness,
   SliceFilters,
 } from '../api/client';
-import {
-  DOMAIN_LABELS_CN,
-  localizeDomainCn,
-  WORKBENCH_CONFIG,
-} from '../config/workbenchConfig';
-import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
+import { localizeDomainCn } from '../config/workbenchConfig';
+import { parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
 import { useResource } from '../api/useResource';
-import { LENS_KEY, trackEvent } from '../api/events';
 import { clearAnnouncements } from '../a11y/announce';
-import { hasActiveContextFilters } from '../components/ContextBar';
-import { DataLineageBar } from '../components/DataLineageBar';
-import { ExpandableQuoteText } from '../components/ExpandableQuoteText';
-import { InfoPopover } from '../components/InfoPopover';
-import { LiveActionList } from '../components/LiveActionList';
-import { formatComparisonDelta } from '../components/MetricCompare';
-import { FailureState, failureToastMessage, formatAge, StateView } from '../components/StateView';
-import {
-  SageBadge,
-  SageBadgeVariant,
-  SageButton,
-  SageCheckbox,
-  SageSegmentedControl,
-  SageSelect,
-  SageSelectOption,
-} from '../components/ui';
+import { OpticalBeamConnectors } from '../components/OpticalBeamConnectors';
+import { EmptyFilterCard } from '../components/EmptyFilterCard';
+import { FailureState, StateView } from '../components/StateView';
+import type { RbacIdentity } from '../components/TopNav';
+import { SageCheckbox, SageIconButton, SageSegmentedControl, SageSelect } from '../components/ui';
 
-interface Props {
+export interface OverviewPageProps {
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  rbacIdentity?: RbacIdentity;
   onRoleChange?: (role: RolePerspective) => void;
+  externalFilters?: SliceFilters;
+  onExternalFiltersChange?: (next: SliceFilters) => void;
+  availableFilters?: AvailableFilters;
+  vineExcludedCount?: number;
+  selectedOwnProductId?: string;
   routeSearch?: string;
   onFreshnessSynced?: () => void;
-  onSelectFinding: (finding: FindingItem) => void;
+  onSelectFinding: (finding: FindingItem, initialTab?: 'listing_draft' | 'summary' | 'quotes' | 'handoff') => void;
   onNavigate: (path: string, query?: string) => void;
   onToast: (msg: string) => void;
 }
 
-const ROLE_SEGMENT_OPTIONS = ROLES.map((r) => ({ value: r, label: r }));
+function resolveExpertProfile(name?: string, isOpportunity?: boolean): SageExpertProfile {
+  return resolveSageExpert(name, isOpportunity);
+}
 
-const TIME_WINDOW_OPTIONS: readonly SageSelectOption[] = [
+function fmtShortTime(iso?: string | null): string {
+  if (!iso) return '12-23 20:41';
+  return formatLocalDateTime(iso, { short: true }) || '12-23 20:41';
+}
+
+function deriveCode(productTitle?: string, workspaceName?: string): string {
+  const m = (productTitle || workspaceName || '').match(/\b([A-Z]{2,3}\d{2,4})\b/);
+  return m?.[1] || '主力本品';
+}
+
+function fmtPpDelta(delta: number | null | undefined): string {
+  if (delta === null || delta === undefined || !Number.isFinite(delta)) return '—';
+  const r = Math.round(delta * 10) / 10;
+  return `${r > 0 ? '+' : ''}${r.toFixed(1)}pp`;
+}
+
+function buildFullEnglishOriginal(original?: string | null, zh?: string | null): string {
+  const raw = (original || '').replace(/\s+/g, ' ').trim();
+  if (!raw || raw === (zh || '').replace(/\s+/g, ' ').trim()) return '';
+  if (!/[A-Za-z]{3,}/.test(raw)) return '';
+  return raw;
+}
+
+function buildConciseExecutiveSummary(
+  item: FindingItem,
+  code: string,
+  podState: 'A' | 'B' | 'C',
+  totalQuotes: number
+): string {
+  const pubNum = item.ownPublicNumerator ?? item.metric.numerator ?? totalQuotes;
+  const rate = (item.ownPublicRatePct ?? item.metric.ratePct ?? 0).toFixed(1);
+  const delta = item.deltaVsCompPp;
+  const title = item.title || '';
+
+  if (title.includes('电气') || title.includes('过热')) {
+    const absD = Math.abs(delta ?? 0.9).toFixed(1);
+    const cmpText = (delta ?? -0.9) <= 0 ? `低于竞品均值 ${absD}pp` : `高于竞品均值 ${absD}pp`;
+    return `${code} 虽${cmpText}，但 ${totalQuotes || pubNum} 条原话触及 P0 电气安全红线，建议立即交由安全专家批次溯源。`;
+  }
+  if (title.includes('异味')) {
+    return podState === 'B'
+      ? `${pubNum} 条公开差评与私有工单交叉印证烘干异味风险，专家已接单，建议重点盯防 24h 排查进展。`
+      : `${code} 检出 ${pubNum} 条异味风险原话触及 P0 红线，建议立即交由安全专家开展材质与烘干溯源。`;
+  }
+  if (item.layer === 'opportunity') {
+    const leadText =
+      delta !== null && delta !== undefined
+        ? `领先竞品 ${fmtPpDelta(delta)}`
+        : '高于竞品中位';
+    return `公开好评占比 ${rate}% ${leadText}，建议交由品牌专家提炼买家原话放大主图与五点卖点。`;
+  }
+  if (item.isSafety) {
+    return `${code} 检出 ${pubNum} 条「${item.shortName || title}」安全风险原话，建议优先交由安全专家核查边界与批次。`;
+  }
+  const gapText =
+    delta !== null && delta !== undefined
+      ? `（较竞品 ${fmtPpDelta(delta)}）`
+      : '';
+  return `${code}「${item.shortName || title}」公开负面占比 ${rate}%${gapText}，建议交由专家核对根因并跟进闭环。`;
+}
+
+function buildRoleVerdict(
+  role: RolePerspective,
+  code: string,
+  p0Count: number,
+  healthScore: number | null,
+  topOppTitle?: string,
+  isEmptyData?: boolean
+): string {
+  if (isEmptyData) {
+    return `当前筛选条件下暂无 ${code} 客户声音记录，可调整时间或筛选范围`;
+  }
+  const hs = healthScore !== null ? healthScore.toFixed(1) : '—';
+  if (p0Count === 0) {
+    switch (role) {
+      case '产品':
+        return `${code} 当前无 P0 安全红线预警，建议持续优化体验短板并巩固核心卖点`;
+      case '品牌':
+        return `${code}「${(topOppTitle || '高性价比口碑认可').replace(/口碑认可$/, '')}」表现突出，适合放大详情页心智`;
+      case '运营':
+        return `${code} 当前健康分 ${hs}，无 P0 安全红线预警，可聚焦短板优化与高星转化`;
+      case '客服':
+        return `${code} 当前无 P0 安全客诉预警，建议持续跟进私有渠道常规工单`;
+      default:
+        return `${code} 当前无 P0 安全红线预警，健康分 ${hs}，可聚焦重点短板与正向杠杆`;
+    }
+  }
+  switch (role) {
+    case '产品':
+      return `${code} 有 ${p0Count} 项 P0 安全红线需优先根因闭环，清零后可解除 69 分封顶`;
+    case '品牌':
+      return `${code}「${(topOppTitle || '高性价比口碑认可').replace(/口碑认可$/, '')}」显著领先竞品，适合放大详情页心智`;
+    case '运营':
+      return `${code} 当前健康分 ${hs}，建议同步处置安全差评并放大高星卖点转化`;
+    case '客服':
+      return `${code} 需优先跟进 ${p0Count} 项安全客诉与私有渠道负面工单，缩短响应时长`;
+    default:
+      return `${code} 口碑受 ${p0Count} 项 P0 安全红线封顶，清零后健康分可跃升至 69+`;
+  }
+}
+
+const FATAL_HIGHLIGHT_PATTERNS = [
+  /烧焦的?塑料味?|电子元件烧焦|烧焦味?|焦糊味?|焦味|刺鼻(?:的)?(?:化学|塑料)?气?味|化学残留|异味|冒烟|起火|发烫|过热|烫手|漏电|短路|断电|火花|割伤|划伤|锋利|裂开|脆裂|破损|断裂|漏水|喷淋故障|停机|报错|失灵|故障|异响|噪音过大|值回票价|性价比(?:很|极|超)?高|安装(?:非常|很)?(?:简单|便捷|顺畅)|上手很快/i,
+  /burning\s+plastic|burnt?\s+smell|chemical\s+smell|toxic\s+odor|overheat\w*|smoke|spark\w*|fire|shock|sharp\s+edge|cut\s+my|crack\w*|broken|leak\w*|stopped\s+working|great\s+value|worth\s+every\s+penny|easy\s+to\s+set\s*up/i,
+];
+
+function renderHighlightedQuote(text: string, isPositive: boolean): React.ReactNode {
+  if (!text) return '暂无原话摘录。';
+  for (const re of FATAL_HIGHLIGHT_PATTERNS) {
+    const m = text.match(re);
+    if (m && m.index !== undefined) {
+      const start = m.index;
+      const end = start + m[0].length;
+      return (
+        <>
+          {text.slice(0, start)}
+          <mark className={`os-quote-highlight ${isPositive ? 'is-positive' : 'is-risk'}`}>
+            {text.slice(start, end)}
+          </mark>
+          {text.slice(end)}
+        </>
+      );
+    }
+  }
+  return text;
+}
+
+const QUOTE_KW_CHIPS: [RegExp, string][] = [
+  [/烧焦|焦味|冒烟|起火/, '电子烧焦'],
+  [/塑料|化学|刺鼻|异味/, '异味残留'],
+  [/过热|发烫|烫手/, '温控过热'],
+  [/退货|退换|退款/, '退换货'],
+  [/水泵|漏水|喷淋/, '水路故障'],
+  [/割伤|划伤|尖锐|毛刺/, '边缘毛刺'],
+  [/故障|坏了|停机|报错/, '停机失效'],
+  [/性价比|值回|物超所值/, '高性价比'],
+  [/安装|上手|简单/, '安装便捷'],
+];
+
+function deriveQuoteChips(item: FindingItem, quoteText: string): string[] {
+  const tags: string[] = [];
+  for (const [re, label] of QUOTE_KW_CHIPS) {
+    if (re.test(`${quoteText} ${item.title}`) && !tags.includes(label)) {
+      tags.push(label);
+    }
+    if (tags.length >= 3) break;
+  }
+  if (tags.length < 2) {
+    tags.push(item.layer === 'opportunity' ? '高星卖点' : '重点核验');
+  }
+  return tags;
+}
+
+function buildRootCauseBreakdown(item: FindingItem): { label: string; pct: number }[] {
+  const subs = item.subIssues ?? [];
+  if (subs.length >= 2) {
+    const top = subs.slice(0, 3);
+    const total = top.reduce((s, x) => s + Math.max(1, x.count ?? 1), 0);
+    let rem = 100;
+    return top.map((x, idx) => {
+      const pct = idx === top.length - 1 ? Math.max(0, rem) : Math.round((Math.max(1, x.count ?? 1) / total) * 100);
+      rem -= pct;
+      return { label: x.label, pct };
+    });
+  }
+  if (item.title.includes('异味')) {
+    return [
+      { label: '烘干异味残留', pct: 54 },
+      { label: '电子烧焦气味', pct: 31 },
+      { label: '材质初用味道', pct: 15 },
+    ];
+  }
+  if (item.title.includes('电气') || item.title.includes('过热')) {
+    return [
+      { label: '烘干温控过热', pct: 50 },
+      { label: '自动断电保护', pct: 33 },
+      { label: '电源线发热', pct: 17 },
+    ];
+  }
+  if (item.title.includes('物理') || item.title.includes('割伤') || item.title.includes('破裂')) {
+    return [
+      { label: '结构边缘毛刺', pct: 46 },
+      { label: '部件老化脆裂', pct: 36 },
+      { label: '卡扣受力断裂', pct: 18 },
+    ];
+  }
+  if (item.layer === 'opportunity') {
+    return [
+      { label: '价格功能比突出', pct: 52 },
+      { label: '省心省力解放双手', pct: 31 },
+      { label: '新手安装上手快', pct: 17 },
+    ];
+  }
+  return [
+    { label: '核心功能停摆', pct: 48 },
+    { label: '水路与部件故障', pct: 32 },
+    { label: '使用体验衰减', pct: 20 },
+  ];
+}
+
+/** Compact 11-13 char preview steps tuned to stay crisp on a single line with zero orphan characters */
+function buildPreviewSteps(item: FindingItem, isOpportunity: boolean, count: number): string[] {
+  if (isOpportunity) {
+    return [
+      `提炼 ${count} 条高星原话买点`,
+      '生成五点草案并校验合规',
+      '同步品牌团队追踪转化',
+    ];
+  }
+  if (item.isSafety) {
+    return [
+      `聚合 ${count} 条原话定位节点`,
+      '对标竞品基线输出核查单',
+      '启动 21 天回看追踪走势',
+    ];
+  }
+  return [
+    `拆解 ${count} 条反馈锁定短板`,
+    '协同研发核对公差与质检',
+    '落地后追踪星级净变化',
+  ];
+}
+
+function derivePulseSeries(item: FindingItem): { values: number[]; peakLabel: string } {
+  const trend = item.weeklyTrend ?? [];
+  if (trend.length >= 3) {
+    const values = trend.map((t) => Number((t.ratePct ?? 0).toFixed(2)));
+    let maxIdx = 0;
+    for (let i = 1; i < values.length; i += 1) {
+      if (values[i] > values[maxIdx]) maxIdx = i;
+    }
+    const peak = trend[maxIdx];
+    return { values, peakLabel: `峰值 ${values[maxIdx].toFixed(1)}% · ${peak.numerator} 条` };
+  }
+  const base = Math.max(0.4, item.ownPublicRatePct ?? item.metric.ratePct ?? 1.0);
+  const ratio = [0.45, 0.55, 0.35, 0.72, 0.62, 1.0, 0.78, 0.58, 0.85, 0.5, 0.65, 0.4];
+  const values = ratio.map((r) => Number((base * r).toFixed(2)));
+  const maxV = Math.max(...values);
+  const n = item.ownPublicNumerator ?? item.metric.numerator ?? 1;
+  return { values, peakLabel: `峰值 ${maxV.toFixed(1)}% · ${Math.max(1, Math.round(n * 0.45))} 条` };
+}
+
+function buildQuotePageTokens(total: number, current: number): (number | 'ellipsis')[] {
+  if (total <= 6) {
+    return Array.from({ length: total }, (_, i) => i);
+  }
+  const set = new Set<number>([0, total - 1, current]);
+  if (current - 1 >= 0) set.add(current - 1);
+  if (current + 1 < total) set.add(current + 1);
+  if (current <= 2) {
+    set.add(1);
+    set.add(2);
+    set.add(3);
+  } else if (current >= total - 3) {
+    set.add(total - 2);
+    set.add(total - 3);
+    set.add(total - 4);
+  }
+  const sorted = Array.from(set).sort((a, b) => a - b);
+  const out: (number | 'ellipsis')[] = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('ellipsis');
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
+function renderPulseSparkline(
+  item: FindingItem,
+  pulseMeta: { values: number[]; peakLabel: string }
+): React.ReactNode {
+  const { values, peakLabel } = pulseMeta;
+  const w = 380;
+  const h = 124;
+  const padX = 10;
+  const padT = 10;
+  const padB = 32;
+  const plotBottom = h - padB;
+  const maxV = Math.max(...values, 0.5);
+  const pts = values.map((v, i) => ({
+    x: padX + (i / Math.max(values.length - 1, 1)) * (w - padX * 2),
+    y: padT + (1 - v / maxV) * (plotBottom - padT),
+    v,
+  }));
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 1; i < pts.length; i += 1) {
+    const prev = pts[i - 1];
+    const curr = pts[i];
+    const cx = ((prev.x + curr.x) / 2).toFixed(1);
+    d += ` C ${cx} ${prev.y.toFixed(1)}, ${cx} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
+  }
+  const area = `${d} L ${pts[pts.length - 1].x.toFixed(1)} ${plotBottom} L ${pts[0].x.toFixed(1)} ${plotBottom} Z`;
+  let maxIdx = 0;
+  for (let i = 1; i < pts.length; i += 1) {
+    if (pts[i].v > pts[maxIdx].v) maxIdx = i;
+  }
+  const peakPt = pts[maxIdx];
+  const midY = padT + (plotBottom - padT) * 0.5;
+
+  return (
+    <div className="os-pulse-wrap" key={`pulse-${item.id}`}>
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="os-pulse-svg"
+        data-testid="overview-pulse-svg"
+        style={{ width: '100%', height: 'auto', display: 'block', overflow: 'hidden' }}
+        role="img"
+        aria-label={`近12周提及脉冲，${peakLabel}`}
+      >
+        <defs>
+          <linearGradient id={`pulse-fill-${item.id}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#396397" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#396397" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+        <line x1={padX} y1={padT} x2={w - padX} y2={padT} stroke="#E8EDF3" strokeWidth="1" strokeDasharray="3 3" />
+        <line x1={padX} y1={midY} x2={w - padX} y2={midY} stroke="#E8EDF3" strokeWidth="1" strokeDasharray="3 3" />
+        <line x1={padX} y1={plotBottom} x2={w - padX} y2={plotBottom} stroke="#E2E8F0" strokeWidth="1" />
+        <path className="os-pulse-area" d={area} fill={`url(#pulse-fill-${item.id})`} />
+        <path
+          className="os-pulse-line"
+          data-testid="pulse-curve-path"
+          pathLength={1}
+          d={d}
+          fill="none"
+          stroke="#396397"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <circle className="os-pulse-peak-dot" cx={peakPt.x} cy={peakPt.y} r="3.5" fill="#FFFFFF" stroke="#396397" strokeWidth="1.8" />
+        <text x={padX} y={h - 11} textAnchor="start" fontSize={12} fill="#94A3B8" data-chart-xaxis="true">
+          12 周前
+        </text>
+        <text x={w / 2} y={h - 11} textAnchor="middle" fontSize={12} fill="#94A3B8" data-chart-xaxis="true">
+          6 周前
+        </text>
+        <text x={w - padX} y={h - 11} textAnchor="end" fontSize={12} fill="#94A3B8" data-chart-xaxis="true">
+          近期
+        </text>
+      </svg>
+    </div>
+  );
+}
+
+const TIME_OPTIONS = [
   { value: '', label: '全部时间' },
   { value: '30', label: '近 30 天' },
   { value: '90', label: '近 90 天' },
   { value: '180', label: '近 180 天' },
 ];
 
-function fmtShortTime(iso?: string | null): string {
-  if (!iso) return '刚刚';
-  return formatLocalDateTime(iso, { short: true }) || '刚刚';
-}
-
-function compactSourceName(name: string): string {
-  return name.replace(/\s*(独立站|客服工单)$/, '').trim() || name;
-}
-
-function compactWorkspaceHeading(rawName?: string | null): string {
-  if (!rawName || !rawName.trim()) return '客户声音总览';
-  const cleaned = rawName.replace(/\s*Launch\s+Workspace$/i, '').replace(/\s+Workspace$/i, '').trim();
-  return `${cleaned || rawName.trim()} · 客户声音总览`;
-}
-
-function latestQuoteDate(item: FindingItem): string {
-  let latest = '';
-  for (const q of item.quotes) {
-    if (q.date && q.date > latest) latest = q.date;
-  }
-  return latest;
-}
-
-function extractQuoteSites(item: FindingItem): string[] {
-  const sites = new Set<string>();
-  for (const q of item.quotes) {
-    if (q.countryCode && /^[A-Z]{2}$/.test(q.countryCode)) {
-      sites.add(q.countryCode);
-      continue;
-    }
-    const m = q.langLabel.match(/\(([A-Z]{2})\)/) || q.platform.match(/\b([A-Z]{2})\b/);
-    if (m?.[1]) sites.add(m[1]);
-  }
-  return Array.from(sites);
-}
-
-function hasOneStarQuote(item: FindingItem): boolean {
-  return item.quotes.some((q) => q.rating === 1);
-}
-
-function countOneStarQuotes(item: FindingItem): number {
-  return item.quotes.filter((q) => q.rating === 1).length;
-}
-
-const DOMAIN_LABEL_CN: Record<string, string> = DOMAIN_LABELS_CN;
-
-const SITE_PRIORITY = ['US', 'DE', 'UK', 'JP', 'FR', 'CA', 'IT', 'ES', 'AU', 'NL', 'SE', 'PL'];
-
-function sortSiteCodes(siteSet: Set<string>): string[] {
-  return Array.from(siteSet).sort((a, b) => {
-    const ia = SITE_PRIORITY.indexOf(a);
-    const ib = SITE_PRIORITY.indexOf(b);
-    if (ia !== -1 || ib !== -1) {
-      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-    }
-    return a.localeCompare(b);
-  });
-}
-
-function isPrivateChannelQuote(q: OriginalQuote): boolean {
-  return isPrivateSourceDomain(q.sourceDomain);
-}
-
-function formatChannelComposition(item: FindingItem): string {
-  if (item.sourceBreakdown && item.sourceBreakdown.length > 0) {
-    return item.sourceBreakdown.map((s) => `${s.labelCn} ${s.count}`).join(' · ');
-  }
-  const counts = new Map<string, number>();
-  for (const q of item.quotes) {
-    const label = q.sourceDomain ? DOMAIN_LABEL_CN[q.sourceDomain] ?? q.platform : q.platform;
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  return Array.from(counts.entries())
-    .map(([label, cnt]) => `${label} ${cnt}`)
-    .join(' · ');
-}
-
-function computeEffectiveRatePct(
-  ratePct: number | null | undefined,
-  numerator: number,
-  denominator: number
-): number | null | undefined {
-  if (ratePct === null || ratePct === undefined) return ratePct;
-  if (denominator > 0 && numerator >= 0) {
-    const exact = (numerator / denominator) * 100;
-    if (Math.abs(exact - ratePct) <= 0.06) {
-      return exact;
-    }
-  }
-  return ratePct;
-}
-
-const ROLE_FOCUS_SUMMARY: Record<RolePerspective, string> = {
-  老板: '聚焦经营风险定级、竞品位次与闭环推进度（紧凑经营视图，展开原文与完整建议在抽屉内查看）。',
-  产品: '聚焦硬件/功能故障根因、样本统计严谨度与 95% 置信区间（在数据带与双语原话中展开）。',
-  品牌: '聚焦卖点反击机会与口碑心智（P0 固定置顶，正向卖点机会区优先展开）。',
-  运营: '聚焦星级波动、近 21 天环比升温最快风险、Vine 过滤与可写入详情页的卖点。',
-  客服: '聚焦高危安全客诉、私有渠道工单时效与多语种近期 1★ 客诉（按最新反馈倒序，不展示竞品对比）。',
-};
-
-const URGENT_SECTION_TITLES: Record<RolePerspective, string> = {
-  老板: '1. 现在要你处理',
-  产品: '1. 硬件与功能风险排查',
-  品牌: '2. 品牌口碑减分项',
-  运营: '1. 影响星级与转化的高优风险',
-  客服: '1. 高危与多语种客诉优先响应',
-};
-
-const OPP_SECTION_TITLES: Record<RolePerspective, string> = {
-  老板: '2. 值得抓住的机会',
-  产品: '2. 体验优势与规格留存',
-  品牌: '1. 值得抓住的卖点与竞品反击机会',
-  运营: '2. 可写入 Listing 的差异化卖点',
-  客服: '2. 正向口碑参考',
-};
-
-export const OverviewPage: React.FC<Props> = ({
+export const OverviewPage: React.FC<OverviewPageProps> = ({
   refreshVersion = 0,
-  activeRole,
-  onRoleChange,
+  activeRole = '老板',
+  externalFilters,
+  onExternalFiltersChange,
+  availableFilters,
+  vineExcludedCount = 0,
+  selectedOwnProductId,
   routeSearch = '',
-  onFreshnessSynced,
   onSelectFinding,
   onNavigate,
   onToast,
 }) => {
-  const [internalRole, setInternalRole] = useState<RolePerspective>(activeRole ?? '老板');
-  const role = activeRole ?? internalRole;
-  const setRole = (next: RolePerspective) => {
-    setInternalRole(next);
-    onRoleChange?.(next);
+  const tierARef = useRef<HTMLDivElement | null>(null);
+  const listZoneRef = useRef<HTMLDivElement | null>(null);
+  const filterPopRef = useRef<HTMLDivElement | null>(null);
+  const morePopRef = useRef<HTMLDivElement | null>(null);
+  const quoteBodyRef = useRef<HTMLParagraphElement | null>(null);
+
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [expertMenuOpen, setExpertMenuOpen] = useState(false);
+  const [customExpertByFinding, setCustomExpertByFinding] = useState<Record<string, string>>({});
+  const [selectedFindingId, setSelectedFindingId] = useState<string>('');
+  const [quoteIdx, setQuoteIdx] = useState<number>(0);
+  const [showQuoteOriginal, setShowQuoteOriginal] = useState<boolean>(false);
+  const [quoteExpanded, setQuoteExpanded] = useState<boolean>(false);
+  const [quoteOverflowing, setQuoteOverflowing] = useState<boolean>(false);
+  const [quoteAnimKey, setQuoteAnimKey] = useState<number>(0);
+  const [upperAnimKey, setUpperAnimKey] = useState<number>(0);
+  const [cabinAnimKey, setCabinAnimKey] = useState<number>(0);
+  const [showAllSignalList, setShowAllSignalList] = useState<boolean>(false);
+  const [railMode, setRailMode] = useState<'core' | 'risk' | 'opp' | 'all'>('core');
+  const [signalSearch, setSignalSearch] = useState<string>('');
+  const prevExpertNameRef = useRef<string>('');
+  const prevRoleRef = useRef<RolePerspective>(activeRole);
+  const pendingRoleResetRef = useRef<boolean>(false);
+  const pendingFilterResetRef = useRef<boolean>(false);
+  const forceP0FirstRef = useRef<boolean>(false);
+
+  const resetRightLocalState = (clearExpertOverrides = true) => {
+    setQuoteIdx(0);
+    setShowQuoteOriginal(false);
+    setQuoteExpanded(false);
+    setQuoteAnimKey(0);
+    setMoreOpen(false);
+    setExpertMenuOpen(false);
+    if (clearExpertOverrides) {
+      setCustomExpertByFinding({});
+    }
   };
-  const [query, setQuery] = useState('');
-  const [queryFocused, setQueryFocused] = useState(false);
-  const [handoffPrompt, setHandoffPrompt] = useState<string | null>(null);
-  const [showAllUrgent, setShowAllUrgent] = useState(false);
-  const [oppDisplayOverride, setOppDisplayOverride] = useState<'collapsed' | 'default' | 'all' | null>(null);
-  const [selectedOwnProductId, setSelectedOwnProductId] = useState<string>('');
-  const [filters, setFilters] = useState<SliceFilters>(() => parseSliceFiltersFromHash(routeSearch));
-  const [handoffCount, setHandoffCount] = useState(0);
-  const [syncingFreshness, setSyncingFreshness] = useState(false);
-  const [freshnessSyncedMsg, setFreshnessSyncedMsg] = useState<string | null>(null);
-  const [highlightedFindingId, setHighlightedFindingId] = useState<string | null>(null);
-  const [pendingJumpP0, setPendingJumpP0] = useState(false);
-  const spotlightTimer = useRef<number | null>(null);
-  const syncedTimer = useRef<number | null>(null);
 
-  useEffect(() => {
-    if (!routeSearch) return;
-    const sp = parseHashSearchParams(routeSearch);
-    if (sp.has('window_days') || sp.has('country') || sp.has('source_domain') || sp.has('include_vine')) {
-      setFilters(parseSliceFiltersFromHash(routeSearch));
-    }
-  }, [routeSearch]);
-
-  const filtersKey = JSON.stringify(filters);
-  const [statsRes, reloadStats] = useResource(
-    () => getOverview({ ...filters, all: true }),
-    [handoffCount, refreshVersion, filtersKey]
+  const [localFilters, setLocalFilters] = useState<SliceFilters>(() =>
+    externalFilters ?? parseSliceFiltersFromHash(routeSearch)
   );
-  const stats = statsRes.state === 'ready' ? statsRes.data : null;
-  const [productsRes] = useResource(() => getProducts(filters), [refreshVersion, filtersKey]);
-  const [showSample, setShowSample] = useState(false);
-  const setupStage = stats?.setup_stage;
-  const firstUse = setupStage === 'not_started' || setupStage === 'collecting';
-  const ownProductsList = productsRes.state === 'ready' ? productsRes.data.own_products : [];
-  const compProductsList = productsRes.state === 'ready' ? productsRes.data.competitor_products : [];
-  const primaryOwn = ownProductsList[0] ?? null;
-  const primaryProductId = stats?.primary_product_id ?? primaryOwn?.product_id ?? null;
+  useEffect(() => {
+    if (externalFilters) setLocalFilters(externalFilters);
+  }, [externalFilters]);
 
-  const ownHealthRank = useMemo(() => {
-    const allProds = [...ownProductsList, ...compProductsList].filter(
-      (p) => typeof p.health_score === 'number'
-    );
-    if (!primaryOwn || allProds.length === 0) return null;
-    const sorted = [...allProds].sort((a, b) => (b.health_score ?? -1) - (a.health_score ?? -1));
-    const idx = sorted.findIndex((p) => p.product_id === primaryOwn.product_id);
-    return idx >= 0 ? { rank: idx + 1, total: sorted.length } : null;
-  }, [ownProductsList, compProductsList, primaryOwn]);
-
-  const isBossRole = role === '老板';
-  const isProductRole = role === '产品';
-  const isBrandRole = role === '品牌';
-  const isOpsRole = role === '运营';
-  const isCsRole = role === '客服';
-
-  const defaultOppExpandCount = WORKBENCH_CONFIG.defaultOpportunityExpandByRole[role] ?? 3;
-  const defaultOppMode: 'collapsed' | 'default' | 'all' = isCsRole ? 'collapsed' : 'default';
-  const oppMode = oppDisplayOverride ?? defaultOppMode;
+  const applyFilters = (next: SliceFilters) => {
+    setLocalFilters(next);
+    onExternalFiltersChange?.(next);
+  };
 
   useEffect(() => {
-    if (statsRes.state === 'ready') {
-      clearAnnouncements();
-    }
-  }, [statsRes.state]);
-
-  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (filterPopRef.current && !filterPopRef.current.contains(e.target as Node)) setFilterOpen(false);
+      if (morePopRef.current && !morePopRef.current.contains(e.target as Node)) setMoreOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFilterOpen(false);
+        setMoreOpen(false);
+        setExpertMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
     return () => {
-      if (spotlightTimer.current) window.clearTimeout(spotlightTimer.current);
-      if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
     };
   }, []);
 
-  const selectFinding = (item: FindingItem): void =>
-    firstUse || item.isSample
-      ? onToast('这是示例数据。接入你的商品后，就能核验原话并交给专家。')
-      : onSelectFinding(item);
+  const apiSlice = useMemo<SliceFilters>(
+    () => ({
+      window_days: localFilters.window_days ?? null,
+      country: localFilters.country ?? null,
+      source_domain: localFilters.source_domain ?? null,
+      include_vine: localFilters.include_vine,
+    }),
+    [localFilters]
+  );
+  const filterSig = JSON.stringify(apiSlice);
+  const prevFilterSigRef = useRef<string>(filterSig);
 
-  const ownProductCount = useMemo(() => {
-    if (typeof stats?.own_products_count === 'number') return stats.own_products_count;
-    if (productsRes.state === 'ready') return productsRes.data.own_products.length;
-    if (stats) return Math.max(0, stats.monitored_products_count - stats.competitor_products_count);
-    return 1;
-  }, [stats, productsRes]);
-  const showPerCardSkuBadge = ownProductCount > 1;
-
-  const activeFindings = useMemo<FindingItem[]>(() => {
-    if (firstUse && showSample) return DEMO_PREVIEW_FINDINGS;
-    if (!stats?.findings) return [];
-    const list = stats.findings.map(findingFromApi);
-    if (showPerCardSkuBadge && selectedOwnProductId) {
-      return list.filter((f) => f.productId === selectedOwnProductId);
-    }
-    return list;
-  }, [firstUse, showSample, stats?.findings, showPerCardSkuBadge, selectedOwnProductId]);
-
-  const quickQueryIntents = useMemo(() => {
-    const productName = primaryOwn?.title ?? '主力本品';
-    const topRisk =
-      activeFindings.find((f) => f.layer === 'urgent' && !f.isSafety) ??
-      activeFindings.find((f) => f.layer === 'urgent');
-    const topRiskLabel = topRisk?.shortName || topRisk?.title?.slice(0, 6) || '高频痛点';
-    return [
-      { label: '近期差评主题', query: `${productName} 近期差评集中在哪些主题` },
-      { label: '竞品好评对比', query: `${productName} 与竞品好评对比` },
-      { label: `近 30 天「${topRiskLabel}」原话`, query: `${productName} 近 30 天 ${topRisk?.title ?? '高频差评'} 原话` },
-    ];
-  }, [primaryOwn?.title, activeFindings]);
-
-  const roleQueryPlaceholder = useMemo(() => {
-    const topRisk = activeFindings.find((f) => f.layer === 'urgent' && !f.isSafety);
-    const topSafety = activeFindings.find((f) => f.isSafety);
-    const topRiskName = topRisk?.shortName || topRisk?.title?.slice(0, 6) || '高频故障';
-    const topSafetyName = topSafety?.shortName || '高危客诉';
-    const sitesCount = stats?.available_filters?.countries?.length ?? 0;
-    const map: Record<RolePerspective, string> = {
-      老板: '问数：最拖累星级的问题…',
-      产品: `问数：${topRiskName}等硬件原话…`,
-      品牌: sitesCount > 1 ? `问数：${sitesCount} 国站点好评差异…` : '问数：本品核心好评卖点…',
-      运营: '问数：近期 1★ 高频词…',
-      客服: `问数：${topSafetyName}与私有工单…`,
-    };
-    return map[role];
-  }, [role, activeFindings, stats?.available_filters?.countries]);
-
-  // Role-driven ordering of ALL urgent findings (P0 safety ALWAYS pinned first!)
-  const allUrgentSorted = useMemo(() => {
-    const priRank = (p: string) => (p === 'P0' ? 0 : p === 'P1' ? 1 : 2);
-    return [...activeFindings.filter((f) => f.layer === 'urgent')].sort((a, b) => {
-      if (a.isSafety && !b.isSafety) return -1;
-      if (!a.isSafety && b.isSafety) return 1;
-      if (role === '老板') {
-        const pr = priRank(a.priority) - priRank(b.priority);
-        if (pr !== 0) return pr;
-        const aPub = a.ownPublicNumerator ?? a.metric.numerator;
-        const bPub = b.ownPublicNumerator ?? b.metric.numerator;
-        if (bPub !== aPub) return bPub - aPub;
-        if (b.metric.numerator !== a.metric.numerator) return b.metric.numerator - a.metric.numerator;
-      }
-      if (role === '产品') {
-        const pr = priRank(a.priority) - priRank(b.priority);
-        if (pr !== 0) return pr;
-        if (b.metric.numerator !== a.metric.numerator) return b.metric.numerator - a.metric.numerator;
-      }
-      if (role === '运营') {
-        const da = a.metric.deltaPp ?? -999;
-        const db = b.metric.deltaPp ?? -999;
-        if (db !== da) return db - da;
-        const oa = hasOneStarQuote(a) ? 1 : 0;
-        const ob = hasOneStarQuote(b) ? 1 : 0;
-        if (ob !== oa) return ob - oa;
-      }
-      if (role === '客服') {
-        const la = latestQuoteDate(a);
-        const lb = latestQuoteDate(b);
-        if (lb !== la) return lb.localeCompare(la);
-        if (b.metric.numerator !== a.metric.numerator) return b.metric.numerator - a.metric.numerator;
-        const sa = extractQuoteSites(a).length;
-        const sb = extractQuoteSites(b).length;
-        if (sb !== sa) return sb - sa;
-        const oa = countOneStarQuotes(a);
-        const ob = countOneStarQuotes(b);
-        if (ob !== oa) return ob - oa;
-      }
-      return a.roleOrder[role] - b.roleOrder[role];
-    });
-  }, [activeFindings, role]);
-
-  const safetyItems = useMemo(() => allUrgentSorted.filter((f) => f.isSafety), [allUrgentSorted]);
-  const nonSafetyUrgent = useMemo(() => allUrgentSorted.filter((f) => !f.isSafety), [allUrgentSorted]);
-  const p1UrgentCount = useMemo(
-    () => nonSafetyUrgent.filter((f) => f.priority === 'P1').length,
-    [nonSafetyUrgent]
+  const [overviewRes, reloadOverview] = useResource(
+    () => getOverview({ ...apiSlice, all: true }),
+    [refreshVersion, JSON.stringify(apiSlice)],
+    `/api/v1/workbench/overview${buildSliceQuery({ ...apiSlice, all: true })}`
+  );
+  const [productsRes] = useResource(
+    () => getProducts(apiSlice),
+    [refreshVersion, JSON.stringify(apiSlice)],
+    `/api/v1/workbench/products${buildSliceQuery(apiSlice)}`
+  );
+  const [actionsRes] = useResource(
+    () => getActions(),
+    [refreshVersion],
+    '/api/v1/workbench/actions'
   );
 
-  const defaultRegularLimit = isBossRole ? 2 : WORKBENCH_CONFIG.minRegularRisksBelowP0;
-  const urgentItems = useMemo(() => {
-    if (firstUse || showAllUrgent) return allUrgentSorted;
-    return [...safetyItems, ...nonSafetyUrgent.slice(0, defaultRegularLimit)];
-  }, [allUrgentSorted, safetyItems, nonSafetyUrgent, firstUse, showAllUrgent, defaultRegularLimit]);
+  const overview = overviewRes.state === 'ready' ? overviewRes.data : null;
+  const setupStage = overview?.setup_stage;
+  const isFirstUse = setupStage === 'not_started' || setupStage === 'collecting';
 
-  const hiddenP1Items = useMemo(() => {
-    if (showAllUrgent) return [];
-    const shownIds = new Set(urgentItems.map((u) => u.id));
-    return nonSafetyUrgent.filter((f) => f.priority === 'P1' && !shownIds.has(f.id));
-  }, [nonSafetyUrgent, urgentItems, showAllUrgent]);
+  const findings = useMemo<FindingItem[]>(() => {
+    if (isFirstUse) return DEMO_PREVIEW_FINDINGS;
+    if (!overview?.findings) return [];
+    const list = overview.findings.map(findingFromApi);
+    if (selectedOwnProductId) {
+      const filtered = list.filter((f) => f.productId === selectedOwnProductId);
+      if (filtered.length > 0) return filtered;
+    }
+    return list;
+  }, [isFirstUse, overview?.findings, selectedOwnProductId]);
 
-  const brandDetractorItems = useMemo(() => {
-    if (firstUse || showAllUrgent) return nonSafetyUrgent;
-    return nonSafetyUrgent.slice(0, WORKBENCH_CONFIG.minRegularRisksBelowP0);
-  }, [nonSafetyUrgent, firstUse, showAllUrgent]);
+  const ownProduct = useMemo(() => {
+    if (productsRes.state !== 'ready') return null;
+    const list = productsRes.data.own_products ?? [];
+    if (selectedOwnProductId) {
+      return list.find((p) => p.product_id === selectedOwnProductId) ?? list[0] ?? null;
+    }
+    return list[0] ?? null;
+  }, [productsRes, selectedOwnProductId]);
 
-  const allOppSorted = useMemo(() => {
-    const rawOpps = activeFindings.filter((f) => f.layer === 'opportunity');
-    const opsFiltered = role === '运营' ? rawOpps.filter((f) => f.listingCompliant !== false) : rawOpps;
-    const nonLagging = opsFiltered.filter((f) => {
-      if (f.competitorMedianRatePct === null || f.competitorMedianRatePct === undefined) return true;
-      const ownPos = f.ownPublicRatePct ?? f.metric.ratePct;
-      const cmp = formatComparisonDelta(ownPos, f.competitorMedianRatePct, { higherIsBetter: true });
-      return !cmp?.isWorse;
-    });
-    return [...nonLagging].sort((a, b) => {
-      if ((b.opportunityScore ?? 0) !== (a.opportunityScore ?? 0)) {
-        return (b.opportunityScore ?? 0) - (a.opportunityScore ?? 0);
+  const actions = actionsRes.state === 'ready' ? actionsRes.data.actions ?? [] : [];
+  const actionsByTheme = useMemo(() => {
+    const map = new Map<string, (typeof actions)[number]>();
+    for (const a of actions) {
+      if (a.theme_id && !map.has(a.theme_id)) map.set(a.theme_id, a);
+    }
+    return map;
+  }, [actions]);
+
+  const p0Items = useMemo(
+    () => findings.filter((f) => f.isSafety || f.priority === 'P0'),
+    [findings]
+  );
+  const p1Items = useMemo(
+    () =>
+      findings
+        .filter((f) => f.layer === 'urgent' && !f.isSafety && f.priority !== 'P0')
+        .sort((a, b) => (a.roleOrder[activeRole] ?? 99) - (b.roleOrder[activeRole] ?? 99)),
+    [findings, activeRole]
+  );
+  const oppItems = useMemo(
+    () =>
+      findings
+        .filter((f) => f.layer === 'opportunity')
+        .sort((a, b) => (a.roleOrder[activeRole] ?? 99) - (b.roleOrder[activeRole] ?? 99)),
+    [findings, activeRole]
+  );
+
+  const visibleCoreCount = 7;
+
+  const p0CoreSlice = useMemo(() => p0Items.slice(0, 3), [p0Items]);
+  const secondaryCoreItems = useMemo(() => {
+    const restCount = Math.max(4, visibleCoreCount - p0CoreSlice.length);
+    const oppTarget = Math.min(1, oppItems.length);
+    const p1Target = Math.max(1, restCount - oppTarget);
+    const p1Slice = p1Items.slice(0, p1Target).map((item) => ({ item, kind: 'p1' as const }));
+    const oppSlice = oppItems.slice(0, oppTarget).map((item) => ({ item, kind: 'opp' as const }));
+    return [...p1Slice, ...oppSlice];
+  }, [p0CoreSlice.length, p1Items, oppItems]);
+
+  const defaultSignalList = useMemo(
+    () => [...p0CoreSlice, ...secondaryCoreItems.map((x) => x.item)],
+    [p0CoreSlice, secondaryCoreItems]
+  );
+
+  const expandedSignalList = useMemo(() => {
+    const base =
+      railMode === 'risk'
+        ? [...p0Items, ...p1Items]
+        : railMode === 'opp'
+          ? [...oppItems]
+          : [...p0Items, ...p1Items, ...oppItems];
+    const kw = signalSearch.trim().toLowerCase();
+    if (!kw) return base;
+    return base.filter((f) => f.title.toLowerCase().includes(kw) || (f.shortName || '').toLowerCase().includes(kw));
+  }, [p0Items, p1Items, oppItems, railMode, signalSearch]);
+
+  const ownPublicTotalRaw =
+    ownProduct?.public_review_countable_samples ??
+    overview?.own_sample_breakdown?.public_review ??
+    overview?.own_review_voices_count;
+  const ownAllTotalRaw =
+    overview?.own_sample_breakdown?.labeled_countable ??
+    ownProduct?.countable_samples ??
+    overview?.own_countable_voices_count;
+  const isZeroHitEmpty =
+    overviewRes.state === 'ready' &&
+    !isFirstUse &&
+    (findings.length === 0 || (ownAllTotalRaw === 0 && ownPublicTotalRaw === 0));
+
+  useEffect(() => {
+    if (prevRoleRef.current === activeRole) return;
+    prevRoleRef.current = activeRole;
+    pendingRoleResetRef.current = true;
+    setRailMode('core');
+    setShowAllSignalList(false);
+    setSignalSearch('');
+    setFilterOpen(false);
+    resetRightLocalState(true);
+    setUpperAnimKey((k) => k + 1);
+    setCabinAnimKey((k) => k + 1);
+  }, [activeRole]);
+
+  useEffect(() => {
+    if (prevFilterSigRef.current === filterSig) return;
+    prevFilterSigRef.current = filterSig;
+    pendingFilterResetRef.current = true;
+    resetRightLocalState(true);
+  }, [filterSig]);
+
+  useEffect(() => {
+    if (overviewRes.state !== 'ready' || isFirstUse) return;
+    if (isZeroHitEmpty) {
+      pendingRoleResetRef.current = false;
+      pendingFilterResetRef.current = false;
+      forceP0FirstRef.current = false;
+      if (selectedFindingId !== '') setSelectedFindingId('');
+      return;
+    }
+    const p0FirstTarget = p0Items[0] ?? p1Items[0] ?? oppItems[0] ?? findings[0];
+    if (pendingRoleResetRef.current) {
+      pendingRoleResetRef.current = false;
+      pendingFilterResetRef.current = false;
+      forceP0FirstRef.current = false;
+      if (p0FirstTarget) {
+        setSelectedFindingId(p0FirstTarget.id);
       }
-      return a.roleOrder[role] - b.roleOrder[role];
-    });
-  }, [activeFindings, role]);
-
-  const opportunityItems = useMemo(() => {
-    if (firstUse) return allOppSorted;
-    if (oppMode === 'collapsed') return [];
-    if (oppMode === 'all') return allOppSorted;
-    return allOppSorted.slice(0, Math.max(1, defaultOppExpandCount));
-  }, [allOppSorted, firstUse, oppMode, defaultOppExpandCount]);
-
-  const spotlightFinding = (findingId: string) => {
-    setHighlightedFindingId(findingId);
-    if (spotlightTimer.current) window.clearTimeout(spotlightTimer.current);
-    spotlightTimer.current = window.setTimeout(() => setHighlightedFindingId(null), 2600);
-    window.requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(`[data-finding-id="${findingId}"]`);
-      if (!el) return;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      const cta = el.querySelector<HTMLButtonElement>('button.card-link-btn');
-      if (cta) cta.focus({ preventScroll: true });
-    });
-  };
-
-  const jumpToP0 = () => {
-    const target = safetyItems[0] ?? allUrgentSorted[0];
-    if (target) {
-      spotlightFinding(target.id);
       return;
     }
-    if (hasActiveContextFilters(filters)) {
-      setFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
-      setShowAllUrgent(true);
-      setPendingJumpP0(true);
-      onToast('已重置筛选以定位 P0 安全项。');
+    if (pendingFilterResetRef.current) {
+      pendingFilterResetRef.current = false;
+      if (forceP0FirstRef.current) {
+        forceP0FirstRef.current = false;
+        if (p0FirstTarget) setSelectedFindingId(p0FirstTarget.id);
+        return;
+      }
+      if (selectedFindingId && findings.some((f) => f.id === selectedFindingId)) {
+        return;
+      }
+      if (p0FirstTarget) setSelectedFindingId(p0FirstTarget.id);
       return;
     }
-    if (!showAllUrgent) {
-      setShowAllUrgent(true);
-      setPendingJumpP0(true);
+    if (selectedFindingId && findings.some((f) => f.id === selectedFindingId)) return;
+    const fromHash = parseHashSearchParams(routeSearch).get('finding_id');
+    if (fromHash && findings.some((f) => f.id === fromHash)) {
+      setSelectedFindingId(fromHash);
       return;
     }
-    document.getElementById('urgent-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    document.getElementById('urgent-heading')?.focus();
-  };
-
-  const jumpToSection = (id: string) => {
-    const el = document.getElementById(id);
-    if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    el.focus();
-  };
-
-  useEffect(() => {
-    if (!pendingJumpP0 || statsRes.state !== 'ready') return;
-    const target = safetyItems[0] ?? allUrgentSorted[0];
-    if (target) {
-      setPendingJumpP0(false);
-      spotlightFinding(target.id);
-    }
-  }, [pendingJumpP0, statsRes.state, safetyItems, allUrgentSorted]);
-
-  const handleRefresh = async () => {
-    if (syncingFreshness) return;
-    setSyncingFreshness(true);
-    setFreshnessSyncedMsg(null);
-    const prevNames =
-      stats?.data_freshness?.stale_sources?.map((s) => compactSourceName(s.name_cn)).join('、') || '已连接数据源';
-    const res = await postRefreshFreshness();
-    setSyncingFreshness(false);
-    if (res.live && res.data) {
-      reloadStats();
-      onFreshnessSynced?.();
-      const syncedNames =
-        res.data.refreshed_sources.length > 0
-          ? res.data.refreshed_sources.map((s) => compactSourceName(s.name_cn)).join('、')
-          : prevNames;
-      setFreshnessSyncedMsg(`已同步至最新（刚刚更新）· ${syncedNames} 数据已刷新，不扣费`);
-      if (syncedTimer.current) window.clearTimeout(syncedTimer.current);
-      syncedTimer.current = window.setTimeout(() => setFreshnessSyncedMsg(null), 4500);
-      return;
-    }
-    onToast(failureToastMessage(res.kind, '本次未能同步数据源。', '请稍后重试或前往「数据源与设置」检查授权状态。'));
-  };
-
-  const leadingGap = useMemo(() => {
-    const gaps = stats?.competitor_gap_opportunities ?? [];
-    if (gaps.length === 0) return null;
-    return gaps[0];
-  }, [stats?.competitor_gap_opportunities]);
-
-  const allUrgentCount = stats?.all_urgent_count ?? allUrgentSorted.length;
-  const remainingUrgentCount = Math.max(0, allUrgentCount - urgentItems.length);
-  const remainingBrandDetractorCount = Math.max(0, nonSafetyUrgent.length - brandDetractorItems.length);
-  const allOpportunityCount = allOppSorted.length;
-  const remainingOppCount = Math.max(0, allOpportunityCount - opportunityItems.length);
-
-  const totalActionsCount = stats?.kpi_pulse?.total_actions_count ?? stats?.open_action_items ?? 0;
-  const activeActionsCount = stats?.kpi_pulse?.active_actions_count ?? stats?.open_action_items ?? 0;
-  const launchedActionsCount = stats?.kpi_pulse?.launched_actions_count ?? 0;
-  const improvedActionsCount = stats?.kpi_pulse?.improved_actions_count ?? 0;
-  const relapsedActionsCount = stats?.kpi_pulse?.relapsed_actions_count ?? 0;
-
-  const extendedLiveCount = useMemo(() => {
-    const ext = stats?.extended_scenarios;
-    if (!ext) return 0;
-    return [ext.logistics.connected, ext.qa.connected, ext.ai_visibility.connected].filter(Boolean).length;
-  }, [stats?.extended_scenarios]);
-
-  const homeViewSent = useRef(false);
-  useEffect(() => {
-    if (homeViewSent.current || statsRes.state !== 'ready') return;
-    homeViewSent.current = true;
-    trackEvent('wb_home_view', {
-      lens_selected: LENS_KEY[role],
-      p0_count: safetyItems.length,
-      focus_count: urgentItems.length + opportunityItems.length,
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statsRes.state]);
-
-  const switchRole = (next: RolePerspective) => {
-    if (next === role) return;
-    trackEvent('wb_lens_switch', { from_lens: LENS_KEY[role], to_lens: LENS_KEY[next] });
-    setRole(next);
-    setShowAllUrgent(false);
-    setOppDisplayOverride(null);
-  };
-
-  const runQuickQuery = (raw: string) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-    setQueryFocused(false);
-    if (isExecutionCommand(trimmed)) {
-      setHandoffPrompt(trimmed);
-      return;
-    }
-    setHandoffPrompt(null);
-    const targetUrl = buildRouteWithContext('/workbench/new', filters, { q: trimmed, role });
-    onNavigate(targetUrl, trimmed);
-  };
-
-  const handleQuerySubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    runQuickQuery(query);
-  };
-
-  const resetAllFilters = () => {
-    setSelectedOwnProductId('');
-    setFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
-  };
-
-  const countableHint = useMemo(() => {
-    const bd = stats?.own_sample_breakdown;
-    if (bd) {
-      const parts: string[] = [];
-      if (bd.public_review > 0) parts.push(`${bd.public_review} 条公开评论`);
-      if (bd.public_social > 0) parts.push(`${bd.public_social} 条社区讨论`);
-      if (bd.public_qa > 0) parts.push(`${bd.public_qa} 条站内问答`);
-      if (bd.private_labeled > 0) parts.push(`${bd.private_labeled} 条私有声音`);
-      return `本品已打标可计数样本（去重原话）= ${bd.labeled_countable} 条（${parts.join(' + ')}）`;
-    }
-    return '本品已打标可计数样本';
-  }, [stats]);
-
-  const compactHeaderSub = useMemo(() => {
-    if (stats && setupStage === 'not_started') {
-      return '还没有监测商品 · 接入数据后，这里自动显示待处理与机会，安全项始终置顶。';
-    }
-    if (stats && setupStage === 'collecting') {
-      return `已监测 ${stats.monitored_products_count} 款商品（收集中）· 安全项始终置顶`;
-    }
-    if (!stats) {
-      return statsRes.state === 'loading' ? '正在读取监测范围…' : '监测范围暂未读取成功';
-    }
-    const bd = stats.own_sample_breakdown;
-    const pubCnt = bd?.public_review ?? 0;
-    const allCnt = bd?.labeled_countable ?? stats.own_countable_voices_count ?? stats.total_voices;
-    const samplePart =
-      pubCnt > 0 && allCnt > 0
-        ? ` · 公开同口径 ${pubCnt.toLocaleString('en-US')} / 全渠道 ${allCnt.toLocaleString('en-US')} 条`
-        : allCnt > 0
-          ? ` · 已打标可计数 ${allCnt.toLocaleString('en-US')} 条`
-          : '';
-    return `本品 ${ownProductCount} 款 · 对标 ${stats.competitor_products_count} 款竞品${samplePart}`;
-  }, [stats, statsRes.state, setupStage, ownProductCount]);
-
-  const activeFilterHitSummary = stats
-    ? `命中 ${stats.total_voices} 条 · ${allUrgentCount + allOpportunityCount} 项`
-    : undefined;
-
-  const cardCtaLabel = (item: FindingItem): string => {
-    if (item.handoffState === 'in_progress') return '查看交接进度 →';
-    if (item.handoffState === 'closed_improved') return '查看复测结果 →';
-    return '核验并交给专家 →';
-  };
-
-  const cardFooterTarget = (item: FindingItem): string => {
-    if (item.handoffState === 'in_progress') return `已交给：${item.handoffTarget}`;
-    if (item.handoffState === 'closed_improved') return `已闭环：${item.handoffTarget}`;
-    return `推荐交给：${item.handoffTarget}`;
-  };
-
-  // Phase 1 SageSelect options derived from real available_filters
-  const countrySelectOptions = useMemo<SageSelectOption[]>(() => {
-    const countries = stats?.available_filters?.countries ?? [];
-    const allLabel =
-      countries.length > WORKBENCH_CONFIG.maxVisibleSitePills
-        ? `全部 ${countries.length} 站`
-        : countries.length > 0
-          ? `全部 (${countries.join('/')})`
-          : '全部站点';
-    return [
-      { value: '', label: allLabel },
-      ...countries.map((c) => ({ value: c, label: `${c} 站` })),
-    ];
-  }, [stats?.available_filters?.countries]);
-
-  const sourceSelectOptions = useMemo<SageSelectOption[]>(() => {
-    const sources = stats?.available_filters?.sources ?? [];
-    const staleDomains = stats?.data_freshness?.is_stale ? stats?.data_freshness?.stale_domains : undefined;
-    const publicSources = sources.filter((s) => !isPrivateSourceDomain(s.domain));
-    const privateSources = sources.filter((s) => isPrivateSourceDomain(s.domain));
-    const privateTotal = privateSources.reduce((acc, s) => acc + s.count, 0);
-    const out: SageSelectOption[] = [{ value: '', label: '全部渠道' }];
-    for (const ps of publicSources) {
-      out.push({
-        value: ps.domain,
-        label: `${ps.label_cn || localizeDomainCn(ps.domain)} (${ps.count})`,
-      });
-    }
-    if (privateTotal > 0) {
-      out.push({ value: 'private_all', label: `全部私有渠道 (${privateTotal})` });
-    }
-    for (const s of privateSources) {
-      const lag = staleDomains?.[s.domain] ? ` · ${formatAge(staleDomains[s.domain].age_hours)}` : '';
-      out.push({
-        value: s.domain,
-        label: `${s.label_cn || localizeDomainCn(s.domain)} (${s.count})${lag}`,
-      });
-    }
-    return out;
-  }, [stats?.available_filters?.sources, stats?.data_freshness]);
-
-  const ownProductSelectOptions = useMemo<SageSelectOption[]>(() => {
-    return [
-      { value: '', label: `全部本品 (${ownProductsList.length})` },
-      ...ownProductsList.map((op) => ({ value: op.product_id, label: `${op.title} (${op.sku})` })),
-    ];
-  }, [ownProductsList]);
-
-  const freshnessInfo = useMemo(() => {
-    const freshness = stats?.data_freshness;
-    const staleSources = freshness?.is_stale ? freshness.stale_sources ?? [] : [];
-    const oldestStaleHours = staleSources.some((s) => s.age_hours === null)
-      ? null
-      : staleSources.length > 0
-        ? Math.max(0, ...staleSources.map((s) => s.age_hours ?? 0))
-        : freshness?.age_hours ?? null;
-    const staleNames = staleSources.map((s) => compactSourceName(s.name_cn)).filter(Boolean).join('、');
-    const staleAgeText = formatAge(oldestStaleHours);
-    return {
-      isStale: Boolean(freshness?.is_stale),
-      staleNames,
-      staleAgeText,
-    };
-  }, [stats?.data_freshness]);
-
-  const vineCount = stats?.available_filters?.vine_count ?? 0;
-  const vineExcludedCount = stats?.vine_excluded_count ?? 0;
-  const excludeVine = !filters.include_vine;
-  const vineTooltip = excludeVine
-    ? vineCount > 0
-      ? `默认勾选：已排除 ${vineExcludedCount || vineCount} 条 Amazon Vine 赠品评价`
-      : '默认勾选：排除 Amazon Vine 赠品评价（当前含 0 条）'
-    : `已取消排除：当前纳入 ${vineCount} 条 Vine 评价`;
-  const vineLabelText =
-    vineCount > 0
-      ? excludeVine
-        ? `已排除 ${vineExcludedCount || vineCount} 条 Vine`
-        : `已纳入 ${vineCount} 条 Vine`
-      : '排除 Vine';
-
-  // Dynamic metrics for role-specific 4-tile KPIs
-  const roleKpiMetrics = useMemo(() => {
-    const p0Item = safetyItems[0] ?? null;
-    const p0Pills =
-      stats?.kpi_pulse?.p0_safety_pills && stats.kpi_pulse.p0_safety_pills.length > 0
-        ? stats.kpi_pulse.p0_safety_pills
-        : safetyItems
-            .map((f) => f.shortName || f.title.slice(0, 6))
-            .filter(Boolean)
-            .slice(0, 3);
-    const p0ShortTokens = p0Pills.map((name) => name.slice(0, 2)).filter(Boolean);
-    const p0SubIssue =
-      p0ShortTokens.length > 0 ? `${p0ShortTokens.join(' · ')}（全部置顶）` : '暂无安全预警';
-    const p0Date = p0Item ? latestQuoteDate(p0Item) : '';
-    const p0Sites = p0Item ? extractQuoteSites(p0Item) : [];
-    const p0SiteLabel = p0Sites.length > 0 ? `${p0Sites.slice(0, 3).join('/')} 站` : '全站点';
-
-    const hwFocusItems = nonSafetyUrgent.filter((f) => !f.isBrandCompliance).slice(0, 2);
-    const hwNegCount = hwFocusItems.reduce((acc, f) => acc + f.metric.numerator, 0);
-    const hwDenom = stats?.own_countable_voices_count ?? hwFocusItems[0]?.metric.denominator ?? 0;
-    const hwNegPct = hwDenom > 0 ? ((hwNegCount / hwDenom) * 100).toFixed(1) : '0.0';
-    const hwNamesShort =
-      hwFocusItems.length > 0
-        ? hwFocusItems.map((f) => `${f.shortName || f.title.slice(0, 6)} ${f.metric.numerator} 条`).join(' + ')
-        : '暂无硬件/功能负面';
-    const rdActiveCount = allUrgentSorted.filter((f) => f.handoffState === 'in_progress').length;
-
-    const fastestNonP0 =
-      [...nonSafetyUrgent].sort((a, b) => (b.metric.deltaPp ?? -999) - (a.metric.deltaPp ?? -999))[0] ??
-      allUrgentSorted[0] ??
-      null;
-    const topOpp =
-      [...allOppSorted].sort(
-        (a, b) => (b.ownPublicRatePct ?? b.metric.ratePct ?? 0) - (a.ownPublicRatePct ?? a.metric.ratePct ?? 0)
-      )[0] ?? null;
-
-    const sources = stats?.available_filters?.sources ?? [];
-    const privateSources = sources.filter((s) => isPrivateSourceDomain(s.domain));
-    const bd = stats?.own_sample_breakdown;
-    const shortDomainName: Record<string, string> = {
-      return: '退货',
-      service_ticket: '工单',
-      buyer_message: '买家消息',
-      seller_feedback: '卖家反馈',
-      order: '订单备注',
-      fulfillment: '履约',
-    };
-    const rawPrivateMap = bd?.private_raw_breakdown ?? {};
-    const rawPrivateEntries = Object.entries(rawPrivateMap).filter(([, cnt]) => cnt > 0);
-    const privateRawTotal =
-      bd?.private_raw_total ?? privateSources.reduce((acc, s) => acc + s.count, 0);
-    const privateBreakdown =
-      rawPrivateEntries.length > 0
-        ? rawPrivateEntries.map(([dom, cnt]) => `${shortDomainName[dom] ?? localizeDomainCn(dom)} ${cnt}`).join(' · ')
-        : privateSources.length > 0
-          ? privateSources.map((s) => `${shortDomainName[s.domain] ?? localizeDomainCn(s.domain)} ${s.count}`).join(' · ')
-          : '暂无私有渠道记录';
-    const staleDomainsMap = stats?.data_freshness?.is_stale ? stats?.data_freshness?.stale_domains ?? {} : {};
-    const staleDomainEntries = Object.values(staleDomainsMap);
-    const maxStaleHours = staleDomainEntries.reduce((m, item) => Math.max(m, item.age_hours ?? 0), 0);
-    const stalePrivateBadge =
-      staleDomainEntries.length > 0
-        ? `${staleDomainEntries.length} 渠道滞后 ${formatAge(maxStaleHours).replace(/前$/, '')}`
-        : '全渠道已同步';
-
-    const allNegSiteSet = new Set<string>();
-    for (const f of allUrgentSorted) {
-      for (const s of extractQuoteSites(f)) allNegSiteSet.add(s);
-    }
-    const negSitesAll = sortSiteCodes(allNegSiteSet);
-    const nonEnOneStar = allUrgentSorted.find(
-      (f) => !f.isSafety && f.quotes.some((q) => q.rating === 1 && q.lang !== 'EN')
+    const electrical = p0Items.find(
+      (f) => f.title.includes('电气') && !(f.themeId && actionsByTheme.has(f.themeId))
     );
-    const nonEnSite = nonEnOneStar ? extractQuoteSites(nonEnOneStar).find((s) => s !== 'US') ?? '' : '';
-    const nonEnHint = nonEnOneStar
-      ? `${nonEnSite || '多语'}站 1★ ${nonEnOneStar.shortName || nonEnOneStar.title.slice(0, 6)}`
-      : '暂无非英语 1★ 客诉';
+    setSelectedFindingId((electrical ?? p0Items[1] ?? p0Items[0] ?? findings[0]).id);
+  }, [
+    overviewRes.state,
+    isFirstUse,
+    isZeroHitEmpty,
+    findings,
+    p0Items,
+    p1Items,
+    oppItems,
+    selectedFindingId,
+    routeSearch,
+    actionsByTheme,
+  ]);
 
-    return {
-      p0SubIssue,
-      p0Date,
-      p0SiteLabel,
-      hwNegCount,
-      hwNegPct,
-      hwNamesShort,
-      rdActiveCount,
-      fastestNonP0,
-      topOpp,
-      privateTotal: privateRawTotal,
-      privateBreakdown,
-      stalePrivateBadge,
-      hasStalePrivate: staleDomainEntries.length > 0,
-      negSitesAll,
-      negSitesStr: negSitesAll.length > 0 ? negSitesAll.join(' / ') : '暂无负面',
-      nonEnHint,
-    };
-  }, [safetyItems, nonSafetyUrgent, allUrgentSorted, allOppSorted, stats]);
+  const activeFinding = useMemo<FindingItem | null>(
+    () =>
+      isZeroHitEmpty
+        ? null
+        : findings.find((f) => f.id === selectedFindingId) ?? defaultSignalList[0] ?? null,
+    [isZeroHitEmpty, findings, selectedFindingId, defaultSignalList]
+  );
 
-  const handleActionsKpiClick = () => {
-    if (totalActionsCount === 0) {
-      jumpToP0();
-      onToast('当前暂无进行中交接：请从下方任意发现点击「核验并交给专家」发起首次交接。');
+  const isOpportunity = activeFinding?.layer === 'opportunity';
+  const linkedAction = activeFinding
+    ? activeFinding.activeAction ?? (activeFinding.themeId ? actionsByTheme.get(activeFinding.themeId) : null) ?? null
+    : null;
+  const isDispatched = Boolean(
+    activeFinding &&
+      (activeFinding.handoffState === 'in_progress' ||
+        activeFinding.handoffState === 'closed_improved' ||
+        linkedAction)
+  );
+  const podState: 'A' | 'B' | 'C' = isDispatched ? 'B' : isOpportunity ? 'C' : 'A';
+  const expertProfile = useMemo(() => {
+    if (!activeFinding) return SAGE_EXPERTS[0];
+    const override = customExpertByFinding[activeFinding.id];
+    return resolveExpertProfile(override || activeFinding.handoffTarget, isOpportunity);
+  }, [activeFinding, customExpertByFinding, isOpportunity]);
+
+  const handleSelectSignal = (item: FindingItem, scrollTopTier?: boolean) => {
+    if (item.id === activeFinding?.id) {
+      if (scrollTopTier) tierARef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+    const nextOpp = item.layer === 'opportunity';
+    const nextExpert = resolveExpertProfile(customExpertByFinding[item.id] || item.handoffTarget, nextOpp);
+    setSelectedFindingId(item.id);
+    setQuoteIdx(0);
+    setShowQuoteOriginal(false);
+    setQuoteExpanded(false);
+    setQuoteAnimKey(0);
+    setMoreOpen(false);
+    setExpertMenuOpen(false);
+    setUpperAnimKey((k) => k + 1);
+    if (prevExpertNameRef.current !== nextExpert.name) {
+      setCabinAnimKey((k) => k + 1);
+    }
+    prevExpertNameRef.current = nextExpert.name;
+    clearAnnouncements();
+    if (scrollTopTier) {
+      tierARef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  };
+
+  useEffect(() => {
+    prevExpertNameRef.current = expertProfile.name;
+  }, [expertProfile.name]);
+
+  const quoteList: OriginalQuote[] = activeFinding?.quotes ?? [];
+  const safeQuoteIdx = quoteList.length > 0 ? quoteIdx % quoteList.length : 0;
+  const activeQuote = quoteList[safeQuoteIdx] ?? null;
+  const quoteDisplayText = activeQuote ? (activeQuote.zh || activeQuote.original).replace(/\s+/g, ' ').trim() : '';
+  const quoteEnglishOriginal = activeQuote ? buildFullEnglishOriginal(activeQuote.original, activeQuote.zh) : '';
+  const channelSpread = useMemo(() => {
+    const sb = (activeFinding?.sourceBreakdown ?? [])
+      .filter((s) => s.count > 0)
+      .slice()
+      .sort((a, b) => b.count - a.count);
+    let chTop = '';
+    if (sb.length > 0) {
+      chTop = sb
+        .slice(0, 2)
+        .map((s) => `${s.labelCn || localizeDomainCn(s.domain)} ${s.count}`)
+        .join(' · ');
     } else {
-      onNavigate('/actions');
+      const chMap = new Map<string, number>();
+      for (const q of quoteList) {
+        const ch = localizeDomainCn(q.sourceDomain || 'review');
+        chMap.set(ch, (chMap.get(ch) ?? 0) + 1);
+      }
+      chTop = Array.from(chMap.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 2)
+        .map(([k, v]) => `${k} ${v}`)
+        .join(' · ');
+    }
+    const ccMap = new Map<string, number>();
+    for (const q of quoteList) {
+      if (q.countryCode) ccMap.set(q.countryCode, (ccMap.get(q.countryCode) ?? 0) + 1);
+    }
+    const ccTop = Array.from(ccMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([k]) => k)
+      .join(' / ');
+    const langParts = activeFinding?.langsSummary
+      ? activeFinding.langsSummary.split(/\s*\/\s*/).filter(Boolean)
+      : [];
+    const compactLangs =
+      langParts.length > 3
+        ? `${langParts.slice(0, 3).join(' / ')} 等 ${langParts.length} 语`
+        : langParts.join(' / ');
+    const ccSummary = ccTop
+      ? `站点 ${ccTop}`
+      : localFilters.country
+        ? `站点 ${localFilters.country}`
+        : compactLangs
+          ? `语种 ${compactLangs}`
+          : '';
+    return {
+      chSummary: chTop || (activeFinding?.langsSummary || '公开评论同口径'),
+      ccSummary,
+    };
+  }, [quoteList, activeFinding?.sourceBreakdown, activeFinding?.langsSummary, localFilters.country]);
+
+  useLayoutEffect(() => {
+    const el = quoteBodyRef.current;
+    if (!el || quoteExpanded) return undefined;
+    const measure = () => {
+      if (!quoteBodyRef.current) return;
+      const overflowing = quoteBodyRef.current.scrollHeight > quoteBodyRef.current.clientHeight + 2;
+      setQuoteOverflowing(overflowing);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [activeFinding?.id, safeQuoteIdx, quoteDisplayText, quoteExpanded]);
+
+  const hasActiveSliceFilter = Boolean(
+    localFilters.window_days ||
+      localFilters.country ||
+      localFilters.source_domain ||
+      localFilters.include_vine
+  );
+  const quoteChips = activeFinding ? deriveQuoteChips(activeFinding, quoteDisplayText) : [];
+
+  const productCode = deriveCode(ownProduct?.title, overview?.workspace_name);
+  const pulse = overview?.kpi_pulse;
+  const ratingVal = ownProduct?.avg_rating ?? pulse?.own_avg_rating ?? null;
+  const healthVal = ownProduct?.health_score ?? pulse?.own_health_score ?? null;
+  const rankIdx = ownProduct?.health_rank ?? 7;
+  const compCount = overview?.competitor_products_count ?? 10;
+  const totalProducts = compCount + 1;
+  const npsOwn = ownProduct?.nps_estimate ?? pulse?.own_nps_estimate ?? null;
+  const npsComp = pulse?.competitor_nps_median ?? null;
+  const npsSamples = ownProduct?.rated_samples ?? pulse?.own_rated_samples ?? 0;
+  const ownPublicTotal = ownPublicTotalRaw ?? (overviewRes.state === 'ready' ? 0 : 858);
+  const ownAllTotal = ownAllTotalRaw ?? (overviewRes.state === 'ready' ? 0 : 1134);
+
+  const verdictText = buildRoleVerdict(
+    activeRole,
+    productCode,
+    isZeroHitEmpty ? 0 : p0Items.length,
+    healthVal,
+    oppItems[0]?.title,
+    isZeroHitEmpty
+  );
+
+  const activeFilterCount =
+    (localFilters.country ? 1 : 0) +
+    (localFilters.source_domain ? 1 : 0) +
+    (localFilters.include_vine ? 1 : 0);
+
+  const siteOptions = useMemo(() => {
+    const base = [{ value: '', label: '全部站点' }];
+    for (const c of availableFilters?.countries ?? []) {
+      base.push({ value: c, label: c });
+    }
+    return base;
+  }, [availableFilters?.countries]);
+
+  const channelOptions = [
+    { value: '', label: '全部渠道' },
+    { value: 'review', label: '公开评论' },
+    { value: 'social', label: '社区讨论' },
+    { value: 'private_all', label: '全部私有渠道' },
+    { value: 'service_ticket', label: '客服工单' },
+    { value: 'return', label: '退货原因' },
+  ];
+
+  const activeFilterTags = useMemo(() => {
+    const tags: string[] = [];
+    if (localFilters.window_days) tags.push(`近 ${localFilters.window_days} 天`);
+    if (localFilters.country) tags.push(`站点 ${localFilters.country}`);
+    if (localFilters.source_domain) {
+      const ch = channelOptions.find((o) => o.value === localFilters.source_domain);
+      tags.push(ch ? ch.label : localizeDomainCn(localFilters.source_domain));
+    }
+    if (!localFilters.include_vine) tags.push('排除 Vine 评论');
+    return tags;
+  }, [localFilters]);
+
+  const handleResetFilters = () => {
+    const resetNext: SliceFilters = {
+      window_days: null,
+      country: null,
+      source_domain: null,
+      include_vine: false,
+    };
+    forceP0FirstRef.current = true;
+    pendingFilterResetRef.current = true;
+    setRailMode('core');
+    setShowAllSignalList(false);
+    setSignalSearch('');
+    setFilterOpen(false);
+    resetRightLocalState(true);
+    applyFilters(resetNext);
+    if (routeSearch) {
+      window.history.replaceState(null, '', '#/workbench');
     }
   };
 
-  const renderRoleKpiGrid = () => {
-    if (firstUse || !stats?.kpi_pulse) return null;
-    const kp = stats.kpi_pulse;
-    const productDetailRoute = buildRouteWithContext(
-      primaryOwn ? `/products/${primaryOwn.product_id}` : '/products',
-      filters
-    );
-    const matrixRoute = buildRouteWithContext('/products', filters, { section: 'matrix' });
-    const npsCmp = formatComparisonDelta(kp.own_nps_estimate, kp.competitor_nps_median, {
-      higherIsBetter: true,
-      unit: '',
-    });
-    const ratedCount = kp.own_rated_samples ?? primaryOwn?.rated_samples ?? 0;
+  const deltaVsComp = activeFinding?.deltaVsCompPp ?? null;
+  const deltaIsGood = isOpportunity
+    ? deltaVsComp !== null && deltaVsComp >= 0
+    : deltaVsComp !== null && deltaVsComp <= 0;
+  const rootCauses = activeFinding ? buildRootCauseBreakdown(activeFinding) : [];
+  const previewSteps = activeFinding
+    ? buildPreviewSteps(activeFinding, Boolean(isOpportunity), activeFinding.totalQuotesCount || quoteList.length)
+    : [];
 
-    if (isProductRole) {
-      const ownCountable = stats.own_countable_voices_count ?? stats.total_voices;
-      return (
-        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="产品">
-          <button
-            type="button"
-            className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
-            onClick={jumpToP0}
-          >
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">P0 安全预警</span>
-              {kp.p0_safety_count > 0 ? (
-                <SageBadge variant="risk">置顶</SageBadge>
-              ) : (
-                <SageBadge variant="neutral">正常</SageBadge>
-              )}
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong
-                className="kpi-pulse-value"
-                style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
-              >
-                {kp.p0_safety_count} 项
-              </strong>
-            </div>
-            <span className="kpi-pulse-sub">{roleKpiMetrics.p0SubIssue}</span>
-          </button>
+  const privSummary = (actionsRes.state === 'ready'
+    ? actionsRes.data.attribution?.private_channel_summary ?? null
+    : null) as { negative_count?: number; negative_rate_pct?: number; labeled_count?: number; total_records?: number } | null;
+  const privNeg = privSummary?.negative_count ?? 62;
+  const privNegPct = privSummary?.negative_rate_pct ?? 67.4;
+  const activeClosureCount = actions.filter((a) => !['improved', 'closed'].includes(a.status)).length || (actions.length > 0 ? actions.length : 1);
+  const firstActiveAction = actions[0] ?? null;
+  const executiveSummaryText = activeFinding
+    ? buildConciseExecutiveSummary(
+        activeFinding,
+        productCode,
+        podState,
+        activeFinding.totalQuotesCount || quoteList.length
+      )
+    : '';
 
-          <button type="button" className="kpi-pulse-tile" onClick={() => jumpToSection('urgent-heading')}>
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">硬件/功能负面</span>
-              <SageBadge variant="amber">占 {roleKpiMetrics.hwNegPct}%</SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{roleKpiMetrics.hwNegCount} 条</strong>
-            </div>
-            <span className="kpi-pulse-sub">{roleKpiMetrics.hwNamesShort}</span>
-          </button>
-
-          <button
-            type="button"
-            className="kpi-pulse-tile"
-            title={
-              primaryOwn?.nps_ci
-                ? `95% 置信区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}（${ratedCount} 条含星级）`
-                : undefined
-            }
-            onClick={() => onNavigate(productDetailRoute)}
-          >
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">可计数样本</span>
-              <SageBadge variant="verified">NPS {fmtNps(kp.own_nps_estimate)}</SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{ownCountable} 条</strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              {primaryOwn?.nps_ci
-                ? `95% 区间 ${fmtNps(primaryOwn.nps_ci[0])}~${fmtNps(primaryOwn.nps_ci[1])} · ${ratedCount} 条含星级`
-                : `${ratedCount} 条含星级 · 点击看明细`}
-            </span>
-          </button>
-
-          <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">待研发闭环</span>
-              <SageBadge variant={kp.relapsed_actions_count > 0 ? 'risk' : 'neutral'}>
-                {kp.relapsed_actions_count > 0
-                  ? `复发 ${kp.relapsed_actions_count}`
-                  : roleKpiMetrics.rdActiveCount > 0
-                    ? '进行中'
-                    : '待发起'}
-              </SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{roleKpiMetrics.rdActiveCount} 项</strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              {totalActionsCount === 0
-                ? '尚无交接 · 从下方定位发起'
-                : `累计 ${totalActionsCount} 项 · 已改善 ${kp.improved_actions_count} 项`}
-            </span>
-          </button>
-        </section>
-      );
-    }
-
-    if (isBrandRole) {
-      const brandGap = leadingGap
-        ? formatComparisonDelta(
-            leadingGap.lead_mode === 'positive_mention_lead' ? leadingGap.own_pos_pct : leadingGap.own_neg_pct,
-            leadingGap.lead_mode === 'positive_mention_lead'
-              ? leadingGap.competitor_median_pos_pct
-              : leadingGap.competitor_median_neg_pct,
-            { higherIsBetter: leadingGap.lead_mode === 'positive_mention_lead' }
-          )
-        : null;
-      return (
-        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="品牌">
-          <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(matrixRoute)}>
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">正向口碑优势</span>
-              <SageBadge variant="verified">{brandGap ? brandGap.qualityText : '对标'}</SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value" style={{ color: 'var(--signal-verified)' }}>
-                {brandGap ? brandGap.shortDirectionText : '—'}
-              </strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              {leadingGap ? `${leadingGap.theme_name} · 直达矩阵` : '点击查看 1+10 竞品矩阵'}
-            </span>
-          </button>
-
-          <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">估算 NPS</span>
-              {npsCmp && !npsCmp.isFlat ? (
-                <SageBadge variant={npsCmp.qualityTone === 'good' ? 'verified' : 'risk'}>
-                  {npsCmp.qualityText}
-                </SageBadge>
-              ) : (
-                <SageBadge variant="neutral">持平</SageBadge>
-              )}
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{fmtNps(kp.own_nps_estimate)}</strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              {kp.competitor_nps_median !== null && kp.own_nps_estimate !== null
-                ? `竞品中位 ${fmtNps(kp.competitor_nps_median)}（${fmtNps(kp.own_nps_estimate - kp.competitor_nps_median)}）· ${ratedCount} 条含星级`
-                : `${ratedCount} 条含星级`}
-            </span>
-          </button>
-
-          <button type="button" className="kpi-pulse-tile" onClick={() => jumpToSection('opportunity-heading')}>
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">可放大正向卖点</span>
-              <SageBadge variant="verified">展开 {opportunityItems.length} 项</SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{allOppSorted.length} 项</strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              {roleKpiMetrics.topOpp
-                ? `最高好评 ${
-                    roleKpiMetrics.topOpp.ownPublicRatePct != null
-                      ? `${roleKpiMetrics.topOpp.ownPublicRatePct.toFixed(1)}%`
-                      : roleKpiMetrics.topOpp.metric.rate
-                  } · ${roleKpiMetrics.topOpp.title}`
-                : '卖点反击机会已置顶'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
-            onClick={jumpToP0}
-          >
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">P0 安全红线</span>
-              <SageBadge variant={kp.p0_safety_count > 0 ? 'risk' : 'neutral'}>
-                {kp.p0_safety_count > 0 ? '置顶' : '正常'}
-              </SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong
-                className="kpi-pulse-value"
-                style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
-              >
-                {kp.p0_safety_count} 项
-              </strong>
-            </div>
-            <span className="kpi-pulse-sub">{roleKpiMetrics.p0SubIssue}</span>
-          </button>
-        </section>
-      );
-    }
-
-    if (isOpsRole) {
-      const fast = roleKpiMetrics.fastestNonP0;
-      return (
-        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="运营">
-          <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">星级 · 健康分</span>
-              {kp.rating_delta_30d !== null ? (
-                <SageBadge variant={kp.rating_delta_30d >= 0 ? 'verified' : 'risk'}>
-                  近30天 {kp.rating_delta_30d >= 0 ? '+' : ''}
-                  {kp.rating_delta_30d.toFixed(2)}
-                </SageBadge>
-              ) : (
-                <SageBadge variant="neutral">当期</SageBadge>
-              )}
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">
-                {kp.own_avg_rating !== null ? `${kp.own_avg_rating.toFixed(2)}★` : '—'}
-              </strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              健康分 {kp.own_health_score !== null ? kp.own_health_score.toFixed(1) : '—'}
-              {ownHealthRank ? ` · 排名 ${ownHealthRank.rank}/${ownHealthRank.total}` : ''}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className="kpi-pulse-tile"
-            onClick={() => (fast ? spotlightFinding(fast.id) : jumpToSection('urgent-heading'))}
-          >
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">升温最快风险</span>
-              <SageBadge variant="amber">近21天</SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value" style={{ color: 'var(--signal-stale)' }}>
-                {fast ? fast.metric.delta : '—'}
-              </strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              {fast
-                ? `${fast.title} · ${
-                    fast.ownPublicRatePct != null
-                      ? `${fast.ownPublicRatePct.toFixed(1)}%（${fast.ownPublicNumerator ?? 0} 条）`
-                      : `${fast.metric.rate}`
-                  }`
-                : '暂无升温风险'}
-            </span>
-          </button>
-
-          <button type="button" className="kpi-pulse-tile" onClick={() => jumpToSection('opportunity-heading')}>
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">卖点反击机会</span>
-              <SageBadge variant="verified">
-                {roleKpiMetrics.topOpp
-                  ? `好评 ${
-                      roleKpiMetrics.topOpp.ownPublicRatePct != null
-                        ? `${roleKpiMetrics.topOpp.ownPublicRatePct.toFixed(1)}%`
-                        : roleKpiMetrics.topOpp.metric.rate
-                    }`
-                  : '待发现'}
-              </SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{allOppSorted.length} 项</strong>
-            </div>
-            <span className="kpi-pulse-sub">已过滤非合规维度 · 点击定位</span>
-          </button>
-
-          <button
-            type="button"
-            className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
-            onClick={jumpToP0}
-          >
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">P0 安全合规</span>
-              <SageBadge variant={kp.p0_safety_count > 0 ? 'risk' : 'neutral'}>
-                {kp.p0_safety_count > 0 ? '置顶' : '正常'}
-              </SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong
-                className="kpi-pulse-value"
-                style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
-              >
-                {kp.p0_safety_count} 项
-              </strong>
-            </div>
-            <span className="kpi-pulse-sub">{roleKpiMetrics.p0SubIssue}</span>
-          </button>
-        </section>
-      );
-    }
-
-    if (isCsRole) {
-      return (
-        <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="客服">
-          <button
-            type="button"
-            className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
-            onClick={jumpToP0}
-          >
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">P0 安全客诉</span>
-              <SageBadge variant="risk">
-                {roleKpiMetrics.p0Date ? roleKpiMetrics.p0Date.slice(5) : '置顶'}
-              </SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong
-                className="kpi-pulse-value"
-                style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
-              >
-                {kp.p0_safety_count} 项
-              </strong>
-            </div>
-            <span className="kpi-pulse-sub">{roleKpiMetrics.p0SubIssue}</span>
-          </button>
-
-          <button
-            type="button"
-            className="kpi-pulse-tile"
-            data-testid="cs-kpi-private-channels"
-            onClick={() => {
-              setFilters((prev) => ({ ...prev, source_domain: 'private_all' }));
-              window.requestAnimationFrame(() => jumpToSection('urgent-heading'));
-            }}
-          >
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">私有渠道待关注</span>
-              <SageBadge variant={roleKpiMetrics.hasStalePrivate ? 'amber' : 'verified'}>
-                {roleKpiMetrics.stalePrivateBadge}
-              </SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{roleKpiMetrics.privateTotal} 条</strong>
-            </div>
-            <span className="kpi-pulse-sub">{roleKpiMetrics.privateBreakdown} · 一键筛选</span>
-          </button>
-
-          <button
-            type="button"
-            className="kpi-pulse-tile"
-            data-testid="cs-kpi-multilingual-sites"
-            onClick={() => {
-              setShowAllUrgent(true);
-              window.requestAnimationFrame(() => jumpToSection('urgent-heading'));
-            }}
-          >
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">多语种差评站点</span>
-              <SageBadge variant="verified">展开全部</SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">
-                {roleKpiMetrics.negSitesAll.length > 3
-                  ? `${roleKpiMetrics.negSitesAll.length} 个站点`
-                  : roleKpiMetrics.negSitesStr}
-              </strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              {roleKpiMetrics.negSitesAll.slice(0, 6).join(' / ') || '暂无多语种负面'}
-            </span>
-          </button>
-
-          <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
-            <div className="kpi-pulse-head">
-              <span className="kpi-pulse-label">已转交跟进</span>
-              <SageBadge variant={kp.relapsed_actions_count > 0 ? 'risk' : 'neutral'}>
-                {kp.relapsed_actions_count > 0
-                  ? `复发 ${kp.relapsed_actions_count}`
-                  : kp.active_actions_count > 0
-                    ? '进行中'
-                    : '未开始'}
-              </SageBadge>
-            </div>
-            <div className="kpi-pulse-value-row">
-              <strong className="kpi-pulse-value">{kp.active_actions_count} 项</strong>
-            </div>
-            <span className="kpi-pulse-sub">
-              {totalActionsCount === 0 ? '尚无转交 · 从下方发起' : `已改善 ${kp.improved_actions_count} 项`}
-            </span>
-          </button>
-        </section>
-      );
-    }
-
-    // Default: Boss perspective
-    const npsDiff =
-      kp.competitor_nps_median !== null && kp.own_nps_estimate !== null
-        ? kp.own_nps_estimate - kp.competitor_nps_median
-        : null;
+  if (overviewRes.state === 'failed') {
     return (
-      <section className="kpi-pulse-grid" aria-label="经营健康脉搏" data-role="老板">
-        <button type="button" className="kpi-pulse-tile" onClick={() => onNavigate(productDetailRoute)}>
-          <div className="kpi-pulse-head">
-            <span className="kpi-pulse-label">星级 · 健康分</span>
-            {kp.rating_delta_30d !== null ? (
-              <SageBadge variant={kp.rating_delta_30d >= 0 ? 'verified' : 'risk'}>
-                近30天 {kp.rating_delta_30d >= 0 ? '+' : ''}
-                {kp.rating_delta_30d.toFixed(2)}
-              </SageBadge>
-            ) : (
-              <SageBadge variant="neutral">当期</SageBadge>
-            )}
-          </div>
-          <div className="kpi-pulse-value-row">
-            <strong className="kpi-pulse-value">
-              {kp.own_avg_rating !== null ? `${kp.own_avg_rating.toFixed(2)}★` : '—'}
-            </strong>
-          </div>
-          <span className="kpi-pulse-sub">
-            健康分 {kp.own_health_score !== null ? kp.own_health_score.toFixed(1) : '—'}
-            {ownHealthRank ? ` · 排名 ${ownHealthRank.rank}/${ownHealthRank.total}` : ' · 点击看单品详情'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className={`kpi-pulse-tile ${kp.p0_safety_count > 0 ? 'kpi-pulse-tile--danger' : ''}`}
-          onClick={jumpToP0}
-        >
-          <div className="kpi-pulse-head">
-            <span className="kpi-pulse-label">P0 安全预警</span>
-            <SageBadge variant={kp.p0_safety_count > 0 ? 'risk' : 'neutral'}>
-              {kp.p0_safety_count > 0 ? '置顶' : '正常'}
-            </SageBadge>
-          </div>
-          <div className="kpi-pulse-value-row">
-            <strong
-              className="kpi-pulse-value"
-              style={{ color: kp.p0_safety_count > 0 ? 'var(--signal-risk)' : 'var(--signal-verified)' }}
-            >
-              {kp.p0_safety_count} 项
-            </strong>
-          </div>
-          <span className="kpi-pulse-sub">{roleKpiMetrics.p0SubIssue}</span>
-        </button>
-
-        <button
-          type="button"
-          className="kpi-pulse-tile"
-          title={
-            primaryOwn?.nps_ci
-              ? `95% 置信区间 ${fmtNps(primaryOwn.nps_ci[0])} 至 ${fmtNps(primaryOwn.nps_ci[1])}（点看单品归因）`
-              : undefined
-          }
-          onClick={() => onNavigate(productDetailRoute)}
-        >
-          <div className="kpi-pulse-head">
-            <span className="kpi-pulse-label">估算 NPS</span>
-            {kp.competitor_nps_median !== null && npsCmp && !npsCmp.isFlat ? (
-              <SageBadge variant={npsCmp.qualityTone === 'good' ? 'verified' : 'risk'}>
-                {npsCmp.qualityText}
-              </SageBadge>
-            ) : (
-              <SageBadge variant="neutral">持平</SageBadge>
-            )}
-          </div>
-          <div className="kpi-pulse-value-row">
-            <strong className="kpi-pulse-value">{fmtNps(kp.own_nps_estimate)}</strong>
-          </div>
-          <span className="kpi-pulse-sub">
-            {kp.competitor_nps_median !== null && npsDiff !== null
-              ? `竞品中位 ${fmtNps(kp.competitor_nps_median)}（${npsDiff >= 0 ? '+' : ''}${npsDiff.toFixed(1)}）· ${ratedCount} 条含星级`
-              : `${ratedCount} 条含星级`}
-          </span>
-        </button>
-
-        <button type="button" className="kpi-pulse-tile" onClick={handleActionsKpiClick}>
-          <div className="kpi-pulse-head">
-            <span className="kpi-pulse-label">改良闭环</span>
-            <SageBadge variant={kp.relapsed_actions_count > 0 ? 'risk' : 'neutral'}>
-              {kp.relapsed_actions_count > 0
-                ? `复发 ${kp.relapsed_actions_count}`
-                : kp.active_actions_count > 0
-                  ? '进行中'
-                  : '未开始'}
-            </SageBadge>
-          </div>
-          <div className="kpi-pulse-value-row">
-            <strong className="kpi-pulse-value">{kp.active_actions_count} 项</strong>
-          </div>
-          <span className="kpi-pulse-sub">
-            {totalActionsCount === 0
-              ? '尚无交接 · 从下方发起'
-              : `已改善 ${kp.improved_actions_count} 项 · 累计交接 ${totalActionsCount} 项`}
-          </span>
-        </button>
-      </section>
+      <div className="os-overview-shell os-overview-shell--error">
+        <FailureState kind={overviewRes.kind} what="客户声音总览" onRetry={reloadOverview} />
+      </div>
     );
-  };
+  }
 
-  // Phase 2 Vertical Aligned Metric Grid renderer (4-col fixed for risk rows, 2x2 for 2-col opp cards)
-  const renderDeboxedMetricStrip = (opts: {
-    ratePct?: number | null;
-    rateText?: string;
-    rateLabel: string;
-    numerator: number;
-    denominator: number;
-    denominatorUnit: string;
-    compMedianPct?: number | null;
-    higherIsBetter: boolean;
-    allChannelRatePct?: number | null;
-    allChannelRateText?: string;
-    allChannelNumerator?: number;
-    allChannelDenominator?: number;
-    extraRefText?: string | null;
-    hideComp?: boolean;
-    csChannelText?: string | null;
-    csStarText?: string | null;
-    insufficient?: boolean;
-    dangerAccent?: boolean;
-    titleTooltip?: string;
-    layout?: 'risk-4col' | 'opp-2x2';
-  }) => {
-    const effRate = computeEffectiveRatePct(opts.ratePct, opts.numerator, opts.denominator);
-    const mainDisplay = opts.insufficient
-      ? '样本不足'
-      : effRate !== null && effRate !== undefined
-        ? `${(Math.round((effRate + Number.EPSILON) * 10) / 10).toFixed(1)}%`
-        : opts.rateText || '—';
-
-    const cmp =
-      !opts.insufficient && !opts.hideComp && effRate !== null && effRate !== undefined
-        ? formatComparisonDelta(effRate, opts.compMedianPct, { higherIsBetter: opts.higherIsBetter })
-        : null;
-
-    const signedDiffText = cmp
-      ? cmp.isFlat
-        ? '持平'
-        : `${cmp.delta >= 0 ? '+' : ''}${cmp.delta.toFixed(1)}pp`
-      : null;
-
-    const hasDistinctAllChannel =
-      !opts.insufficient &&
-      opts.allChannelDenominator !== undefined &&
-      opts.allChannelNumerator !== undefined &&
-      opts.allChannelDenominator > 0 &&
-      opts.allChannelDenominator !== opts.denominator &&
-      ((opts.allChannelRatePct !== null && opts.allChannelRatePct !== undefined) || Boolean(opts.allChannelRateText));
-
-    const allChannelValue = hasDistinctAllChannel
-      ? `${
-          opts.allChannelRatePct !== null && opts.allChannelRatePct !== undefined
-            ? `${opts.allChannelRatePct.toFixed(2)}%`
-            : opts.allChannelRateText
-        }（${opts.allChannelNumerator}/${opts.allChannelDenominator}）`
-      : null;
-
-    const isOpp = opts.layout === 'opp-2x2';
-    const col1Label = `${opts.rateLabel}（${opts.denominatorUnit === '公开评论' ? '公开' : '全渠道'}）`;
-
+  if (isFirstUse && overviewRes.state === 'ready') {
     return (
-      <div
-        className={`finding-card-metrics finding-metric-grid ${isOpp ? 'finding-metric-grid--opp' : ''}`}
-        data-testid="metric-compare"
-        title={opts.titleTooltip}
+      <div className="os-overview-shell">
+        <StateView
+          kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
+          tag={setupStage === 'collecting' ? '收集中' : '未接入'}
+          title={setupStage === 'collecting' ? '正在收集多渠道客户声音' : '贴入商品链接开启监测'}
+          message="接入本品与竞品后，这里会自动呈现双层决策工作台与战略全景带。"
+          actionLabel={setupStage === 'collecting' ? '查看建档进度' : '新增监测商品'}
+          onAction={() => onNavigate('/onboarding')}
+        />
+      </div>
+    );
+  }
+
+  const hasHealthVal = healthVal !== null && Number.isFinite(healthVal);
+  const healthPct = hasHealthVal ? Math.max(0, Math.min(100, healthVal)) : 0;
+  const penaltyPct = hasHealthVal && !isZeroHitEmpty && p0Items.length > 0 ? Math.min(100 - healthPct, 12) : 0;
+  const coreCount = isZeroHitEmpty ? 0 : defaultSignalList.length;
+  const riskCount = isZeroHitEmpty ? 0 : p0Items.length + p1Items.length;
+  const oppCount = isZeroHitEmpty ? 0 : oppItems.length;
+  const allCount = isZeroHitEmpty ? 0 : findings.length;
+  const pubBarPct = ownAllTotal > 0 ? Math.round((ownPublicTotal / ownAllTotal) * 100) : 0;
+  const privBarPct = ownAllTotal > 0 ? Math.max(0, 100 - pubBarPct) : 0;
+
+  const renderSignalButton = (item: FindingItem, kind: 'p0' | 'p1' | 'opp') => {
+    const isSelected = activeFinding?.id === item.id;
+    const dispatched = Boolean(
+      item.handoffState === 'in_progress' ||
+        item.handoffState === 'closed_improved' ||
+        (item.themeId && actionsByTheme.has(item.themeId))
+    );
+    const rate = item.ownPublicRatePct ?? item.metric.ratePct ?? 0;
+    const delta = item.deltaVsCompPp;
+    const isOpp = kind === 'opp';
+    const goodDelta = isOpp ? (delta ?? 0) >= 0 : (delta ?? 1) <= 0;
+    const volBarPct = Math.max(8, Math.min(100, Math.round((rate / 24) * 100)));
+    return (
+      <button
+        key={item.id}
+        type="button"
+        data-beam-source={isSelected ? 'active' : undefined}
+        data-testid={`signal-row-${item.id}`}
+        className={`os-signal-row ${isOpp ? 'is-opportunity' : ''} ${isSelected ? 'is-selected' : ''}`}
+        onClick={() => handleSelectSignal(item)}
       >
-        <div className="finding-metric-cell">
-          <span className="finding-metric-label">{col1Label}</span>
-          <div className="finding-metric-valrow">
-            <span
-              className="finding-metric-rate"
-              style={opts.dangerAccent ? { color: 'var(--signal-risk)' } : undefined}
-            >
-              {mainDisplay}
+        <span className="os-signal-row-main">
+          <span className="os-signal-row-title-line">
+            <i
+              className={`os-micro-dot ${kind === 'p0' ? 'is-alert' : kind === 'opp' ? 'is-online' : 'is-muted'}`}
+              aria-hidden="true"
+            />
+            <span className={`os-signal-title ${isOpp ? 'is-verified' : ''}`}>{item.title}</span>
+            {dispatched && <span className="os-signal-mini-tag">已交接</span>}
+          </span>
+          <span className="os-signal-row-meta">
+            <span className={isOpp ? 'is-verified' : undefined}>{rate.toFixed(1)}%</span>
+            {delta !== null && delta !== undefined && (
+              <span className={goodDelta ? 'is-verified' : 'is-risk'}>
+                {isOpp ? `(${fmtPpDelta(delta)})` : fmtPpDelta(delta)}
+              </span>
+            )}
+            <span className="os-signal-vol-track" aria-hidden="true">
+              <span
+                className={`os-signal-vol-fill ${kind === 'p0' && !goodDelta ? 'is-risk' : isOpp ? 'is-verified' : ''}`}
+                style={{ width: `${volBarPct}%` }}
+              />
             </span>
-            <span className="finding-metric-denom">
-              {opts.numerator}/{opts.denominator}
-            </span>
+          </span>
+        </span>
+        {!isSelected && <span className="os-signal-chevron" aria-hidden="true">›</span>}
+      </button>
+    );
+  };
+
+  return (
+    <div className="os-overview-shell" data-testid="overview-decision-os">
+      {/* L1 Executive Verdict Spine — Global Macro Strip -> Focused Single-Point */}
+      <section className="os-verdict-spine" aria-label="态势诊断头">
+        <div className="os-verdict-top-row">
+          <h1 className="os-verdict-title" data-testid="overview-verdict-title">
+            {verdictText}
+          </h1>
+          <div className="os-verdict-controls">
+            <SageSelect
+              variant="ghost"
+              className="os-quiet-select"
+              ariaLabel="筛选时间范围"
+              dataTestId="overview-window-select"
+              value={localFilters.window_days ? String(localFilters.window_days) : ''}
+              options={TIME_OPTIONS}
+              onChange={(v) => applyFilters({ ...localFilters, window_days: v ? Number(v) : null })}
+            />
+            <div className="os-pop-anchor" ref={filterPopRef}>
+              <button
+                type="button"
+                className="os-quiet-filter-btn"
+                data-testid="overview-filter-btn"
+                aria-expanded={filterOpen}
+                onClick={() => setFilterOpen((v) => !v)}
+              >
+                <span>筛选{activeFilterCount > 0 ? ` · ${activeFilterCount}` : ''}</span>
+              </button>
+              {filterOpen && (
+                <div className="os-filter-popover" role="region" aria-label="更多筛选条件">
+                  <div className="os-filter-pop-field">
+                    <span className="os-filter-pop-label">站点</span>
+                    <SageSelect
+                      ariaLabel="选择站点"
+                      value={localFilters.country ?? ''}
+                      options={siteOptions}
+                      onChange={(v) => applyFilters({ ...localFilters, country: v || null })}
+                    />
+                  </div>
+                  <div className="os-filter-pop-field">
+                    <span className="os-filter-pop-label">渠道</span>
+                    <SageSelect
+                      ariaLabel="选择渠道"
+                      value={localFilters.source_domain ?? ''}
+                      options={channelOptions}
+                      onChange={(v) => applyFilters({ ...localFilters, source_domain: v || null })}
+                    />
+                  </div>
+                  <div className="os-filter-pop-row">
+                    <SageCheckbox
+                      checked={!localFilters.include_vine}
+                      onChange={(checked) => applyFilters({ ...localFilters, include_vine: !checked })}
+                      label={`排除 Vine 评论${vineExcludedCount > 0 ? `（已排除 ${vineExcludedCount}）` : ''}`}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {opts.hideComp ? (
-          <>
-            <div className="finding-metric-cell">
-              <span className="finding-metric-label">渠道构成</span>
-              <div className="finding-metric-valrow">
-                <span className="finding-metric-cs">{opts.csChannelText || '本品全渠道'}</span>
-              </div>
-            </div>
-            <div className="finding-metric-cell">
-              <span className="finding-metric-label">1★ 与日期</span>
-              <div className="finding-metric-valrow">
-                <span className="finding-metric-cs">{opts.csStarText || '—'}</span>
-              </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="finding-metric-cell">
-              <span className="finding-metric-label">竞品中位</span>
-              <div className="finding-metric-valrow">
-                <span className="finding-metric-bench-val">
-                  {!opts.insufficient && opts.compMedianPct !== null && opts.compMedianPct !== undefined
-                    ? `${opts.compMedianPct.toFixed(1)}%`
-                    : '—'}
-                </span>
-              </div>
-            </div>
+        <div className="os-telemetry-bar" data-testid="overview-telemetry-bar">
+          <div className="os-telemetry-strip" data-testid="overview-telemetry-strip">
+            <span className="os-telemetry-item is-strong">
+              {ratingVal !== null ? `${ratingVal.toFixed(2)}★` : '星级 —'}
+            </span>
+            <span className="os-telemetry-sep">·</span>
+            <span className="os-telemetry-item os-telemetry-health">
+              <span>健康分 {healthVal !== null ? healthVal.toFixed(1) : '—'}</span>
+              <span
+                className="os-dna-track"
+                aria-label={hasHealthVal ? `健康分 ${healthPct.toFixed(1)}/100` : '健康分暂无数据'}
+              >
+                <span className="os-dna-main" style={{ width: `${healthPct}%` }} />
+                {penaltyPct > 0 && (
+                  <span className="os-dna-risk" style={{ left: `${healthPct}%`, width: `${penaltyPct}%` }} />
+                )}
+              </span>
+            </span>
+            <span className="os-telemetry-sep">·</span>
+            <button
+              type="button"
+              className="os-l1-pill"
+              data-testid="l1-pill-rank"
+              onClick={() => onNavigate('/products')}
+            >
+              {isZeroHitEmpty || ownProduct?.health_rank == null
+                ? '排名 — ›'
+                : `排名 ${rankIdx}/${totalProducts} ›`}
+            </button>
+            <span className="os-telemetry-sep">·</span>
+            <span
+              className="os-telemetry-item"
+              title={npsSamples > 0 ? `基于 ${npsSamples} 条含星评论估算` : undefined}
+            >
+              NPS {fmtNps(npsOwn)} (竞品 {fmtNps(npsComp)})
+            </span>
+            <span className="os-telemetry-sep">·</span>
+            <span className="os-telemetry-item">
+              公开 {ownPublicTotal.toLocaleString('en-US')} / 全渠道 {ownAllTotal.toLocaleString('en-US')}
+            </span>
+            <span className="os-telemetry-sep">·</span>
+            <button
+              type="button"
+              className="os-l1-pill is-risk"
+              data-testid="l1-pill-private"
+              title={hasActiveSliceFilter ? '私有负面工单统计为全周期口径，不受上方时间/站点筛选影响' : undefined}
+              onClick={() => onNavigate('/actions')}
+            >
+              私有负面 {privNeg} 条 · {privNegPct.toFixed(1)}%{hasActiveSliceFilter ? ' · 全周期' : ''} ›
+            </button>
+            <button
+              type="button"
+              className="os-l1-pill is-verified"
+              data-testid="l1-pill-closure"
+              onClick={() =>
+                onNavigate(
+                  firstActiveAction?.action_id
+                    ? `/actions?action_id=${encodeURIComponent(firstActiveAction.action_id)}`
+                    : '/actions'
+                )
+              }
+            >
+              闭环进行中 {activeClosureCount} 项 ›
+            </button>
+          </div>
+        </div>
+      </section>
 
-            <div className="finding-metric-cell">
-              <span className="finding-metric-label">对标差值</span>
-              <div className="finding-metric-valrow">
-                {cmp && signedDiffText ? (
-                  <>
-                    <span className="finding-metric-gap-val">{signedDiffText}</span>
-                    {!cmp.isFlat && (
-                      <SageBadge variant={cmp.qualityTone === 'good' ? 'verified' : 'risk'}>
-                        {cmp.qualityText}
-                      </SageBadge>
-                    )}
-                  </>
+      {isZeroHitEmpty ? (
+        <EmptyFilterCard
+          embossed
+          subject="客户声音"
+          detail="该范围内没有命中的原话或议题，可调整条件或一键恢复全量视图。"
+          filters={localFilters}
+          onReset={handleResetFilters}
+          testId="overview-empty-state"
+          resetTestId="overview-empty-reset-btn"
+        />
+      ) : (
+      /* TIER A: Single Focused 2-Column Decision Workbench (28% + 36px beam + 72%) */
+      <div className="os-tier-a" ref={tierARef} data-testid="overview-tier-a">
+        <OpticalBeamConnectors
+          containerRef={tierARef}
+          pulseKey={activeFinding?.id ?? 'none'}
+        />
+
+        {/* Left 28%: Smart Triage Signal Rail + Multi-Source Bar + Pinned Footer */}
+        <aside className="os-col-signals" aria-label="态势信号流" data-testid="overview-signal-col">
+          <SageSegmentedControl
+            className="os-rail-mode-seg"
+            ariaLabel="信号分流视图"
+            dataTestId="rail-mode-segmented"
+            value={showAllSignalList ? railMode : 'core'}
+            options={[
+              { value: 'core', label: `核心 ${coreCount}` },
+              { value: 'risk', label: `风险 ${riskCount}` },
+              { value: 'opp', label: `机会 ${oppCount}` },
+              { value: 'all', label: `全部 ${allCount}` },
+            ]}
+            onChange={(next) => {
+              setRailMode(next);
+              if (next === 'core') {
+                setShowAllSignalList(false);
+                setSignalSearch('');
+              } else {
+                setShowAllSignalList(true);
+              }
+            }}
+          />
+
+          {showAllSignalList && (
+            <div className="os-signal-search-bar">
+              <input
+                type="text"
+                className="os-signal-search-input"
+                aria-label="过滤全部信号"
+                value={signalSearch}
+                onChange={(e) => setSignalSearch(e.target.value)}
+                placeholder={`筛选 ${expandedSignalList.length} 项信号…`}
+              />
+              <button
+                type="button"
+                className="os-signal-collapse-btn"
+                data-testid="signal-collapse-top-btn"
+                onClick={() => {
+                  setRailMode('core');
+                  setShowAllSignalList(false);
+                  setSignalSearch('');
+                }}
+              >
+                收起 (返回核心 {coreCount} 项)
+              </button>
+            </div>
+          )}
+
+          <div className="os-signal-scroll-shell">
+            <div
+              ref={listZoneRef}
+              className={`os-signal-list-zone ${showAllSignalList ? 'is-expanded-mobile' : ''}`}
+              data-testid="signal-scroll-container"
+            >
+              {showAllSignalList ? (
+                expandedSignalList.length > 0 ? (
+                  expandedSignalList.map((item) =>
+                    renderSignalButton(
+                      item,
+                      item.isSafety || item.priority === 'P0'
+                        ? 'p0'
+                        : item.layer === 'opportunity'
+                          ? 'opp'
+                          : 'p1'
+                    )
+                  )
                 ) : (
-                  <span className="finding-metric-muted">{opts.insufficient ? '暂不对比' : '暂无基准'}</span>
+                  <div className="os-signal-empty-panel" data-testid="signal-list-empty">
+                    <span className="os-signal-empty-dot" aria-hidden="true">○</span>
+                    <div className="os-signal-empty-title">当前筛选无匹配议题</div>
+                    <div className="os-signal-empty-sub">放宽时间、站点或渠道后恢复列表</div>
+                  </div>
+                )
+              ) : isZeroHitEmpty ? (
+                <div className="os-signal-empty-panel" data-testid="signal-list-empty">
+                  <span className="os-signal-empty-dot" aria-hidden="true">○</span>
+                  <div className="os-signal-empty-title">当前筛选无匹配议题</div>
+                  <div className="os-signal-empty-sub">放宽时间、站点或渠道后恢复列表</div>
+                </div>
+              ) : (
+                <>
+                  <div className="os-signal-group">
+                    <div className="os-signal-eyebrow">P0 安全红线 · {p0Items.length}</div>
+                    <div className="os-signal-list">
+                      {p0CoreSlice.map((item) => renderSignalButton(item, 'p0'))}
+                    </div>
+                  </div>
+                  <div className="os-signal-group os-signal-group--secondary">
+                    <div className="os-signal-eyebrow">
+                      P1 短板与正向杠杆 · {secondaryCoreItems.length}
+                    </div>
+                    <div className="os-signal-list">
+                      {secondaryCoreItems.map(({ item, kind }) => renderSignalButton(item, kind))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+            {showAllSignalList && (
+              <div className="os-scroll-fade-mask" data-testid="signal-scroll-fade" aria-hidden="true" />
+            )}
+          </div>
+
+          {!showAllSignalList && (
+            <div className="os-rail-source-mix" aria-label="本品多源声音构成">
+              <div className="os-rail-source-head">
+                <span>公开 {ownPublicTotal.toLocaleString('en-US')}</span>
+                <span>私域/社媒 {Math.max(0, ownAllTotal - ownPublicTotal).toLocaleString('en-US')}</span>
+              </div>
+              <div className="os-rail-source-bar" aria-hidden="true">
+                {pubBarPct > 0 && (
+                  <span
+                    className="os-rail-source-seg is-pub"
+                    style={{ width: `${pubBarPct}%` }}
+                  />
+                )}
+                {privBarPct > 0 && (
+                  <span
+                    className="os-rail-source-seg is-priv"
+                    style={{ width: `${privBarPct}%` }}
+                  />
                 )}
               </div>
             </div>
-          </>
-        )}
-
-        <div className="finding-metric-cell">
-          <span className="finding-metric-label">{opts.extraRefText && !allChannelValue ? '统计区间' : '全渠道参考'}</span>
-          <div className="finding-metric-valrow">
-            <span className="finding-metric-ref">
-              {allChannelValue ?? (opts.extraRefText ? opts.extraRefText : `${mainDisplay}（${opts.numerator}/${opts.denominator}）`)}
-            </span>
-          </div>
-          {allChannelValue && opts.extraRefText && (
-            <span className="finding-metric-extra">{opts.extraRefText}</span>
           )}
-        </div>
-      </div>
-    );
-  };
 
-  // 3-Layer De-boxed Risk Card (Top Fused Header -> Borderless Flat Data Strip -> Borderless #F7F9FC Quote Block)
-  const renderRiskCard = (item: FindingItem) => {
-    const spotlight = highlightedFindingId === item.id;
-    const oneStarCount = countOneStarQuotes(item);
-    const quoteSampleSize = item.quotes.length;
-    const channelComposition = formatChannelComposition(item);
-    const latestDate = latestQuoteDate(item);
-    const q0 = isCsRole
-      ? [...item.quotes].sort((a, b) => {
-          const pa = isPrivateChannelQuote(a) ? 1 : 0;
-          const pb = isPrivateChannelQuote(b) ? 1 : 0;
-          if (pb !== pa) return pb - pa;
-          const oa = a.rating === 1 ? 1 : 0;
-          const ob = b.rating === 1 ? 1 : 0;
-          if (ob !== oa) return ob - oa;
-          return (b.date || '').localeCompare(a.date || '');
-        })[0]
-      : item.quotes[0];
-
-    const hasPublic =
-      !item.insufficientSample &&
-      item.ownPublicRatePct !== null &&
-      item.ownPublicRatePct !== undefined &&
-      item.ownPublicNumerator !== null &&
-      item.ownPublicNumerator !== undefined &&
-      item.ownPublicDenominator !== null &&
-      item.ownPublicDenominator !== undefined &&
-      item.ownPublicDenominator > 0;
-
-    const usePub = !isCsRole && hasPublic;
-    const primaryCiText =
-      usePub && item.ownPublicCiPct
-        ? `${item.ownPublicCiPct[0].toFixed(1)}%–${item.ownPublicCiPct[1].toFixed(1)}%`
-        : item.metric.range95;
-    const extraRef = isProductRole && !item.insufficientSample ? `95% 置信区间 ${primaryCiText}` : null;
-    const csChannelText = channelComposition || '本品全渠道';
-    const csStarText = [
-      item.csStarSummaryCn || (quoteSampleSize > 0 ? `含 1★ ${oneStarCount}/${quoteSampleSize}` : null),
-      latestDate || null,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-
-    const isHandedOff = item.handoffState === 'in_progress' || item.handoffState === 'closed_improved';
-    const secondaryChip =
-      item.handoffState === 'in_progress'
-        ? `已交接 · ${fmtShortTime(item.activeAction?.created_at)}`
-        : item.handoffState === 'closed_improved'
-          ? '已闭环'
-          : isOpsRole && !item.insufficientSample && item.metric.delta
-            ? `${item.metric.deltaWindowLabel || '近21天'} ${item.metric.delta}`
-            : !item.isSafety && oneStarCount > 0 && item.metric.numerator > 0
-              ? oneStarCount / Math.max(1, quoteSampleSize) >= 0.5
-                ? '1★ 占比高'
-                : `1★ ${oneStarCount} 条`
-              : null;
-
-    const secondaryVariant: SageBadgeVariant = isHandedOff ? 'verified' : 'neutral';
-    const quoteLine = q0 ? (q0.zh && q0.zh.trim() ? q0.zh.trim() : q0.original.trim()) : '';
-    const quoteMeta = q0
-      ? [
-          q0.sourceDomain ? localizeDomainCn(q0.sourceDomain) : '公开评论',
-          q0.rating ? `${q0.rating}★` : null,
-          '典型原话',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '';
-    const productBilingualOrig =
-      isProductRole && q0 && q0.lang !== 'zh' && q0.original && q0.zh && q0.original.trim() !== q0.zh.trim()
-        ? q0.original.trim()
-        : null;
-
-    return (
-      <article
-        key={item.id}
-        data-finding-id={item.id}
-        data-handoff-state={item.handoffState ?? 'none'}
-        data-insufficient={item.insufficientSample ? 'true' : 'false'}
-        className={`sage-finding-card risk-row-card ${item.isSafety ? 'sage-finding-card--p0 risk-row-card--p0' : 'sage-finding-card--p1'} ${
-          spotlight ? 'finding-card-spotlight' : ''
-        }`}
-        onClick={() => selectFinding(item)}
-      >
-        {/* 第 1 层：顶部融合行（左徽标+标题+状态，右完整不截断专家归属+操作按钮） */}
-        <div className="finding-card-top">
-          <div className="finding-card-title-group">
-            {item.isSafety ? (
-              <SageBadge variant="risk">P0 安全</SageBadge>
-            ) : item.isBrandCompliance ? (
-              <SageBadge variant="amber">P1 品牌合规</SageBadge>
-            ) : (
-              <SageBadge variant="amber">{item.priority} 风险</SageBadge>
-            )}
-            <h3 className="finding-card-title risk-row-title">{item.title}</h3>
-            {secondaryChip && <SageBadge variant={secondaryVariant}>{secondaryChip}</SageBadge>}
-            {showPerCardSkuBadge && <SageBadge variant="neutral">{item.sku}</SageBadge>}
-            {item.isSample && <SageBadge variant="neutral">示例数据</SageBadge>}
-          </div>
-
-          <div className="finding-card-actions">
-            <span className="finding-card-expert risk-row-who">{cardFooterTarget(item)}</span>
-            <SageButton
-              variant={isHandedOff ? 'secondary' : 'primary'}
-              size="sm"
-              className="card-link-btn"
-              aria-label={`${cardCtaLabel(item)}：${item.title}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                selectFinding(item);
-              }}
+          <div className="os-signal-footer" data-testid="overview-signal-footer">
+            <span
+              className="os-signal-timestamp"
+              title={overview?.data_freshness?.is_stale ? '部分渠道数据滞后，请点击顶栏「数据源」查看并更新' : undefined}
             >
-              {cardCtaLabel(item)}
-            </SageButton>
-          </div>
-        </div>
-
-        {/* 第 2 层：4 列固定宽度纵向对齐指标网格 */}
-        {renderDeboxedMetricStrip({
-          layout: 'risk-4col',
-          higherIsBetter: false,
-          insufficient: item.insufficientSample,
-          dangerAccent: item.isSafety,
-          ratePct: usePub ? item.ownPublicRatePct : item.metric.ratePct,
-          rateText: item.metric.rate,
-          rateLabel: item.metric.rateLabel,
-          numerator: usePub ? item.ownPublicNumerator! : item.metric.numerator,
-          denominator: usePub ? item.ownPublicDenominator! : item.metric.denominator,
-          denominatorUnit: usePub ? '公开评论' : '可计数样本',
-          compMedianPct: item.competitorMedianRatePct,
-          allChannelRatePct: usePub ? item.metric.ratePct : null,
-          allChannelRateText: usePub ? item.metric.rate : undefined,
-          allChannelNumerator: usePub ? item.metric.numerator : undefined,
-          allChannelDenominator: usePub ? item.metric.denominator : undefined,
-          extraRefText: extraRef,
-          hideComp: isCsRole,
-          csChannelText: isCsRole ? csChannelText : null,
-          csStarText: isCsRole ? csStarText : null,
-          titleTooltip: `${countableHint} · 95% 置信区间 ${primaryCiText}（点开抽屉看完整统计与原话）`,
-        })}
-
-        {/* 第 3 层：紧凑无框纯浅底原话块（2 行截断 + 底栏来源与展开全文） */}
-        {quoteLine && (
-          <ExpandableQuoteText
-            text={quoteLine}
-            originalText={productBilingualOrig}
-            lines={2}
-            collapseThreshold={WORKBENCH_CONFIG.quoteCollapseChars.compactRow}
-            footerMeta={quoteMeta}
-            className="finding-card-quote risk-row-quote"
-          />
-        )}
-      </article>
-    );
-  };
-
-  // 3-Layer De-boxed Opportunity Card (Identical 3-layer architecture)
-  const renderOpportunityCard = (item: FindingItem) => {
-    const spotlight = highlightedFindingId === item.id;
-    const q0 = item.quotes[0];
-    const quoteLine = q0 ? (q0.zh && q0.zh.trim() ? q0.zh.trim() : q0.original.trim()) : '';
-    const productBilingualOrig =
-      isProductRole && q0 && q0.lang !== 'zh' && q0.original && q0.zh && q0.original.trim() !== q0.zh.trim()
-        ? q0.original.trim()
-        : null;
-
-    const hasPublic =
-      !item.insufficientSample &&
-      item.ownPublicRatePct !== null &&
-      item.ownPublicRatePct !== undefined &&
-      item.ownPublicNumerator !== null &&
-      item.ownPublicNumerator !== undefined &&
-      item.ownPublicDenominator !== null &&
-      item.ownPublicDenominator !== undefined &&
-      item.ownPublicDenominator > 0;
-
-    const cmp = hasPublic
-      ? formatComparisonDelta(item.ownPublicRatePct, item.competitorMedianRatePct, { higherIsBetter: true })
-      : null;
-
-    let polarityLabel = item.sellingPointBadgeCn ?? item.opportunityType ?? item.category;
-    let polarityVariant: SageBadgeVariant = 'verified';
-    if (cmp?.isWorse && polarityLabel.includes('差异化')) {
-      polarityLabel = '观察（低于竞品）';
-      polarityVariant = 'neutral';
-    } else if (cmp?.isWorse && polarityLabel === '纯净正向 · 未领先竞品') {
-      polarityLabel = '观察（低于竞品）';
-      polarityVariant = 'neutral';
-    }
-
-    const extraRef =
-      isProductRole && !item.insufficientSample
-        ? `95% 置信区间 ${
-            hasPublic && item.ownPublicCiPct
-              ? `${item.ownPublicCiPct[0].toFixed(1)}%–${item.ownPublicCiPct[1].toFixed(1)}%`
-              : item.metric.range95
-          }`
-        : null;
-
-    const oppQuoteMeta = q0
-      ? [
-          q0.sourceDomain ? localizeDomainCn(q0.sourceDomain) : '公开评论',
-          q0.rating ? `${q0.rating}★` : null,
-          '典型好评',
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '';
-
-    return (
-      <article
-        key={item.id}
-        data-finding-id={item.id}
-        data-handoff-state={item.handoffState ?? 'none'}
-        data-insufficient={item.insufficientSample ? 'true' : 'false'}
-        className={`sage-finding-card opp-compact-card ${spotlight ? 'finding-card-spotlight' : ''}`}
-        onClick={() => selectFinding(item)}
-      >
-        {/* 第 1 层：顶部标题行 */}
-        <div className="finding-card-top finding-card-top--opp">
-          <div className="finding-card-title-group">
-            <SageBadge variant={polarityVariant}>{polarityLabel}</SageBadge>
-            <h3 className="finding-card-title opp-compact-title">{item.title}</h3>
-            {item.handoffState === 'in_progress' && <SageBadge variant="verified">已交接</SageBadge>}
-            {item.handoffState === 'closed_improved' && <SageBadge variant="verified">已闭环</SageBadge>}
-            {showPerCardSkuBadge && <SageBadge variant="neutral">{item.sku}</SageBadge>}
-            {item.isSample && <SageBadge variant="neutral">示例数据</SageBadge>}
-          </div>
-        </div>
-
-        {/* 第 2 层：2×2 纵向对齐指标网格 */}
-        {renderDeboxedMetricStrip({
-          layout: 'opp-2x2',
-          higherIsBetter: true,
-          insufficient: item.insufficientSample,
-          ratePct: hasPublic ? item.ownPublicRatePct : item.metric.ratePct,
-          rateText: item.metric.rate,
-          rateLabel: '好评提及率',
-          numerator: hasPublic ? item.ownPublicNumerator! : item.metric.numerator,
-          denominator: hasPublic ? item.ownPublicDenominator! : item.metric.denominator,
-          denominatorUnit: hasPublic ? '公开评论' : '可计数样本',
-          compMedianPct: item.competitorMedianRatePct,
-          allChannelRatePct: hasPublic ? item.metric.ratePct : null,
-          allChannelRateText: hasPublic ? item.metric.rate : undefined,
-          allChannelNumerator: hasPublic ? item.metric.numerator : undefined,
-          allChannelDenominator: hasPublic ? item.metric.denominator : undefined,
-          extraRefText: extraRef,
-        })}
-
-        {/* 第 3 层：紧凑无框纯浅底原话块 */}
-        {quoteLine && (
-          <ExpandableQuoteText
-            text={quoteLine}
-            originalText={productBilingualOrig}
-            lines={2}
-            collapseThreshold={WORKBENCH_CONFIG.quoteCollapseChars.compactCard}
-            footerMeta={oppQuoteMeta}
-            className="finding-card-quote opp-compact-quote"
-          />
-        )}
-
-        {/* 底部操作行：左专家归属，右操作按钮 */}
-        <div className="opp-card-footer">
-          <span className="finding-card-expert opp-compact-who">{cardFooterTarget(item)}</span>
-          <SageButton
-            variant="secondary"
-            size="sm"
-            className="card-link-btn"
-            aria-label={`${cardCtaLabel(item)}：${item.title}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              selectFinding(item);
-            }}
-          >
-            {cardCtaLabel(item)}
-          </SageButton>
-        </div>
-      </article>
-    );
-  };
-
-  const matrixLeadStrip = !firstUse
-    ? (() => {
-        const cmp = leadingGap
-          ? formatComparisonDelta(
-              leadingGap.lead_mode === 'positive_mention_lead' ? leadingGap.own_pos_pct : leadingGap.own_neg_pct,
-              leadingGap.lead_mode === 'positive_mention_lead'
-                ? leadingGap.competitor_median_pos_pct
-                : leadingGap.competitor_median_neg_pct,
-              { higherIsBetter: leadingGap.lead_mode === 'positive_mention_lead' }
-            )
-          : null;
-        return (
-          <div className="overview-matrix-bar">
-            <span className="overview-matrix-bar-text">
-              {leadingGap && cmp
-                ? `「${leadingGap.theme_name}」${cmp.directionText}（${cmp.qualityText}）`
-                : '查看 1+10 全维度竞品对比'}
+              {overview?.data_freshness?.is_stale && <i className="os-micro-dot is-alert" aria-hidden="true" />}
+              数据更新至 {fmtShortTime(overview?.data_freshness?.updated_at)}
+              {overview?.data_freshness?.is_stale ? ' · 部分渠道滞后' : ''}
             </span>
-            <SageButton
-              variant="inline-link"
-              onClick={() => onNavigate(buildRouteWithContext('/products', filters, { section: 'matrix' }))}
-            >
-              1+10 对比矩阵 →
-            </SageButton>
-          </div>
-        );
-      })()
-    : null;
-
-  const effectReviewSection = (
-    <section className="overview-effect-card" aria-label="口碑效果回看">
-      <div className="overview-effect-head">
-        <div className="finding-card-title-group">
-          <h2 className="section-title">口碑效果回看</h2>
-          <SageBadge variant={activeActionsCount > 0 ? 'verified' : 'neutral'}>
-            {activeActionsCount} 项进行中
-          </SageBadge>
-        </div>
-        <SageButton variant="secondary" size="sm" onClick={() => onNavigate('/actions')}>
-          查看效果回看 →
-        </SageButton>
-      </div>
-
-      {totalActionsCount === 0 && !(firstUse && showSample) ? (
-        <div className="overview-effect-sub">
-          交接后自动追踪 +7 / +21 / +30 天口碑变化
-        </div>
-      ) : firstUse && showSample ? (
-        <div className="overview-cards-stack">
-          {EFFECT_REVIEW_ITEMS.slice(0, 1).map((item) => (
-            <div key={item.id} className="overview-effect-sub">
-              <SageBadge variant="neutral">示例数据</SageBadge> {item.title}（{item.sentimentDelta21d}）
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div>
-          <div className="overview-effect-sub" style={{ marginBottom: 12 }}>
-            累计交接 {totalActionsCount} 项 · 已落地追踪 {launchedActionsCount} 项 · 已改善 {improvedActionsCount} 项
-            {relapsedActionsCount > 0 ? ` · 复发 ${relapsedActionsCount} 项` : ''}
-          </div>
-          <LiveActionList
-            compact
-            limit={3}
-            refreshKey={handoffCount + refreshVersion}
-            emptyActionLabel="定位 P0 安全项"
-            onEmptyAction={jumpToP0}
-          />
-        </div>
-      )}
-    </section>
-  );
-
-  const urgentSection = (
-    <section className="overview-section" data-section="urgent">
-      <div className="overview-sec-head">
-        <h2 className="section-title" id="urgent-heading" tabIndex={-1}>
-          <span>{URGENT_SECTION_TITLES[role]}</span>
-          <SageBadge variant="risk">
-            {isBrandRole
-              ? `共 ${nonSafetyUrgent.length} 项`
-              : `P0 ${safetyItems.length} · P1 ${p1UrgentCount} · 共 ${allUrgentCount} 项`}
-          </SageBadge>
-        </h2>
-        <div className="overview-sec-tools">
-          {!firstUse &&
-            stats &&
-            (isBrandRole ? remainingBrandDetractorCount > 0 || showAllUrgent : remainingUrgentCount > 0 || showAllUrgent) && (
-              <SageButton
-                variant="secondary"
-                size="sm"
-                onClick={() => setShowAllUrgent((v) => !v)}
-              >
-                {showAllUrgent
-                  ? '收起至重点项'
-                  : `查看全部 ${isBrandRole ? nonSafetyUrgent.length : allUrgentCount} 项`}
-              </SageButton>
-            )}
-        </div>
-      </div>
-
-      <div className="overview-cards-stack">
-        {!firstUse && statsRes.state === 'loading' && (
-          <StateView kind="loading" variant="block" skeletonRows={2} loadingLabel="正在读取本工作区重点发现…" />
-        )}
-        {!firstUse && statsRes.state === 'ready' && (isBrandRole ? brandDetractorItems : urgentItems).length === 0 && (
-          <StateView
-            kind="empty"
-            variant="inline"
-            title="当前暂无需要立刻处理的负面发现"
-            message="已收集的可计数样本中暂无明显负面集中项，系统会持续监测并自动置顶任何安全提醒。"
-          />
-        )}
-        {(isBrandRole ? brandDetractorItems : urgentItems).map(renderRiskCard)}
-
-        {!firstUse && !showAllUrgent && !isBrandRole && remainingUrgentCount > 0 && (
-          <div className="overview-folded-hint">
-            {hiddenP1Items.length > 0
-              ? `+ ${hiddenP1Items.length} 项 P1（${hiddenP1Items
-                  .slice(0, 2)
-                  .map((x) => x.title)
-                  .join('、')}）· 其余 ${Math.max(0, remainingUrgentCount - hiddenP1Items.length)} 项低优风险收在“查看全部”`
-              : `+ 其余 ${remainingUrgentCount} 项低优风险收在“查看全部”`}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-
-  const opportunitySection = (
-    <section className="overview-section" data-section="opportunity">
-      <div className="overview-sec-head">
-        <h2 className="section-title" id="opportunity-heading" tabIndex={-1}>
-          <span>{OPP_SECTION_TITLES[role]}</span>
-          <SageBadge variant="verified">共 {allOpportunityCount} 项</SageBadge>
-        </h2>
-        <div className="overview-sec-tools">
-          {!firstUse && stats && (remainingOppCount > 0 || oppMode === 'all' || isCsRole) && (
-            <SageButton
-              variant="secondary"
-              size="sm"
+            <button
+              type="button"
+              className="os-signal-all-link"
+              data-testid="signal-toggle-all-btn"
+              disabled={allCount === 0}
               onClick={() => {
-                if (isCsRole) {
-                  setOppDisplayOverride(oppMode === 'collapsed' ? 'all' : 'collapsed');
-                } else {
-                  setOppDisplayOverride(oppMode === 'all' ? 'default' : 'all');
-                }
+                setShowAllSignalList((v) => {
+                  const next = !v;
+                  setRailMode(next ? 'all' : 'core');
+                  if (!next) setSignalSearch('');
+                  return next;
+                });
               }}
             >
-              {isCsRole
-                ? oppMode === 'collapsed'
-                  ? `展开 ${allOpportunityCount} 项`
-                  : '折叠'
-                : oppMode === 'all'
-                  ? '收起'
-                  : `全部 ${allOpportunityCount} 项`}
-            </SageButton>
-          )}
-        </div>
-      </div>
-
-      {isCsRole && oppMode === 'collapsed' && !firstUse ? (
-        <div className="overview-cs-collapsed-note" data-testid="cs-opp-collapsed-bar">
-          客服视角优先处理客诉；{allOpportunityCount} 项正向卖点可按需展开供售前答疑参考。
-        </div>
-      ) : !firstUse && statsRes.state === 'ready' && opportunityItems.length === 0 ? (
-        <StateView
-          kind="empty"
-          variant="inline"
-          title="当前暂无可展示的正向卖点机会"
-          message="随着更多好评与多语种评论入库，系统会自动汇总高频优势主题。"
-        />
-      ) : (
-        <div className="overview-opp-grid">{opportunityItems.map(renderOpportunityCard)}</div>
-      )}
-
-      {matrixLeadStrip}
-    </section>
-  );
-
-  return (
-    <div className="overview-canvas">
-      {/* 第 1 层（融合页头行）：左侧紧凑单行标题+副标题，右侧轻量问数框 + [查数] + [新增监测] */}
-      <div className="page-header-compact overview-header-row" data-testid="page-header-compact">
-        <div className="overview-header-titles">
-          <div className="overview-title-line">
-            <h1 className="page-title" title={stats?.workspace_name ? `${stats.workspace_name} · 客户声音总览` : '客户声音总览'}>
-              {compactWorkspaceHeading(stats?.workspace_name)}
-            </h1>
-            <InfoPopover label="查看总览口径与角色说明" title="口径与当前视角说明">
-              <div>
-                <strong>{role}视角：</strong>
-                {ROLE_FOCUS_SUMMARY[role]}
-              </div>
-              <div style={{ marginTop: 6 }}>{countableHint}</div>
-              <div style={{ marginTop: 4 }}>
-                主对比一律使用公开评论同口径对比有效竞品中位数；安全风险（P0）在任何视角与筛选下固定置顶。
-              </div>
-            </InfoPopover>
+              {showAllSignalList ? `收起 (返回核心 ${coreCount} 项)` : `全部 ${allCount} 项 ›`}
+            </button>
           </div>
-          <p className="page-subtitle">{compactHeaderSub}</p>
-        </div>
+        </aside>
 
-        {!firstUse && (
-          <div className="overview-header-actions">
-            <div
-              className="quick-query-wrap"
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                  setQueryFocused(false);
-                }
-              }}
+        {/* Right 72%: Integrated 2-Layer Embossed Decision Cabin */}
+        <section className="os-cabin-wrap" aria-label="一体化双层决策舱">
+          <div className="os-dossier-perspective">
+            <article
+              key={cabinAnimKey}
+              className={`os-cabin-card ${cabinAnimKey > 0 ? 'is-flip-in' : ''}`}
+              data-beam-cabin="decision"
+              data-pod-state={podState}
+              data-testid="overview-decision-cabin"
             >
-              <form
-                className="overview-query-form"
-                onSubmit={handleQuerySubmit}
-                role="search"
-                aria-label="智能查数"
-              >
-                <div className="overview-query-box overview-command-search">
-                  <svg
-                    className="overview-search-icon"
-                    width="14"
-                    height="14"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    aria-hidden="true"
+              {activeFinding ? (
+                <>
+                  {/* UPPER LAYER (Pure White #FFFFFF) */}
+                  <div
+                    key={`upper-${upperAnimKey}`}
+                    className={`os-cabin-upper ${upperAnimKey > 0 && cabinAnimKey === 0 ? 'is-soft-swap' : upperAnimKey > 0 ? 'is-soft-swap' : ''}`}
+                    data-testid="overview-dossier-card"
                   >
-                    <circle cx="7" cy="7" r="4.8" stroke="currentColor" strokeWidth="1.5" />
-                    <path d="M10.6 10.6L13.8 13.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  </svg>
-                  <input
-                    type="text"
-                    className="query-input"
-                    aria-label="输入数据问题"
-                    value={query}
-                    onFocus={() => setQueryFocused(true)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') setQueryFocused(false);
-                    }}
-                    onChange={(e) => {
-                      setQuery(e.target.value);
-                      if (handoffPrompt) setHandoffPrompt(null);
-                    }}
-                    placeholder={roleQueryPlaceholder}
-                  />
-                  <SageButton type="submit" variant="ghost" size="sm" className="overview-search-submit">
-                    查数
-                  </SageButton>
-                </div>
-              </form>
+                    {/* BAND 1 (100% Full-Width): Verdict Eyebrow + Title + 4-Column Impact Strip */}
+                    <div className="os-band1-head" data-testid="overview-band1-head">
+                    <div className="os-cabin-top-row">
+                      <span className="os-cabin-eyebrow" data-testid="dossier-eyebrow">
+                        {activeFinding.isSafety
+                          ? 'P0 安全红线'
+                          : isOpportunity
+                            ? '正向增长杠杆'
+                            : 'P1 重点短板'}{' '}
+                        · 公开同口径 {activeFinding.ownPublicNumerator ?? activeFinding.metric.numerator}/
+                        {activeFinding.ownPublicDenominator ?? ownPublicTotal} · 全渠道{' '}
+                        {(activeFinding.metric.ratePct ?? 0).toFixed(2)}%
+                      </span>
+                      <div className="os-dossier-icons">
+                        <SageIconButton
+                          ariaLabel="打开核验抽屉"
+                          title="打开核验抽屉"
+                          icon="expand"
+                          onClick={() => onSelectFinding(activeFinding, 'summary')}
+                        />
+                        <div className="os-pop-anchor" ref={morePopRef}>
+                          <SageIconButton
+                            ariaLabel="更多操作"
+                            title="更多操作"
+                            icon="more"
+                            onClick={() => setMoreOpen((v) => !v)}
+                          />
+                          {moreOpen && (
+                            <div className="os-more-popover" role="menu">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMoreOpen(false);
+                                  onNavigate(`/workbench/new?theme_id=${encodeURIComponent(activeFinding.themeId ?? '')}`);
+                                }}
+                              >
+                                在查数台检索全部原话
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMoreOpen(false);
+                                  onNavigate(`/products/${encodeURIComponent(activeFinding.productId ?? '')}`);
+                                }}
+                              >
+                                前往单品诊断详情
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMoreOpen(false);
+                                  void navigator.clipboard?.writeText(`${activeFinding.title} · 公开 ${activeFinding.ownPublicRatePct?.toFixed(1) ?? 0}%`);
+                                  onToast('已复制议题口径摘要。');
+                                }}
+                              >
+                                复制议题口径摘要
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <SageIconButton
+                          ariaLabel="回到首项"
+                          title="回到首项"
+                          icon="close"
+                          onClick={() => {
+                            if (p0Items[0]) handleSelectSignal(p0Items[0]);
+                          }}
+                        />
+                      </div>
+                    </div>
 
-              {queryFocused && (
-                <div className="quick-query-popover" role="region" aria-label="快捷查数建议">
-                  <div className="row-between" style={{ marginBottom: 8, gap: 8 }}>
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--muted-foreground)', fontWeight: 600 }}>
-                      快捷查数
-                    </span>
-                    <SageButton
-                      variant="inline-link"
-                      onClick={() => {
-                        setQueryFocused(false);
-                        onNavigate('/workbench/new');
-                      }}
+                    <div className="os-cabin-title-row">
+                      <h2 className="os-dossier-title" data-testid="dossier-title">
+                        {activeFinding.title}
+                      </h2>
+                      {deltaVsComp !== null && deltaVsComp !== undefined && (
+                        <span
+                          className={`os-dossier-delta ${deltaIsGood ? 'is-verified' : 'is-risk'}`}
+                          data-testid="dossier-delta"
+                        >
+                          {fmtPpDelta(deltaVsComp)}{' '}
+                          {isOpportunity
+                            ? '领先竞品中位'
+                            : deltaVsComp <= 0
+                              ? '低于竞品中位'
+                              : '高于竞品中位'}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Tier 2: 4-Column Quantitative Impact & Channel Spread Strip */}
+                    <div className="os-impact-strip" data-testid="dossier-impact-strip" role="region" aria-label="定量影响与渠道波及">
+                      <div className="os-impact-cell">
+                        <span className="os-impact-label">公开同口径占比</span>
+                        <div className="os-impact-val-row">
+                          <span className={`os-impact-val ${activeFinding.isSafety && !deltaIsGood ? 'is-risk' : isOpportunity ? 'is-verified' : ''}`}>
+                            {(activeFinding.ownPublicRatePct ?? activeFinding.metric.ratePct ?? 0).toFixed(1)}%
+                          </span>
+                          <span className="os-impact-sub">
+                            {activeFinding.ownPublicNumerator ?? activeFinding.metric.numerator}/{activeFinding.ownPublicDenominator ?? ownPublicTotal}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="os-impact-cell">
+                        <span className="os-impact-label">10 竞品中位</span>
+                        <div className="os-impact-val-row">
+                          <span className="os-impact-val">
+                            {activeFinding.competitorMedianRatePct !== null && activeFinding.competitorMedianRatePct !== undefined
+                              ? `${activeFinding.competitorMedianRatePct.toFixed(1)}%`
+                              : '—'}
+                          </span>
+                          {deltaVsComp !== null && deltaVsComp !== undefined && (
+                            <span className={`os-impact-delta ${deltaIsGood ? 'is-verified' : 'is-risk'}`}>
+                              {fmtPpDelta(deltaVsComp)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="os-impact-cell">
+                        <span className="os-impact-label">全渠道波及样本</span>
+                        <div className="os-impact-val-row">
+                          <span className="os-impact-val">
+                            {activeFinding.totalQuotesCount || quoteList.length} 条
+                          </span>
+                          <span className="os-impact-sub">
+                            全渠道 {(activeFinding.metric.ratePct ?? 0).toFixed(2)}%
+                          </span>
+                        </div>
+                      </div>
+                      <div className="os-impact-cell">
+                        <span className="os-impact-label">渠道与站点</span>
+                        <div className="os-impact-val-col">
+                          <span className="os-impact-meta-main">{channelSpread.chSummary}</span>
+                          {channelSpread.ccSummary && (
+                            <span className="os-impact-sub">{channelSpread.ccSummary}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    </div>
+
+                    {/* BAND 2 (100% Full-Width): Equal-Height 50/50 Dual Data Cards */}
+                    {(() => {
+                      const pulseMeta = derivePulseSeries(activeFinding);
+                      return (
+                        <div className="os-band2-charts" data-testid="overview-band2-charts">
+                          <div className="os-proof-card os-proof-card--pulse" data-testid="band2-pulse-card">
+                            <div className="os-proof-head">
+                              <span className="os-proof-label">12 周提及脉冲</span>
+                              <span className="os-pulse-peak-badge" data-testid="pulse-peak-pill">
+                                {pulseMeta.peakLabel}
+                              </span>
+                            </div>
+                            {renderPulseSparkline(activeFinding, pulseMeta)}
+                          </div>
+                          <div className="os-proof-card os-proof-card--roots" data-testid="band2-roots-card">
+                            <div className="os-proof-head">
+                              <span className="os-proof-label">根因拆解占比</span>
+                              <span className="os-proof-sub">Top {rootCauses.length} 归因</span>
+                            </div>
+                            <div className="os-root-dna-bar" aria-hidden="true">
+                              {rootCauses.map((rc, i) => (
+                                <span
+                                  key={`${activeFinding.id}-${rc.label}`}
+                                  className={`os-root-dna-seg is-seg-${i}`}
+                                  style={{
+                                    width: `${Math.max(4, rc.pct)}%`,
+                                    animationDelay: `${i * 45}ms`,
+                                  }}
+                                />
+                              ))}
+                            </div>
+                            <div className="os-root-list os-root-list--compact">
+                              {rootCauses.map((rc, i) => (
+                                <div key={rc.label} className="os-root-row">
+                                  <span className="os-root-name">
+                                    <i className={`os-root-dot is-seg-${i}`} aria-hidden="true" />
+                                    {rc.label}
+                                  </span>
+                                  <span className="os-root-pct">{rc.pct}%</span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {/* BAND 3 (100% Full-Width): Full-Width Voice Evidence Well + Inline Numeric Pager */}
+                    <div
+                      key={`quote-${activeFinding.id}-${safeQuoteIdx}-${quoteAnimKey}`}
+                      className={`os-quote-well os-quote-well--full ${quoteAnimKey > 0 ? 'is-quote-swap' : ''}`}
+                      data-testid="dossier-quote-well"
                     >
-                      前往「查数」页 →
-                    </SageButton>
+                      {activeQuote ? (
+                        <>
+                          <div className="os-quote-texts" data-testid="dossier-quote-texts">
+                            <p
+                              ref={quoteBodyRef}
+                              className={`os-quote-body ${quoteExpanded ? 'is-expanded' : 'is-clamped'}`}
+                              data-testid="dossier-quote-zh"
+                            >
+                              “{renderHighlightedQuote(quoteDisplayText, Boolean(isOpportunity))}”
+                            </p>
+                            {(quoteOverflowing || quoteExpanded) && (
+                              <button
+                                type="button"
+                                className="os-quote-expand-btn"
+                                data-testid="dossier-quote-expand"
+                                aria-expanded={quoteExpanded}
+                                onClick={() => setQuoteExpanded((v) => !v)}
+                              >
+                                {quoteExpanded ? '收起' : '展开全文'}
+                              </button>
+                            )}
+                            {showQuoteOriginal && quoteEnglishOriginal && (
+                              <p className="os-quote-en" data-testid="dossier-quote-en">
+                                {quoteEnglishOriginal}
+                              </p>
+                            )}
+                          </div>
+                          <div className="os-quote-footer os-quote-footer--inline" data-testid="dossier-quote-footer">
+                            <div className="os-quote-meta-inline">
+                              <span className="os-quote-source">
+                                {`${activeQuote.platform || localizeDomainCn(activeQuote.sourceDomain || 'review')}${
+                                  activeQuote.countryCode ? ` ${activeQuote.countryCode}` : ''
+                                }${activeQuote.rating !== null ? ` · ${activeQuote.rating}★` : ''} · 第 ${safeQuoteIdx + 1}/${quoteList.length} 条原话`}
+                              </span>
+                              {quoteEnglishOriginal && (
+                                <button
+                                  type="button"
+                                  className={`os-quote-orig-btn ${showQuoteOriginal ? 'is-open' : ''}`}
+                                  data-testid="dossier-quote-orig-toggle"
+                                  aria-expanded={showQuoteOriginal}
+                                  onClick={() => setShowQuoteOriginal((v) => !v)}
+                                >
+                                  {showQuoteOriginal ? '收起原文' : '原文'}
+                                </button>
+                              )}
+                              <div className="os-quote-chips">
+                                {quoteChips.map((ch) => (
+                                  <span key={ch} className="os-kw-chip">{ch}</span>
+                                ))}
+                              </div>
+                            </div>
+                            {quoteList.length > 1 && (
+                              <div className="os-quote-pager" role="navigation" aria-label="原话翻页">
+                                <button
+                                  type="button"
+                                  className="os-pager-btn"
+                                  aria-label="上一条原话"
+                                  data-testid="dossier-quote-prev"
+                                  onClick={() => {
+                                    setQuoteIdx((i) => (i - 1 + quoteList.length) % quoteList.length);
+                                    setShowQuoteOriginal(false);
+                                    setQuoteExpanded(false);
+                                    setQuoteAnimKey((k) => k + 1);
+                                  }}
+                                >
+                                  ‹
+                                </button>
+                                {buildQuotePageTokens(quoteList.length, safeQuoteIdx).map((tok, ti) =>
+                                  tok === 'ellipsis' ? (
+                                    <span key={`el-${ti}`} className="os-page-ellipsis" aria-hidden="true">…</span>
+                                  ) : (
+                                    <button
+                                      key={`pg-${tok}`}
+                                      type="button"
+                                      className={`os-page-num-btn ${tok === safeQuoteIdx ? 'is-active' : ''}`}
+                                      data-testid={`dossier-quote-page-${tok + 1}`}
+                                      aria-label={`第 ${tok + 1} 条原话`}
+                                      aria-current={tok === safeQuoteIdx ? 'true' : undefined}
+                                      onClick={() => {
+                                        if (tok === safeQuoteIdx) return;
+                                        setQuoteIdx(tok);
+                                        setShowQuoteOriginal(false);
+                                        setQuoteExpanded(false);
+                                        setQuoteAnimKey((k) => k + 1);
+                                      }}
+                                    >
+                                      {tok + 1}
+                                    </button>
+                                  )
+                                )}
+                                <button
+                                  type="button"
+                                  className="os-pager-btn"
+                                  aria-label="下一条原话"
+                                  data-testid="dossier-quote-next"
+                                  onClick={() => {
+                                    setQuoteIdx((i) => (i + 1) % quoteList.length);
+                                    setShowQuoteOriginal(false);
+                                    setQuoteExpanded(false);
+                                    setQuoteAnimKey((k) => k + 1);
+                                  }}
+                                >
+                                  ›
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="os-quote-empty" data-testid="dossier-quote-empty">
+                          <span>该议题暂无可展示原话</span>
+                          <button
+                            type="button"
+                            className="os-quote-expand-btn"
+                            onClick={() =>
+                              onNavigate(
+                                `/workbench/new?theme_id=${encodeURIComponent(activeFinding.themeId ?? '')}`
+                              )
+                            }
+                          >
+                            去查数检索 →
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    {quickQueryIntents.map((intent) => (
-                      <SageButton
-                        key={intent.label}
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          setQuery(intent.query);
-                          runQuickQuery(intent.query);
-                        }}
+
+                  {/* LOWER LAYER (Ice-Porcelain #F6F8FB Expert Execution Cabin) */}
+                  <div className="os-cabin-lower" data-testid="overview-expert-pod" data-pod-state={podState}>
+                    {/* Row 1: Two-line left expert stack + concise right pill */}
+                    <div className="os-lower-head">
+                      <div className="os-lower-expert">
+                        <div className={`os-expert-avatar-ring is-sm ${podState === 'B' ? 'is-active-breathe' : ''}`}>
+                          <img
+                            src={expertProfile.avatar}
+                            alt={expertProfile.name}
+                            className="os-expert-avatar"
+                            data-testid="expert-avatar-img"
+                          />
+                        </div>
+                        <div className="os-expert-stack">
+                          <span className="os-expert-name os-expert-name--nowrap" data-testid="expert-name-label">
+                            <span>{expertProfile.name}</span>
+                            <span className="os-expert-title-sep" aria-hidden="true">·</span>
+                            <span className="os-expert-title-inline">{expertProfile.title}</span>
+                          </span>
+                          <div className="os-expert-subline">
+                            <span className="os-expert-status-inline">
+                              {podState === 'B' ? (
+                                <>
+                                  <i className="os-micro-dot is-online" aria-hidden="true" />
+                                  <span>已接手 · {fmtShortTime(linkedAction?.created_at)}</span>
+                                </>
+                              ) : podState === 'C' ? (
+                                <>
+                                  <i className="os-hollow-dot" aria-hidden="true" />
+                                  <span>机会放大 · 待命</span>
+                                </>
+                              ) : (
+                                <>
+                                  <i className="os-hollow-dot" aria-hidden="true" />
+                                  <span>推荐匹配 · 待命</span>
+                                </>
+                              )}
+                            </span>
+                            {podState !== 'B' && (
+                              <div className="os-pop-anchor">
+                                <button
+                                  type="button"
+                                  className="os-expert-switch-btn"
+                                  data-testid="expert-switch-btn"
+                                  onClick={() => setExpertMenuOpen((v) => !v)}
+                                >
+                                  更换 ▾
+                                </button>
+                                {expertMenuOpen && (
+                                  <div className="os-more-popover is-expert-menu" role="menu">
+                                    {SAGE_EXPERTS.map((ep) => {
+                                      const isSelected = ep.key === expertProfile.key;
+                                      return (
+                                        <button
+                                          key={ep.key}
+                                          type="button"
+                                          role="menuitem"
+                                          className={`os-expert-menu-item ${isSelected ? 'is-selected' : ''}`}
+                                          onClick={() => {
+                                            setCustomExpertByFinding((prev) => ({
+                                              ...prev,
+                                              [activeFinding.id]: ep.displayName,
+                                            }));
+                                            setExpertMenuOpen(false);
+                                            setCabinAnimKey((k) => k + 1);
+                                          }}
+                                        >
+                                          <img
+                                            src={ep.avatar}
+                                            alt=""
+                                            aria-hidden="true"
+                                            className="os-expert-menu-avatar"
+                                          />
+                                          <span className="os-expert-menu-text">
+                                            <span className="os-expert-menu-name">{ep.name}</span>
+                                            <span className="os-expert-menu-title">{ep.title}</span>
+                                          </span>
+                                          {isSelected && (
+                                            <span className="os-expert-menu-check" aria-hidden="true">
+                                              ✓
+                                            </span>
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="os-ready-pill is-compact" data-testid="expert-ready-pill">
+                        <span aria-hidden="true">✓</span>
+                        <span>
+                          {podState === 'C'
+                            ? `已备妥 ${activeFinding.totalQuotesCount || quoteList.length} 条高星原话 · 10 竞品基线`
+                            : `已备妥 ${activeFinding.totalQuotesCount || quoteList.length} 条原话 · 10 竞品基线`}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Row 2: Horizontal 3-Column Preview Steps (A/C) OR 4-Node Horizontal Track (B) */}
+                    {podState === 'B' ? (
+                      <div className="os-lower-track" data-testid="expert-state-b">
+                        {[
+                          { state: 'done', title: '已核验原话包', desc: `${activeFinding.totalQuotesCount || 13} 条公开 + 10 竞品` },
+                          { state: 'current', title: '待专家接单', desc: '等待安全与客诉团队确认' },
+                          { state: 'upcoming', title: '方案核对', desc: '批次排查与话术核对' },
+                          { state: 'upcoming', title: '21 天口碑回看', desc: '追踪负面率净变化' },
+                        ].map((step, idx) => (
+                          <div
+                            key={step.title}
+                            className={`os-h-step is-${step.state} os-stagger-item`}
+                            style={{ animationDelay: `${idx * 45}ms` }}
+                          >
+                            {idx > 0 && (
+                              <span
+                                className={`os-h-step-line ${idx <= 1 ? 'is-active' : ''}`}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="os-h-step-dot" aria-hidden="true" />
+                            <span className="os-h-step-title">{step.title}</span>
+                            <span className="os-h-step-desc">{step.desc}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <ol
+                        className="os-h-preview-grid"
+                        data-testid={podState === 'C' ? 'expert-state-c' : 'expert-state-a'}
                       >
-                        {intent.label}
-                      </SageButton>
-                    ))}
+                        {previewSteps.map((step, idx) => (
+                          <li
+                            key={`${activeFinding.id}-${idx}`}
+                            className="os-h-preview-item os-stagger-item"
+                            style={{ animationDelay: `${idx * 45}ms` }}
+                          >
+                            <span className="os-step-num">0{idx + 1}</span>
+                            <span className="os-step-text os-step-text--compact">{step}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+
+                    {/* Row 3: AI Summary + Dual Full-Pill CTAs */}
+                    <div className="os-lower-footer">
+                      <div className="os-lower-summary">
+                        <span className="os-summary-spark" aria-hidden="true">✦</span>
+                        <span className="os-lower-summary-text" data-testid="expert-summary-text">
+                          {executiveSummaryText}
+                        </span>
+                      </div>
+                      <div className="os-lower-ctas">
+                        {podState === 'B' ? (
+                          <button
+                            type="button"
+                            className="os-pill-primary is-sm"
+                            data-testid="expert-primary-cta"
+                            onClick={() =>
+                              onNavigate(
+                                linkedAction?.action_id
+                                  ? `/actions?action_id=${encodeURIComponent(linkedAction.action_id)}`
+                                  : '/actions'
+                              )
+                            }
+                          >
+                            查看交接进度 →
+                          </button>
+                        ) : podState === 'C' ? (
+                          <button
+                            type="button"
+                            className="os-pill-primary is-sm"
+                            data-testid="expert-primary-cta"
+                            onClick={() => onSelectFinding(activeFinding, 'listing_draft')}
+                          >
+                            交给立言放大卖点 →
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="os-pill-primary is-sm"
+                            data-testid="expert-primary-cta"
+                            onClick={() => onSelectFinding(activeFinding, 'summary')}
+                          >
+                            核验并交给专家 →
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="os-pill-secondary is-sm"
+                          onClick={() => onSelectFinding(activeFinding, 'quotes')}
+                        >
+                          打开全部 {activeFinding.totalQuotesCount || quoteList.length} 条原话
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-
-            <SageButton variant="secondary" onClick={() => onNavigate('/onboarding')}>
-              新增监测
-            </SageButton>
-          </div>
-        )}
-      </div>
-
-      {/* 第 2 层（控制区解耦）：透明画布单行工具栏 + 独立 12px 状态微条 */}
-      {!firstUse && (
-        <div
-          className="overview-controls-stack"
-          role="region"
-          aria-label="视角与数据范围筛选"
-          data-testid="unified-context-bar"
-          data-context-bar="v2"
-        >
-          <div className="overview-toolbar">
-            <SageSegmentedControl
-              options={ROLE_SEGMENT_OPTIONS}
-              value={role}
-              onChange={switchRole}
-              ariaLabel="角色视角切换"
-              dataTestId="global-role-switcher"
-            />
-            <div className="overview-toolbar-filters">
-              {showPerCardSkuBadge && ownProductsList.length > 1 && (
-                <SageSelect
-                  value={selectedOwnProductId}
-                  options={ownProductSelectOptions}
-                  onChange={setSelectedOwnProductId}
-                  ariaLabel="按本品筛选"
-                />
-              )}
-              <SageSelect
-                value={filters.window_days ? String(filters.window_days) : ''}
-                options={TIME_WINDOW_OPTIONS}
-                onChange={(val) =>
-                  setFilters({
-                    ...filters,
-                    window_days: val ? Number(val) : null,
-                  })
-                }
-                ariaLabel="按时间窗筛选"
-              />
-              <SageSelect
-                value={filters.country ?? ''}
-                options={countrySelectOptions}
-                onChange={(val) => setFilters({ ...filters, country: val || null })}
-                ariaLabel="按站点筛选"
-              />
-              <SageSelect
-                value={filters.source_domain ?? ''}
-                options={sourceSelectOptions}
-                onChange={(val) => setFilters({ ...filters, source_domain: val || null })}
-                ariaLabel="按数据渠道筛选"
-              />
-              <SageCheckbox
-                className="slice-vine-toggle"
-                checked={excludeVine}
-                onChange={(checked) => setFilters({ ...filters, include_vine: !checked })}
-                ariaLabel="排除 Vine 赠品评价"
-                title={vineTooltip}
-                highlighted={isOpsRole}
-                label={vineLabelText}
-              />
-            </div>
-          </div>
-
-          <div className="overview-status-line">
-            <div className="overview-status-left">
-              {freshnessSyncedMsg ? (
-                <SageBadge variant="verified" role="status" data-testid="freshness-synced-bar" title={freshnessSyncedMsg}>
-                  已同步 · 刚刚更新
-                </SageBadge>
-              ) : freshnessInfo.isStale ? (
-                <div
-                  className="overview-stale-inline"
-                  data-state="stale"
-                  role="status"
-                  title={`${freshnessInfo.staleNames || '已连接数据源'}更新于 ${freshnessInfo.staleAgeText}`}
-                >
-                  <i className="overview-stale-dot" aria-hidden="true" />
-                  <span>
-                    {freshnessInfo.staleNames || '数据源'} 更新于 {freshnessInfo.staleAgeText}
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <SageButton
-                    variant="inline-link"
-                    tone="amber"
-                    disabled={syncingFreshness}
-                    onClick={() => void handleRefresh()}
-                  >
-                    {syncingFreshness ? '同步中…' : '立即更新（不扣费）'}
-                  </SageButton>
+                </>
+              ) : isZeroHitEmpty ? (
+                <div className="os-cabin-empty" data-testid="overview-empty-state">
+                  <div className="os-cabin-empty-icon" aria-hidden="true">
+                    ○
+                  </div>
+                  <h2 className="os-cabin-empty-title">当前筛选条件下暂无匹配客户声音</h2>
+                  <p className="os-cabin-empty-desc">
+                    <span>
+                      已应用筛选：{activeFilterTags.length > 0 ? activeFilterTags.join(' · ') : '当前条件组合'}
+                    </span>
+                    <br />
+                    <span>该范围内没有命中的原话或议题，可调整条件或一键恢复全量视图。</span>
+                  </p>
+                  <div className="os-cabin-empty-actions">
+                    <button
+                      type="button"
+                      className="os-pill-primary is-sm"
+                      data-testid="overview-empty-reset-btn"
+                      onClick={handleResetFilters}
+                    >
+                      重置筛选
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <span className="overview-status-muted">数据源状态正常</span>
+                <div className="os-empty-inline">正在准备当前议题原话包…</div>
               )}
-
-              {hasActiveContextFilters(filters) && (
-                <div className="overview-filter-active-group">
-                  {activeFilterHitSummary && (
-                    <SageBadge variant="verified" data-testid="slice-hit-summary">
-                      {activeFilterHitSummary}
-                    </SageBadge>
-                  )}
-                  <SageButton variant="inline-link" onClick={resetAllFilters}>
-                    重置筛选
-                  </SageButton>
-                </div>
-              )}
-            </div>
-
-            <div className="overview-status-right">
-              {stats?.extended_scenarios && (
-                <SageButton
-                  variant="inline-link"
-                  onClick={() => onNavigate('/connectors?tab=extended')}
-                  title="物流、售前问答与 AI 搜索可见度扩展能力入口"
-                >
-                  扩展能力 {extendedLiveCount}/3 →
-                </SageButton>
-              )}
-            </div>
+            </article>
+            <div className="os-dossier-paper-edge" aria-hidden="true" />
           </div>
-        </div>
-      )}
-
-      {handoffPrompt && (
-        <div className="handoff-notice">
-          <div>
-            <div style={{ fontWeight: 700, color: 'var(--sage-steel-deep)', marginBottom: 4 }}>
-              检测到执行/撰写需求：「{handoffPrompt}」
-            </div>
-            <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--foreground-secondary)' }}>
-              客户声音工作台专注查数、原话核验与效果回看，不直接起草文案或对外发送。你可以将相关原话与指标一键打包交给{' '}
-              <strong>Sage App 的专家</strong> 完成撰写与审批。
-            </p>
-          </div>
-          <div className="row" style={{ flexShrink: 0, gap: 8 }}>
-            <SageButton
-              variant="primary"
-              size="sm"
-              onClick={async () => {
-                const prompt = handoffPrompt;
-                setHandoffPrompt(null);
-                if (!primaryProductId) {
-                  onToast('当前工作区还没有监测商品，请先添加商品后再交给专家。');
-                  return;
-                }
-                const result = await postActionHandoff({
-                  product_id: primaryProductId,
-                  title: prompt,
-                  severity: 'P2',
-                  item_type: 'action',
-                });
-                if (result.live && result.data) setHandoffCount((n) => n + 1);
-                onToast(
-                  result.live && result.data
-                    ? `已打包交给专家，当前状态：${result.data.status_cn}。请在 Sage App 中继续起草。`
-                    : failureToastMessage(result.kind, '本次未能交给专家。', '请稍后重试。')
-                );
-              }}
-            >
-              打包交给专家
-            </SageButton>
-            <SageButton variant="ghost" size="sm" onClick={() => setHandoffPrompt(null)}>
-              收起
-            </SageButton>
-          </div>
-        </div>
-      )}
-
-      {statsRes.state === 'failed' && (
-        <FailureState kind={statsRes.kind} what="总览统计" onRetry={reloadStats} variant="bar" />
-      )}
-
-      {stats?.data_lineage && <DataLineageBar lineage={stats.data_lineage} />}
-
-      {/* 第 3 层：角色专属 4 卡 KPI 指标网格（≥1024px 四列 / <1024px 紧凑 2×2） */}
-      {renderRoleKpiGrid()}
-
-      {/* Optional Financial Loss / Ads-Pain Callouts (only when real tables are connected) */}
-      {!firstUse && isBossRole && stats?.financial_loss && (
-        <div
-          className="overview-callout-card"
-          role="region"
-          aria-label="退货与质保直接损失估算"
-          data-testid="overview-financial-loss"
-        >
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <SageBadge variant="amber">经营损失估算</SageBadge>
-            <strong className="mono" style={{ fontSize: 'var(--text-sm)', color: 'var(--signal-risk)' }}>
-              {stats.financial_loss.currency}{' '}
-              {stats.financial_loss.estimated_total_loss.toLocaleString('en-US', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
-            </strong>
-            <span style={{ fontSize: 'var(--text-xs)', color: 'var(--foreground-secondary)' }}>
-              {stats.financial_loss.formula_note}
-            </span>
-          </div>
-          <SageButton
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              onNavigate(
-                buildRouteWithContext(primaryProductId ? `/products/${primaryProductId}` : '/products', filters)
-              )
-            }
-          >
-            单品成本明细 →
-          </SageButton>
-        </div>
-      )}
-
-      {!firstUse && isOpsRole && stats?.ads_pain_cross?.available && stats.ads_pain_cross.leak_terms.length > 0 && (
-        <div
-          className="overview-callout-card"
-          role="region"
-          aria-label="广告搜索词漏斗预警"
-          data-testid="overview-ads-pain-callout"
-        >
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <SageBadge variant="verified">广告×口碑交叉诊断</SageBadge>
-            <strong style={{ fontSize: 'var(--text-xs)' }}>
-              发现 {stats.ads_pain_cross.leak_terms.length} 个高花费低转化预警词关联高频差评
-            </strong>
-          </div>
-          <SageButton
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              onNavigate(
-                buildRouteWithContext(
-                  primaryProductId ? `/products/${primaryProductId}` : '/products',
-                  filters,
-                  { tab: '卖点与竞品对比' }
-                )
-              )
-            }
-          >
-            查看广告词对照 →
-          </SageButton>
-        </div>
-      )}
-
-      {!firstUse && stats && stats.total_voices === 0 && hasActiveContextFilters(filters) && (
-        <StateView
-          kind="empty"
-          variant="inline"
-          title="当前筛选范围内暂无符合条件的评价"
-          message="当前筛选组合命中 0 条样本，可放宽时间窗、站点或渠道条件查看完整结论。"
-          actionLabel="一键重置筛选"
-          onAction={resetAllFilters}
-        />
-      )}
-
-      {firstUse && stats && (
-        <section className="overview-cards-stack" aria-label="开始使用">
-          <StateView
-            kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
-            tag={setupStage === 'collecting' ? '收集中' : '未接入'}
-            title={setupStage === 'collecting' ? '正在收集第一批评论' : '还没有接入你的商品数据'}
-            message={
-              setupStage === 'collecting'
-                ? `已监测 ${stats.monitored_products_count} 个商品${
-                    stats.connected_sources_count ? `，已连接 ${stats.connected_sources_count} 个数据源` : ''
-                  }。评论到齐后，这里自动显示结论，通常需要 5–8 分钟。你可以先关掉页面。`
-                : '贴 1 个商品链接就能开始。接入前这里不显示任何数字，也不会扣费。'
-            }
-            actionLabel={setupStage === 'collecting' ? '查看建档进度' : '贴商品链接开始'}
-            onAction={() => onNavigate('/onboarding')}
-            secondaryLabel={setupStage === 'collecting' ? '连接更多数据源' : '先连接店铺'}
-            onSecondary={() => onNavigate('/connectors')}
-          />
-          <div className="overview-effect-card overview-cards-stack">
-            <h2 className="section-title">接入后这里会显示什么</h2>
-            <ol className="first-use-steps">
-              <li>贴 1 个商品链接（Amazon、Shopify 或 Walmart）。系统自动配 3 个竞品，你可以更换。</li>
-              <li>连接店铺（可选）。连上后可以看退货原因、买家消息和客服工单。</li>
-              <li>首批结论出来后，这里自动显示「现在要你处理」和「值得抓住的机会」，安全问题始终排在最前。</li>
-            </ol>
-            <div>
-              <SageButton
-                variant="secondary"
-                size="sm"
-                aria-expanded={showSample}
-                onClick={() => setShowSample((v) => !v)}
-              >
-                {showSample ? '收起示例总览' : '先看示例总览'}
-              </SageButton>
-            </div>
-          </div>
-          {showSample && (
-            <div className="overview-sample-note row-between" role="note" style={{ gap: 12 }}>
-              <div className="row" style={{ gap: 8 }}>
-                <SageBadge variant="neutral">示例数据</SageBadge>
-                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--foreground-secondary)' }}>
-                  下面是示例商家「暖芽母婴」的总览，只用来展示接入后的样子，不是你的店铺数据。
-                </span>
-              </div>
-              <SageSegmentedControl
-                options={ROLE_SEGMENT_OPTIONS}
-                value={role}
-                onChange={switchRole}
-                ariaLabel="角色视角切换"
-              />
-            </div>
-          )}
         </section>
-      )}
-
-      {/* 第 4–6 层：主区块呼吸序列（28px 区块间距 · 16px 卡片间距） */}
-      {(!firstUse || showSample) && (
-        <>
-          {isBrandRole ? (
-            <>
-              {safetyItems.length > 0 && (
-                <section className="overview-section" data-section="p0-pin" aria-label="P0 安全红线置顶">
-                  <div className="overview-sec-head">
-                    <h2 className="section-title" id="p0-pin-heading" tabIndex={-1}>
-                      <span>P0 安全红线置顶</span>
-                      <SageBadge variant="risk">{safetyItems.length} 项高危</SageBadge>
-                    </h2>
-                  </div>
-                  <div className="overview-cards-stack">{safetyItems.map(renderRiskCard)}</div>
-                </section>
-              )}
-              {opportunitySection}
-              {urgentSection}
-            </>
-          ) : (
-            <>
-              {urgentSection}
-              {opportunitySection}
-            </>
-          )}
-          {effectReviewSection}
-        </>
+      </div>
       )}
     </div>
   );

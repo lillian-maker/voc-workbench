@@ -1,119 +1,156 @@
 /* ==========================================================================
-   Sage 客户声音工作台 · 唯一设计令牌表（Single Source of Truth）
-   严格对应 Stitch `sage_web_new` 与工作台设计规范文档
+   Sage 客户声音工作台 · Post-BI AI Decision OS 唯一设计令牌表
+   100% 对齐 Stitch `sage_web_new` 单一冷调钢蓝谱（零绿 · 零琥珀 · 零纯黑）
    ========================================================================== */
 
 :root {
-  /* ------------------------------------------------------------------------
-     1.1 色彩令牌（克制冷灰瓷白 + 品牌钢蓝，高克制语义状态）
-     ------------------------------------------------------------------------ */
-  /* 品牌钢蓝 */
+  /* 品牌钢蓝谱（唯一主色系） */
   --primary: #396397;
   --primary-hover: #2F5585;
   --primary-active: #284A74;
   --sage-steel-deep: #2B4C78;
   --primary-soft: #EFF5FA;
   --sage-steel-soft: rgba(57, 99, 151, 0.10);
+  --steel-mid: #7396BB;
+  --glacier: #ACC9E2;
   --chart-secondary: #7396BB;
   --chart-comp-line: #7396BB;
-  --chart-tertiary: #A7BFD8;
+  --chart-tertiary: #ACC9E2;
 
-  /* 中性画布与表面 */
-  --canvas: #F6F8FB;
-  --surface: #FFFFFF;
-  --background: #FFFFFF;
-  --surface-subtle: #F7F9FC;
-  --surface-subtle-alt: #F7F9FC;
-  --track: #EEF2F6;
-  --surface-track: #EEF2F6;
-  --surface-track-alt: #F1F5F9;
-  --surface-elevated: #F1F3F5;
-  --table-row-own-bg: rgba(239, 245, 250, 0.6);
-
-  /* 文字层级 */
-  --foreground: #17202B;
-  --foreground-secondary: #334155;
-  --muted-foreground: #4D5966;
-  --ink-control-inactive: #475569;
-  --control-inactive: #475569;
-  --ink-control-selected: #0F172A;
-  --ink-secondary-muted: #64748B;
-  --ink-meta-weak: #94A3B8;
-  --ink-subtle: #586574;
-  --ink-inverse: #FFFFFF;
-
-  /* 语义状态（无框柔和浅底 + 高克制字色） */
+  /* 状态色（完全对齐 Stitch：清零绿色与琥珀色） */
   --signal-verified: #32598A;
+  --signal-verified-soft: #EBF2F9;
   --signal-verified-bg: #EBF2F9;
-  --signal-verified-border: rgba(50, 89, 138, 0.20);
+  --signal-verified-border: rgba(50, 89, 138, 0.16);
 
   --signal-gate: #122135;
+  --signal-gate-soft: #EFF2F6;
   --signal-gate-bg: #EFF2F6;
+  --signal-gate-border: rgba(18, 33, 53, 0.14);
 
   --signal-risk: #8D3937;
-  --signal-risk-bg: rgba(141, 57, 55, 0.09);
-  --signal-risk-border: rgba(141, 57, 55, 0.22);
-  --signal-risk-card-border: rgba(141, 57, 55, 0.20);
-  --border-p0-card: rgba(141, 57, 55, 0.22);
-  --signal-risk-kpi-border: rgba(141, 57, 55, 0.22);
+  --signal-risk-soft: #FCF6F6;
+  --signal-risk-bg: #FCF6F6;
+  --signal-risk-border: rgba(141, 57, 55, 0.16);
+  --signal-risk-card-border: rgba(141, 57, 55, 0.14);
+  --border-p0-card: rgba(141, 57, 55, 0.14);
+  --signal-risk-kpi-border: rgba(141, 57, 55, 0.14);
 
-  --signal-stale: #8A5A12;
-  --signal-stale-bg: #FDF8EE;
-  --signal-stale-border: rgba(180, 120, 20, 0.20);
+  /* 语义映射至 Stitch 闸门/已核对色，清零旧绿与琥珀 */
+  --signal-warn: #122135;
+  --signal-warn-bg: #EFF2F6;
+  --signal-warn-border: rgba(18, 33, 53, 0.12);
 
-  --signal-positive-emerald: #23684E;
-  --signal-positive-soft: #23684E;
-  --signal-positive-emerald-bg: #F2F8F5;
-  --signal-positive-emerald-border: rgba(35, 104, 78, 0.20);
+  /* 5px 实心微点（零光晕） */
+  --indicator-alert: #8D3937;
+  --indicator-online: #32598A;
 
-  /* 描边规范（严格回收 #B9C5D2：仅限文本搜索输入框使用） */
-  --border-search-input: #B9C5D2;
-  --border-input: #B9C5D2;
-  --border-card: rgba(15, 23, 42, 0.08);
-  --border-risk-card: rgba(15, 23, 42, 0.07);
-  --border-subtle: rgba(15, 23, 42, 0.07);
-  --border-track: rgba(15, 23, 42, 0.06);
-  --border-control-trigger: rgba(15, 23, 42, 0.12);
-  --border-btn-subtle: rgba(15, 23, 42, 0.12);
-  --border-divider: #E1E6EB;
-  --border-steel-hover: rgba(57, 99, 151, 0.30);
-  --border-steel-subtle: rgba(57, 99, 151, 0.18);
+  /* 画廊纯白画布与冷瓷分层 */
+  --background: #FFFFFF;
+  --bg-canvas: #FFFFFF;
+  --bg-app: #FFFFFF;
+  --canvas: #FFFFFF;
+  --surface: #FFFFFF;
+  --surface-base: #FFFFFF;
+  --porcelain-mist: #F6F8FB;
+  --surface-well: #F8FAFC;
+  --surface-tonal: #F6F8FB;
+  --bg-surface: #F6F8FB;
+  --surface-subtle: #F6F8FB;
+  --surface-subtle-alt: #F8FAFC;
+  --surface-track: #F1F5F9;
+  --track: #F1F5F9;
+  --surface-track-alt: #F1F5F9;
+  --surface-pill: #F1F5F9;
+  --surface-tonal-btn: #F1F5F9;
+  --surface-elevated: #EFF5FA;
+  --bg-surface-hover: #F1F5F9;
+  --surface-ai-bar: #F6F8FB;
+  --surface-ai-tint: #EFF5FA;
+  --bg-subtle-blue: #EFF5FA;
+  --table-row-own-bg: #EFF5FA;
 
-  /* ------------------------------------------------------------------------
-     1.2 字体、7 档标准字阶、6 档圆角与 6 级弥散阴影
-     ------------------------------------------------------------------------ */
-  --font-sans: Inter, 'PingFang SC', 'Noto Sans SC', -apple-system, BlinkMacSystemFont,
-    'Segoe UI', sans-serif;
+  /* 墨色层级（全站封杀 #000000） */
+  --foreground: #17202B;
+  --ink-primary: #17202B;
+  --foreground-secondary: #4D5966;
+  --ink-body: #17202B;
+  --ink-secondary: #4D5966;
+  --muted-foreground: #4D5966;
+  --ink-muted: #4D5966;
+  --ink-control-inactive: #475569;
+  --control-inactive: #475569;
+  --ink-control-selected: #2B4C78;
+  --ink-secondary-muted: #64748B;
+  --ink-subtle: #64748B;
+  --meta-muted: #94A3B8;
+  --ink-meta-weak: #94A3B8;
+  --ink-inverse: #FFFFFF;
+
+  --status-danger: #8D3937;
+  --status-danger-bg: #FCF6F6;
+
+  /* 隐线发丝边（弱化灰线，强化三层雕塑环境影） */
+  --hairline: rgba(15, 23, 42, 0.05);
+  --border-embossed: rgba(15, 23, 42, 0.035);
+  --border-porcelain: rgba(15, 23, 42, 0.035);
+  --border-hairline: rgba(15, 23, 42, 0.05);
+  --border-divider: rgba(15, 23, 42, 0.04);
+  --border-topnav: rgba(15, 23, 42, 0.05);
+  --border-card: rgba(15, 23, 42, 0.035);
+  --border-risk-card: rgba(15, 23, 42, 0.035);
+  --border-subtle: rgba(15, 23, 42, 0.04);
+  --border-track: rgba(15, 23, 42, 0.04);
+  --border-control-trigger: rgba(15, 23, 42, 0.06);
+  --border-btn-subtle: rgba(15, 23, 42, 0.05);
+  --border-search-input: rgba(15, 23, 42, 0.08);
+  --border-input: rgba(15, 23, 42, 0.08);
+  --border-steel-hover: rgba(57, 99, 151, 0.28);
+  --border-steel-subtle: rgba(57, 99, 151, 0.16);
+
+  /* 字体栈 */
+  --font-sans: Inter, 'PingFang SC', 'Noto Sans SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace;
 
-  /* 7 档标准字阶 */
-  --text-2xl: 24px;  /* KPI 大数：24px / 700 / 1.20 */
-  --text-xl: 20px;   /* 页面标题：20px / 600 / 1.30（数据带主比率：20px / 700 / 1.20） */
-  --text-lg: 20px;
-  --text-md: 16px;   /* 卡片主标题 / 区块标题：16px / 600 / 1.38 */
-  --text-base: 14px; /* 导航 / 正文 / 原话：14px / 400–600 / 1.60–1.62 */
-  --text-sm: 13px;   /* 控件 / 说明：13px / 400–500 / 1.50 */
-  --text-xs: 12px;   /* 元信息 / 徽标：12px / 400–500 / 1.35 */
+  /* 统一 14px 正文与 12px 底线字阶（严禁 >24px、>=700 与 <12px） */
+  --text-kpi: 22px;
+  --text-2xl: 22px;
+  --text-xl: 20px;
+  --text-lg: 18px;
+  --text-md: 16px;
+  --text-base: 14px;
+  --text-sm: 13px;
+  --text-xs: 12px;
 
-  /* 6 档有限圆角（严禁标准操作按钮使用 rounded-full） */
-  --radius-xs: 6px;
+  /* 吸附圆角（24 / 16 / 12 / 8 / 6 / 9999，禁 7/9/11/13/14） */
+  --radius-card: 24px;
+  --radius-well: 16px;
+  --radius-xl: 24px;
+  --radius-lg: 16px;
+  --radius-md: 12px;
   --radius-sm: 8px;
-  --radius-md: 10px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius-xs: 6px;
+  --radius-badge: 6px;
+  --radius-pill: 9999px;
   --radius-full: 9999px;
 
-  /* 6 级弥散阴影 */
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.03);
-  --shadow-selected: 0 1px 3px rgba(15, 23, 42, 0.10);
-  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.03), 0 12px 32px -8px rgba(15, 23, 42, 0.06);
-  --shadow-window: 0 1px 2px rgba(15, 23, 42, 0.03), 0 18px 40px -14px rgba(15, 23, 42, 0.10);
-  --shadow-button: 0 6px 18px -6px rgba(7, 41, 79, 0.34);
+  /* 三层雕塑浮雕阴影 + 顶缘陶瓷高光 */
+  --shadow-xs: none;
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-pill: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --shadow-selected: 0 1px 3px rgba(15, 23, 42, 0.08);
+  --shadow-topnav: none;
+  --shadow-embossed: inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(15, 23, 42, 0.03),
+    0 18px 42px -10px rgba(15, 23, 42, 0.08),
+    0 8px 20px -6px rgba(57, 99, 151, 0.05);
+  --shadow-card: var(--shadow-embossed);
+  --shadow-window: inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 4px 10px rgba(15, 23, 42, 0.04),
+    0 24px 56px -14px rgba(15, 23, 42, 0.14);
+  --shadow-button: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px -4px rgba(57, 99, 151, 0.25);
 
-  /* ------------------------------------------------------------------------
-     空间与容器布局令牌
-     ------------------------------------------------------------------------ */
+  /* 空间与布局令牌 */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -124,10 +161,10 @@
   --space-8: 32px;
   --space-10: 40px;
 
-  --max-width: 1260px;
-  --nav-height: 56px;
+  --max-width: 1440px;
+  --nav-height: 72px;
   --drawer-width: 680px;
-  --z-nav: 30;
+  --z-nav: 40;
   --z-dropdown: 50;
   --z-drawer: 60;
   --z-modal: 70;

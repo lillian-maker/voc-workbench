@@ -476,6 +476,7 @@ export async function postActionHandoff(
     }
     if (!res.ok) return { live: false, kind: failureKindFromStatus(res.status) };
     const data = (await res.json()) as HandoffResponse;
+    invalidateApiCache();
     return { live: true, data };
   } catch (err) {
     return { live: false, kind: failureKindFromError(err) };
@@ -743,18 +744,82 @@ export interface ReportDetail {
   body: ReportBody;
 }
 
-async function getJson<T>(path: string): Promise<ApiResult<T>> {
-  try {
-    const res = await fetchWithTimeout(withDataModeQuery(path), { headers: authHeaders() }, READ_TIMEOUT_MS);
-    if (!res.ok) {
-      return { live: res.status !== 500 && res.status < 502, status: res.status, kind: failureKindFromStatus(res.status) };
-    }
-    const data = (await res.json().catch(() => undefined)) as T | undefined;
-    if (data === undefined) return { live: true, status: res.status, kind: 'server_error' };
-    return { live: true, status: res.status, data };
-  } catch (err) {
-    return { live: false, kind: failureKindFromError(err) };
+const getCache = new Map<string, ApiResult<unknown>>();
+const inflightGet = new Map<string, Promise<ApiResult<unknown>>>();
+
+function cacheKeyFor(rawPath: string): string {
+  const fullPath = withDataModeQuery(rawPath);
+  const tok = sessionToken() ?? '';
+  return `${fullPath}|${tok}`;
+}
+
+export function peekCachedGet<T>(rawPath: string): ApiResult<T> | undefined {
+  return getCache.get(cacheKeyFor(rawPath)) as ApiResult<T> | undefined;
+}
+
+export function invalidateApiCache(prefix?: string): void {
+  if (!prefix) {
+    getCache.clear();
+    return;
   }
+  for (const key of Array.from(getCache.keys())) {
+    if (key.startsWith(prefix)) getCache.delete(key);
+  }
+}
+
+export function productDetailPath(productId: string, filters?: ProductDetailQuery): string {
+  const qs = new URLSearchParams();
+  if (filters?.window_days && filters.window_days > 0) qs.set('window_days', String(filters.window_days));
+  if (filters?.country) qs.set('country', filters.country);
+  if (filters?.source_domain) qs.set('source_domain', filters.source_domain);
+  if (filters?.include_vine) qs.set('include_vine', 'true');
+  if (filters?.quote_page && filters.quote_page > 0) qs.set('quote_page', String(filters.quote_page));
+  if (filters?.quote_page_size && filters.quote_page_size > 0) qs.set('quote_page_size', String(filters.quote_page_size));
+  if (filters?.quote_theme) qs.set('quote_theme', filters.quote_theme);
+  if (filters?.quote_sentiment) qs.set('quote_sentiment', filters.quote_sentiment);
+  if (filters?.quote_rating) qs.set('quote_rating', filters.quote_rating);
+  if (filters?.quote_lang) qs.set('quote_lang', filters.quote_lang);
+  if (filters?.quote_source) qs.set('quote_source', filters.quote_source);
+  if (filters?.quote_keyword) qs.set('quote_keyword', filters.quote_keyword);
+  if (filters?.quote_sort) qs.set('quote_sort', filters.quote_sort);
+  const s = qs.toString();
+  return `/api/v1/workbench/products/${encodeURIComponent(productId)}${s ? `?${s}` : ''}`;
+}
+
+export function themesPath(opts?: { product_scope?: string; product_id?: string }): string {
+  const sp = new URLSearchParams();
+  if (opts?.product_id) sp.set('product_id', opts.product_id);
+  else if (opts?.product_scope) sp.set('product_scope', opts.product_scope);
+  const qs = sp.toString();
+  return `/api/v1/workbench/themes${qs ? `?${qs}` : ''}`;
+}
+
+async function getJson<T>(path: string): Promise<ApiResult<T>> {
+  const fullPath = withDataModeQuery(path);
+  const key = cacheKeyFor(path);
+  const pending = inflightGet.get(key);
+  if (pending) return pending as Promise<ApiResult<T>>;
+
+  const req = (async (): Promise<ApiResult<T>> => {
+    try {
+      const res = await fetchWithTimeout(fullPath, { headers: authHeaders() }, READ_TIMEOUT_MS);
+      if (!res.ok) {
+        return { live: res.status !== 500 && res.status < 502, status: res.status, kind: failureKindFromStatus(res.status) };
+      }
+      const data = (await res.json().catch(() => undefined)) as T | undefined;
+      if (data === undefined) return { live: true, status: res.status, kind: 'server_error' };
+      const ok: ApiResult<T> = { live: true, status: res.status, data };
+      getCache.set(key, ok as ApiResult<unknown>);
+      return ok;
+    } catch (err) {
+      return { live: false, kind: failureKindFromError(err) };
+    } finally {
+      inflightGet.delete(key);
+    }
+  })();
+
+  inflightGet.set(key, req as Promise<ApiResult<unknown>>);
+  return req;
 }
 
 async function postJson<T>(
@@ -768,6 +833,7 @@ async function postJson<T>(
       WRITE_TIMEOUT_MS
     );
     const parsed = (await res.json().catch(() => undefined)) as T | undefined;
+    if (res.ok) invalidateApiCache();
     return { live: res.status < 500, status: res.status, data: parsed, kind: failureKindFromStatus(res.status) };
   } catch (err) {
     return { live: false, kind: failureKindFromError(err) };
@@ -785,6 +851,7 @@ async function putJson<T>(
       WRITE_TIMEOUT_MS
     );
     const parsed = (await res.json().catch(() => undefined)) as T | undefined;
+    if (res.ok) invalidateApiCache();
     return { live: res.status < 500, status: res.status, data: parsed, kind: failureKindFromStatus(res.status) };
   } catch (err) {
     return { live: false, kind: failureKindFromError(err) };

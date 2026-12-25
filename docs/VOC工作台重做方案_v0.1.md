@@ -30,7 +30,7 @@
 | `VOC/` | `/Users/ll/Documents/Sage/readonly-clones/VOC/`（旧版 VOC 仓，HEAD 33ebaf5） |
 | `ADG/` | `/Users/ll/Documents/Sage/readonly-clones/AD-Growth/`（HEAD d39c925） |
 | `ADA/` | `/Users/ll/Documents/Sage/readonly-clones/AD-Agent/`（HEAD e7bb127） |
-| `S2/` | `/Users/ll/Documents/Sage/Sage-2.0/`（官网仓） |
+| `S2/` | `/Users/ll/Documents/Sage/Sage官网/Sage-2.0/`（官网仓） |
 | `规划v1.3` | `PP/研究_2026-12-09_扩展概念与理解成本/规划_单期全量开发_扩展体系工作流知识库_v1.3.html` |
 | `v1.1文本` | `PP/研究_2026-12-09_扩展概念与理解成本/规划v1.3_src/v11.txt`（v1.1 规划的文本提取） |
 | `附件A` | `/Users/ll/Desktop/工作/VOA/4 VOC应用方向规划_汇报整合版.pdf`（LL 附件） |
@@ -545,7 +545,7 @@ PDF 与 html 长行没有稳定行号，引用写“节号”或“页名”。
 | MP3 跨平台复盘 | 经营复盘与财务（多平台） | 跨平台经营周报 | B | 校准后的跨平台 NPS 与健康分对比（同口径） | 5、2 | 明镜 AGT-003 |
 | MP4 新平台开通 | 出海准备与政策（多平台） | 新平台开通 | D | — | — | 拓域 AGT-024 |
 
-出处：工作列、平台、牵头专家取自 `PP/经营场景对应表_v0.2.md:89-140`；专家编号取自 `/Users/ll/Documents/Sage/tmp/sage-avatars-publish/digital-employees/avatar-index.csv`【实证】。等级与“复用什么”为本方案判断【建议】。
+出处：工作列、平台、牵头专家取自 `PP/经营场景对应表_v0.2.md:89-140`；专家编号取自 `/Users/ll/Documents/Sage/临时与未关联/tmp/sage-avatars-publish/digital-employees/avatar-index.csv`【实证】。等级与“复用什么”为本方案判断【建议】。
 
 #### 5.5.2 按经营场景汇总
 

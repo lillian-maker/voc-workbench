@@ -46,11 +46,10 @@ export function formatComparisonDelta(
   const unit = opts.unit ?? 'pp';
   const decimals = opts.decimals ?? 1;
   const flatThreshold = opts.flatThreshold ?? 0.05;
-  const factor = Math.pow(10, decimals);
-  // Compute delta strictly from displayed rounded values so own_1d - comp_1d == delta with 0.0pp drift
-  const ownRounded = Math.round((ownValue + Number.EPSILON) * factor) / factor;
-  const compRounded = Math.round((compMedianValue + Number.EPSILON) * factor) / factor;
-  const delta = Math.round((ownRounded - compRounded) * factor) / factor;
+  // Compute delta strictly from displayed .toFixed(decimals) values so 0.7% vs 1.6% always renders -0.9pp
+  const ownRounded = Number(ownValue.toFixed(decimals));
+  const compRounded = Number(compMedianValue.toFixed(decimals));
+  const delta = Number((ownRounded - compRounded).toFixed(decimals));
   const absVal = Math.abs(delta);
   const absText = `${absVal.toFixed(decimals)}${unit}`;
 
@@ -154,7 +153,7 @@ export const MetricCompare: React.FC<MetricCompareProps> = ({
   const mainDisplay = insufficient
     ? '样本不足'
     : effectiveRatePct !== null && effectiveRatePct !== undefined
-      ? `${(Math.round((effectiveRatePct + Number.EPSILON) * 10) / 10).toFixed(1)}%`
+      ? `${effectiveRatePct.toFixed(1)}%`
       : rateText || '—';
 
   const cmp =

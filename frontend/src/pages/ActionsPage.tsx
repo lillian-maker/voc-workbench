@@ -1,18 +1,24 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AvailableFilters,
+  buildSliceQuery,
   getActions,
   getOverview,
   LiveAction,
   postActionNote,
   postActionRetest,
   postActionStatus,
+  SliceFilters,
 } from '../api/client';
-import { parseHashSearchParams } from '../api/routeParams';
+import { parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { BeforeAfterEffectChart } from '../components/Charts';
-import { RoleLensSwitcher } from '../components/RoleLensSwitcher';
+import { EmptyFilterCard } from '../components/EmptyFilterCard';
+import type { RbacIdentity } from '../components/TopNav';
+import { WorkspaceFilterTools } from '../components/WorkspaceFilterTools';
 import { findingFromApi } from '../data/findings';
-import { fmtNps, formatLocalDateTime } from '../data/format';
+import { formatLocalDateTime } from '../data/format';
+import { formatSageExpertDisplay } from '../data/sageExperts';
 import { EFFECT_REVIEW_ITEMS, FindingItem, RolePerspective } from '../data/mockData';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
 import { SageBadge, SageSegmentedControl } from '../components/ui';
@@ -22,7 +28,12 @@ interface Props {
   routeSearch?: string;
   refreshVersion?: number;
   activeRole?: RolePerspective;
+  rbacIdentity?: RbacIdentity;
   onRoleChange?: (role: RolePerspective) => void;
+  externalFilters?: SliceFilters;
+  onExternalFiltersChange?: (next: SliceFilters) => void;
+  availableFilters?: AvailableFilters;
+  vineExcludedCount?: number;
   l4AutoEffectSync?: boolean;
   onSelectFinding: (finding: FindingItem) => void;
   onActionUpdated?: () => void;
@@ -31,36 +42,19 @@ interface Props {
 
 type EvalMode = 'deduct_comp' | 'self_trend' | 'simple_prepost';
 
-const EVAL_MODES: { key: EvalMode; label: string; tip: string }[] = [
-  {
-    key: 'deduct_comp',
-    label: '扣除竞品波动（推荐）',
-    tip: '对照同期 10 款竞品中位走势，剔除大盘季节与平台流量波动，还原本次改良的净效果。',
-  },
-  {
-    key: 'self_trend',
-    label: '自身前后趋势',
-    tip: '只观察本品在动作上线前后的每周连续变化，适合核查短期趋势拐点。',
-  },
-  {
-    key: 'simple_prepost',
-    label: '简单前后对比',
-    tip: '直接比较动作上线前基线与上线后最新周期的指标差值，口径最直观。',
-  },
+const EVAL_MODES: { key: EvalMode; label: string }[] = [
+  { key: 'deduct_comp', label: '扣除竞品波动' },
+  { key: 'self_trend', label: '自身趋势' },
+  { key: 'simple_prepost', label: '简单前后' },
 ];
 
-const LIFECYCLE_STAGES = [
-  { step: 1, label: '① 已交给专家' },
-  { step: 2, label: '② 专家已确认方案' },
-  { step: 3, label: '③ 改良已落地' },
-  { step: 4, label: '④ +7/+21/+30 天口碑归因复检' },
-];
+const LIFECYCLE_STEPS = ['已交接', '待接单', '方案核对', '已落地'];
 
-function lifecycleStageFor(status: string): number {
+function progressIndexFor(status: string): number {
   if (status === 'pending_handoff') return 1;
   if (status === 'app_in_progress') return 2;
-  if (status === 'launched_waiting') return 3;
-  return 4;
+  if (status === 'launched_waiting') return 2;
+  return 3;
 }
 
 function formatTime(value: string | null | undefined): string {
@@ -75,17 +69,28 @@ function formatActionStatusLabel(status: string, fallbackCn: string): string {
 function extractExpertLabel(a: LiveAction): string {
   const note = a.baseline_snapshot?.confirmed_cause_note || '';
   const m = note.match(/\[指定专家\]\s*([^\n\r]+)/);
-  if (m && m[1].trim()) return m[1].trim();
-  if (a.severity === 'P0') return '产品安全与客诉响应专家';
-  if (a.item_type === 'action') return '商品卖点与内容策划专家';
-  return '品控与产品改良专家';
+  if (m && m[1].trim()) return formatSageExpertDisplay(m[1].trim());
+  if (a.severity === 'P0') return formatSageExpertDisplay('安界');
+  if (a.item_type === 'action') return formatSageExpertDisplay('叙事', true);
+  return formatSageExpertDisplay('质守');
+}
+
+function shortActionTitle(title: string): string {
+  return title
+    .replace(/^[^：:]+?\((BS\d+)\)\s*[：:]\s*/i, '$1 · ')
+    .replace(/^[^：:]+?[（(](BS\d+)[)）]\s*[：:]\s*/i, '$1 · ');
 }
 
 export const ActionsPage: React.FC<Props> = ({
   routeSearch = '',
   refreshVersion = 0,
   activeRole = '老板',
+  rbacIdentity = 'boss',
   onRoleChange,
+  externalFilters,
+  onExternalFiltersChange,
+  availableFilters,
+  vineExcludedCount = 0,
   l4AutoEffectSync = true,
   onSelectFinding,
   onActionUpdated,
@@ -93,17 +98,59 @@ export const ActionsPage: React.FC<Props> = ({
 }) => {
   const navigate = useNavigate();
   const [localVersion, setLocalVersion] = useState(0);
-  const [overviewRes] = useResource(() => getOverview({ all: true }), [refreshVersion, localVersion]);
-  const [actionsRes, reloadActions] = useResource(() => getActions(), [refreshVersion, localVersion]);
+  const [localFilters, setLocalFilters] = useState<SliceFilters>(() =>
+    externalFilters ?? parseSliceFiltersFromHash(routeSearch)
+  );
+  useEffect(() => {
+    if (externalFilters) setLocalFilters(externalFilters);
+  }, [externalFilters]);
+  const applyFilters = (next: SliceFilters) => {
+    setLocalFilters(next);
+    onExternalFiltersChange?.(next);
+  };
+  const handleResetFilters = () => {
+    applyFilters({ window_days: null, country: null, source_domain: null, include_vine: false });
+    if (routeSearch && (routeSearch.includes('window_days') || routeSearch.includes('country') || routeSearch.includes('source_domain') || routeSearch.includes('include_vine'))) {
+      window.history.replaceState(null, '', '#/actions');
+    }
+  };
+  const apiSlice = useMemo<SliceFilters>(
+    () => ({
+      window_days: localFilters.window_days ?? null,
+      country: localFilters.country ?? null,
+      source_domain: localFilters.source_domain ?? null,
+      include_vine: localFilters.include_vine,
+    }),
+    [localFilters]
+  );
+  const hasActiveSliceFilter = Boolean(
+    localFilters.window_days || localFilters.country || localFilters.source_domain || localFilters.include_vine
+  );
+  const overviewKey = hasActiveSliceFilter
+    ? `/api/v1/workbench/overview${buildSliceQuery({ ...apiSlice, all: true })}`
+    : '/api/v1/workbench/overview?all=1';
+  const [overviewRes] = useResource(
+    () => getOverview({ ...apiSlice, all: true }),
+    [refreshVersion, localVersion, JSON.stringify(apiSlice)],
+    overviewKey
+  );
+  const [actionsRes, reloadActions] = useResource(
+    () => getActions(),
+    [refreshVersion, localVersion],
+    '/api/v1/workbench/actions'
+  );
   const [selectedActionId, setSelectedActionId] = useState<string | null>(
     () => parseHashSearchParams(routeSearch).get('action_id')
   );
   const [selectedSampleId, setSelectedSampleId] = useState(EFFECT_REVIEW_ITEMS[0].id);
-  const [showSampleDemo, setShowSampleDemo] = useState(false);
+  const [chartTab, setChartTab] = useState<'action' | 'workspace'>('action');
   const [evalMode, setEvalMode] = useState<EvalMode>('deduct_comp');
   const [statusFilter, setStatusFilter] = useState<'all' | 'in_progress' | 'launched' | 'closed'>('all');
+  const [noteOpen, setNoteOpen] = useState(false);
   const [noteInput, setNoteInput] = useState('');
   const [busyAction, setBusyAction] = useState(false);
+  const [showAllBeforeQuotes, setShowAllBeforeQuotes] = useState(false);
+  const [showAllAfterQuotes, setShowAllAfterQuotes] = useState(false);
 
   const setupStage = overviewRes.state === 'ready' ? overviewRes.data.setup_stage : undefined;
   const isFirstUse = setupStage === 'not_started' || setupStage === 'collecting';
@@ -111,12 +158,24 @@ export const ActionsPage: React.FC<Props> = ({
     () => (overviewRes.state === 'ready' && overviewRes.data.findings ? overviewRes.data.findings.map(findingFromApi) : []),
     [overviewRes]
   );
+  const ownPublicTotalRaw =
+    overviewRes.state === 'ready'
+      ? overviewRes.data.own_sample_breakdown?.public_review ?? overviewRes.data.own_review_voices_count
+      : undefined;
+  const ownAllTotalRaw =
+    overviewRes.state === 'ready'
+      ? overviewRes.data.own_sample_breakdown?.labeled_countable ?? overviewRes.data.own_countable_voices_count
+      : undefined;
+  const isZeroHitEmpty =
+    hasActiveSliceFilter &&
+    overviewRes.state === 'ready' &&
+    !isFirstUse &&
+    (liveFindings.length === 0 || (ownAllTotalRaw === 0 && ownPublicTotalRaw === 0));
 
   const actionsData = actionsRes.state === 'ready' ? actionsRes.data : null;
   const liveActions: LiveAction[] = actionsData?.actions ?? [];
   const attribution = actionsData?.attribution;
 
-  // Deep-link ?action_id= support
   useEffect(() => {
     const paramId = parseHashSearchParams(routeSearch).get('action_id');
     if (paramId) setSelectedActionId(paramId);
@@ -216,6 +275,7 @@ export const ActionsPage: React.FC<Props> = ({
     setBusyAction(false);
     if (res.live && res.data?.updated) {
       setNoteInput('');
+      setNoteOpen(false);
       bumpSync();
       onToast?.('已追加补充说明到当前交接单，未重复建单。');
       return;
@@ -223,31 +283,10 @@ export const ActionsPage: React.FC<Props> = ({
     onToast?.(failureToastMessage(res.kind, '本次未能追加说明。'));
   };
 
-  const launchedCount = liveActions.filter((a) =>
-    ['launched_waiting', 'improved', 'ineffective', 'uncertain', 'relapsed'].includes(a.status)
-  ).length;
   const pendingLaunchCount = liveActions.filter((a) =>
     ['pending_handoff', 'app_in_progress'].includes(a.status)
   ).length;
-  const trackingCount = liveActions.filter((a) => a.status === 'launched_waiting').length;
   const improvedCount = liveActions.filter((a) => a.status === 'improved').length;
-  const activeStage = activeAction ? lifecycleStageFor(activeAction.status) : 1;
-  const activeEvalDef = EVAL_MODES.find((m) => m.key === evalMode) ?? EVAL_MODES[0];
-
-  const kanbanBuckets = useMemo(() => {
-    const stage1 = liveActions.filter((a) => a.status === 'pending_handoff');
-    const stage2 = liveActions.filter((a) => a.status === 'app_in_progress');
-    const stage3 = liveActions.filter((a) => a.status === 'launched_waiting');
-    const stage4 = liveActions.filter((a) =>
-      ['improved', 'ineffective', 'uncertain', 'relapsed', 'closed'].includes(a.status)
-    );
-    return [
-      { key: 'stage1', title: '已交给专家', items: stage1, emptyCta: true },
-      { key: 'stage2', title: '专家已确认方案', items: stage2, emptyCta: false },
-      { key: 'stage3', title: '改良已落地', items: stage3, emptyCta: false },
-      { key: 'stage4', title: '+7 / +21 / +30 天复检', items: stage4, emptyCta: false },
-    ];
-  }, [liveActions]);
 
   const workspaceSeries = useMemo(
     () =>
@@ -264,18 +303,101 @@ export const ActionsPage: React.FC<Props> = ({
     [attribution?.series]
   );
 
+  const actionSeries = useMemo(
+    () =>
+      (activeAttr?.series ?? []).map((pt) => ({
+        label: pt.label,
+        treatment: pt.treatment,
+        control: pt.control,
+        ownSamples: pt.own_samples,
+        controlSamples: pt.control_samples,
+        controlSmallSample: pt.control_small_sample,
+        controlPooled: pt.control_pooled,
+        isIntervention: pt.isIntervention,
+      })),
+    [activeAttr?.series]
+  );
+
+  const privSummary = (attribution?.private_channel_summary ?? activeAttr?.private_channel_summary ?? null) as {
+    total_records?: number;
+    samples?: number;
+    labeled_count?: number;
+    negative_count?: number;
+    positive_count?: number;
+    neutral_count?: number;
+    negative_rate_pct?: number;
+    note_cn?: string;
+  } | null;
+  const privTotal = privSummary?.total_records ?? privSummary?.samples ?? 0;
+  const privNeg = privSummary?.negative_count ?? 0;
+  const privPos = privSummary?.positive_count ?? 0;
+  const privDenom = privSummary?.labeled_count ?? (privNeg + privPos + (privSummary?.neutral_count ?? 0) || privTotal);
+  const privNegPct = privSummary?.negative_rate_pct ?? (privDenom > 0 ? (privNeg / privDenom) * 100 : 0);
+  const privPosPct = privDenom > 0 ? (privPos / privDenom) * 100 : 0;
+  const privNeu = privSummary?.neutral_count ?? Math.max(0, privDenom - privNeg - privPos);
+  const privNeuPct = privDenom > 0 ? (privNeu / privDenom) * 100 : 0;
+
+  const progressIdx = activeAction ? progressIndexFor(activeAction.status) : 1;
+
+  const useActionChart = chartTab === 'action' && actionSeries.length > 0;
+  const primaryChartSeries = useActionChart ? actionSeries : workspaceSeries;
+  const primaryChartTitle = useActionChart ? '专项周度负面率趋势' : '大盘周度正面口碑趋势';
+  const primaryChartOwnLabel = useActionChart ? '本品负面率' : '本品正面占比';
+  const primaryChartControlLabel = useActionChart ? '竞品中位' : '竞品中位';
+
+  const activeBeforeQuotes = activeAttr?.before_quotes ?? [];
+  const activeAfterQuotes = activeAttr?.after_quotes ?? [];
+
+  if (actionsRes.state === 'loading' && !actionsData) {
+    return (
+      <div className="actions-shell stack-md">
+        <div className="os-verdict-spine os-verdict-spine--compact" style={{ marginBottom: 0 }}>
+          <div className="os-verdict-main">
+            <h1 className="os-verdict-title">效果回看 · 因果对照闭环流</h1>
+            <div className="os-telemetry-strip">
+              <span>正在同步闭环追踪与私有渠道口径…</span>
+            </div>
+          </div>
+        </div>
+        <StateView kind="loading" skeletonRows={6} loadingLabel="正在读取效果回看数据…" />
+      </div>
+    );
+  }
+
   return (
-    <div className="stack-md">
-      <div className="page-header-compact" style={{ marginBottom: 0 }}>
-        <div>
-          <h1 className="page-title">效果回看</h1>
-          <p className="page-subtitle">
-            追踪 Sage App 专家改良进度与 21 天口碑归因（接通自动回传前支持过渡期状态同步登记 · 不在工作台审批或发文）
-          </p>
+    <div className="actions-shell stack-md">
+      {/* ROW 1: Executive Verdict Spine + Inline Telemetry */}
+      <div className="os-verdict-spine os-verdict-spine--compact" style={{ marginBottom: 0 }}>
+        <div className="os-verdict-main">
+          <h1 className="os-verdict-title">效果回看 · 因果对照闭环流</h1>
+          <div className="os-telemetry-strip" data-testid="actions-telemetry-strip">
+            <span>累计交接 <strong>{liveActions.length}</strong></span>
+            <span className="os-telemetry-sep">·</span>
+            <span>进行中 <strong className={pendingLaunchCount > 0 ? 'is-risk' : ''}>{pendingLaunchCount}</strong></span>
+            <span className="os-telemetry-sep">·</span>
+            <span>已改善 <strong>{improvedCount}</strong></span>
+            <span className="os-telemetry-sep">·</span>
+            <span>私有负面 <strong>{privNeg} 条 / {privNegPct.toFixed(1)}%</strong></span>
+          </div>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {onRoleChange && <RoleLensSwitcher activeRole={activeRole} onChange={onRoleChange} />}
-          <span className="badge badge-neutral">累计 {liveActions.length} 项 · 已落地 {launchedCount} 项</span>
+          <SageSegmentedControl
+            ariaLabel="归因视角"
+            value={evalMode}
+            options={EVAL_MODES.map((m) => ({ value: m.key, label: m.label }))}
+            onChange={setEvalMode}
+          />
+          {onRoleChange && (
+            <WorkspaceFilterTools
+              activeRole={activeRole}
+              rbacIdentity={rbacIdentity}
+              onRoleChange={onRoleChange}
+              filters={localFilters}
+              onFiltersChange={applyFilters}
+              availableFilters={availableFilters ?? (overviewRes.state === 'ready' ? overviewRes.data.available_filters : undefined)}
+              vineExcludedCount={vineExcludedCount || (overviewRes.state === 'ready' ? overviewRes.data.vine_excluded_count ?? 0 : 0)}
+            />
+          )}
         </div>
       </div>
 
@@ -286,13 +408,12 @@ export const ActionsPage: React.FC<Props> = ({
           data-testid="l4-auth-off-warning"
           style={{
             padding: '10px 14px',
-            border: '1px solid var(--signal-stale-border)',
-            background: 'var(--signal-stale-bg)',
+            background: 'var(--signal-gate-bg)',
             fontSize: 'var(--text-xs)',
-            color: 'var(--signal-stale)',
+            color: 'var(--signal-gate)',
           }}
         >
-          提示：当前在右上角「Sage App 专家」关闭了 L4 自动效果回传，21 天口碑归因无法自动接收回执；请重新开启 L4 授权或在下方手动登记方案落地节点。
+          提示：当前已关闭 L4 自动效果回传，21 天口碑归因无法自动接收回执；可重新开启 L4 或在下方手动登记进度。
         </div>
       )}
 
@@ -300,7 +421,17 @@ export const ActionsPage: React.FC<Props> = ({
         <FailureState kind={actionsRes.kind} what="效果回看数据" onRetry={reloadActions} variant="bar" />
       )}
 
-      {isFirstUse ? (
+      {isZeroHitEmpty ? (
+        <EmptyFilterCard
+          embossed
+          subject="回看样本"
+          detail="该范围内没有命中的口碑评价或追踪样本，可调整条件或一键恢复全量视图。"
+          filters={localFilters}
+          onReset={handleResetFilters}
+          testId="actions-empty-state"
+          resetTestId="actions-empty-reset-btn"
+        />
+      ) : isFirstUse ? (
         <StateView
           kind={setupStage === 'collecting' ? 'computing' : 'not_connected'}
           tag={setupStage === 'collecting' ? '收集中' : '未接入'}
@@ -309,137 +440,297 @@ export const ActionsPage: React.FC<Props> = ({
               ? '正在收集评论，暂无法绘制口碑归因曲线'
               : '还没有可回看的口碑归因曲线'
           }
-          message="接入商品并将发现交给 Sage App 专家后，这里会按具体动作对应的商品与主题自动对比改前改后口碑变化。接入前不展示示例曲线。"
+          message="接入商品并将发现交给 Sage App 专家后，这里会按具体动作对应的商品与主题自动对比改前改后口碑变化。"
           actionLabel={setupStage === 'collecting' ? '查看建档进度' : '贴商品链接开始'}
           onAction={() => navigate('/onboarding')}
         />
       ) : (
         <>
-          {/* 4-Column Phase KPI Band */}
-          {actionsRes.state !== 'loading' && (
-            <section className="kpi-pulse-grid" aria-label="改良闭环阶段统计">
-              <div className="kpi-pulse-tile">
-                <div className="kpi-pulse-head">
-                  <span className="kpi-pulse-label">累计交接</span>
-                  <SageBadge variant="neutral">全部</SageBadge>
-                </div>
-                <div className="kpi-pulse-value">{liveActions.length} 项</div>
-                <div className="kpi-pulse-sub">工作区全部专家派单记录</div>
-              </div>
-              <div className="kpi-pulse-tile">
-                <div className="kpi-pulse-head">
-                  <span className="kpi-pulse-label">待落地</span>
-                  <SageBadge variant={pendingLaunchCount > 0 ? 'amber' : 'neutral'}>推进中</SageBadge>
-                </div>
-                <div className="kpi-pulse-value">{pendingLaunchCount} 项</div>
-                <div className="kpi-pulse-sub">已派发或专家方案确认中</div>
-              </div>
-              <div className="kpi-pulse-tile">
-                <div className="kpi-pulse-head">
-                  <span className="kpi-pulse-label">21 天追踪中</span>
-                  <SageBadge variant={trackingCount > 0 ? 'verified' : 'neutral'}>观察期</SageBadge>
-                </div>
-                <div className="kpi-pulse-value">{trackingCount} 项</div>
-                <div className="kpi-pulse-sub">已上线等待周期复检结果</div>
-              </div>
-              <div className="kpi-pulse-tile">
-                <div className="kpi-pulse-head">
-                  <span className="kpi-pulse-label">已改善</span>
-                  <SageBadge variant={improvedCount > 0 ? 'verified' : 'neutral'}>复检闭环</SageBadge>
-                </div>
-                <div className="kpi-pulse-value">{improvedCount} 项</div>
-                <div className="kpi-pulse-sub">累计已落地 {launchedCount} 项动作</div>
-              </div>
-            </section>
-          )}
-
-          {/* PRIMARY BLOCK: 4-Stage Kanban Board (Wireframe 07) */}
-          <section className="stack-sm" aria-label="4 阶段效果回看看板" data-testid="actions-kanban-board">
-            {actionsRes.state === 'loading' ? (
-              <StateView kind="loading" skeletonRows={3} loadingLabel="正在读取交接动作与专项归因…" />
-            ) : (
-              <div className="kanban-4col">
-                {kanbanBuckets.map((col) => (
-                  <div key={col.key} className="kanban-col" data-kanban-stage={col.key}>
-                    <div className="row-between">
-                      <strong style={{ fontSize: 'var(--text-sm)' }}>{col.title}</strong>
-                      <span className={`badge ${col.items.length > 0 ? 'badge-info' : 'badge-neutral'}`}>
-                        {col.items.length}
-                      </span>
+          {/* ROW 2: 7 : 5 Equal-Height Active Action Tracker + Private Channel Reference */}
+          <section className="grid-12" data-testid="actions-row-2" aria-label="进行中追踪与私有工单参考">
+            {/* Left col-span-7: Active Action Tracker */}
+            <div className="col-span-7 os-embossed-card actions-panel-card">
+              {activeAction && activeAttr ? (
+                <>
+                  <div className="actions-card-head">
+                    <div className="actions-card-head-main">
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <SageBadge variant={activeAction.severity === 'P0' ? 'risk' : 'verified'}>
+                          {activeAction.severity} · {formatActionStatusLabel(activeAction.status, activeAction.status_cn)}
+                        </SageBadge>
+                        <span className="actions-card-time">{formatTime(activeAction.created_at)}</span>
+                      </div>
+                      <h2 className="actions-card-title">{shortActionTitle(activeAction.title)}</h2>
+                      <div className="actions-card-sub">协作专家：{extractExpertLabel(activeAction)}</div>
                     </div>
-                    {col.items.length === 0 ? (
-                      <div className="kanban-col-empty">
-                        {col.emptyCta ? (
-                          <>
-                            <span>暂无动作</span>
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => navigate('/workbench')}
-                            >
-                              从总览 P0 发起交接 →
-                            </button>
-                          </>
-                        ) : (
-                          <span>空</span>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="stack-xs">
-                        {col.items.map((a) => {
-                          const selected = activeAction?.action_id === a.action_id;
-                          const isRelapsed = Number(a.is_relapsed) === 1;
-                          const baseRate = a.action_attribution?.before_rate_pct ?? a.baseline_snapshot?.baseline_rate_pct;
-                          return (
-                            <button
-                              key={a.action_id}
-                              type="button"
-                              aria-pressed={selected}
-                              data-testid="action-list-card"
-                              data-action-id={a.action_id}
-                              className="card card-clickable card-button"
-                              style={{
-                                padding: '8px 10px',
-                                borderColor: selected
-                                  ? 'var(--brand-primary)'
-                                  : isRelapsed
-                                    ? 'var(--status-danger-border)'
-                                    : 'var(--border-hairline)',
-                                background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
-                              }}
-                              onClick={() => {
-                                setStatusFilter('all');
-                                setSelectedActionId(a.action_id);
-                              }}
-                            >
-                              <div className="row-between" style={{ marginBottom: 4, gap: 4 }}>
-                                <span className={`badge ${a.severity === 'P0' ? 'badge-danger' : 'badge-warning'}`}>
-                                  {a.severity}
-                                </span>
-                                <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>{formatTime(a.created_at).slice(5)}</span>
-                              </div>
-                              <div style={{ fontWeight: 600, fontSize: 'var(--text-sm)', lineHeight: 1.4 }}>{a.title}</div>
-                              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-                                {extractExpertLabel(a)}
-                                {baseRate != null ? ` · 基线 ${baseRate.toFixed(1)}%` : ''}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleOpenActionFinding}
+                    >
+                      查看原话包 →
+                    </button>
                   </div>
-                ))}
+
+                  {/* Centered 4-Step Progress Track */}
+                  <div className="side-peek-progress actions-progress" aria-label="闭环进展追踪" data-testid="action-lifecycle-stepper">
+                    {LIFECYCLE_STEPS.map((stepLabel, idx) => {
+                      const isDone = idx < progressIdx || (idx === 3 && activeAction.status === 'improved');
+                      const isCurrent = idx === progressIdx && !isDone;
+                      const barActive = idx <= progressIdx;
+                      return (
+                        <div
+                          key={stepLabel}
+                          className={`side-peek-step ${isDone ? 'is-done' : ''} ${isCurrent ? 'is-current' : ''} ${!isDone && !isCurrent ? 'is-upcoming' : ''}`}
+                        >
+                          {idx > 0 && <span className={`side-peek-step-bar ${barActive ? 'is-active' : ''}`} aria-hidden="true" />}
+                          <span className="side-peek-track-dot" aria-hidden="true" />
+                          <span className="side-peek-track-label">{stepLabel}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* 3-Col Baseline Snapshot */}
+                  <div className="actions-mini-metrics">
+                    <div className="actions-mini-metric">
+                      <span className="actions-mini-label">改前基线</span>
+                      <span className="actions-mini-val">
+                        {activeAttr.before_rate_pct !== null ? `${activeAttr.before_rate_pct.toFixed(1)}%` : '—'}
+                      </span>
+                      <span className="actions-mini-sub">公开 {activeAttr.before_samples} 条</span>
+                    </div>
+                    <div className="actions-mini-metric">
+                      <span className="actions-mini-label">改后表现</span>
+                      <span className="actions-mini-val is-muted">
+                        {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '待复测'}
+                      </span>
+                      <span className="actions-mini-sub">改后 {activeAttr.after_samples} 条</span>
+                    </div>
+                    <div className="actions-mini-metric">
+                      <span className="actions-mini-label">{evalMode === 'deduct_comp' ? '扣除竞品净变化' : '自身变化'}</span>
+                      <span className="actions-mini-val is-muted">
+                        {(() => {
+                          const v = evalMode === 'deduct_comp' ? activeAttr.net_delta_pp : activeAttr.own_delta_pp;
+                          return v === null || v === undefined ? '待上线' : `${v > 0 ? '+' : ''}${v.toFixed(1)}pp`;
+                        })()}
+                      </span>
+                      <span className="actions-mini-sub">负值代表改善</span>
+                    </div>
+                  </div>
+
+                  {/* Compact Status Sync Bar */}
+                  <div className="actions-sync-bar" data-testid="action-lifecycle-controls">
+                    {activeAction.status === 'pending_handoff' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={busyAction}
+                        onClick={() => void handleAdvanceStatus(activeAction, 'in_progress')}
+                      >
+                        登记：专家已确认方案
+                      </button>
+                    )}
+                    {(activeAction.status === 'pending_handoff' || activeAction.status === 'app_in_progress') && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        data-testid="action-mark-launched-btn"
+                        disabled={busyAction}
+                        onClick={() => void handleAdvanceStatus(activeAction, 'launched')}
+                      >
+                        标记方案已落地
+                      </button>
+                    )}
+                    {activeAction.status === 'launched_waiting' && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        data-testid="action-record-retest-btn"
+                        disabled={busyAction}
+                        onClick={() => void handleRecordRetest(activeAction)}
+                      >
+                        登记复检结果
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="cockpit-inline-link"
+                      style={{ marginLeft: 'auto', fontSize: 12 }}
+                      onClick={() => setNoteOpen((v) => !v)}
+                    >
+                      {noteOpen ? '收起备注' : '追加补充说明'}
+                    </button>
+                  </div>
+
+                  {noteOpen && (
+                    <div className="row" style={{ gap: 8 }}>
+                      <input
+                        type="text"
+                        className="slice-select"
+                        aria-label="追加交接单补充说明"
+                        value={noteInput}
+                        onChange={(e) => setNoteInput(e.target.value)}
+                        placeholder="输入补充说明或新原话进展（自动脱敏写入）"
+                        style={{ flex: 1, height: 32 }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={busyAction}
+                        onClick={() => void handleAppendNote(activeAction)}
+                      >
+                        保存
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="stack-xs" style={{ margin: 'auto 0', textAlign: 'center', padding: 16 }}>
+                  <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--ink-primary)' }}>尚未发起专家交接</div>
+                  <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>可前往总览优先处置队列选择议题派单追踪。</div>
+                  <div style={{ marginTop: 6 }}>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate('/workbench')}>
+                      从总览发起交接 →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Right col-span-5: Private Channel Negative Ticket Reference */}
+            <div className="col-span-5 os-embossed-card os-embossed-card--mist actions-panel-card" data-testid="action-private-channel-ref">
+              <div className="actions-card-head">
+                <div className="actions-card-head-main">
+                  <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                    <h2 className="actions-card-title" style={{ marginTop: 0 }}>私有渠道负面工单独立口径参考</h2>
+                    <SageBadge variant="neutral">独立口径</SageBadge>
+                  </div>
+                  <div className="actions-card-sub">仅展示本店私有客服工单，不混入公开评论竞品对标</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => navigate('/workbench/new?source_domain=service_ticket')}
+                >
+                  在查数中核验 →
+                </button>
               </div>
-            )}
+
+              <div className="actions-priv-summary">
+                <span className="actions-priv-stat">
+                  <strong>{privTotal}</strong> 条工单
+                </span>
+                <span className="actions-priv-sep">·</span>
+                <span className="actions-priv-stat">
+                  已打标 <strong>{privDenom}</strong> 条
+                </span>
+                <span className="actions-priv-sep">·</span>
+                <span className="actions-priv-stat is-risk">
+                  负面 <strong>{privNeg} 条 / {privNegPct.toFixed(1)}%</strong>
+                </span>
+              </div>
+
+              <div className="actions-priv-bars">
+                <div className="actions-priv-bar-row">
+                  <span className="actions-priv-bar-label">负面客诉工单</span>
+                  <span className="actions-priv-bar-track">
+                    <span className="actions-priv-bar-fill is-risk" style={{ width: `${Math.max(4, privNegPct)}%` }} />
+                  </span>
+                  <span className="actions-priv-bar-val">{privNeg} 条 ({privNegPct.toFixed(1)}%)</span>
+                </div>
+                <div className="actions-priv-bar-row">
+                  <span className="actions-priv-bar-label">中性咨询工单</span>
+                  <span className="actions-priv-bar-track">
+                    <span className="actions-priv-bar-fill is-neutral" style={{ width: `${Math.max(4, privNeuPct)}%` }} />
+                  </span>
+                  <span className="actions-priv-bar-val">{privNeu} 条 ({privNeuPct.toFixed(1)}%)</span>
+                </div>
+                <div className="actions-priv-bar-row">
+                  <span className="actions-priv-bar-label">正面反馈工单</span>
+                  <span className="actions-priv-bar-track">
+                    <span className="actions-priv-bar-fill is-pos" style={{ width: `${Math.max(3, privPosPct)}%` }} />
+                  </span>
+                  <span className="actions-priv-bar-val">{privPos} 条 ({privPosPct.toFixed(1)}%)</span>
+                </div>
+              </div>
+
+              <div className="actions-priv-note actions-priv-note--compact">
+                <span className="actions-priv-tag">独立追踪改前 / 改后</span>
+                <span className="actions-priv-sep">·</span>
+                <span>不混入公开评论竞品曲线</span>
+                <span className="actions-priv-sep">·</span>
+                <span>Zendesk 客服工单 {privTotal} 条入库</span>
+              </div>
+            </div>
           </section>
 
-          {/* ACTIVE ACTION DETAIL PANEL (only when real actions exist) */}
-          {liveActions.length > 0 && (
-          <section className="stack-sm" aria-label="按具体交接动作回看效果">
-            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <strong style={{ fontSize: 'var(--text-sm)' }}>选中动作专项归因</strong>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-testid="actions-toolbar-controls">
+          {/* ROW 3: 6 : 6 Compact Precision Dual Line Charts */}
+          <section className="grid-12" data-testid="actions-row-3" aria-label="双折线对比趋势">
+            <div className="col-span-6 os-embossed-card actions-chart-card" data-testid="actions-chart-1">
+              {primaryChartSeries.length > 0 ? (
+                <BeforeAfterEffectChart
+                  title={primaryChartTitle}
+                  ownLabel={primaryChartOwnLabel}
+                  controlLabel={primaryChartControlLabel}
+                  unit="%"
+                  series={primaryChartSeries}
+                  showControl={evalMode === 'deduct_comp'}
+                  headerExtra={
+                    <div className="actions-chart-mini-tabs" role="tablist" aria-label="切换趋势指标">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={chartTab === 'action'}
+                        className={`actions-mini-tab ${chartTab === 'action' ? 'is-active' : ''}`}
+                        onClick={() => setChartTab('action')}
+                      >
+                        专项
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={chartTab === 'workspace'}
+                        className={`actions-mini-tab ${chartTab === 'workspace' ? 'is-active' : ''}`}
+                        onClick={() => setChartTab('workspace')}
+                      >
+                        大盘
+                      </button>
+                    </div>
+                  }
+                />
+              ) : (
+                <StateView
+                  kind="empty"
+                  variant="inline"
+                  title="暂无可绘制的周度口碑数据"
+                  message="评论入库后将自动生成周度对照趋势。"
+                />
+              )}
+            </div>
+
+            <div className="col-span-6 os-embossed-card actions-chart-card" data-testid="actions-chart-2">
+              <BeforeAfterEffectChart
+                title="21 天改良追踪示例曲线"
+                ownLabel="示例本品"
+                controlLabel="示例对照"
+                unit=""
+                series={activeSample.series}
+                showControl={evalMode === 'deduct_comp'}
+                headerExtra={<SageBadge variant="neutral">示例数据</SageBadge>}
+                footnote={`示例说明（非本店实绩）：${activeSample.title} · 复检计划 ${activeSample.retestSchedule}`}
+              />
+            </div>
+          </section>
+
+          {/* ROW 4: col-span-12 Closure Ledger Table + Balanced Quotes */}
+          <section className="grid-12" data-testid="actions-row-4" aria-label="改良闭环台账">
+            <div className="col-span-12 os-embossed-card actions-ledger-card">
+              <div className="row-between" style={{ gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+                <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <h2 className="cockpit-sec-title">改良闭环台账</h2>
+                  <span className="cockpit-queue-count">{filteredActions.length} 条记录</span>
+                </div>
                 <SageSegmentedControl
                   ariaLabel="按阶段筛选交接动作"
                   value={statusFilter}
@@ -451,483 +742,182 @@ export const ActionsPage: React.FC<Props> = ({
                   ]}
                   onChange={setStatusFilter}
                 />
-                <SageSegmentedControl
-                  ariaLabel="归因视角"
-                  value={evalMode}
-                  options={EVAL_MODES.map((m) => ({ value: m.key, label: m.label }))}
-                  onChange={setEvalMode}
-                />
               </div>
-            </div>
-            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }} data-testid="actions-eval-mode-tip">
-              {activeEvalDef.label}：{activeEvalDef.tip}
-            </div>
 
-            {filteredActions.length === 0 ? (
-              <StateView
-                kind="empty"
-                variant="inline"
-                title="当前阶段筛选下暂无交接动作"
-                message="可切换回「全部」查看本工作区的全部交接记录。"
-                actionLabel="一键重置筛选"
-                onAction={() => setStatusFilter('all')}
-              />
-            ) : (
-              <div className="stack-md">
-                {activeAction && activeAttr && (
-                  <div className="card stack-md" aria-label="选中动作专项归因">
-                    <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-                      <div>
-                        <div className="row" style={{ gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
-                          <span className={`badge ${activeAction.severity === 'P0' ? 'badge-danger' : 'badge-info'}`}>
-                            {activeAction.severity} · {formatActionStatusLabel(activeAction.status, activeAction.status_cn)}
-                          </span>
-                          <span className="badge badge-neutral">专项范围：{activeAttr.scope_label}</span>
-                          {activeAction.baseline_snapshot?.quote_ids && (
-                            <span className="badge badge-neutral">
-                              打包原话：{activeAction.baseline_snapshot.quote_ids.length} 条
-                            </span>
-                          )}
-                        </div>
-                        <h3 style={{ margin: 0, fontSize: 'var(--text-md)' }}>{activeAction.title}</h3>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                          交接时间：{formatTime(activeAction.created_at)}
-                          {activeAction.launched_at ? ` · 落地时间：${formatTime(activeAction.launched_at)}` : ' · 尚未回传落地时间'}
-                          {' · '}复检计划：{activeAction.retest_schedule_cn ?? '+7 / +21 / +30 天'}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={handleOpenActionFinding}
-                      >
-                        查看原话包 →
-                      </button>
-                    </div>
-
-                    {/* 4-Stage Lifecycle Stepper */}
-                    <nav aria-label="交接动作 4 阶段生命周期" data-testid="action-lifecycle-stepper">
-                      <ol className="drawer-stepper">
-                        {LIFECYCLE_STAGES.map((st) => {
-                          const done =
-                            st.step < activeStage ||
-                            (st.step === 4 && activeAction.status === 'improved');
-                          const current = st.step === activeStage && !done;
-                          return (
-                            <li
-                              key={st.step}
-                              className={`drawer-step ${done ? 'is-done' : current ? 'is-active' : ''}`}
-                              aria-current={current ? 'step' : undefined}
-                            >
-                              <span className="drawer-step-label">{st.label}</span>
-                              <span className="drawer-step-state">
-                                {done ? '已完成' : current ? formatActionStatusLabel(activeAction.status, activeAction.status_cn) : '待推进'}
-                              </span>
-                            </li>
-                          );
-                        })}
-                      </ol>
-                    </nav>
-
-                    {/* Lifecycle Progression Controls */}
-                    {activeAction.status !== 'improved' && activeAction.status !== 'closed' && (
-                      <div
-                        className="row-between"
-                        style={{
-                          padding: '10px 14px',
-                          gap: 8,
-                          flexWrap: 'wrap',
-                          borderRadius: 'var(--radius-md)',
-                          background: '#F7F9FC',
-                        }}
-                        data-testid="action-lifecycle-controls"
-                      >
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                          <strong>过渡期状态同步登记（待 Sage App 回传接管 · 登记后同步刷新总览与卡片）：</strong>
-                        </span>
-                        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                          {activeAction.status === 'pending_handoff' && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              disabled={busyAction}
-                              onClick={() => void handleAdvanceStatus(activeAction, 'in_progress')}
-                            >
-                              登记：专家已确认方案
-                            </button>
-                          )}
-                          {(activeAction.status === 'pending_handoff' || activeAction.status === 'app_in_progress') && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              data-testid="action-mark-launched-btn"
-                              disabled={busyAction}
-                              onClick={() => void handleAdvanceStatus(activeAction, 'launched')}
-                            >
-                              标记方案已落地并启动 21 天追踪
-                            </button>
-                          )}
-                          {activeAction.status === 'launched_waiting' && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              data-testid="action-record-retest-btn"
-                              disabled={busyAction}
-                              onClick={() => void handleRecordRetest(activeAction)}
-                            >
-                              登记复检结果：标记口碑改善
-                            </button>
-                          )}
-                        </div>
-                      </div>
+              <div className="actions-ledger-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>优先级</th>
+                      <th>改良议题</th>
+                      <th>协作专家</th>
+                      <th>当前状态</th>
+                      <th className="num">改前基线</th>
+                      <th className="num">改后表现</th>
+                      <th className="num">交接时间</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredActions.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} style={{ textAlign: 'center', color: 'var(--ink-muted)' }}>
+                          当前阶段筛选下暂无交接动作
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredActions.map((a) => {
+                        const basePct = a.action_attribution?.before_rate_pct ?? a.baseline_snapshot?.baseline_rate_pct;
+                        const afterPct = a.action_attribution?.after_rate_pct;
+                        const isSel = activeAction?.action_id === a.action_id;
+                        return (
+                          <tr
+                            key={a.action_id}
+                            className={isSel ? 'is-own-row' : undefined}
+                            style={{ cursor: 'pointer' }}
+                            onClick={() => setSelectedActionId(a.action_id)}
+                          >
+                            <td>
+                              <SageBadge variant={a.severity === 'P0' ? 'risk' : 'neutral'}>{a.severity}</SageBadge>
+                            </td>
+                            <td style={{ fontWeight: 500, color: 'var(--ink-primary)' }}>{shortActionTitle(a.title)}</td>
+                            <td style={{ color: 'var(--ink-body)' }}>{extractExpertLabel(a)}</td>
+                            <td>
+                              <SageBadge variant="verified">{formatActionStatusLabel(a.status, a.status_cn)}</SageBadge>
+                            </td>
+                            <td className="num">{basePct != null ? `${basePct.toFixed(1)}%` : '—'}</td>
+                            <td className="num">{afterPct != null ? `${afterPct.toFixed(1)}%` : '待复测'}</td>
+                            <td className="num" style={{ color: 'var(--ink-muted)' }}>{formatTime(a.created_at)}</td>
+                          </tr>
+                        );
+                      })
                     )}
+                  </tbody>
+                </table>
+              </div>
 
-                    {/* Frozen baseline memo + inline supplemental note */}
-                    <div className="card-subtle stack-xs" style={{ padding: '10px 12px', fontSize: 'var(--text-xs)' }}>
-                      {activeAttr.baseline_snapshot?.confirmed_cause_note ? (
-                        <div style={{ whiteSpace: 'pre-wrap', color: 'var(--ink-primary)' }}>
-                          <strong>交接时冻结原因备注与追加记录：</strong>
-                          {'\n'}
-                          {activeAttr.baseline_snapshot.confirmed_cause_note}
-                        </div>
-                      ) : (
-                        <div style={{ color: 'var(--ink-muted)' }}>
-                          尚未填写原因备注；可在下方追加补充说明，直接归档到本交接单。
+              {activeAttr && (
+                <div className="actions-quotes-section">
+                  {activeAfterQuotes.length === 0 ? (
+                    <div className="stack-xs">
+                      <div className="row-between" style={{ gap: 8 }}>
+                        <strong style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-muted)' }}>
+                          改前典型原话（{activeBeforeQuotes.length} 条）
+                        </strong>
+                        {activeBeforeQuotes.length > 2 && (
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            data-testid="actions-toggle-before-quotes"
+                            onClick={() => setShowAllBeforeQuotes((v) => !v)}
+                          >
+                            {showAllBeforeQuotes ? '收起' : `展开全部 ${activeBeforeQuotes.length} 条`}
+                          </button>
+                        )}
+                      </div>
+                      {activeBeforeQuotes.length > 0 && (
+                        <div className="grid-12">
+                          {(showAllBeforeQuotes ? activeBeforeQuotes : activeBeforeQuotes.slice(0, 2)).map((q) => (
+                            <div key={`pre-${q.voice_id}`} className="col-span-6 quote-card">
+                              <div className="quote-meta">
+                                <span>{q.platform_label} · {q.lang_cn}</span>
+                                <span>{q.rating !== null ? `${q.rating}★ · ` : ''}{q.occurred_at}</span>
+                              </div>
+                              {q.zh && q.zh !== q.original ? (
+                                <>
+                                  <p className="quote-zh is-primary">{q.zh}</p>
+                                  <p className="quote-original is-secondary">{q.original}</p>
+                                </>
+                              ) : (
+                                <p className="quote-original">{q.original}</p>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       )}
-                      <div className="row" style={{ gap: 6, marginTop: 4 }}>
-                        <input
-                          type="text"
-                          className="slice-select"
-                          aria-label="追加交接单补充说明"
-                          value={noteInput}
-                          onChange={(e) => setNoteInput(e.target.value)}
-                          placeholder="追加补充说明或新原话进展（自动脱敏写入当前交接单）"
-                          style={{ flex: 1, minWidth: 220 }}
-                        />
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={busyAction}
-                          onClick={() => void handleAppendNote(activeAction)}
-                        >
-                          追加补充说明
-                        </button>
+                      <div className="actions-after-empty-bar" data-testid="actions-after-empty-bar">
+                        <strong>改后最新原话（0 条）</strong>
+                        <span>待专家落地并收到新评论后，这里自动展示改后买家原话对照。</span>
                       </div>
                     </div>
-
-                    <div className="grid-3">
-                      <div className="card-subtle">
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>改前冻结基线（公开同口径）</div>
-                        <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--ink-primary)', marginTop: 4 }}>
-                          {activeAttr.before_rate_pct !== null ? `${activeAttr.before_rate_pct.toFixed(1)}%` : '—'}
+                  ) : (
+                    <div className="grid-12">
+                      <div className="col-span-6 stack-xs">
+                        <div className="row-between">
+                          <strong style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-muted)' }}>
+                            改前典型原话（{activeBeforeQuotes.length} 条）
+                          </strong>
+                          {activeBeforeQuotes.length > 2 && (
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAllBeforeQuotes((v) => !v)}>
+                              {showAllBeforeQuotes ? '收起' : `展开全部 ${activeBeforeQuotes.length} 条`}
+                            </button>
+                          )}
                         </div>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                          公开样本 {activeAttr.before_samples} 条
-                          {activeAction.baseline_snapshot?.baseline_avg_rating != null
-                            ? ` · 基线星级 ${activeAction.baseline_snapshot.baseline_avg_rating.toFixed(2)}★`
-                            : ''}
-                          {activeAction.baseline_snapshot?.baseline_all_channel_rate_pct != null &&
-                          activeAction.baseline_snapshot?.baseline_all_channel_samples !==
-                            activeAction.baseline_snapshot?.baseline_public_samples
-                            ? ` · 全渠道参考 ${activeAction.baseline_snapshot.baseline_all_channel_rate_pct.toFixed(2)}%（${activeAction.baseline_snapshot.baseline_all_channel_numerator ?? 0}/${activeAction.baseline_snapshot.baseline_all_channel_samples ?? 0}）`
-                            : ''}
-                        </div>
-                      </div>
-                      <div className="card-subtle">
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>改后最新表现</div>
-                        <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--chart-blue-1)', marginTop: 4 }}>
-                          {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '待落地复测'}
-                        </div>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                          {activeAttr.after_rate_pct !== null
-                            ? `改后样本 ${activeAttr.after_samples} 条`
-                            : `等待落地后新评价（当前改后样本 ${activeAttr.after_samples} 条）`}
-                        </div>
-                      </div>
-                      <div className="card-subtle">
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                          {evalMode === 'deduct_comp' ? '扣除竞品波动净变化' : '自身变化幅度'}
-                        </div>
-                        <div
-                          className="mono"
-                          style={{
-                            fontSize: 'var(--text-xl)',
-                            fontWeight: 700,
-                            marginTop: 4,
-                            color:
-                              (evalMode === 'deduct_comp' ? activeAttr.net_delta_pp : activeAttr.own_delta_pp) === null
-                                ? 'var(--ink-muted)'
-                                : ((evalMode === 'deduct_comp' ? activeAttr.net_delta_pp : activeAttr.own_delta_pp) ?? 0) <= 0
-                                  ? 'var(--status-success)'
-                                  : 'var(--status-danger)',
-                          }}
-                        >
-                          {(() => {
-                            const val = evalMode === 'deduct_comp' ? activeAttr.net_delta_pp : activeAttr.own_delta_pp;
-                            if (val === null || val === undefined) return '待上线复测';
-                            return `${val > 0 ? '+' : ''}${val.toFixed(1)}pp`;
-                          })()}
-                        </div>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                          负面率下降（负值）代表改善
-                        </div>
-                      </div>
-                    </div>
-
-                    {activeAttr.caliber_note_cn && (
-                      <div
-                        className="card-subtle"
-                        data-testid="action-caliber-note"
-                        style={{ padding: '8px 12px', fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}
-                      >
-                        <strong>对比口径：</strong>
-                        {activeAttr.caliber_note_cn}
-                        {activeAttr.window_start && activeAttr.window_end
-                          ? `（同步对比窗：${activeAttr.window_start} ~ ${activeAttr.window_end}）`
-                          : ''}
-                      </div>
-                    )}
-
-                    {activeAttr.has_live_series && activeAttr.series.length > 0 && (
-                      <BeforeAfterEffectChart
-                        title={`${activeAttr.metric_label} · 专项周度走势（公开评论同口径）`}
-                        ownLabel="本品公开评论负面率"
-                        controlLabel="10 款竞品公开评论对照"
-                        unit="%"
-                        series={activeAttr.series.map((pt) => ({
-                          label: pt.label,
-                          treatment: pt.treatment,
-                          control: pt.control,
-                          ownSamples: pt.own_samples,
-                          controlSamples: pt.control_samples,
-                          controlSmallSample: pt.control_small_sample,
-                          controlPooled: pt.control_pooled,
-                          isIntervention: pt.isIntervention,
-                        }))}
-                        showControl={evalMode === 'deduct_comp'}
-                      />
-                    )}
-
-                    {activeAttr.private_channel_summary &&
-                      (activeAttr.private_channel_summary.total_records ?? activeAttr.private_channel_summary.samples ?? 0) > 0 && (
-                      <div
-                        className="card-subtle"
-                        data-testid="action-private-channel-ref"
-                        style={{
-                          padding: '10px 14px',
-                          fontSize: 'var(--text-xs)',
-                          color: 'var(--ink-secondary)',
-                          border: '1px solid var(--border-steel-subtle)',
-                          background: 'var(--primary-soft)',
-                        }}
-                      >
-                        <strong>本品私有渠道参考（独立展示，不混入竞品公开对标）：</strong>
-                        {activeAttr.private_channel_summary.note_cn}
-                      </div>
-                    )}
-
-                    {/* Before vs After Quotes */}
-                    <div className="grid-2">
-                      <div className="stack-xs">
-                        <strong style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                          改前典型原话（{activeAttr.before_quotes.length} 条）
-                        </strong>
-                        {activeAttr.before_quotes.length === 0 ? (
-                          <div className="card-subtle" style={{ padding: 10, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                            暂无改前原话记录。
-                          </div>
-                        ) : (
-                          activeAttr.before_quotes.map((q) => (
-                            <div key={`pre-${q.voice_id}`} className="quote-card">
-                              <div className="quote-meta">
-                                <span>{q.platform_label} · {q.lang_cn}</span>
-                                <span>{q.rating !== null ? `${q.rating}★ · ` : ''}{q.occurred_at}</span>
-                              </div>
-                              <p className="quote-original">{q.original}</p>
-                              {q.zh && <p className="quote-zh">{q.zh}</p>}
+                        {(showAllBeforeQuotes ? activeBeforeQuotes : activeBeforeQuotes.slice(0, 2)).map((q) => (
+                          <div key={`pre-${q.voice_id}`} className="quote-card">
+                            <div className="quote-meta">
+                              <span>{q.platform_label} · {q.lang_cn}</span>
+                              <span>{q.rating !== null ? `${q.rating}★ · ` : ''}{q.occurred_at}</span>
                             </div>
-                          ))
-                        )}
-                      </div>
-                      <div className="stack-xs">
-                        <strong style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                          改后最新原话（{activeAttr.after_quotes.length} 条）
-                        </strong>
-                        {activeAttr.after_quotes.length === 0 ? (
-                          <div className="card-subtle" style={{ padding: 10, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                            待专家落地并收到新评论后，这里自动展示改后买家原话对照。
-                          </div>
-                        ) : (
-                          activeAttr.after_quotes.map((q) => (
-                            <div key={`post-${q.voice_id}`} className="quote-card" style={{ border: '1px solid var(--signal-verified-border)' }}>
-                              <div className="quote-meta">
-                                <span>{q.platform_label} · {q.lang_cn}</span>
-                                <span>{q.rating !== null ? `${q.rating}★ · ` : ''}{q.occurred_at}</span>
-                              </div>
+                            {q.zh && q.zh !== q.original ? (
+                              <>
+                                <p className="quote-zh is-primary">{q.zh}</p>
+                                <p className="quote-original is-secondary">{q.original}</p>
+                              </>
+                            ) : (
                               <p className="quote-original">{q.original}</p>
-                              {q.zh && <p className="quote-zh">{q.zh}</p>}
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                      <div className="col-span-6 stack-xs">
+                        <div className="row-between">
+                          <strong style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-muted)' }}>
+                            改后最新原话（{activeAfterQuotes.length} 条）
+                          </strong>
+                          {activeAfterQuotes.length > 2 && (
+                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAllAfterQuotes((v) => !v)}>
+                              {showAllAfterQuotes ? '收起' : `展开全部 ${activeAfterQuotes.length} 条`}
+                            </button>
+                          )}
+                        </div>
+                        {(showAllAfterQuotes ? activeAfterQuotes : activeAfterQuotes.slice(0, 2)).map((q) => (
+                          <div key={`post-${q.voice_id}`} className="quote-card">
+                            <div className="quote-meta">
+                              <span>{q.platform_label} · {q.lang_cn}</span>
+                              <span>{q.rating !== null ? `${q.rating}★ · ` : ''}{q.occurred_at}</span>
                             </div>
-                          ))
-                        )}
+                            {q.zh && q.zh !== q.original ? (
+                              <>
+                                <p className="quote-zh is-primary">{q.zh}</p>
+                                <p className="quote-original is-secondary">{q.original}</p>
+                              </>
+                            ) : (
+                              <p className="quote-original">{q.original}</p>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-          )}
-
-          {/* SECONDARY BLOCK: Workspace overall reputation curve (demoted below 4-stage Kanban) */}
-          <section className="card stack-sm" aria-label="本工作区整体口碑走势" data-testid="actions-reputation-curve" style={{ padding: '12px 14px' }}>
-            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <div>
-                <strong style={{ fontSize: 'var(--text-sm)' }}>
-                  本品 vs 10 款竞品中位 · 公开评论同口径周度正面口碑走势（真实数据）
-                </strong>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 2 }}>
-                  {attribution?.caliber_note_cn || '本品与竞品均按公开评论同口径每周计算（空周留空不补齐，括号内标注单周样本量 n）。'}
-                  {attribution?.window_start && attribution?.window_end
-                    ? ` 近 ${workspaceSeries.length} 周同步窗口：${attribution.window_start} ~ ${attribution.window_end}${
-                        attribution.window_own_samples != null ? `（本品 ${attribution.window_own_samples} 条）` : ''
-                      }；`
-                    : ' '}
-                  全周期公开评论：本品正面占比{' '}
-                  <strong>
-                    {attribution?.own_positive_pct !== null && attribution?.own_positive_pct !== undefined
-                      ? `${attribution.own_positive_pct.toFixed(1)}%`
-                      : '样本不足'}
-                  </strong>
-                  {attribution?.own_samples
-                    ? attribution.own_labeled_samples && attribution.own_labeled_samples !== attribution.own_samples
-                      ? `（全量 ${attribution.own_samples} / 已打标 ${attribution.own_labeled_samples} 条）`
-                      : `（样本 ${attribution.own_samples} 条）`
-                    : ''}
-                  ，10 款竞品中位{' '}
-                  <strong>
-                    {attribution?.control_positive_pct !== null && attribution?.control_positive_pct !== undefined
-                      ? `${attribution.control_positive_pct.toFixed(1)}%`
-                      : '暂无'}
-                  </strong>
-                  {attribution?.own_nps_estimate !== null && attribution?.own_nps_estimate !== undefined && (
-                    <>
-                      {' · '}估算 NPS <strong>{fmtNps(attribution.own_nps_estimate)}</strong>
-                      {attribution.comp_nps_median !== null && attribution.comp_nps_median !== undefined
-                        ? `（竞品中位 ${fmtNps(attribution.comp_nps_median)}）`
-                        : ''}
-                    </>
                   )}
                 </div>
+              )}
+
+              {/* Compact Sample Switcher Strip */}
+              <div className="actions-sample-strip">
+                <span className="cockpit-queue-count">切换示例案例：</span>
+                {EFFECT_REVIEW_ITEMS.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`actions-sample-pill ${item.id === activeSample.id ? 'is-active' : ''}`}
+                    onClick={() => setSelectedSampleId(item.id)}
+                  >
+                    {item.title}
+                  </button>
+                ))}
               </div>
             </div>
-
-            {attribution?.has_live_series && workspaceSeries.length > 0 ? (
-              <BeforeAfterEffectChart
-                title="工作区周度正面口碑占比（公开评论同口径 · 本品 vs 10 款竞品中位）"
-                ownLabel="本品公开评论正面占比"
-                controlLabel="10 款竞品公开评论中位"
-                unit="%"
-                series={workspaceSeries}
-                showControl={evalMode === 'deduct_comp'}
-              />
-            ) : (
-              <StateView
-                kind="empty"
-                variant="inline"
-                title="暂无可绘制的周度口碑数据"
-                message="评论入库后会自动生成本品与 10 款竞品中位对照趋势曲线。"
-              />
-            )}
-
-            {attribution?.private_channel_summary &&
-              (attribution.private_channel_summary.total_records ?? attribution.private_channel_summary.samples ?? 0) > 0 && (
-              <div
-                className="card-subtle"
-                data-testid="workspace-private-channel-ref"
-                style={{
-                  padding: '10px 14px',
-                  fontSize: 'var(--text-xs)',
-                  color: 'var(--ink-secondary)',
-                  border: '1px solid var(--border-steel-subtle)',
-                  background: 'var(--primary-soft)',
-                }}
-              >
-                <strong>本品私有渠道独立参考（不混入上方公开对标）：</strong>
-                {attribution.private_channel_summary.note_cn}
-              </div>
-            )}
           </section>
-
-          {/* Optional collapsible sample preview — visually isolated with dashed rim */}
-          <div
-            className="card-subtle stack-sm"
-            style={{ border: '1px dashed var(--border-strong)', background: 'var(--bg-surface)' }}
-          >
-            <div className="row-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <div className="row" style={{ gap: 8 }}>
-                <span className="sample-note">示例数据</span>
-                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                  想看专家执行落地后的 21 天完整归因回看样式？可手动展开示例，非本店数据。
-                </span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                aria-expanded={showSampleDemo}
-                onClick={() => setShowSampleDemo((v) => !v)}
-              >
-                {showSampleDemo ? '收起归因示例' : '查看 21 天归因示例'}
-              </button>
-            </div>
-
-            {showSampleDemo && (
-              <div className="action-master-detail" style={{ marginTop: 8 }}>
-                <div className="stack-sm" role="group" aria-label="示例归因案例">
-                  {EFFECT_REVIEW_ITEMS.map((item) => {
-                    const selected = item.id === activeSample.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={selected}
-                        className="card card-clickable card-button"
-                        style={{
-                          padding: 12,
-                          borderColor: selected ? 'var(--chart-blue-1)' : 'var(--border-hairline)',
-                          background: selected ? 'var(--bg-subtle-blue)' : 'var(--bg-canvas)',
-                        }}
-                        onClick={() => setSelectedSampleId(item.id)}
-                      >
-                        <div className="row-between" style={{ marginBottom: 4 }}>
-                          <span className="sample-note">示例数据</span>
-                          <span className="badge badge-neutral">{item.appStatus}</span>
-                        </div>
-                        <div style={{ fontWeight: 700, fontSize: 'var(--text-xs)' }}>{item.title}</div>
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', marginTop: 4 }}>
-                          21天：{item.sentimentDelta21d} · {item.ratingBefore.toFixed(2)}★ → {item.ratingAfter.toFixed(2)}★
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="card stack-sm">
-                  <div className="row-between">
-                    <strong style={{ fontSize: 'var(--text-sm)' }}>{activeSample.title}（示例）</strong>
-                    <span className="sample-note">示例数据</span>
-                  </div>
-                  <BeforeAfterEffectChart
-                    title="示例：21 天口碑归因走势"
-                    series={activeSample.series}
-                    showControl={evalMode === 'deduct_comp'}
-                  />
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                    复检计划：{activeSample.retestSchedule}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
         </>
       )}
     </div>

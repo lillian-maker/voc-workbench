@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { Dialog } from './Dialog';
-import { SageBadge, SageButton, SageSwitch } from './ui';
+import { SageBadge, SageButton, SageIconButton, SageSwitch } from './ui';
+import { UNIFIED_EXPERT_OPTIONS } from '../data/sageExperts';
+
+export { UNIFIED_EXPERT_OPTIONS };
 
 export interface ExpertAuthLevels {
   l1Summary: boolean;
@@ -8,18 +11,6 @@ export interface ExpertAuthLevels {
   l3ProductMatrix: boolean;
   l4AutoEffectSync: boolean;
 }
-
-/** Single unified 8-expert pool shared across the entire workbench (zero overlapping roles). */
-export const UNIFIED_EXPERT_OPTIONS = [
-  '产品安全与客诉响应专家',
-  '品控与产品改良专家',
-  '产品研发与体验改良专家',
-  '商品卖点与内容策划专家',
-  '品牌增长与详情页专家',
-  '供应链与物流履约专家',
-  '客服体验与退货减损专家',
-  '定价与转化优化专家',
-] as const;
 
 interface Props {
   open: boolean;
@@ -42,7 +33,7 @@ const LEVEL_ITEMS: {
     code: 'L1',
     title: '风险议题摘要与交接基础信息',
     desc: '点击「确认交给专家」时发送议题标题、商品标识、优先级与核实备注（不含隐私与销量）。',
-    supportedExperts: '全部 8 类专家（安全客诉 / 品控改良 / 产品研发 / 卖点内容 / 品牌详情页 / 物流履约 / 客服减损 / 定价转化）',
+    supportedExperts: '全部 8 位 Sage 数字员工（安界 / 质守 / 砺器 / 立言 / 叙事 / 行舟 / 解忧 / 衡价）',
     offImpact: '关闭后将禁止从总览、商品矩阵、查数或报告发起新的交接派单。',
   },
   {
@@ -50,7 +41,7 @@ const LEVEL_ITEMS: {
     code: 'L2',
     title: '脱敏原话与工单片段指标包',
     desc: '随任务包附带勾选的多语种脱敏原话、退货/工单片段、分子分母与 95% 置信区间。',
-    supportedExperts: '全部 8 类专家（开启时随交接任务包附带所选脱敏原话与口径指标；关闭后仅发送基础摘要）',
+    supportedExperts: '全部 8 位数字员工（开启时随交接任务包附带所选脱敏原话与口径指标；关闭后仅发送基础摘要）',
     offImpact: '关闭后派单不附带原始多语种原话与退货工单片段，专家仅可见基础摘要。',
   },
   {
@@ -58,7 +49,7 @@ const LEVEL_ITEMS: {
     code: 'L3',
     title: '1+10 竞品对比指标与商品健康档案',
     desc: '专家在 Sage App 优化卖点或制定迭代方案时，只读调取同口径竞品对比差距与健康分。',
-    supportedExperts: '商品卖点与内容策划专家 · 品牌增长与详情页专家 · 定价与转化优化专家 · 供应链与物流履约专家',
+    supportedExperts: '叙事（内容与创意策划） · 立言（品牌战略与传播） · 衡价（定价促销与商品组合） · 行舟（仓储履约与退货处置）',
     offImpact: '关闭后专家无法只读 1+10 竞品矩阵，需人工补充竞品对照参考。',
   },
   {
@@ -66,7 +57,7 @@ const LEVEL_ITEMS: {
     code: 'L4',
     title: '21 天口碑效果回传与周期复检',
     desc: '专家在 Sage App 上线方案后自动回传节点，在「效果回看」追踪 +7/+21/+30 天口碑变化。',
-    supportedExperts: '全部 8 类已交接专家的闭环效果回看与反弹复检',
+    supportedExperts: '全部 8 位已交接数字员工的闭环效果回看与反弹复检',
     offImpact: '关闭后「效果回看」无法自动接收上线节点与 21 天口碑追踪，需手动登记进度。',
   },
 ];
@@ -95,7 +86,7 @@ export const ConnectExpertModal: React.FC<Props> = ({
       <div className="drawer-header" style={{ padding: '14px 20px' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div className="row" style={{ gap: 8, marginBottom: 2, flexWrap: 'wrap' }}>
-            <h2 id="connect-expert-title" className="section-title" style={{ fontSize: 'var(--text-lg)' }}>
+            <h2 id="connect-expert-title" className="section-title">
               Sage App 专家数据授权管理（4 项授权）
             </h2>
             <SageBadge variant={enabledCount === 4 ? 'verified' : enabledCount > 0 ? 'neutral' : 'amber'}>
@@ -106,15 +97,11 @@ export const ConnectExpertModal: React.FC<Props> = ({
             开关调整实时同步至服务端生效；方案起草与对外执行均在 Sage App 完成，本工作台仅负责计算、核验与回看。
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          style={{ flexShrink: 0, width: 32, height: 32, padding: 0, borderRadius: 'var(--radius-sm)' }}
+        <SageIconButton
+          icon="close"
+          ariaLabel="收起专家授权管理"
           onClick={onClose}
-          aria-label="关闭专家授权管理（Esc）"
-        >
-          ×
-        </button>
+        />
       </div>
 
       <div className="drawer-body stack-sm" style={{ padding: '12px 20px' }}>
@@ -125,8 +112,8 @@ export const ConnectExpertModal: React.FC<Props> = ({
             data-testid="expert-auth-impact-summary"
             style={{
               padding: '10px 14px',
-              border: '1px solid var(--signal-stale-border)',
-              background: 'var(--signal-stale-bg)',
+              border: '1px solid var(--signal-gate-border)',
+              background: 'var(--signal-gate-bg)',
             }}
           >
             <strong style={{ fontSize: 'var(--text-xs)', color: 'var(--status-warning)' }}>

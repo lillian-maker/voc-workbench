@@ -21,5 +21,8 @@ export type {
 export { SageSelect } from './SageSelect';
 export type { SageSelectOption, SageSelectProps } from './SageSelect';
 
+export { SageIconButton } from './SageIconButton';
+export type { SageIconButtonKind, SageIconButtonProps } from './SageIconButton';
+
 export { SageSwitch } from './SageSwitch';
 export type { SageSwitchProps } from './SageSwitch';
