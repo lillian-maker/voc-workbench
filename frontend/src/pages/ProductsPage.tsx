@@ -3531,7 +3531,7 @@ export const ProductsPage: React.FC<Props> = ({
                         </button>
                       </th>
                       <th style={{ minWidth: 196 }}>首要关注</th>
-                      <th className="col-action" style={{ width: 144 }}>操作</th>
+                      <th className="col-action" style={{ width: 132 }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3607,28 +3607,15 @@ export const ProductsPage: React.FC<Props> = ({
                           </td>
                           <td className="col-action">
                             <div className="os-ranking-actions">
-                              {p.is_own ? (
-                                topCompItem && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm os-compare-row-btn"
-                                    data-testid="compare-own-vs-top-btn"
-                                    onClick={() => setCompareCompId(topCompItem.product_id)}
-                                  >
-                                    对比 #1
-                                  </button>
-                                )
-                              ) : (
-                                ownProd && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-ghost btn-sm os-compare-row-btn"
-                                    data-testid={`compare-btn-${p.product_id}`}
-                                    onClick={() => setCompareCompId(p.product_id)}
-                                  >
-                                    对比
-                                  </button>
-                                )
+                              {!p.is_own && ownProd && (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm os-compare-row-btn"
+                                  data-testid={`compare-btn-${p.product_id}`}
+                                  onClick={() => setCompareCompId(p.product_id)}
+                                >
+                                  对比
+                                </button>
                               )}
                               <button
                                 type="button"

@@ -8484,7 +8484,9 @@ body,
 .os-ranking-actions {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
+  width: 100%;
   flex-wrap: nowrap;
   white-space: nowrap;
 }
