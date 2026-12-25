@@ -20,6 +20,15 @@ export const BuyerMindsetPanel: React.FC<BuyerMindsetPanelProps> = ({
   const bundle = useMemo(() => buildBuyerMindset(detail, findings), [detail, findings]);
   const [selectedKind, setSelectedKind] = useState<'scene' | 'persona'>('scene');
   const [selectedId, setSelectedId] = useState<string>(() => bundle.usageScenarios[0]?.id ?? '');
+  const [showAllPersonas, setShowAllPersonas] = useState(false);
+  const [showAllUnmet, setShowAllUnmet] = useState(false);
+
+  const visiblePersonas = showAllPersonas
+    ? bundle.buyerPersonas
+    : bundle.buyerPersonas.slice(0, 3);
+  const visibleUnmet = showAllUnmet
+    ? bundle.unmetExpectations
+    : bundle.unmetExpectations.slice(0, 3);
 
   const maxSceneCount = useMemo(
     () => Math.max(1, ...bundle.usageScenarios.map((s) => s.count)),
@@ -112,7 +121,7 @@ export const BuyerMindsetPanel: React.FC<BuyerMindsetPanelProps> = ({
             <span className="mindset-card-count">{bundle.buyerPersonas.length} 类人群</span>
           </div>
           <div className="mindset-list">
-            {bundle.buyerPersonas.map((p) => {
+            {visiblePersonas.map((p) => {
               const active = selectedKind === 'persona' && selectedId === p.id;
               return (
                 <button
@@ -138,6 +147,16 @@ export const BuyerMindsetPanel: React.FC<BuyerMindsetPanelProps> = ({
                 </button>
               );
             })}
+            {bundle.buyerPersonas.length > 3 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm mindset-unmet-toggle"
+                data-testid="mindset-personas-toggle"
+                onClick={() => setShowAllPersonas((prev) => !prev)}
+              >
+                {showAllPersonas ? '收起' : `展开其余 ${bundle.buyerPersonas.length - 3} 类人群 ›`}
+              </button>
+            )}
           </div>
         </article>
 
@@ -148,7 +167,7 @@ export const BuyerMindsetPanel: React.FC<BuyerMindsetPanelProps> = ({
             <span className="mindset-card-count">{bundle.unmetExpectations.length} 项诉求</span>
           </div>
           <div className="mindset-list">
-            {bundle.unmetExpectations.map((u) => (
+            {visibleUnmet.map((u) => (
               <div key={u.id} className="mindset-unmet-item" data-testid={`mindset-unmet-${u.id}`}>
                 <div className="mindset-unmet-head">
                   <div className="mindset-unmet-title-wrap">
@@ -171,6 +190,16 @@ export const BuyerMindsetPanel: React.FC<BuyerMindsetPanelProps> = ({
                 </div>
               </div>
             ))}
+            {bundle.unmetExpectations.length > 3 && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm mindset-unmet-toggle"
+                data-testid="mindset-unmet-toggle"
+                onClick={() => setShowAllUnmet((prev) => !prev)}
+              >
+                {showAllUnmet ? '收起' : `展开其余 ${bundle.unmetExpectations.length - 3} 项诉求 ›`}
+              </button>
+            )}
           </div>
         </article>
       </section>

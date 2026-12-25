@@ -1562,7 +1562,7 @@ export const ProductsPage: React.FC<Props> = ({
                         '对照多站点详情页卖点宣称与真实买家评论提及率，识别预期落差与可放大卖点'}
                     </span>
                   </div>
-                  <div className="grid-2">
+                  <div className="grid-2" style={{ alignItems: 'start' }}>
                     <div className="card-subtle stack-sm" style={{ padding: 14 }}>
                       <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
                         <strong style={{ fontSize: 'var(--text-sm)' }}>过度承诺预警</strong>

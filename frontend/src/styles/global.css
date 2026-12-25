@@ -10751,6 +10751,10 @@ body,
   font-size: 13px;
   line-height: 1.65;
   color: #334155;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .mindset-unmet-item {
@@ -10816,6 +10820,7 @@ body,
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+  align-items: start;
 }
 
 .mindset-quote-card {
@@ -14134,7 +14139,7 @@ h4 {
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   gap: 16px;
-  align-items: stretch;
+  align-items: start;
   min-width: 0;
 }
 
@@ -14633,11 +14638,26 @@ h4 {
   color: #32598A;
 }
 
-/* 6.4 Zero-Overflow Hardening for Onboarding & Sources (1024px / 1280px / 1440px) */
+/* 6.4 Zero-Overflow & Equal-Height Empty-Void Hardening */
 .grid-2 > *,
 .grid-3 > *,
 .grid-4 > * {
   min-width: 0;
+}
+
+[data-testid="actions-row-2"],
+[data-testid="query-4part-answer"] {
+  align-items: start;
+}
+
+[data-testid="actions-row-2"] > .actions-panel-card {
+  height: auto;
+}
+
+.mindset-unmet-toggle,
+[data-testid="mindset-unmet-toggle"] {
+  margin-top: 4px;
+  align-self: flex-start;
 }
 
 @media (max-width: 1120px) {

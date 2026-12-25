@@ -875,7 +875,7 @@ export const ConnectorsPage: React.FC<Props> = ({
                 Amazon 接口审批完成前，可上传后台导出的订单、退货与反馈报告；也可上传生产批次、问卷推荐分、能力标签与成本表（单个不超过 2 MB，订单号入库前自动单向哈希脱敏）。
               </p>
             </div>
-            <div className="grid-2">
+            <div className="grid-2" style={{ alignItems: 'start' }}>
               <div className="stack-sm">
                 <span id="dataset-select-label" style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>
                   文件类型
@@ -942,6 +942,33 @@ export const ConnectorsPage: React.FC<Props> = ({
                 </div>
               </div>
               <div className="stack-sm" aria-live="polite">
+                {!uploading && uploadResult === null && (
+                  <div
+                    className="card-subtle stack-xs"
+                    data-testid="upload-guide-card"
+                    style={{ padding: '14px 16px' }}
+                  >
+                    <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--ink-primary)' }}>
+                      导入字段规范与隐私脱敏说明
+                    </div>
+                    <ul
+                      style={{
+                        margin: 0,
+                        paddingLeft: 18,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        fontSize: 'var(--text-xs)',
+                        lineHeight: 1.6,
+                        color: 'var(--ink-secondary)',
+                      }}
+                    >
+                      <li>支持 UTF-8 编码 CSV 文件，单次上传最大 2 MB，系统会自动校验所选报告的必需列。</li>
+                      <li>入库前自动脱敏买家姓名、邮箱、电话与订单号（单向哈希），不留存原始个人敏感信息。</li>
+                      <li>导入完成后可在「上传记录」页签查看明细，并支持随时一键撤回本次导入数据。</li>
+                    </ul>
+                  </div>
+                )}
                 {uploading && (
                   <StateView
                     kind="computing"

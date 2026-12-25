@@ -23,7 +23,9 @@ Covers:
      - Item 2: /reports & /reports?view=present 4-cell Executive Commercial Summary Strip with zero overflow
      - Item 3: /onboarding 1-click sample Amazon parse preview + .os-prod-avatar; /sources health strip with real channel counts
      - Item 4: SageSelect 5-row integer menuHeight <= 286px (0 overlaps, 0 overflows) & StarLiftSimulator distinct lever badges
-  9. Global hygiene: 0 console errors, 0 page errors, 0 HTTP >= 400
+  9. Full-Site Side-by-Side Card Empty-Void Gate (1280x800 & 1440x900):
+     - Every boxed side-by-side card across all routes/tabs has bottomVoidPx < 56 and maxInternalGapPx < 56
+  10. Global hygiene: 0 console errors, 0 page errors, 0 HTTP >= 400
 """
 
 from __future__ import annotations
@@ -152,6 +154,176 @@ def select_sage_option(page, trigger_selector: str, option_text_substring: str) 
             options.nth(i).click()
             return txt
     raise AssertionError(f"Option containing '{option_text_substring}' not found in {trigger_selector}")
+
+
+VOID_AUDIT_JS = """() => {
+  function isVisible(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0.5 && r.height > 0.5;
+  }
+
+  function hasVisualBox(el) {
+    const st = getComputedStyle(el);
+    const bg = st.backgroundColor;
+    const hasBg = bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent';
+    const hasBorder = (
+      (parseFloat(st.borderTopWidth) > 0 && st.borderTopStyle !== 'none') ||
+      (parseFloat(st.borderBottomWidth) > 0 && st.borderBottomStyle !== 'none') ||
+      (parseFloat(st.borderLeftWidth) > 0 && st.borderLeftStyle !== 'none')
+    );
+    const hasShadow = st.boxShadow && st.boxShadow !== 'none';
+    const hasBgImg = st.backgroundImage && st.backgroundImage !== 'none';
+    return hasBg || hasBorder || hasShadow || hasBgImg;
+  }
+
+  function descEl(el) {
+    if (!el) return '';
+    const tid = el.getAttribute('data-testid');
+    const cls = (typeof el.className === 'string' ? el.className : '')
+      .trim().split(/\\s+/).filter(Boolean).slice(0, 3).join('.');
+    let s = el.tagName.toLowerCase();
+    if (cls) s += '.' + cls;
+    if (tid) s += `[data-testid="${tid}"]`;
+    return s;
+  }
+
+  function measureCard(card) {
+    const st = getComputedStyle(card);
+    const cr = card.getBoundingClientRect();
+    const padB = parseFloat(st.paddingBottom) || 0;
+    const bordB = parseFloat(st.borderBottomWidth) || 0;
+    const innerBottom = cr.bottom - padB - bordB;
+
+    let lowestBottom = cr.top;
+    const walker = document.createTreeWalker(card, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeType === 3) {
+        if (!node.textContent || !node.textContent.trim()) continue;
+        const p = node.parentElement;
+        if (!p || !isVisible(p)) continue;
+        let anc = p, outOfFlow = false;
+        while (anc && anc !== card) {
+          const ast = getComputedStyle(anc);
+          if (ast.position === 'absolute' || ast.position === 'fixed') { outOfFlow = true; break; }
+          anc = anc.parentElement;
+        }
+        if (outOfFlow) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) {
+          if (r.width > 0.5 && r.height > 0.5 && r.bottom <= cr.bottom + 2 && r.bottom > lowestBottom) {
+            lowestBottom = r.bottom;
+          }
+        }
+      } else if (node.nodeType === 1 && isVisible(node)) {
+        const tag = node.tagName.toLowerCase();
+        if (!['svg', 'img', 'button', 'input', 'textarea', 'canvas', 'hr', 'table', 'select'].includes(tag)) continue;
+        let anc = node, outOfFlow = false;
+        while (anc && anc !== card) {
+          const ast = getComputedStyle(anc);
+          if (ast.position === 'absolute' || ast.position === 'fixed') { outOfFlow = true; break; }
+          anc = anc.parentElement;
+        }
+        if (outOfFlow) continue;
+        const r = node.getBoundingClientRect();
+        if (r.bottom <= cr.bottom + 2 && r.bottom > lowestBottom) lowestBottom = r.bottom;
+      }
+    }
+
+    for (const el of card.querySelectorAll('button, input, textarea, svg, img, .os-quote-card, .mindset-quote-card, .mindset-scene-row, .mindset-persona-card, .mindset-unmet-card, .os-sim-lever-row, .os-sim-kpi-tile, .os-deliverable-card, .os-comp-card, .actions-note-item, .card, .os-embossed-card')) {
+      if (!isVisible(el)) continue;
+      let anc = el, outOfFlow = false;
+      while (anc && anc !== card) {
+        const ast = getComputedStyle(anc);
+        if (ast.position === 'absolute' || ast.position === 'fixed') { outOfFlow = true; break; }
+        anc = anc.parentElement;
+      }
+      if (outOfFlow) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height < cr.height - 24 && r.bottom <= cr.bottom + 2 && r.bottom > lowestBottom) {
+        lowestBottom = r.bottom;
+      }
+    }
+
+    const bottomVoidPx = Math.max(0, Math.round((innerBottom - lowestBottom) * 10) / 10);
+
+    function maxFlowGap(container) {
+      const cst = getComputedStyle(container);
+      const isRow = (cst.display.includes('flex') && cst.flexDirection.startsWith('row')) ||
+                    (cst.display.includes('grid') && cst.gridTemplateColumns.split(' ').length > 1);
+      if (isRow) return 0;
+      const kids = Array.from(container.children).filter(k => {
+        if (!isVisible(k)) return false;
+        const kst = getComputedStyle(k);
+        return kst.position !== 'absolute' && kst.position !== 'fixed';
+      });
+      if (kids.length === 1 && kids[0].getBoundingClientRect().height >= cr.height * 0.7) {
+        return maxFlowGap(kids[0]);
+      }
+      if (kids.length < 2) return 0;
+      kids.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+      let best = 0;
+      for (let i = 1; i < kids.length; i++) {
+        const pr = kids[i - 1].getBoundingClientRect();
+        const qr = kids[i].getBoundingClientRect();
+        if (qr.left >= pr.right - 2) continue;
+        best = Math.max(best, Math.round((qr.top - pr.bottom) * 10) / 10);
+      }
+      return Math.max(0, best);
+    }
+
+    return {
+      bottomVoidPx,
+      maxInternalGapPx: maxFlowGap(card),
+      boxHeight: Math.round(cr.height * 10) / 10,
+      selector: descEl(card),
+    };
+  }
+
+  const hits = [];
+  const seen = new Set();
+  for (const cont of document.querySelectorAll('*')) {
+    if (!isVisible(cont)) continue;
+    const cst = getComputedStyle(cont);
+    if (!cst.display.includes('grid') && !cst.display.includes('flex')) continue;
+    const children = Array.from(cont.children).filter(ch => {
+      if (!isVisible(ch)) return false;
+      const r = ch.getBoundingClientRect();
+      if (r.height < 120 || r.width < 200) return false;
+      if (hasVisualBox(ch)) return true;
+      const firstVis = Array.from(ch.children).find(isVisible);
+      if (firstVis && hasVisualBox(firstVis)) {
+        const fr = firstVis.getBoundingClientRect();
+        if (fr.height >= 120 && fr.width >= 200 && Math.abs(fr.height - r.height) <= 8) return true;
+      }
+      return false;
+    });
+    if (children.length < 2) continue;
+    const rows = [];
+    for (const ch of children) {
+      const top = ch.getBoundingClientRect().top;
+      const row = rows.find(r => Math.abs(r[0].getBoundingClientRect().top - top) <= 12);
+      if (row) row.push(ch); else rows.push([ch]);
+    }
+    for (const row of rows) {
+      if (row.length < 2) continue;
+      const cards = row.map(ch => hasVisualBox(ch) ? ch : (Array.from(ch.children).find(c => isVisible(c) && hasVisualBox(c)) || ch));
+      for (const card of cards) {
+        if (seen.has(card)) continue;
+        seen.add(card);
+        const m = measureCard(card);
+        if (m.bottomVoidPx >= 56 || m.maxInternalGapPx >= 56) {
+          hits.push({ ...m, parent: descEl(cont) });
+        }
+      }
+    }
+  }
+  return hits;
+}"""
 
 
 def verify_popover_in_viewport(page, trigger_locator, vw: int, vh: int) -> dict:
@@ -866,6 +1038,112 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
         )
 
         ctx5.close()
+
+        # ────────────────────────────────────────────────────────────────────
+        # PHASE 5: Full-Site Side-by-Side Card Empty-Void Gate (1280 & 1440)
+        # ────────────────────────────────────────────────────────────────────
+        for vvw, vvh in [(1280, 800), (1440, 900)]:
+            vtag = f"{vvw}x{vvh}"
+            vctx = browser.new_context(viewport={"width": vvw, "height": vvh})
+            vpage = vctx.new_page()
+            void_hits: list[dict] = []
+
+            def collect_voids(view_label: str) -> None:
+                vpage.wait_for_timeout(280)
+                for hit in vpage.evaluate(VOID_AUDIT_JS):
+                    hit["view"] = view_label
+                    void_hits.append(hit)
+
+            # 1. #/workbench (default + odor + opportunity)
+            vpage.goto(f"{base_url}/#/workbench", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="overview-decision-os"]', timeout=15000)
+            collect_voids("#/workbench(default)")
+            for lbl in ["异味与有害", "高性价比"]:
+                loc = vpage.locator("button", has_text=lbl)
+                if loc.count() > 0:
+                    loc.first.click()
+                    collect_voids(f"#/workbench({lbl})")
+
+            # 2. #/products (default, compare, simulator default & reset)
+            vpage.goto(f"{base_url}/#/products", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="products-health-ranking-table"]', timeout=15000)
+            collect_voids("#/products(default)")
+            vpage.goto(f"{base_url}/#/products?section=compare", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="products-compare-panel"]', timeout=15000)
+            collect_voids("#/products(compare)")
+            vpage.goto(f"{base_url}/#/products?section=simulator", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="star-lift-simulator"]', timeout=15000)
+            collect_voids("#/products(simulator-default)")
+            vpage.locator('[data-testid="sim-reset-btn"]').click()
+            collect_voids("#/products(simulator-reset)")
+
+            # 3. #/products/prod_own_bs03 (ALL 5 tabs)
+            vpage.goto(f"{base_url}/#/products/prod_own_bs03", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="product-detail-page"]', timeout=15000)
+            dtabs = vpage.locator('[role="tablist"][aria-label="单品分析维度"] [role="tab"]')
+            for ti in range(dtabs.count()):
+                tn = dtabs.nth(ti).inner_text().strip()
+                dtabs.nth(ti).click()
+                collect_voids(f"#/products/prod_own_bs03({tn})")
+
+            # 4. #/query (default + preset 本品 1★ 公开差评)
+            vpage.goto(f"{base_url}/#/query", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="query-filter-section"]', timeout=15000)
+            collect_voids("#/query(default)")
+            qpreset = vpage.locator('[data-testid="query-quick-presets"] button', has_text="1★")
+            if qpreset.count() == 0:
+                qpreset = vpage.locator('[data-testid="query-quick-presets"] button').first
+            qpreset.first.click()
+            vpage.wait_for_selector('[data-testid="query-sticky-summary-bar"]', timeout=15000)
+            collect_voids("#/query(preset-1star)")
+
+            # 5. #/actions (default + 追加补充说明 open + 1440 zero-void screenshot)
+            vpage.goto(f"{base_url}/#/actions", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="actions-telemetry-strip"]', timeout=15000)
+            collect_voids("#/actions(default)")
+            if vvw == 1440:
+                vpage.screenshot(path=str(shot_dir / "sprint6_actions_zero_void.png"), full_page=False)
+            nbtn = vpage.get_by_role("button", name="追加补充说明")
+            if nbtn.count() > 0:
+                nbtn.first.click()
+                collect_voids("#/actions(note-open)")
+
+            # 6. #/reports (reader + workspace)
+            vpage.goto(f"{base_url}/#/reports", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="report-exec-strip"]', timeout=15000)
+            collect_voids("#/reports(reader)")
+            wbtn = vpage.locator("button", has_text="+ 配置生成")
+            if wbtn.count() > 0:
+                wbtn.first.click()
+                collect_voids("#/reports(workspace)")
+
+            # 7. #/onboarding (default + sample parsed)
+            vpage.goto(f"{base_url}/#/onboarding", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="onboarding-page"]', timeout=15000)
+            collect_voids("#/onboarding(default)")
+            vpage.locator('[data-testid="onboarding-sample-amazon"]').click()
+            vpage.wait_for_selector('[data-testid="onboarding-parsed-preview"]', timeout=10000)
+            collect_voids("#/onboarding(parsed)")
+
+            # 8. #/sources (connections, upload, extended)
+            vpage.goto(f"{base_url}/#/sources", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="sources-health-strip"]', timeout=15000)
+            collect_voids("#/sources(connections)")
+            for st_txt in ["上传 CSV", "扩展能力"]:
+                sloc = vpage.locator('.tabs-bar button, .tabs-bar [role="tab"]', has_text=st_txt)
+                if sloc.count() > 0:
+                    sloc.first.click()
+                    collect_voids(f"#/sources({st_txt})")
+
+            runner.record(
+                f"[{vtag}] Full-Site Side-by-Side Card Empty-Void Gate (bottomVoid<56 & maxGap<56)",
+                len(void_hits) == 0,
+                "0 empty-void hits across all 8 routes & sub-views"
+                if not void_hits
+                else f"VOID HITS ({len(void_hits)}): {json.dumps(void_hits[:4], ensure_ascii=False)}",
+            )
+            vctx.close()
+
         browser.close()
 
     total = runner.passed + runner.failed
