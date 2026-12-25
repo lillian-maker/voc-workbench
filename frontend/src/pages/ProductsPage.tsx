@@ -1,7 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { BeforeAfterEffectChart, HorizontalBarChart } from '../components/Charts';
-const ProductCompareDrawer = React.lazy(() =>
-  import('../components/ProductCompareDrawer').then((m) => ({ default: m.ProductCompareDrawer }))
+const ProductComparePanel = React.lazy(() =>
+  import('../components/ProductCompareDrawer').then((m) => ({ default: m.ProductComparePanel }))
 );
 import { BuyerMindsetPanel } from '../components/BuyerMindsetPanel';
 import { hasActiveContextFilters } from '../components/ContextBar';
@@ -41,6 +41,7 @@ import { WorkspaceFilterTools } from '../components/WorkspaceFilterTools';
 import { SageBadge, SageIconButton, SageSegmentedControl, SageSelect } from '../components/ui';
 import { findingFromApi } from '../data/findings';
 import { fmtNps } from '../data/format';
+import { MetricHint } from '../data/metricGlossary';
 import { FindingItem, RolePerspective } from '../data/mockData';
 import { filterSubIssuesForFinding } from '../data/subIssueFilter';
 
@@ -182,9 +183,12 @@ export const ProductsPage: React.FC<Props> = ({
   onToast,
 }) => {
   const [activeTab, setActiveTab] = useState<ProductTab>('健康与问题诊断');
-  const [productsViewTab, setProductsViewTab] = useState<'ranking' | 'matrix'>(() =>
-    parseHashSearchParams(routeSearch).get('section') === 'matrix' ? 'matrix' : 'ranking'
-  );
+  const [productsViewTab, setProductsViewTab] = useState<'ranking' | 'matrix' | 'compare'>(() => {
+    const sec = parseHashSearchParams(routeSearch).get('section');
+    if (sec === 'matrix') return 'matrix';
+    if (sec === 'compare') return 'compare';
+    return 'ranking';
+  });
   const [matrixMode, setMatrixMode] = useState<MatrixMode>('negative');
   const [matrixSort, setMatrixSort] = useState<MatrixSortKey>('safety_first');
   const [showNoCompDims, setShowNoCompDims] = useState(false);
@@ -200,7 +204,9 @@ export const ProductsPage: React.FC<Props> = ({
   const [linkedProductId, setLinkedProductId] = useState<string | null>(null);
   const [linkedSource, setLinkedSource] = useState<'scatter' | 'table' | null>(null);
   const [scatterZoomCore, setScatterZoomCore] = useState(false);
-  const [compareCompId, setCompareCompId] = useState<string | null>(null);
+  const [compareCompId, setCompareCompId] = useState<string | null>(
+    () => parseHashSearchParams(routeSearch).get('comp') || null
+  );
   const rankingWrapRef = useRef<HTMLDivElement | null>(null);
   const [rankingScroll, setRankingScroll] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
   const [showNpsCiManual, setShowNpsCiManual] = useState(false);
@@ -323,15 +329,23 @@ export const ProductsPage: React.FC<Props> = ({
     };
   }, [productId, productsViewTab, view.state, filtersKey]);
 
-  // Switch directly to 1+10 Competitor Matrix tab when navigated via ?section=matrix.
+  // Switch directly to 1+10 Matrix or 1v1 Compare tab when navigated via ?section=matrix|compare (&comp=...).
   useEffect(() => {
     if (productId) return;
     const sp = parseHashSearchParams(routeSearch);
-    if (sp.get('section') === 'matrix') {
+    const sec = sp.get('section');
+    const comp = sp.get('comp');
+    if (comp) {
+      setCompareCompId(comp);
+    }
+    if (sec === 'matrix') {
       setProductsViewTab('matrix');
       setMatrixHighlighted(true);
       const clearTimer = window.setTimeout(() => setMatrixHighlighted(false), 2600);
       return () => window.clearTimeout(clearTimer);
+    }
+    if (sec === 'compare') {
+      setProductsViewTab('compare');
     }
     return undefined;
   }, [productId, routeSearch]);
@@ -359,8 +373,8 @@ export const ProductsPage: React.FC<Props> = ({
     setQuotePage(1);
     setShowNpsCiManual(false);
     setIssuePage(1);
-    setCompareCompId(null);
     if (productId) {
+      setCompareCompId(null);
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, [productId, routeSearch]);
@@ -914,6 +928,18 @@ export const ProductsPage: React.FC<Props> = ({
               {hasSafetyP0 ? '处理 P0 安全项 →' : '核验首要问题并交给专家 →'}
             </button>
           )}
+          {!p.is_own && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="comp-detail-compare-btn"
+              onClick={() =>
+                onNavigate(buildRouteWithContext('/products', filters, { section: 'compare', comp: p.product_id }))
+              }
+            >
+              与本品对比
+            </button>
+          )}
         </div>
 
         <DataLineageBar lineage={d.data_lineage} />
@@ -968,7 +994,10 @@ export const ProductsPage: React.FC<Props> = ({
             <div className="stack-md">
               <section className="kpi-pulse-grid kpi-pulse-grid--compact" aria-label="单品健康核心指标">
                 <div className="kpi-pulse-tile" style={{ cursor: 'default' }}>
-                  <span className="kpi-pulse-label">健康分（满分 100）</span>
+                  <span className="kpi-pulse-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span>健康分（满分 100）</span>
+                    <MetricHint id="health_score" />
+                  </span>
                   <div className="kpi-pulse-value-row">
                     <strong className="kpi-pulse-value">{fmtHealth(p.health_score)}</strong>
                     {(p.health_rank ?? 0) > 0 && (p.total_ranked ?? 0) > 0 && (
@@ -998,7 +1027,10 @@ export const ProductsPage: React.FC<Props> = ({
                 </div>
 
                 <div className="kpi-pulse-tile" style={{ cursor: 'default' }}>
-                  <span className="kpi-pulse-label">{p.is_own ? '一星修复空间' : '竞品一星差评分布'}</span>
+                  <span className="kpi-pulse-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span>{p.is_own ? '一星修复空间' : '竞品一星差评分布'}</span>
+                    <MetricHint id="star_lift_estimate" />
+                  </span>
                   <div className="kpi-pulse-value-row">
                     <strong className="kpi-pulse-value">
                       {d.one_star_gap && d.one_star_gap.one_star_reviews > 0
@@ -2147,7 +2179,10 @@ export const ProductsPage: React.FC<Props> = ({
                   <div className="kpi-pulse-grid kpi-pulse-grid--compact kpi-pulse-grid--3">
                     <div className="kpi-pulse-tile" style={{ cursor: 'default' }} data-testid="detail-nps-card">
                       <div className="kpi-pulse-head">
-                        <span className="kpi-pulse-label">估算净推荐值 (NPS)</span>
+                        <span className="kpi-pulse-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <span>估算净推荐值 (NPS)</span>
+                          <MetricHint id="nps_estimate" align="right" />
+                        </span>
                         {!(showCiInline || showNpsCiManual) && (
                           <button
                             type="button"
@@ -3001,9 +3036,10 @@ export const ProductsPage: React.FC<Props> = ({
 
   const isZeroHitEmpty = totalSamplesInSlice === 0 && hasActiveContextFilters(filters);
 
-  const compareCompetitor = compareCompId
-    ? competitorProductsList.find((c) => c.product_id === compareCompId) ?? null
-    : null;
+  const defaultCompareCompetitor = topCompItem ?? competitorProductsList[0] ?? null;
+  const activeCompareCompetitor =
+    (compareCompId ? competitorProductsList.find((c) => c.product_id === compareCompId) : null) ??
+    defaultCompareCompetitor;
 
   return (
     <div className="os-subpage-shell">
@@ -3070,7 +3106,10 @@ export const ProductsPage: React.FC<Props> = ({
       {ownProd && (
         <section className="grid-12 os-products-hero" data-testid="products-hero-grid" aria-label="本品权重与竞品定位坐标系">
           <div className="col-span-5 os-embossed-card os-products-score-card">
-            <div className="os-card-eyebrow">本品健康分拆解 · 公开同口径</div>
+            <div className="os-card-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <span>本品健康分拆解 · 公开同口径</span>
+              <MetricHint id="health_score" />
+            </div>
             <div className="os-products-kpi-pair">
               <div className="os-products-kpi-mini">
                 <span className="os-products-kpi-lbl">平均星级</span>
@@ -3111,7 +3150,10 @@ export const ProductsPage: React.FC<Props> = ({
 
           <div className="col-span-7 os-embossed-card os-products-scatter-card" data-testid="products-competitor-scatter">
             <div className="os-scatter-head">
-              <span className="os-card-eyebrow">1+10 竞品定位坐标系（X 估算 NPS · Y 星级 · 气泡=样本量）</span>
+              <span className="os-card-eyebrow" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <span>1+10 竞品定位坐标系（X 估算 NPS · Y 星级 · 气泡=样本量）</span>
+                <MetricHint id="scatter_positioning" />
+              </span>
               <div className="os-scatter-head-right">
                 {hasZoomableCluster && (
                   <button
@@ -3429,18 +3471,27 @@ export const ProductsPage: React.FC<Props> = ({
           value={
             productsViewTab === 'ranking'
               ? 'ranking'
-              : matrixMode === 'positive'
-                ? 'positive'
-                : 'matrix'
+              : productsViewTab === 'compare'
+                ? 'compare'
+                : matrixMode === 'positive'
+                  ? 'positive'
+                  : 'matrix'
           }
           options={[
             { value: 'ranking', label: '健康排行' },
             { value: 'matrix', label: '1+10 短板矩阵' },
             { value: 'positive', label: '卖点对比' },
+            { value: 'compare', label: '1v1 对比' },
           ]}
           onChange={(next) => {
             if (next === 'ranking') {
               setProductsViewTab('ranking');
+            } else if (next === 'compare') {
+              setProductsViewTab('compare');
+              if (!compareCompId) {
+                const defaultCompId = topCompItem?.product_id ?? competitorProductsList[0]?.product_id ?? null;
+                if (defaultCompId) setCompareCompId(defaultCompId);
+              }
             } else if (next === 'positive') {
               setProductsViewTab('matrix');
               setMatrixMode('positive');
@@ -3464,7 +3515,13 @@ export const ProductsPage: React.FC<Props> = ({
       <div
         id="products-tabpanel"
         role="tabpanel"
-        aria-labelledby={productsViewTab === 'ranking' ? 'products-tab-ranking' : 'products-tab-matrix'}
+        aria-labelledby={
+          productsViewTab === 'ranking'
+            ? 'products-tab-ranking'
+            : productsViewTab === 'compare'
+              ? 'products-tab-compare'
+              : 'products-tab-matrix'
+        }
       >
         {/* TAB 1: 商品健康排行 */}
             {productsViewTab === 'ranking' && (
@@ -3506,32 +3563,39 @@ export const ProductsPage: React.FC<Props> = ({
                       <th style={{ width: 52 }}>排名</th>
                       <th>商品</th>
                       <th className="num" aria-sort={rankSort.key === 'health_score' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('health_score')}>
-                          健康分{sortIndicator('health_score')}
-                        </button>
+                        <div className="row" style={{ gap: 4, flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('health_score')}>
+                            健康分{sortIndicator('health_score')}
+                          </button>
+                          <MetricHint id="health_score" align="right" />
+                        </div>
                       </th>
                       <th className="num" aria-sort={rankSort.key === 'avg_rating' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('avg_rating')}>
-                          平均星级{sortIndicator('avg_rating')}
-                        </button>
+                        <div className="row" style={{ gap: 4, flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('avg_rating')}>
+                            平均星级{sortIndicator('avg_rating')}
+                          </button>
+                          <MetricHint id="avg_rating" align="right" />
+                        </div>
                       </th>
                       <th className="num" aria-sort={rankSort.key === 'samples' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
                         <div className="row" style={{ gap: 4, flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
                           <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('samples')}>
                             公开已打标样本{sortIndicator('samples')}
                           </button>
-                          <InfoPopover label="查看样本列口径说明" title="公开已打标样本口径" align="right">
-                            与竞品公平对标，全列统一展示公开评论去重已打标条数；本品含私有工单/社区的全渠道样本数悬停数值即可查看。
-                          </InfoPopover>
+                          <MetricHint id="public_labeled_samples" align="right" />
                         </div>
                       </th>
                       <th className="num" aria-sort={rankSort.key === 'nps_estimate' ? (rankSort.dir === 'desc' ? 'descending' : 'ascending') : 'none'}>
-                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('nps_estimate')}>
-                          估算 NPS{sortIndicator('nps_estimate')}
-                        </button>
+                        <div className="row" style={{ gap: 4, flexWrap: 'nowrap', justifyContent: 'flex-end' }}>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => toggleRankSort('nps_estimate')}>
+                            估算 NPS{sortIndicator('nps_estimate')}
+                          </button>
+                          <MetricHint id="nps_estimate" align="right" />
+                        </div>
                       </th>
                       <th style={{ minWidth: 196 }}>首要关注</th>
-                      <th className="col-action" style={{ width: 132 }}>操作</th>
+                      <th className="col-action" style={{ width: 88 }}>操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -3607,16 +3671,6 @@ export const ProductsPage: React.FC<Props> = ({
                           </td>
                           <td className="col-action">
                             <div className="os-ranking-actions">
-                              {!p.is_own && ownProd && (
-                                <button
-                                  type="button"
-                                  className="btn btn-ghost btn-sm os-compare-row-btn"
-                                  data-testid={`compare-btn-${p.product_id}`}
-                                  onClick={() => setCompareCompId(p.product_id)}
-                                >
-                                  对比
-                                </button>
-                              )}
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm os-detail-row-btn"
@@ -3662,8 +3716,14 @@ export const ProductsPage: React.FC<Props> = ({
                         options={MATRIX_MODES.map((mode) => ({ value: mode.key, label: mode.label }))}
                         onChange={setMatrixMode}
                       />
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                        竞品中位 = {activeCompCount} 款竞品公开评论中位 · 点击本品数字看原话
+                      <span
+                        className="row"
+                        style={{ gap: 5, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', flexWrap: 'wrap' }}
+                      >
+                        <span>竞品中位 = {activeCompCount} 款竞品公开评论中位 · 点击本品数字看原话</span>
+                        <MetricHint id="matrix_caliber" />
+                        <span>· 两极分化规则</span>
+                        <MetricHint id="polarized_rule" />
                       </span>
                     </div>
 
@@ -4027,27 +4087,37 @@ export const ProductsPage: React.FC<Props> = ({
             )}
           </section>
         )}
+        {/* TAB 4: 1v1 竞品对比 */}
+        {productsViewTab === 'compare' && (
+          <section className="stack-sm" aria-label="1v1 竞品对比">
+            {ownProd && activeCompareCompetitor ? (
+              <Suspense fallback={null}>
+                <ProductComparePanel
+                  embedded
+                  ownProduct={ownProd}
+                  competitor={activeCompareCompetitor}
+                  allCompetitors={competitorProductsList}
+                  rankMap={rankMap}
+                  dimensions={v.matrix.dimensions}
+                  rows={v.matrix.rows}
+                  onChangeCompetitor={setCompareCompId}
+                  onOpenCompetitorDetail={(pid) => onNavigate(buildRouteWithContext(`/products/${pid}`, filters))}
+                  onOpenDimensionAction={(dim, preferOpp) => openDrawerForDimension(dim, preferOpp)}
+                />
+              </Suspense>
+            ) : (
+              <StateView
+                kind="empty"
+                title="暂无可对比的竞品"
+                message="接入至少 1 款本品与 1 款竞品后即可展开 1v1 同口径对比。"
+                actionLabel="去添加商品"
+                onAction={() => onNavigate('/onboarding')}
+              />
+            )}
+          </section>
+        )}
       </div>
 
-      {compareCompetitor && ownProd && (
-        <Suspense fallback={null}>
-          <ProductCompareDrawer
-            ownProduct={ownProd}
-            competitor={compareCompetitor}
-            allCompetitors={competitorProductsList}
-            rankMap={rankMap}
-            dimensions={v.matrix.dimensions}
-            rows={v.matrix.rows}
-            onChangeCompetitor={(pid) => setCompareCompId(pid)}
-            onOpenCompetitorDetail={(pid) => {
-              setCompareCompId(null);
-              onNavigate(buildRouteWithContext(`/products/${pid}`, filters));
-            }}
-            onOpenDimensionAction={(dim, preferOpp) => openDrawerForDimension(dim, preferOpp)}
-            onClose={() => setCompareCompId(null)}
-          />
-        </Suspense>
-      )}
       {cellModal && (
         <Dialog onClose={() => setCellModal(null)} labelledBy="cell-modal-title">
           <div className="drawer-header">

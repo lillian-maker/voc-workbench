@@ -228,6 +228,8 @@ export const App: React.FC = () => {
 
   const isSsoRoute = currentPath === '/sso';
   const isOverviewRoute = currentPath === '/workbench' || currentPath === '/';
+  const isReportPresentMode =
+    currentPath === '/reports' && parseHashSearchParams(hashSearch).get('view') === 'present';
 
   // Global Cmd/Ctrl + K shortcut
   useEffect(() => {
@@ -748,31 +750,33 @@ export const App: React.FC = () => {
         >
           跳到主内容
         </a>
-        <TopNav
-          currentPath={currentPath}
-          onNavigate={(p) => navigate(isFilterAwareRoute(p) ? buildRouteWithContext(p, sliceFilters) : p)}
-          onPrefetchRoute={preloadRoute}
-          onOpenConnectExpert={() => setConnectModalOpen(true)}
-          onOpenCommandQuery={() => setCommandQueryOpen(true)}
-          onAddMonitor={() => navigate('/onboarding')}
-          activeAuthCount={activeAuthCount}
-          activeRole={activeRole}
-          rbacIdentity={rbacIdentity}
-          onRoleChange={setActiveRole}
-          workspaceName={workspaceName}
-          ownProducts={ownProducts}
-          selectedOwnProductId={selectedOwnProductId}
-          onOwnProductChange={setSelectedOwnProductId}
-          freshness={freshness}
-          syncingFreshness={syncingFreshness}
-          onSyncFreshness={handleGlobalFreshnessSync}
-        />
+        {!isReportPresentMode && (
+          <TopNav
+            currentPath={currentPath}
+            onNavigate={(p) => navigate(isFilterAwareRoute(p) ? buildRouteWithContext(p, sliceFilters) : p)}
+            onPrefetchRoute={preloadRoute}
+            onOpenConnectExpert={() => setConnectModalOpen(true)}
+            onOpenCommandQuery={() => setCommandQueryOpen(true)}
+            onAddMonitor={() => navigate('/onboarding')}
+            activeAuthCount={activeAuthCount}
+            activeRole={activeRole}
+            rbacIdentity={rbacIdentity}
+            onRoleChange={setActiveRole}
+            workspaceName={workspaceName}
+            ownProducts={ownProducts}
+            selectedOwnProductId={selectedOwnProductId}
+            onOwnProductChange={setSelectedOwnProductId}
+            freshness={freshness}
+            syncingFreshness={syncingFreshness}
+            onSyncFreshness={handleGlobalFreshnessSync}
+          />
+        )}
 
         <main
           id="main-content"
           ref={mainRef}
           tabIndex={-1}
-          className={`page-container ${isOverviewRoute ? 'page-container--wide' : ''}`}
+          className={`page-container ${isOverviewRoute ? 'page-container--wide' : ''} ${isReportPresentMode ? 'page-container--present' : ''}`.trim()}
         >
           <OfflineBanner />
           <RouteErrorBoundary resetKey={currentPath} onRetry={bumpDataVersion}>

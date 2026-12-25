@@ -25,6 +25,7 @@ import { EmptyFilterCard } from '../components/EmptyFilterCard';
 import { FailureState, StateView } from '../components/StateView';
 import type { RbacIdentity } from '../components/TopNav';
 import { SageCheckbox, SageIconButton, SageSegmentedControl, SageSelect } from '../components/ui';
+import { MetricHint } from '../data/metricGlossary';
 
 export interface OverviewPageProps {
   refreshVersion?: number;
@@ -398,6 +399,19 @@ const TIME_OPTIONS = [
   { value: '180', label: '近 180 天' },
 ];
 
+type RoleFocusTelemetry = 'roots' | 'nps' | 'rank' | 'private' | null;
+
+const ROLE_FOCUS_META: Record<
+  RolePerspective,
+  { badge: string; focusTelemetry: RoleFocusTelemetry }
+> = {
+  老板: { badge: '', focusTelemetry: null },
+  产品: { badge: '产品焦点 · 优先根因与改款', focusTelemetry: 'roots' },
+  品牌: { badge: '品牌焦点 · 放大领先卖点', focusTelemetry: 'nps' },
+  运营: { badge: '运营焦点 · 星级与竞品身位', focusTelemetry: 'rank' },
+  客服: { badge: '客服焦点 · 高危与私有工单', focusTelemetry: 'private' },
+};
+
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   refreshVersion = 0,
   activeRole = '老板',
@@ -641,8 +655,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       pendingRoleResetRef.current = false;
       pendingFilterResetRef.current = false;
       forceP0FirstRef.current = false;
-      if (p0FirstTarget) {
-        setSelectedFindingId(p0FirstTarget.id);
+      let roleTarget: FindingItem | undefined = p0FirstTarget;
+      if (activeRole === '品牌') {
+        roleTarget = oppItems[0] ?? p0FirstTarget;
+      } else if (activeRole === '客服') {
+        roleTarget = p0Items.find((f) => f.title.includes('异味')) ?? p0FirstTarget;
+      }
+      if (roleTarget) {
+        setSelectedFindingId(roleTarget.id);
       }
       return;
     }
@@ -673,6 +693,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     overviewRes.state,
     isFirstUse,
     isZeroHitEmpty,
+    activeRole,
     findings,
     p0Items,
     p1Items,
@@ -807,6 +828,73 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     return () => ro.disconnect();
   }, [activeFinding?.id, safeQuoteIdx, quoteDisplayText, quoteExpanded]);
 
+  useEffect(() => {
+    if (isZeroHitEmpty) return undefined;
+    const onKeyNav = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      const ae = document.activeElement as HTMLElement | null;
+      if (
+        ae &&
+        (ae.tagName === 'INPUT' ||
+          ae.tagName === 'TEXTAREA' ||
+          ae.tagName === 'SELECT' ||
+          ae.isContentEditable ||
+          ae.hasAttribute('contenteditable'))
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'ArrowUp' || e.key === 'k') {
+        const list = showAllSignalList ? expandedSignalList : defaultSignalList;
+        if (list.length === 0) return;
+        const curIdx = list.findIndex((f) => f.id === activeFinding?.id);
+        const isNext = e.key === 'ArrowDown' || e.key === 'j';
+        const targetIdx =
+          curIdx < 0
+            ? 0
+            : isNext
+              ? Math.min(list.length - 1, curIdx + 1)
+              : Math.max(0, curIdx - 1);
+        const targetItem = list[targetIdx];
+        if (!targetItem) return;
+        e.preventDefault();
+        handleSelectSignal(targetItem);
+        const rowEl = document.querySelector(`[data-testid="signal-row-${targetItem.id}"]`);
+        if (rowEl instanceof HTMLElement) {
+          rowEl.scrollIntoView({ block: 'nearest' });
+        }
+        return;
+      }
+
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (quoteList.length <= 1) return;
+        const nextIdx =
+          e.key === 'ArrowRight'
+            ? Math.min(quoteList.length - 1, safeQuoteIdx + 1)
+            : Math.max(0, safeQuoteIdx - 1);
+        e.preventDefault();
+        if (nextIdx !== safeQuoteIdx) {
+          setQuoteIdx(nextIdx);
+          setShowQuoteOriginal(false);
+          setQuoteExpanded(false);
+          setQuoteAnimKey((k) => k + 1);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyNav);
+    return () => window.removeEventListener('keydown', onKeyNav);
+  }, [
+    isZeroHitEmpty,
+    showAllSignalList,
+    expandedSignalList,
+    defaultSignalList,
+    activeFinding?.id,
+    quoteList.length,
+    safeQuoteIdx,
+    customExpertByFinding,
+  ]);
+
   const hasActiveSliceFilter = Boolean(
     localFilters.window_days ||
       localFilters.country ||
@@ -827,6 +915,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const npsSamples = ownProduct?.rated_samples ?? pulse?.own_rated_samples ?? 0;
   const ownPublicTotal = ownPublicTotalRaw ?? (overviewRes.state === 'ready' ? 0 : 858);
   const ownAllTotal = ownAllTotalRaw ?? (overviewRes.state === 'ready' ? 0 : 1134);
+
+  const roleFocusMeta = ROLE_FOCUS_META[activeRole] ?? ROLE_FOCUS_META['老板'];
 
   const verdictText = buildRoleVerdict(
     activeRole,
@@ -1005,9 +1095,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       {/* L1 Executive Verdict Spine — Global Macro Strip -> Focused Single-Point */}
       <section className="os-verdict-spine" aria-label="态势诊断头">
         <div className="os-verdict-top-row">
-          <h1 className="os-verdict-title" data-testid="overview-verdict-title">
-            {verdictText}
-          </h1>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0 }}>
+            <h1 className="os-verdict-title" data-testid="overview-verdict-title">
+              {verdictText}
+            </h1>
+            {roleFocusMeta.badge && (
+              <span className="os-role-focus-tag" data-testid="overview-role-focus-tag">
+                {roleFocusMeta.badge}
+              </span>
+            )}
+          </div>
           <div className="os-verdict-controls">
             <SageSelect
               variant="ghost"
@@ -1068,7 +1165,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </span>
             <span className="os-telemetry-sep">·</span>
             <span className="os-telemetry-item os-telemetry-health">
-              <span>健康分 {healthVal !== null ? healthVal.toFixed(1) : '—'}</span>
+              <span>
+                健康分 {healthVal !== null ? healthVal.toFixed(1) : '—'}
+                <MetricHint id="health_score" />
+              </span>
               <span
                 className="os-dna-track"
                 aria-label={hasHealthVal ? `健康分 ${healthPct.toFixed(1)}/100` : '健康分暂无数据'}
@@ -1082,7 +1182,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <span className="os-telemetry-sep">·</span>
             <button
               type="button"
-              className="os-l1-pill"
+              className={`os-l1-pill ${roleFocusMeta.focusTelemetry === 'rank' ? 'is-role-focus' : ''}`}
               data-testid="l1-pill-rank"
               onClick={() => onNavigate(buildRouteWithContext('/products', localFilters))}
             >
@@ -1092,25 +1192,31 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </button>
             <span className="os-telemetry-sep">·</span>
             <span
-              className="os-telemetry-item"
+              className={`os-telemetry-item ${roleFocusMeta.focusTelemetry === 'nps' ? 'is-role-focus' : ''}`}
+              data-testid="l1-telemetry-nps"
               title={npsSamples > 0 ? `基于 ${npsSamples} 条含星评论估算` : undefined}
             >
               NPS {fmtNps(npsOwn)} (竞品 {fmtNps(npsComp)})
+              <MetricHint id="nps_estimate" />
             </span>
             <span className="os-telemetry-sep">·</span>
             <span className="os-telemetry-item">
               公开 {ownPublicTotal.toLocaleString('en-US')} / 全渠道 {ownAllTotal.toLocaleString('en-US')}
+              <MetricHint id="public_vs_all" />
             </span>
             <span className="os-telemetry-sep">·</span>
-            <button
-              type="button"
-              className="os-l1-pill is-risk"
-              data-testid="l1-pill-private"
-              title={hasActiveSliceFilter ? '私有负面工单统计为全周期口径，不受上方时间/站点筛选影响' : undefined}
-              onClick={() => onNavigate(buildRouteWithContext('/actions', localFilters))}
-            >
-              私有负面 {privNeg} 条 · {privNegPct.toFixed(1)}%{hasActiveSliceFilter ? ' · 全周期' : ''} ›
-            </button>
+            <span className="os-telemetry-item" style={{ display: 'inline-flex', alignItems: 'center' }}>
+              <button
+                type="button"
+                className={`os-l1-pill is-risk ${roleFocusMeta.focusTelemetry === 'private' ? 'is-role-focus-risk' : ''}`}
+                data-testid="l1-pill-private"
+                title={hasActiveSliceFilter ? '私有负面工单统计为全周期口径，不受上方时间/站点筛选影响' : undefined}
+                onClick={() => onNavigate(buildRouteWithContext('/actions', localFilters))}
+              >
+                私有负面 {privNeg} 条 · {privNegPct.toFixed(1)}%{hasActiveSliceFilter ? ' · 全周期' : ''} ›
+              </button>
+              <MetricHint id="private_negative" align="right" />
+            </span>
             <button
               type="button"
               className="os-l1-pill is-verified"
@@ -1276,7 +1382,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
           )}
 
-          <div className="os-signal-footer" data-testid="overview-signal-footer">
+          <div
+            className="os-signal-footer"
+            data-testid="overview-signal-footer"
+            style={{ rowGap: 2, paddingTop: 6 }}
+          >
             <span
               className="os-signal-timestamp"
               title={overview?.data_freshness?.is_stale ? '部分渠道数据滞后，请点击顶栏「数据源」查看并更新' : undefined}
@@ -1301,6 +1411,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             >
               {showAllSignalList ? `收起 (返回核心 ${coreCount} 项)` : `全部 ${allCount} 项 ›`}
             </button>
+            <span
+              className="os-kbd-hint"
+              data-testid="overview-kbd-hint"
+              style={{ flexBasis: '100%' }}
+            >
+              ↑↓ 切议题 · ←→ 翻原话
+            </span>
           </div>
         </aside>
 
@@ -1418,7 +1535,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     {/* Tier 2: 4-Column Quantitative Impact & Channel Spread Strip */}
                     <div className="os-impact-strip" data-testid="dossier-impact-strip" role="region" aria-label="定量影响与渠道波及">
                       <div className="os-impact-cell">
-                        <span className="os-impact-label">公开同口径占比</span>
+                        <span className="os-impact-label">
+                          公开同口径占比
+                          <MetricHint id="public_issue_rate" />
+                        </span>
                         <div className="os-impact-val-row">
                           <span className={`os-impact-val ${activeFinding.isSafety && !deltaIsGood ? 'is-risk' : isOpportunity ? 'is-verified' : ''}`}>
                             {(activeFinding.ownPublicRatePct ?? activeFinding.metric.ratePct ?? 0).toFixed(1)}%
@@ -1429,7 +1549,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         </div>
                       </div>
                       <div className="os-impact-cell">
-                        <span className="os-impact-label">10 竞品中位</span>
+                        <span className="os-impact-label">
+                          10 竞品中位
+                          <MetricHint id="comp_median" />
+                        </span>
                         <div className="os-impact-val-row">
                           <span className="os-impact-val">
                             {activeFinding.competitorMedianRatePct !== null && activeFinding.competitorMedianRatePct !== undefined
@@ -1473,16 +1596,25 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         <div className="os-band2-charts" data-testid="overview-band2-charts">
                           <div className="os-proof-card os-proof-card--pulse" data-testid="band2-pulse-card">
                             <div className="os-proof-head">
-                              <span className="os-proof-label">12 周提及脉冲</span>
+                              <span className="os-proof-label">
+                                12 周提及脉冲
+                                <MetricHint id="pulse_12w" />
+                              </span>
                               <span className="os-pulse-peak-badge" data-testid="pulse-peak-pill">
                                 {pulseMeta.peakLabel}
                               </span>
                             </div>
                             {renderPulseSparkline(activeFinding, pulseMeta)}
                           </div>
-                          <div className="os-proof-card os-proof-card--roots" data-testid="band2-roots-card">
+                          <div
+                            className={`os-proof-card os-proof-card--roots ${roleFocusMeta.focusTelemetry === 'roots' ? 'is-role-focus' : ''}`}
+                            data-testid="band2-roots-card"
+                          >
                             <div className="os-proof-head">
-                              <span className="os-proof-label">根因拆解占比</span>
+                              <span className="os-proof-label">
+                                根因拆解占比
+                                <MetricHint id="root_cause_split" align="right" />
+                              </span>
                               <span className="os-proof-sub">Top {rootCauses.length} 归因</span>
                             </div>
                             <div className="os-root-dna-bar" aria-hidden="true">

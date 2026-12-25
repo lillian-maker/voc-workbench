@@ -18,6 +18,7 @@ import type { RbacIdentity } from '../components/TopNav';
 import { WorkspaceFilterTools } from '../components/WorkspaceFilterTools';
 import { findingFromApi } from '../data/findings';
 import { formatLocalDateTime } from '../data/format';
+import { MetricHint } from '../data/metricGlossary';
 import { formatSageExpertDisplay } from '../data/sageExperts';
 import { EFFECT_REVIEW_ITEMS, FindingItem, RolePerspective } from '../data/mockData';
 import { FailureState, failureToastMessage, StateView } from '../components/StateView';
@@ -375,16 +376,26 @@ export const ActionsPage: React.FC<Props> = ({
             <span className="os-telemetry-sep">·</span>
             <span>已改善 <strong>{improvedCount}</strong></span>
             <span className="os-telemetry-sep">·</span>
-            <span>私有负面 <strong>{privNeg} 条 / {privNegPct.toFixed(1)}%</strong></span>
+            <span>
+              私有负面 <strong>{privNeg} 条 / {privNegPct.toFixed(1)}%</strong>
+              <MetricHint id="private_negative" />
+            </span>
           </div>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <SageSegmentedControl
-            ariaLabel="归因视角"
-            value={evalMode}
-            options={EVAL_MODES.map((m) => ({ value: m.key, label: m.label }))}
-            onChange={setEvalMode}
-          />
+          <div className="row" style={{ gap: 4, alignItems: 'center' }}>
+            <SageSegmentedControl
+              ariaLabel="归因视角"
+              value={evalMode}
+              options={EVAL_MODES.map((m) => ({ value: m.key, label: m.label }))}
+              onChange={setEvalMode}
+            />
+            <MetricHint
+              id={evalMode === 'deduct_comp' ? 'eval_did' : evalMode === 'self_trend' ? 'eval_self_trend' : 'eval_prepost'}
+              align="right"
+              dataTestId="actions-eval-hint"
+            />
+          </div>
           {onRoleChange && (
             <WorkspaceFilterTools
               activeRole={activeRole}
@@ -715,7 +726,12 @@ export const ActionsPage: React.FC<Props> = ({
                 unit=""
                 series={activeSample.series}
                 showControl={evalMode === 'deduct_comp'}
-                headerExtra={<SageBadge variant="neutral">示例数据</SageBadge>}
+                headerExtra={
+                  <div className="row" style={{ gap: 4, alignItems: 'center' }}>
+                    <SageBadge variant="neutral">示例数据</SageBadge>
+                    <MetricHint id="tracking_21d" align="right" />
+                  </div>
+                }
                 footnote={`示例说明（非本店实绩）：${activeSample.title} · 复检计划 ${activeSample.retestSchedule}`}
               />
             </div>

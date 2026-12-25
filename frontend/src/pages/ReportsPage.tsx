@@ -21,9 +21,10 @@ import {
   TemplateTierInfo,
 } from '../api/client';
 import { REPORT_TIER_DETAILS } from '../config/workbenchConfig';
-import { parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
+import { buildRouteWithContext, parseHashSearchParams, parseSliceFiltersFromHash } from '../api/routeParams';
 import { useResource } from '../api/useResource';
 import { catalogItem, REPORT_CATALOG, REPORT_GROUPS, ReportGroup } from '../data/reportCatalog';
+import { MetricHint } from '../data/metricGlossary';
 import { findingFromApi } from '../data/findings';
 import { fmtNps, formatLocalDateTime } from '../data/format';
 import { formatSageExpertDisplay } from '../data/sageExperts';
@@ -272,6 +273,7 @@ export const ReportsPage: React.FC<Props> = ({
   onNavigate,
 }) => {
   const hashParams = useMemo(() => parseHashSearchParams(routeSearch), [routeSearch]);
+  const isPresentMode = hashParams.get('view') === 'present';
   const [localFilters, setLocalFilters] = useState<SliceFilters>(() =>
     externalFilters ?? parseSliceFiltersFromHash(routeSearch)
   );
@@ -319,7 +321,7 @@ export const ReportsPage: React.FC<Props> = ({
 
   // Right-canvas mode: 'workspace' (template preview & generator) vs 'reader' (published report)
   const [canvasMode, setCanvasMode] = useState<'workspace' | 'reader'>(
-    readHashParam('id') && !openWorkspaceParam ? 'reader' : 'workspace'
+    (readHashParam('id') || readHashParam('view') === 'present') && !openWorkspaceParam ? 'reader' : 'workspace'
   );
   const [selectedCode, setSelectedCode] = useState<number>(initialTemplate);
   const [budgetTier, setBudgetTier] = useState<ReportTier>('标准');
@@ -534,6 +536,18 @@ export const ReportsPage: React.FC<Props> = ({
   }, [loadList, refreshVersion]);
 
   useEffect(() => {
+    if (!isPresentMode || reports.length === 0) return;
+    const paramId = hashParams.get('id');
+    const matched = (paramId ? reports.find((r) => r.report_id === paramId) : null) ?? reports[0];
+    if (matched && (!activeId || (paramId && activeId !== matched.report_id))) {
+      setActiveId(matched.report_id);
+    }
+    if (canvasMode !== 'reader') {
+      setCanvasMode('reader');
+    }
+  }, [isPresentMode, canvasMode, reports, hashParams, activeId]);
+
+  useEffect(() => {
     setShowAllReportQuotes(false);
     if (!activeId) {
       setDetail(null);
@@ -678,9 +692,28 @@ export const ReportsPage: React.FC<Props> = ({
 
   const handleCopyLink = () => {
     if (!detail) return;
-    const url = `${window.location.origin}${window.location.pathname}#/reports?id=${detail.report_id}`;
+    const url = `${window.location.origin}${window.location.pathname}#/reports?id=${detail.report_id}&view=present`;
     void navigator.clipboard?.writeText(url).catch(() => undefined);
-    onToast('已复制报告链接，仅本工作区成员登录后可打开。');
+    onToast('已复制高管汇报模式链接，打开即纯净简报版式。');
+  };
+
+  const enterPresentMode = () => {
+    const targetId = detail?.report_id ?? activeId ?? reports[0]?.report_id ?? null;
+    setExportMenuOpen(false);
+    setReportMoreOpen(false);
+    onNavigate(
+      buildRouteWithContext('/reports', localFilters, {
+        ...(targetId ? { id: targetId } : {}),
+        view: 'present',
+      })
+    );
+  };
+
+  const exitPresentMode = () => {
+    const targetId = detail?.report_id ?? activeId ?? reports[0]?.report_id ?? null;
+    onNavigate(
+      buildRouteWithContext('/reports', localFilters, targetId ? { id: targetId } : undefined)
+    );
   };
 
   const handleSubmitAppeal = async () => {
@@ -1299,7 +1332,10 @@ export const ReportsPage: React.FC<Props> = ({
         </section>
 
         <section id="rpt-sec-6" className="card-subtle" style={{ padding: '12px 14px' }}>
-          <h3 className="report-section-title">6. 口径与局限声明</h3>
+          <h3 className="report-section-title" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <span>6. 口径与局限声明</span>
+            <MetricHint id="wilson_interval" />
+          </h3>
           <ul className="report-list">
             {s.口径与局限声明.disclaimers.map((d) => (
               <li key={d}>{d}</li>
@@ -1315,6 +1351,257 @@ export const ReportsPage: React.FC<Props> = ({
 
   const connectorFocusForTemplate = (code: number) =>
     code === 8 ? '/connectors?focus=ai_visibility' : '/connectors?focus=extensible';
+
+  const readerContent = (
+    <>
+      {detailState === 'loading' && <StateView kind="loading" skeletonRows={8} loadingLabel="正在读取报告正文…" />}
+      {detailState === 'failed' && (
+        <FailureState kind={detailFailure} what="报告正文" onRetry={() => setDetailNonce((n) => n + 1)} />
+      )}
+      {detailState === 'missing' && (
+        <StateView
+          kind="empty"
+          title="没有找到这份报告"
+          message="它可能已被删除或链接有误。可以从左侧选择其他模板重新配置生成。"
+          actionLabel={isPresentMode ? '退出汇报模式' : '返回报告配置工作台'}
+          onAction={() => (isPresentMode ? exitPresentMode() : setCanvasMode('workspace'))}
+        />
+      )}
+      {detailState === 'empty' && listState !== 'failed' && (
+        <StateView
+          kind="empty"
+          title="请从左侧选择一份报告或模板"
+          message="点击左侧任意已生成报告查看正文，或切换到报告配置工作台生成新报告。"
+          actionLabel={isPresentMode ? '退出汇报模式' : '打开报告配置工作台'}
+          onAction={() => (isPresentMode ? exitPresentMode() : setCanvasMode('workspace'))}
+        />
+      )}
+      {detailState === 'ready' && detail && (() => {
+        const checks = detail.body.sections.口径与局限声明.self_checks_v12 ?? [];
+        const passedCnt = checks.filter((c) => c.passed).length;
+        const generatedTimeStr = activeSummary?.created_at
+          ? formatTime(activeSummary.created_at)
+          : formatTime(new Date().toISOString());
+        return (
+          <>
+            <div className="print-only-header" data-testid="report-print-header">
+              <div style={{ fontSize: 12, fontWeight: 600, color: '#396397', letterSpacing: '0.02em', marginBottom: 4 }}>
+                Sage 客户声音简报
+              </div>
+              <div style={{ fontSize: 20, fontWeight: 600, color: '#17202B', lineHeight: 1.35 }}>
+                {detail.body.title}
+              </div>
+              <div style={{ fontSize: 12, color: '#64748B', marginTop: 6 }}>
+                生成时间：{generatedTimeStr} · 统计口径：公开同口径与工作区实测数据（脱敏原话核验）
+              </div>
+            </div>
+            <div className="stack-xs" style={{ borderBottom: '1px solid var(--border-hairline)', paddingBottom: 10 }}>
+              <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span className="badge badge-neutral">
+                    {detail.publish_status === 'published' ? '已发布' : '未发布'}
+                  </span>
+                  {checks.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm no-print report-self-check-btn"
+                      data-testid="report-self-checks-toggle"
+                      aria-expanded={showSelfChecks}
+                      onClick={() => setShowSelfChecks((v) => !v)}
+                    >
+                      自检 {passedCnt}/{checks.length} 通过 {showSelfChecks ? '▴' : '▾'}
+                    </button>
+                  )}
+                  {activeSummary && (
+                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                      生成于 {formatTime(activeSummary.created_at)}
+                    </span>
+                  )}
+                </div>
+                {!isPresentMode && (
+                  <div className="row no-print" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm no-print"
+                      data-testid="report-present-btn"
+                      onClick={enterPresentMode}
+                    >
+                      汇报模式
+                    </button>
+                    <div className="report-menu-wrap" ref={exportMenuRef}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm report-export-trigger"
+                        data-testid="report-export-menu-btn"
+                        aria-haspopup="menu"
+                        aria-expanded={exportMenuOpen}
+                        onClick={() => {
+                          setReportMoreOpen(false);
+                          setExportMenuOpen((v) => !v);
+                        }}
+                      >
+                        <span>导出与分享</span>
+                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                          <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      </button>
+                      {exportMenuOpen && (
+                        <div className="side-peek-more-menu" role="menu" aria-label="导出与分享选项">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="side-peek-more-item"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              handleCopyMarkdown();
+                            }}
+                          >
+                            复制报告摘要
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="side-peek-more-item"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              window.print();
+                            }}
+                          >
+                            导出 PDF
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="side-peek-more-item"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              handleExportCsv();
+                            }}
+                          >
+                            导出数据 CSV
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="side-peek-more-item"
+                            onClick={() => {
+                              setExportMenuOpen(false);
+                              handleCopyLink();
+                            }}
+                          >
+                            复制高管汇报链接
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="report-menu-wrap" ref={reportMoreRef}>
+                      <SageIconButton
+                        icon="more"
+                        ariaLabel="更多报告操作"
+                        dataTestId="report-more-btn"
+                        onClick={() => {
+                          setExportMenuOpen(false);
+                          setReportMoreOpen((v) => !v);
+                        }}
+                      />
+                      {reportMoreOpen && (
+                        <div className="side-peek-more-menu" role="menu" aria-label="更多报告操作">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="side-peek-more-item is-risk-text"
+                            title="报告发布后 72 小时内如对数据口径或样本归类有疑问，可提交人工复核"
+                            onClick={() => {
+                              setReportMoreOpen(false);
+                              setAppealOpen(true);
+                              setAppealText('');
+                            }}
+                          >
+                            数据异议申诉
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+              <h2 style={{ margin: '4px 0 0', fontSize: 'var(--text-md)', fontWeight: 600 }}>{detail.body.title}</h2>
+              {showSelfChecks && checks.length > 0 && (
+                <div
+                  className="card-subtle"
+                  style={{ marginTop: 6, padding: '8px 12px', fontSize: 'var(--text-xs)' }}
+                  data-testid="report-self-checks-receipt"
+                >
+                  <ul className="report-list" style={{ margin: 0 }}>
+                    {checks.map((chk) => (
+                      <li key={chk.id}>
+                        <strong>{chk.passed ? '✓' : '✗'} {chk.name_cn}</strong>：{chk.detail}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+            {renderBody(detail.body)}
+          </>
+        );
+      })()}
+    </>
+  );
+
+  if (isPresentMode) {
+    return (
+      <div className="stack-md">
+        <header className="os-present-bar no-print" data-testid="report-present-bar">
+          <div className="os-present-brand">
+            <span className="badge badge-info" style={{ fontWeight: 600 }}>Sage</span>
+            <span>高管汇报模式</span>
+          </div>
+          <div className="os-present-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="report-present-copy-btn"
+              disabled={!detail}
+              onClick={handleCopyLink}
+            >
+              复制汇报链接
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="report-present-print-btn"
+              disabled={!detail}
+              onClick={() => window.print()}
+            >
+              导出 PDF
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              data-testid="report-exit-present-btn"
+              onClick={exitPresentMode}
+            >
+              退出汇报模式
+            </button>
+          </div>
+        </header>
+
+        {listState === 'failed' && (
+          <FailureState kind={listFailure} what="报告列表" onRetry={() => void loadList()} variant="bar" />
+        )}
+
+        <div
+          className="os-reports-reader os-reports-reader--present stack-md"
+          data-testid="report-present-reader"
+          role="article"
+          aria-label="高管汇报模式报告正文"
+        >
+          {readerContent}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="stack-md">
@@ -1798,176 +2085,7 @@ export const ReportsPage: React.FC<Props> = ({
               )}
             </div>
           ) : (
-            <>
-              {detailState === 'loading' && <StateView kind="loading" skeletonRows={8} loadingLabel="正在读取报告正文…" />}
-              {detailState === 'failed' && (
-                <FailureState kind={detailFailure} what="报告正文" onRetry={() => setDetailNonce((n) => n + 1)} />
-              )}
-              {detailState === 'missing' && (
-                <StateView
-                  kind="empty"
-                  title="没有找到这份报告"
-                  message="它可能已被删除或链接有误。可以从左侧选择其他模板重新配置生成。"
-                  actionLabel="返回报告配置工作台"
-                  onAction={() => setCanvasMode('workspace')}
-                />
-              )}
-              {detailState === 'empty' && listState !== 'failed' && (
-                <StateView
-                  kind="empty"
-                  title="请从左侧选择一份报告或模板"
-                  message="点击左侧任意已生成报告查看正文，或切换到报告配置工作台生成新报告。"
-                  actionLabel="打开报告配置工作台"
-                  onAction={() => setCanvasMode('workspace')}
-                />
-              )}
-              {detailState === 'ready' && detail && (() => {
-                const checks = detail.body.sections.口径与局限声明.self_checks_v12 ?? [];
-                const passedCnt = checks.filter((c) => c.passed).length;
-                return (
-                <>
-                  <div className="stack-xs" style={{ borderBottom: '1px solid var(--border-hairline)', paddingBottom: 10 }}>
-                    <div className="row-between" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                      <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                        <span className="badge badge-neutral">
-                          {detail.publish_status === 'published' ? '已发布' : '未发布'}
-                        </span>
-                        {checks.length > 0 && (
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm no-print report-self-check-btn"
-                            data-testid="report-self-checks-toggle"
-                            aria-expanded={showSelfChecks}
-                            onClick={() => setShowSelfChecks((v) => !v)}
-                          >
-                            自检 {passedCnt}/{checks.length} 通过 {showSelfChecks ? '▴' : '▾'}
-                          </button>
-                        )}
-                        {activeSummary && (
-                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                            生成于 {formatTime(activeSummary.created_at)}
-                          </span>
-                        )}
-                      </div>
-                      <div className="row no-print" style={{ gap: 6, flexWrap: 'nowrap' }}>
-                        <div className="report-menu-wrap" ref={exportMenuRef}>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm report-export-trigger"
-                            data-testid="report-export-menu-btn"
-                            aria-haspopup="menu"
-                            aria-expanded={exportMenuOpen}
-                            onClick={() => {
-                              setReportMoreOpen(false);
-                              setExportMenuOpen((v) => !v);
-                            }}
-                          >
-                            <span>导出与分享</span>
-                            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                              <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                            </svg>
-                          </button>
-                          {exportMenuOpen && (
-                            <div className="side-peek-more-menu" role="menu" aria-label="导出与分享选项">
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="side-peek-more-item"
-                                onClick={() => {
-                                  setExportMenuOpen(false);
-                                  handleCopyMarkdown();
-                                }}
-                              >
-                                复制报告摘要
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="side-peek-more-item"
-                                onClick={() => {
-                                  setExportMenuOpen(false);
-                                  window.print();
-                                }}
-                              >
-                                导出 PDF
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="side-peek-more-item"
-                                onClick={() => {
-                                  setExportMenuOpen(false);
-                                  handleExportCsv();
-                                }}
-                              >
-                                导出数据 CSV
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="side-peek-more-item"
-                                onClick={() => {
-                                  setExportMenuOpen(false);
-                                  handleCopyLink();
-                                }}
-                              >
-                                复制分享链接
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                        <div className="report-menu-wrap" ref={reportMoreRef}>
-                          <SageIconButton
-                            icon="more"
-                            ariaLabel="更多报告操作"
-                            dataTestId="report-more-btn"
-                            onClick={() => {
-                              setExportMenuOpen(false);
-                              setReportMoreOpen((v) => !v);
-                            }}
-                          />
-                          {reportMoreOpen && (
-                            <div className="side-peek-more-menu" role="menu" aria-label="更多报告操作">
-                              <button
-                                type="button"
-                                role="menuitem"
-                                className="side-peek-more-item is-risk-text"
-                                title="报告发布后 72 小时内如对数据口径或样本归类有疑问，可提交人工复核"
-                                onClick={() => {
-                                  setReportMoreOpen(false);
-                                  setAppealOpen(true);
-                                  setAppealText('');
-                                }}
-                              >
-                                数据异议申诉
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    <h2 style={{ margin: '4px 0 0', fontSize: 'var(--text-md)', fontWeight: 600 }}>{detail.body.title}</h2>
-                    {showSelfChecks && checks.length > 0 && (
-                      <div
-                        className="card-subtle"
-                        style={{ marginTop: 6, padding: '8px 12px', fontSize: 'var(--text-xs)' }}
-                        data-testid="report-self-checks-receipt"
-                      >
-                        <ul className="report-list" style={{ margin: 0 }}>
-                          {checks.map((chk) => (
-                            <li key={chk.id}>
-                              <strong>{chk.passed ? '✓' : '✗'} {chk.name_cn}</strong>：{chk.detail}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
-                  {renderBody(detail.body)}
-                </>
-                );
-              })()}
-            </>
+            readerContent
           )}
         </article>
       </div>

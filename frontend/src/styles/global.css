@@ -1404,12 +1404,13 @@ input[type='radio']:where(:not(.sr-only)) {
   background: var(--signal-gate-bg);
 }
 
-/* InfoPopover (ⓘ 24x24 6px 芯片图标按钮) */
+/* InfoPopover (! 18x18 compact circle button + fixed portal tooltip) */
 .info-popover-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
   vertical-align: middle;
+  margin-left: 4px;
 }
 
 .info-popover-btn {
@@ -1429,11 +1430,55 @@ input[type='radio']:where(:not(.sr-only)) {
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
 }
 
 .info-popover-btn:hover {
   background: var(--primary-soft);
   color: var(--sage-steel-deep);
+}
+
+.info-popover-btn.is-compact {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  min-height: 18px;
+  border-radius: 9999px;
+  background: transparent;
+  color: #94A3B8;
+  padding: 0;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+.info-popover-btn.is-compact:hover,
+.info-popover-btn.is-compact.is-open,
+.info-popover-btn.is-compact:focus-visible {
+  background: #EFF5FA;
+  color: #396397;
+  outline: none;
+}
+
+.info-popover-portal {
+  position: fixed;
+  z-index: 120;
+  width: min(320px, calc(100vw - 24px));
+  padding: 11px 14px;
+  background: #FFFFFF;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 12px;
+  box-shadow: var(--shadow-window);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: #334155;
+  text-align: left;
+  white-space: normal;
+  transition: opacity 100ms ease;
 }
 
 .info-popover-panel {
@@ -1461,10 +1506,24 @@ input[type='radio']:where(:not(.sr-only)) {
 }
 
 .info-popover-title {
-  font-size: var(--text-sm);
+  font-size: 12px;
   font-weight: 600;
-  color: var(--foreground);
-  margin-bottom: 4px;
+  color: #17202B;
+  margin-bottom: 6px;
+}
+
+.info-popover-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 6px;
+  align-items: start;
+  margin-top: 4px;
+}
+
+.info-popover-k {
+  color: #64748B;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 /* ==========================================================================
@@ -5369,19 +5428,7 @@ body,
   }
 }
 
-@media print {
-  .top-nav,
-  .no-print,
-  .toast,
-  [aria-label='报告目录'],
-  [aria-label='报告分组'] {
-    display: none !important;
-  }
-  .overview-grid,
-  .reports-layout {
-    display: block !important;
-  }
-}
+/* Print stylesheet consolidated at end of global.css */
 
 /* ==========================================================================
    11. Commercial-Grade 12-Grid Full-Screen Architecture & Precision Charts
@@ -8595,6 +8642,9 @@ body,
 }
 
 .os-compare-kpi-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-size: 12px;
   color: #4D5966;
 }
@@ -8682,6 +8732,9 @@ body,
 }
 
 .os-compare-sec-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   font-size: 12px;
   color: #64748B;
 }
@@ -12957,4 +13010,238 @@ h4 {
   overflow: visible !important;
   text-overflow: clip !important;
   line-height: 1.38 !important;
+}
+
+/* ==========================================================================
+   Embedded Full-Width 1v1 Product Compare Panel (ProductsPage 4th Tab)
+   ========================================================================== */
+.os-compare-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.os-compare-embedded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.os-compare-matchup {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.os-compare-own-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: #EFF5FA;
+  color: #2B4C78;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.os-compare-embedded-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.os-compare-split {
+  display: grid;
+  grid-template-columns: minmax(0, 55%) minmax(0, 45%);
+  gap: 16px;
+  align-items: start;
+}
+
+.os-compare-split-left,
+.os-compare-split-right {
+  min-width: 0;
+}
+
+.os-compare-quotes-grid.is-stacked {
+  grid-template-columns: 1fr;
+}
+
+@media (max-width: 1024px) {
+  .os-compare-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ==========================================================================
+   Overview Keyboard Hint & 5-Role Focus Differentiation
+   ========================================================================== */
+.os-kbd-hint {
+  font-size: 12px;
+  color: #94A3B8;
+  white-space: nowrap;
+}
+
+@media (max-width: 1120px) {
+  .os-kbd-hint {
+    display: none;
+  }
+}
+
+.os-role-focus-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #EFF5FA;
+  color: #2B4C78;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.os-proof-card.is-role-focus {
+  box-shadow: inset 0 2px 0 0 #396397;
+}
+
+.os-telemetry-item {
+  display: inline-flex;
+  align-items: center;
+}
+
+.os-telemetry-item.is-role-focus {
+  color: #2B4C78;
+  font-weight: 600;
+}
+
+.os-l1-pill.is-role-focus {
+  box-shadow: 0 0 0 1.5px rgba(57, 99, 151, 0.42);
+  background: #EFF5FA;
+  color: #2B4C78;
+}
+
+.os-l1-pill.is-role-focus-risk {
+  box-shadow: 0 0 0 1.5px rgba(141, 57, 55, 0.38);
+}
+
+/* ==========================================================================
+   Report Executive Present Mode & Print-Ready PDF
+   ========================================================================== */
+.page-container--present {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+}
+
+.os-present-bar {
+  position: sticky;
+  top: 12px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(8px);
+}
+
+.os-present-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #17202B;
+}
+
+.os-present-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.os-reports-reader--present {
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 32px 36px;
+  border-radius: 16px;
+  background: #FFFFFF;
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: var(--shadow-card);
+}
+
+.print-only-header {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 15mm 14mm;
+  }
+
+  .print-only-header {
+    display: block;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+    border-bottom: 1.5px solid #396397;
+  }
+
+  .top-nav,
+  .no-print,
+  .os-present-bar,
+  .os-reports-toc,
+  .report-chapter-nav,
+  .toast,
+  .os-verdict-controls,
+  .info-popover-btn,
+  [aria-label='报告目录'],
+  [aria-label='报告分组'] {
+    display: none !important;
+  }
+
+  .overview-grid,
+  .reports-layout {
+    display: block !important;
+  }
+
+  .page-container--present {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+
+  .os-reports-reader,
+  .os-reports-reader--present {
+    max-width: 100% !important;
+    padding: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  .card,
+  .card-subtle,
+  .report-finding-card,
+  .report-quote-card,
+  table,
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
 }
