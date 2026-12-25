@@ -67,6 +67,36 @@ function formatActionStatusLabel(status: string, fallbackCn: string): string {
   return fallbackCn;
 }
 
+function compactActionStatusLabel(status: string): string {
+  if (status === 'pending_handoff') return '待接单';
+  if (status === 'app_in_progress') return '核对中';
+  if (status === 'launched_waiting') return '21天追踪';
+  if (status === 'improved') return '已改善';
+  if (status === 'relapsed') return '需复核';
+  if (status === 'closed') return '已闭环';
+  return '进行中';
+}
+
+function parseActionNotes(raw?: string | null): string[] {
+  if (!raw) return [];
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const result: string[] = [];
+  for (const line of lines) {
+    if (/^\[指定专家\]/.test(line)) {
+      const rest = line.replace(/^\[指定专家\]\s*/, '').trim();
+      // Skip pure expert assignment lines (already displayed in card subtitle)
+      if (!rest || (!/[；;：:]/.test(rest) && rest.length <= 28)) continue;
+      result.push(rest);
+    } else {
+      result.push(line);
+    }
+  }
+  return result;
+}
+
 function extractExpertLabel(a: LiveAction): string {
   const note = a.baseline_snapshot?.confirmed_cause_note || '';
   const m = note.match(/\[指定专家\]\s*([^\n\r]+)/);
@@ -136,7 +166,8 @@ export const ActionsPage: React.FC<Props> = ({
   const [actionsRes, reloadActions] = useResource(
     () => getActions(),
     [refreshVersion, localVersion],
-    '/api/v1/workbench/actions'
+    '/api/v1/workbench/actions',
+    { keepPreviousData: true }
   );
   const [selectedActionId, setSelectedActionId] = useState<string | null>(
     () => parseHashSearchParams(routeSearch).get('action_id')
@@ -189,16 +220,47 @@ export const ActionsPage: React.FC<Props> = ({
     });
   }, [liveActions, statusFilter]);
 
+  const switcherActions = useMemo(
+    () => (filteredActions.length > 0 ? filteredActions : liveActions),
+    [filteredActions, liveActions]
+  );
+
   useEffect(() => {
-    if (filteredActions.length === 0) return;
-    if (!selectedActionId || !filteredActions.some((a) => a.action_id === selectedActionId)) {
-      setSelectedActionId(filteredActions[0].action_id);
+    if (switcherActions.length === 0) return;
+    if (!selectedActionId || !switcherActions.some((a) => a.action_id === selectedActionId)) {
+      setSelectedActionId(switcherActions[0].action_id);
     }
-  }, [filteredActions, selectedActionId]);
+  }, [switcherActions, selectedActionId]);
+
+  useEffect(() => {
+    setShowAllBeforeQuotes(false);
+    setShowAllAfterQuotes(false);
+  }, [selectedActionId]);
 
   const activeAction =
-    filteredActions.find((a) => a.action_id === selectedActionId) ?? filteredActions[0] ?? null;
-  const activeAttr = activeAction?.action_attribution ?? actionsData?.selected_action_attribution ?? null;
+    switcherActions.find((a) => a.action_id === selectedActionId) ?? switcherActions[0] ?? null;
+  const activeAttr =
+    activeAction?.action_attribution ??
+    (actionsData?.selected_action_attribution?.action_id === activeAction?.action_id
+      ? actionsData?.selected_action_attribution
+      : null) ??
+    null;
+  const activeBeforeRatePct =
+    activeAttr?.before_rate_pct ??
+    activeAction?.baseline_snapshot?.baseline_public_rate_pct ??
+    activeAction?.baseline_snapshot?.baseline_rate_pct ??
+    null;
+  const activeBeforeSamples =
+    activeAttr?.before_samples ??
+    activeAction?.baseline_snapshot?.baseline_public_samples ??
+    activeAction?.baseline_snapshot?.baseline_samples ??
+    0;
+  const activeAfterRatePct = activeAttr?.after_rate_pct ?? null;
+  const activeAfterSamples = activeAttr?.after_samples ?? 0;
+  const activeNotes = useMemo(
+    () => parseActionNotes(activeAction?.baseline_snapshot?.confirmed_cause_note),
+    [activeAction?.baseline_snapshot?.confirmed_cause_note]
+  );
   const activeSample =
     EFFECT_REVIEW_ITEMS.find((i) => i.id === selectedSampleId) ?? EFFECT_REVIEW_ITEMS[0];
 
@@ -459,7 +521,57 @@ export const ActionsPage: React.FC<Props> = ({
           <section className="grid-12" data-testid="actions-row-2" aria-label="进行中追踪与私有工单参考">
             {/* Left col-span-7: Active Action Tracker */}
             <div className="col-span-7 os-embossed-card actions-panel-card">
-              {activeAction && activeAttr ? (
+              {liveActions.length > 0 && (
+                <div
+                  className="actions-task-switcher"
+                  data-testid="actions-task-switcher"
+                  role="tablist"
+                  aria-label="切换追踪中的交接任务"
+                >
+                  {switcherActions.map((act) => {
+                    const isAct = activeAction?.action_id === act.action_id;
+                    const dotColor =
+                      act.severity === 'P0' && act.status !== 'improved'
+                        ? 'var(--signal-risk)'
+                        : 'var(--brand-primary)';
+                    return (
+                      <button
+                        key={act.action_id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isAct}
+                        className={`actions-task-pill ${isAct ? 'is-active' : ''}`}
+                        title={`${shortActionTitle(act.title)} · ${formatActionStatusLabel(act.status, act.status_cn)}`}
+                        onClick={() => setSelectedActionId(act.action_id)}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: 9999,
+                            flexShrink: 0,
+                            background: dotColor,
+                          }}
+                        />
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {shortActionTitle(act.title)}
+                        </span>
+                        <span
+                          style={{
+                            flexShrink: 0,
+                            color: isAct ? 'var(--brand-dark)' : 'var(--ink-muted)',
+                          }}
+                        >
+                          · {compactActionStatusLabel(act.status)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeAction ? (
                 <>
                   <div className="actions-card-head">
                     <div className="actions-card-head-main">
@@ -503,30 +615,47 @@ export const ActionsPage: React.FC<Props> = ({
                   {/* 3-Col Baseline Snapshot */}
                   <div className="actions-mini-metrics">
                     <div className="actions-mini-metric">
-                      <span className="actions-mini-label">改前基线</span>
-                      <span className="actions-mini-val">
-                        {activeAttr.before_rate_pct !== null ? `${activeAttr.before_rate_pct.toFixed(1)}%` : '—'}
+                      <span className="actions-mini-label row" style={{ gap: 4, alignItems: 'center' }}>
+                        改前基线
+                        <MetricHint id="public_issue_rate" />
                       </span>
-                      <span className="actions-mini-sub">公开 {activeAttr.before_samples} 条</span>
+                      <span className="actions-mini-val">
+                        {activeBeforeRatePct !== null ? `${activeBeforeRatePct.toFixed(1)}%` : '—'}
+                      </span>
+                      <span className="actions-mini-sub">公开 {activeBeforeSamples} 条</span>
                     </div>
                     <div className="actions-mini-metric">
                       <span className="actions-mini-label">改后表现</span>
                       <span className="actions-mini-val is-muted">
-                        {activeAttr.after_rate_pct !== null ? `${activeAttr.after_rate_pct.toFixed(1)}%` : '待复测'}
+                        {activeAfterRatePct !== null ? `${activeAfterRatePct.toFixed(1)}%` : '待复测'}
                       </span>
-                      <span className="actions-mini-sub">改后 {activeAttr.after_samples} 条</span>
+                      <span className="actions-mini-sub">改后 {activeAfterSamples} 条</span>
                     </div>
                     <div className="actions-mini-metric">
-                      <span className="actions-mini-label">{evalMode === 'deduct_comp' ? '扣除竞品净变化' : '自身变化'}</span>
+                      <span className="actions-mini-label row" style={{ gap: 4, alignItems: 'center' }}>
+                        {evalMode === 'deduct_comp' ? '扣除竞品净变化' : '自身变化'}
+                        <MetricHint id={evalMode === 'deduct_comp' ? 'eval_did' : 'eval_prepost'} align="right" />
+                      </span>
                       <span className="actions-mini-val is-muted">
                         {(() => {
-                          const v = evalMode === 'deduct_comp' ? activeAttr.net_delta_pp : activeAttr.own_delta_pp;
+                          const v = evalMode === 'deduct_comp' ? activeAttr?.net_delta_pp : activeAttr?.own_delta_pp;
                           return v === null || v === undefined ? '待上线' : `${v > 0 ? '+' : ''}${v.toFixed(1)}pp`;
                         })()}
                       </span>
                       <span className="actions-mini-sub">负值代表改善</span>
                     </div>
                   </div>
+
+                  {activeNotes.length > 0 && (
+                    <div className="actions-notes-box" data-testid="actions-notes-box">
+                      <div style={{ fontSize: 12, fontWeight: 500, color: 'var(--ink-muted)' }}>交接与跟进说明</div>
+                      {activeNotes.map((line, idx) => (
+                        <p key={`${activeAction.action_id}-note-${idx}`} className="actions-note-line">
+                          {line}
+                        </p>
+                      ))}
+                    </div>
+                  )}
 
                   {/* Compact Status Sync Bar */}
                   <div className="actions-sync-bar" data-testid="action-lifecycle-controls">

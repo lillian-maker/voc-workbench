@@ -10,6 +10,19 @@ export interface TopNavOwnProduct {
   product_id: string;
   title: string;
   sku: string;
+  avg_rating?: number | null;
+  health_score?: number | null;
+  health_rank?: number | null;
+}
+
+export interface TopNavCompetitorProduct {
+  product_id: string;
+  title: string;
+  sku: string;
+  avg_rating?: number | null;
+  health_score?: number | null;
+  health_rank?: number | null;
+  samples?: number;
 }
 
 export interface TopNavProps {
@@ -25,6 +38,7 @@ export interface TopNavProps {
   onRoleChange?: (role: RolePerspective) => void;
   workspaceName?: string;
   ownProducts?: TopNavOwnProduct[];
+  competitorProducts?: TopNavCompetitorProduct[];
   selectedOwnProductId?: string;
   onOwnProductChange?: (productId: string) => void;
   freshness?: DataFreshness;
@@ -59,6 +73,41 @@ function deriveShortSkuLabel(workspaceName?: string, product?: TopNavOwnProduct 
   return '主力本品';
 }
 
+function compactCompetitorTitle(title: string): string {
+  const cleaned = title
+    .replace(/\bBaby\s+Bottle\b/gi, '')
+    .replace(/\bWasher,?\s*Sterilizer\s*(?:and|&|with)\s*Dryer\b/gi, 'Washer')
+    .replace(/\bSterilizer\s*(?:and|&|with)\s*Dryer\b/gi, '')
+    .replace(/\bSterilizer\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const base = cleaned || title.trim();
+  if (base.length <= 24) return base;
+  const cut = base.slice(0, 24);
+  const lastSpace = cut.lastIndexOf(' ');
+  const trimmed = lastSpace >= 14 ? cut.slice(0, lastSpace) : cut.slice(0, 23);
+  return `${trimmed.trimEnd()}…`;
+}
+
+function deriveOwnSubtitle(product: TopNavOwnProduct): string {
+  const code = product.title.match(/\(([A-Z0-9-]{3,10})\)/)?.[1] || '';
+  if (/KleanPal/i.test(product.title) || code === 'BS03') {
+    return 'KleanPal Pro 洗奶瓶消毒烘干一体机';
+  }
+  return compactCompetitorTitle(product.title);
+}
+
+function formatOwnMetricBadge(product: TopNavOwnProduct, totalCount: number): string {
+  const parts: string[] = [];
+  if (typeof product.avg_rating === 'number' && Number.isFinite(product.avg_rating)) {
+    parts.push(`${product.avg_rating.toFixed(2)}★`);
+  }
+  if (typeof product.health_rank === 'number' && product.health_rank > 0) {
+    parts.push(totalCount > 0 ? `#${product.health_rank}/${totalCount}` : `#${product.health_rank}`);
+  }
+  return parts.join(' · ');
+}
+
 function compactSourceName(name: string): string {
   return name.replace(/\s*(独立站|客服工单)$/, '').trim() || name;
 }
@@ -76,6 +125,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   onRoleChange,
   workspaceName,
   ownProducts = [],
+  competitorProducts = [],
   selectedOwnProductId = '',
   onOwnProductChange,
   freshness,
@@ -83,7 +133,9 @@ export const TopNav: React.FC<TopNavProps> = ({
   onSyncFreshness,
 }) => {
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [skuMenuOpen, setSkuMenuOpen] = useState(false);
   const sourcesRef = useRef<HTMLDivElement | null>(null);
+  const skuRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLElement | null>(null);
   const pillRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [slider, setSlider] = useState<{ x: number; w: number; ready: boolean }>({ x: 0, w: 0, ready: false });
@@ -105,6 +157,24 @@ export const TopNav: React.FC<TopNavProps> = ({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [sourcesOpen]);
+
+  useEffect(() => {
+    if (!skuMenuOpen) return undefined;
+    const onPointerDown = (ev: MouseEvent) => {
+      if (skuRef.current && !skuRef.current.contains(ev.target as Node)) {
+        setSkuMenuOpen(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setSkuMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [skuMenuOpen]);
 
   const isNavActive = (path: string) => {
     if (path === '/workbench') return currentPath === '/workbench' || currentPath === '/';
@@ -136,28 +206,21 @@ export const TopNav: React.FC<TopNavProps> = ({
     };
   }, [activeNavPath]);
 
-  const skuOptions = useMemo<SageSelectOption[]>(() => {
-    if (ownProducts.length === 0) {
-      return [{ value: '', label: deriveShortSkuLabel(workspaceName, null) }];
+  const activeOwnProduct = useMemo<TopNavOwnProduct | null>(() => {
+    if (ownProducts.length === 0) return null;
+    if (selectedOwnProductId) {
+      const matched = ownProducts.find((p) => p.product_id === selectedOwnProductId);
+      if (matched) return matched;
     }
-    return ownProducts.map((p) => {
-      const code = p.title.match(/\(([A-Z0-9-]{3,10})\)/)?.[1] || '';
-      const subtitle =
-        /KleanPal/i.test(p.title) || code === 'BS03'
-          ? 'KleanPal Pro 洗奶瓶消毒烘干一体机'
-          : p.title;
-      return {
-        value: p.product_id,
-        label: deriveShortSkuLabel(ownProducts.length === 1 ? workspaceName : undefined, p),
-        subtitle,
-      };
-    });
-  }, [ownProducts, workspaceName]);
+    return ownProducts[0] ?? null;
+  }, [ownProducts, selectedOwnProductId]);
 
-  const activeSkuVal =
-    selectedOwnProductId && ownProducts.some((p) => p.product_id === selectedOwnProductId)
-      ? selectedOwnProductId
-      : skuOptions[0]?.value ?? '';
+  const activeSkuLabel = useMemo(
+    () => deriveShortSkuLabel(ownProducts.length <= 1 ? workspaceName : undefined, activeOwnProduct),
+    [ownProducts.length, workspaceName, activeOwnProduct]
+  );
+
+  const totalRankedCount = ownProducts.length + competitorProducts.length;
 
   const roleOptions = useMemo<SageSelectOption[]>(
     () => ROLES.map((r) => ({ value: r, label: `视角：${r}` })),
@@ -258,15 +321,200 @@ export const TopNav: React.FC<TopNavProps> = ({
             </svg>
           </button>
           <div className="os-topnav-brand-meta">
-            <SageSelect
-              variant="ghost"
-              className="os-topnav-sku-select"
-              ariaLabel="切换监测本品"
-              dataTestId="topnav-sku-select"
-              value={activeSkuVal}
-              options={skuOptions}
-              onChange={(next) => onOwnProductChange?.(next)}
-            />
+            <div className="os-sku-switcher-wrap" ref={skuRef}>
+              <button
+                type="button"
+                className="os-sku-trigger"
+                data-testid="topnav-sku-select"
+                aria-haspopup="dialog"
+                aria-expanded={skuMenuOpen}
+                aria-label="切换监测商品与竞品速览"
+                onClick={() => {
+                  setSourcesOpen(false);
+                  setSkuMenuOpen((v) => !v);
+                }}
+              >
+                <span>{activeSkuLabel}</span>
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 4.5L6 7.5L9 4.5" />
+                </svg>
+              </button>
+              {skuMenuOpen && (
+                <div
+                  className="os-sku-popover os-popover"
+                  data-testid="topnav-sku-popover"
+                  role="dialog"
+                  aria-label="切换监测商品与竞品速览"
+                >
+                  <div className="os-sku-section-title">
+                    <span>主力本品</span>
+                    <span>{ownProducts.length > 0 ? `${ownProducts.length} 款` : '监测中'}</span>
+                  </div>
+                  {ownProducts.length > 0 ? (
+                    ownProducts.map((p) => {
+                      const badge = formatOwnMetricBadge(p, totalRankedCount);
+                      return (
+                        <div key={p.product_id} className="os-sku-row is-own">
+                          <button
+                            type="button"
+                            className="os-sku-row-main"
+                            title={p.title}
+                            onClick={() => {
+                              onOwnProductChange?.(p.product_id);
+                              setSkuMenuOpen(false);
+                              onNavigate('/workbench');
+                            }}
+                          >
+                            <span className="os-sku-row-title">
+                              <span>{deriveShortSkuLabel(ownProducts.length === 1 ? workspaceName : undefined, p)}</span>
+                              {badge && (
+                                <span
+                                  className="os-sku-row-sub"
+                                  style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}
+                                >
+                                  {badge}
+                                </span>
+                              )}
+                            </span>
+                            <span className="os-sku-row-sub">{deriveOwnSubtitle(p)}</span>
+                          </button>
+                          <div className="os-sku-row-actions">
+                            <button
+                              type="button"
+                              className="os-sku-mini-btn"
+                              data-testid={`topnav-own-detail-${p.product_id}`}
+                              onClick={() => {
+                                setSkuMenuOpen(false);
+                                onNavigate(`/products/${encodeURIComponent(p.product_id)}`);
+                              }}
+                            >
+                              详情 →
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="os-sku-row is-own">
+                      <button
+                        type="button"
+                        className="os-sku-row-main"
+                        onClick={() => {
+                          setSkuMenuOpen(false);
+                          onNavigate('/workbench');
+                        }}
+                      >
+                        <span className="os-sku-row-title">{deriveShortSkuLabel(workspaceName, null)}</span>
+                        <span className="os-sku-row-sub">主力监测商品</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {competitorProducts.length > 0 && (
+                    <>
+                      <div className="os-sku-section-title">
+                        <span>对标竞品（{competitorProducts.length} 款）</span>
+                        <span>按综合排名</span>
+                      </div>
+                      <div className="os-sku-comp-list">
+                        {competitorProducts.map((p) => {
+                          const rankPrefix =
+                            typeof p.health_rank === 'number' && p.health_rank > 0 ? `#${p.health_rank} ` : '';
+                          const ratingText =
+                            typeof p.avg_rating === 'number' && Number.isFinite(p.avg_rating)
+                              ? `${p.avg_rating.toFixed(2)}★`
+                              : '暂无评分';
+                          const sampleText =
+                            typeof p.samples === 'number' && p.samples > 0 ? ` · ${p.samples} 条` : '';
+                          return (
+                            <div key={p.product_id} className="os-sku-row">
+                              <button
+                                type="button"
+                                className="os-sku-row-main"
+                                title={p.title}
+                                onClick={() => {
+                                  setSkuMenuOpen(false);
+                                  onNavigate(`/products/${encodeURIComponent(p.product_id)}`);
+                                }}
+                              >
+                                <span className="os-sku-row-title">
+                                  {rankPrefix}
+                                  {compactCompetitorTitle(p.title)}
+                                </span>
+                                <span className="os-sku-row-sub" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                  {ratingText}
+                                  {sampleText}
+                                </span>
+                              </button>
+                              <div className="os-sku-row-actions">
+                                <button
+                                  type="button"
+                                  className="os-sku-mini-btn"
+                                  data-testid={`topnav-comp-detail-${p.product_id}`}
+                                  onClick={() => {
+                                    setSkuMenuOpen(false);
+                                    onNavigate(`/products/${encodeURIComponent(p.product_id)}`);
+                                  }}
+                                >
+                                  档案
+                                </button>
+                                <button
+                                  type="button"
+                                  className="os-sku-mini-btn"
+                                  data-testid={`topnav-comp-compare-${p.product_id}`}
+                                  onClick={() => {
+                                    setSkuMenuOpen(false);
+                                    onNavigate(`/products?section=compare&comp=${encodeURIComponent(p.product_id)}`);
+                                  }}
+                                >
+                                  1v1
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+
+                  <div className="os-sku-footer">
+                    <button
+                      type="button"
+                      className="top-nav-popover-link"
+                      data-testid="topnav-sku-all-products"
+                      onClick={() => {
+                        setSkuMenuOpen(false);
+                        onNavigate('/products');
+                      }}
+                    >
+                      1+10 全部排行 →
+                    </button>
+                    <button
+                      type="button"
+                      className="top-nav-popover-link"
+                      data-testid="topnav-sku-add-monitor"
+                      onClick={() => {
+                        setSkuMenuOpen(false);
+                        if (onAddMonitor) onAddMonitor();
+                        else onNavigate('/onboarding');
+                      }}
+                    >
+                      + 新增监测
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
             <span className="os-topnav-subtitle">客户声音工作台</span>
           </div>
         </div>
@@ -335,7 +583,10 @@ export const TopNav: React.FC<TopNavProps> = ({
               title={staleSummary ? `数据源：${staleSummary}` : '数据源'}
               aria-haspopup="true"
               aria-expanded={sourcesOpen}
-              onClick={() => setSourcesOpen((v) => !v)}
+              onClick={() => {
+                setSkuMenuOpen(false);
+                setSourcesOpen((v) => !v);
+              }}
             >
               <svg className="os-util-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <ellipse cx="12" cy="5" rx="8" ry="3" />

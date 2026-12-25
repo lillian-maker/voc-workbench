@@ -103,6 +103,16 @@ export const METRIC_GLOSSARY = {
     formula: '改良动作标记上线后，连续追踪 21 天的新增评论与工单占比变化。',
     caliber: '用于留出足够物流签收与买家追评周期，避免上线数日过早下结论。',
   },
+  query_slice_caliber: {
+    title: '当前查数切片口径',
+    formula: '对当前筛选命中的全部脱敏原话实时统计正/中/负面占比与渠道构成；样本不足 10 条时仅展示条数不计算比率。',
+    caliber: '默认排除 Vine 赠品评价；勾选切换或按主题下钻后立即重算，支持导出 CSV 或保存为报告素材。',
+  },
+  theme_volume_dist: {
+    title: '主题声量分布',
+    formula: '统计各业务主题下命中的去重已打标原话总条数，条形色段分别映射该主题负面与正面占比。',
+    caliber: '默认覆盖全库本品与 10 款竞品已打标样本，点击任意主题行即可直接下钻查看对应双语原话。',
+  },
 } as const satisfies Record<string, MetricGlossaryEntry>;
 
 export type MetricHintId = keyof typeof METRIC_GLOSSARY;

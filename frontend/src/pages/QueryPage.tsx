@@ -27,6 +27,7 @@ import { InlineLabelCorrector } from '../components/InlineLabelCorrector';
 import { FailureState, rateLimitMessage, StateView } from '../components/StateView';
 import { SageCheckbox, SageSelect } from '../components/ui';
 import { findingFromApi } from '../data/findings';
+import { MetricHint } from '../data/metricGlossary';
 import { FindingItem, isExecutionCommand, RolePerspective } from '../data/mockData';
 
 interface Props {
@@ -696,14 +697,15 @@ export const QueryPage: React.FC<Props> = ({
   const handleExportCsv = () => {
     if (!liveQuotes || liveQuotes.length === 0) return;
     const prodMap = new Map<string, ProductSummary>(allProducts.map((p) => [p.product_id, p]));
-    const blob = new Blob(['\ufeff' + quotesToCsv(liveQuotes, prodMap)], { type: 'text/csv;charset=utf-8;' });
+    const csv = quotesToCsv(liveQuotes, prodMap);
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
     link.download = `客户声音查数原话_${liveQuotes.length}条.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    onToast(`已导出 ${liveQuotes.length} 条脱敏原话 CSV。`);
+    onToast(`已导出 ${liveQuotes.length} 条脱敏原话 CSV（UTF-8，可直接用 Excel 打开）。`);
   };
 
   const liveDistribution = useMemo(() => {
@@ -815,10 +817,11 @@ export const QueryPage: React.FC<Props> = ({
           : ('default' as const),
       highlight: meta.isSafety || (meta.themeId !== null && meta.count === (mostFrequentBucket?.[1].count ?? 0)),
     }));
-    const channelSummary = Object.entries(byChannel)
-      .sort((a, b) => b[1] - a[1])
+    const channelEntries = Object.entries(byChannel).sort((a, b) => b[1] - a[1]);
+    const channelSummary = channelEntries
       .map(([label, cnt]) => `${label} ${cnt} 条`)
       .join(' · ');
+    const topChannelName = channelEntries[0]?.[0] ?? '';
     const siteList = Object.keys(bySite);
     const dominantSent = neg >= pos ? 'negative' : 'positive';
     const dominantCount = dominantSent === 'negative' ? neg : pos;
@@ -849,12 +852,18 @@ export const QueryPage: React.FC<Props> = ({
       sortedBuckets,
       topBucket,
       channelSummary,
+      topChannelName,
       siteList,
       dominantSent,
       dominantCi,
       conclusionText,
     };
   }, [liveQuotes, serverAggregations]);
+
+  const selectedCompProduct = useMemo(
+    () => allProducts.find((p) => p.product_id === productSelection && !p.is_own) ?? null,
+    [allProducts, productSelection]
+  );
 
   const productScopeLabel =
     productSelection === SCOPE_OWN
@@ -1021,13 +1030,14 @@ export const QueryPage: React.FC<Props> = ({
 
   const handleSaveSnippet = () => {
     if (!onSaveReportSnippet || !liveDistribution) return;
+    const nextCount = savedSnippetsCount + 1;
     onSaveReportSnippet({
       title: activeQueryTitle || '客户声音查数摘录',
       summary: liveDistribution.conclusionText,
       scope: effectiveScopeSummary,
       sampleCount: liveDistribution.total,
     });
-    onToast(`已保存到报告素材库（当前共 ${savedSnippetsCount + 1} 条素材），前往报告中心即可勾选带入。`);
+    onToast(`已存入报告素材（共 ${nextCount} 条），已在报告中心就绪，点击「报告素材（${nextCount}）」即可直接带入。`);
   };
 
   const reportLinkWithContext = buildRouteWithContext(
@@ -1038,7 +1048,7 @@ export const QueryPage: React.FC<Props> = ({
       source_domain: sourceDomain || null,
       include_vine: includeVine,
     },
-    { template: '1', role: effectiveRole }
+    { new: '1', role: effectiveRole }
   );
 
   const topRiskFinding = liveFindings.find((f) => f.layer === 'urgent' && !f.isSafety) ?? liveFindings.find((f) => f.layer === 'urgent');
@@ -1568,8 +1578,11 @@ export const QueryPage: React.FC<Props> = ({
               {/* Left col-span-7: Top 6 Theme Volume Stacked Distribution */}
               <section className="col-span-7 os-embossed-card query-insight-card" data-testid="query-top10-card">
                 <div className="row-between" style={{ marginBottom: 12 }}>
-                  <div className="row" style={{ gap: 8, alignItems: 'baseline' }}>
-                    <h2 className="cockpit-sec-title">全库 50+ 主题声量 Top 6 分布</h2>
+                  <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <h2 className="cockpit-sec-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span>全库 50+ 主题声量 Top 6 分布</span>
+                      <MetricHint id="theme_volume_dist" />
+                    </h2>
                     <span className="cockpit-queue-count">点击任意条立即下钻</span>
                   </div>
                   <span className="cockpit-queue-count">全库 {totalDbCount.toLocaleString('en-US')} 条</span>
@@ -1796,12 +1809,32 @@ export const QueryPage: React.FC<Props> = ({
                   含 {liveDistribution.safetyCount} 条 P0（已置顶）
                 </span>
               )}
-              {liveDistribution && !liveDistribution.isSmallSample && (
-                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                  负面 {liveDistribution.negPct}% · 正面 {liveDistribution.posPct}%
-                </span>
+              {liveDistribution && (
+                <div className="query-slice-metrics" data-testid="query-slice-metrics">
+                  <span className="query-slice-pill">
+                    {liveDistribution.isSmallSample
+                      ? `负面 ${liveDistribution.neg} 条 · 正面 ${liveDistribution.pos} 条`
+                      : `负面 ${liveDistribution.negPct}% · 正面 ${liveDistribution.posPct}%`}
+                  </span>
+                  {liveDistribution.topChannelName && (
+                    <span className="query-slice-pill">主渠道 {liveDistribution.topChannelName}</span>
+                  )}
+                  <MetricHint id="query_slice_caliber" />
+                </div>
               )}
               <div className="row" style={{ marginLeft: 'auto', gap: 6, flexWrap: 'wrap' }}>
+                {selectedCompProduct && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    data-testid="query-compare-1v1-btn"
+                    onClick={() =>
+                      onNavigate(`/products?section=compare&comp=${encodeURIComponent(selectedCompProduct.product_id)}`)
+                    }
+                  >
+                    与本品 1v1 对比 →
+                  </button>
+                )}
                 {liveQuotes.length > 0 && (
                   <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportCsv}>
                     导出本页 CSV（{liveQuotes.length} 条）
@@ -1875,7 +1908,7 @@ export const QueryPage: React.FC<Props> = ({
                       <div className="tuple-strip">
                         <div className="tuple-item">
                           <span className="tuple-label">正面</span>
-                          <span className="tuple-value" style={{ color: 'var(--status-success)' }}>
+                          <span className="tuple-value" style={{ color: 'var(--signal-verified)' }}>
                             {liveDistribution.isSmallSample ? `${liveDistribution.pos} 条` : `${liveDistribution.posPct}%`}
                           </span>
                         </div>
@@ -1889,7 +1922,7 @@ export const QueryPage: React.FC<Props> = ({
                         </div>
                         <div className="tuple-item">
                           <span className="tuple-label">负面</span>
-                          <span className="tuple-value" style={{ color: 'var(--status-danger)' }}>
+                          <span className="tuple-value" style={{ color: 'var(--signal-risk)' }}>
                             {liveDistribution.isSmallSample ? `${liveDistribution.neg} 条` : `${liveDistribution.negPct}%`}
                           </span>
                         </div>
@@ -1907,13 +1940,17 @@ export const QueryPage: React.FC<Props> = ({
                     </div>
 
                     <div className="col-span-7 cockpit-card stack-xs" style={{ padding: '16px 20px' }}>
+                      <div className="row-between" style={{ alignItems: 'center', gap: 8 }}>
+                        <span className="row" style={{ gap: 6, alignItems: 'center' }}>
+                          <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>主题分布</strong>
+                          <MetricHint id="theme_volume_dist" align="right" />
+                        </span>
+                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          {liveDistribution.isSmallSample ? '样本不足 10 条，仅展示条数' : '点击单主题下钻'}
+                        </span>
+                      </div>
                       <HorizontalBarChart
                         compact
-                        title={
-                          liveDistribution.isSmallSample
-                            ? '主题分布（样本不足 10 条，仅展示条数）'
-                            : '主题分布（点击单主题下钻）'
-                        }
                         data={liveDistribution.bars}
                         maxVal={liveDistribution.isSmallSample ? Math.max(liveDistribution.total, 1) : undefined}
                         onRowClick={(item) => {

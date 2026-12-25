@@ -4,7 +4,7 @@ import { ConnectExpertModal, ExpertAuthLevels } from './components/ConnectExpert
 import type { HandoffSubmitOptions } from './components/FindingDrawer';
 import { LiveAnnouncer } from './components/LiveAnnouncer';
 import { RouteErrorBoundary } from './components/RouteErrorBoundary';
-import { RbacIdentity, TopNav, TopNavOwnProduct } from './components/TopNav';
+import { RbacIdentity, TopNav, TopNavCompetitorProduct, TopNavOwnProduct } from './components/TopNav';
 import { findingFromApi } from './data/findings';
 import { NavigateContext } from './a11y/navigate';
 import { clearAnnouncements } from './a11y/announce';
@@ -203,6 +203,7 @@ export const App: React.FC = () => {
   const [selectedOwnProductId, setSelectedOwnProductId] = useState<string>('');
   const [workspaceName, setWorkspaceName] = useState<string>('');
   const [ownProducts, setOwnProducts] = useState<TopNavOwnProduct[]>([]);
+  const [competitorProducts, setCompetitorProducts] = useState<TopNavCompetitorProduct[]>([]);
   const [availableFilters, setAvailableFilters] = useState<AvailableFilters | undefined>(undefined);
   const [vineExcludedCount, setVineExcludedCount] = useState<number>(0);
   const [freshness, setFreshness] = useState<DataFreshness | undefined>(undefined);
@@ -283,7 +284,23 @@ export const App: React.FC = () => {
           product_id: p.product_id,
           title: p.title,
           sku: p.sku,
+          avg_rating: p.avg_rating,
+          health_score: p.health_score,
+          health_rank: p.health_rank,
         }))
+      );
+      setCompetitorProducts(
+        [...(res.data.competitor_products ?? [])]
+          .sort((a, b) => (a.health_rank ?? 99) - (b.health_rank ?? 99))
+          .map((p) => ({
+            product_id: p.product_id,
+            title: p.title,
+            sku: p.sku,
+            avg_rating: p.avg_rating,
+            health_score: p.health_score,
+            health_rank: p.health_rank,
+            samples: p.samples,
+          }))
       );
     });
     const warmTimer = window.setTimeout(() => {
@@ -753,7 +770,22 @@ export const App: React.FC = () => {
         {!isReportPresentMode && (
           <TopNav
             currentPath={currentPath}
-            onNavigate={(p) => navigate(isFilterAwareRoute(p) ? buildRouteWithContext(p, sliceFilters) : p)}
+            onNavigate={(p) => {
+              const qIdx = p.indexOf('?');
+              const pathOnly = qIdx >= 0 ? p.slice(0, qIdx) : p;
+              if (!isFilterAwareRoute(pathOnly)) {
+                navigate(p);
+                return;
+              }
+              const extras: Record<string, string> = {};
+              if (qIdx >= 0) {
+                const sp = new URLSearchParams(p.slice(qIdx + 1));
+                sp.forEach((v, k) => {
+                  extras[k] = v;
+                });
+              }
+              navigate(buildRouteWithContext(pathOnly, sliceFilters, extras));
+            }}
             onPrefetchRoute={preloadRoute}
             onOpenConnectExpert={() => setConnectModalOpen(true)}
             onOpenCommandQuery={() => setCommandQueryOpen(true)}
@@ -764,6 +796,7 @@ export const App: React.FC = () => {
             onRoleChange={setActiveRole}
             workspaceName={workspaceName}
             ownProducts={ownProducts}
+            competitorProducts={competitorProducts}
             selectedOwnProductId={selectedOwnProductId}
             onOwnProductChange={setSelectedOwnProductId}
             freshness={freshness}
