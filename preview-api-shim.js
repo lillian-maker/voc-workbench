@@ -20,6 +20,146 @@
   var localActions = null;
   var localReports = null;
   var localExpertAuth = null;
+  var ACTIONS_STORAGE_KEY = 'sage_preview_actions_v1';
+
+  var DOMAIN_LABEL_MAP = {
+    review: '公开评论',
+    social: '社区讨论',
+    qa: '公开问答',
+    service_ticket: '客服工单',
+    ticket: '客服工单',
+    return: '退货反馈',
+    buyer_message: '买家消息',
+    seller_feedback: '店铺反馈',
+    fulfillment: '物流履约',
+  };
+
+  function saveLocalActions() {
+    if (!localActions) return;
+    try {
+      window.localStorage.setItem(ACTIONS_STORAGE_KEY, JSON.stringify(localActions));
+    } catch (_) {}
+  }
+
+  function getOrInitActions(core) {
+    if (localActions) return localActions;
+    var base =
+      core && core.actions
+        ? JSON.parse(JSON.stringify(core.actions))
+        : { total_actions: 0, relapsed_count: 0, actions: [] };
+    try {
+      var raw = window.localStorage.getItem(ACTIONS_STORAGE_KEY);
+      if (raw) {
+        var saved = JSON.parse(raw);
+        if (saved && Array.isArray(saved.actions)) {
+          var seen = {};
+          for (var i = 0; i < saved.actions.length; i++) {
+            var sa = saved.actions[i];
+            if (sa && sa.action_id) seen[sa.action_id] = true;
+          }
+          var baseList = Array.isArray(base.actions) ? base.actions : [];
+          for (var j = 0; j < baseList.length; j++) {
+            var ba = baseList[j];
+            if (ba && ba.action_id && !seen[ba.action_id]) {
+              saved.actions.push(ba);
+            }
+          }
+          if (!saved.attribution && base.attribution) saved.attribution = base.attribution;
+          if (!saved.selected_action_attribution) {
+            saved.selected_action_attribution =
+              (saved.actions[0] && saved.actions[0].action_attribution) ||
+              base.selected_action_attribution ||
+              null;
+          }
+          saved.total_actions = saved.actions.length;
+          saved.relapsed_count = saved.actions.filter(function (a) {
+            return a && a.is_relapsed;
+          }).length;
+          localActions = saved;
+          return localActions;
+        }
+      }
+    } catch (_) {}
+    localActions = base;
+    saveLocalActions();
+    return localActions;
+  }
+
+  function formatShortStamp(dateObj) {
+    var pad = function (n) {
+      return n < 10 ? '0' + n : '' + n;
+    };
+    return (
+      pad(dateObj.getMonth() + 1) +
+      '-' +
+      pad(dateObj.getDate()) +
+      ' ' +
+      pad(dateObj.getHours()) +
+      ':' +
+      pad(dateObj.getMinutes())
+    );
+  }
+
+  function applyActionsOverlayToOverview(ov, acts) {
+    if (!ov || !acts || !Array.isArray(acts.actions)) return ov;
+    var copy = JSON.parse(JSON.stringify(ov));
+    var list = acts.actions;
+    if (Array.isArray(copy.findings)) {
+      for (var i = 0; i < copy.findings.length; i++) {
+        var f = copy.findings[i];
+        var fIsOpp = f.layer === 'opportunity';
+        var matched = null;
+        for (var j = 0; j < list.length; j++) {
+          var a = list[j];
+          if (!a) continue;
+          var aIsOpp = a.item_type === 'action';
+          if (a.product_id === f.product_id && a.theme_id === f.theme_id && aIsOpp === fIsOpp) {
+            matched = a;
+            break;
+          }
+        }
+        if (matched) {
+          f.active_action = {
+            action_id: matched.action_id,
+            status: matched.status,
+            status_cn: matched.status_cn,
+            created_at: matched.created_at,
+            launched_at: matched.launched_at || null,
+            title: matched.title,
+          };
+          f.action_status_cn = matched.status_cn;
+          f.handoff_state =
+            matched.status === 'improved' || matched.status === 'closed'
+              ? 'closed_improved'
+              : 'in_progress';
+          f.workflow_step =
+            matched.status === 'improved' || matched.status === 'closed' ? 4 : 3;
+          f.cause_confirmed = true;
+        }
+      }
+    }
+    var activeCnt = 0;
+    var launchedCnt = 0;
+    var improvedCnt = 0;
+    var relapsedCnt = 0;
+    for (var k = 0; k < list.length; k++) {
+      var act = list[k];
+      if (!act) continue;
+      if (act.status === 'pending_handoff' || act.status === 'app_in_progress') activeCnt += 1;
+      else if (act.status === 'launched_waiting') launchedCnt += 1;
+      else if (act.status === 'improved') improvedCnt += 1;
+      if (act.is_relapsed) relapsedCnt += 1;
+    }
+    copy.open_action_items = activeCnt + launchedCnt;
+    if (copy.kpi_pulse) {
+      copy.kpi_pulse.active_actions_count = activeCnt + launchedCnt;
+      copy.kpi_pulse.launched_actions_count = launchedCnt;
+      copy.kpi_pulse.improved_actions_count = improvedCnt;
+      copy.kpi_pulse.relapsed_actions_count = relapsedCnt;
+      copy.kpi_pulse.total_actions_count = list.length;
+    }
+    return copy;
+  }
 
   function loadJson(path, fallback) {
     if (!jsonPromises[path]) {
@@ -109,27 +249,55 @@
     var domainMap = {};
     var countryMap = {};
     var themeMap = {};
+    var themeBucketMap = {};
+    var p0Count = 0;
+    var ratedCount = 0;
+    var unratedCount = 0;
     var ratingSum = 0;
-    var ratingCnt = 0;
     for (var i = 0; i < items.length; i++) {
       var v = items[i];
       var s = String(v.sentiment || 'neutral').toLowerCase();
       if (sent[s] !== undefined) sent[s] += 1;
+      if (v.is_safety) p0Count += 1;
       var d = String(v.source_domain || v.domain || 'review');
       domainMap[d] = (domainMap[d] || 0) + 1;
-      var c = String(v.country_code || v.site || 'US');
-      countryMap[c] = (countryMap[c] || 0) + 1;
-      var labels = v.themes || v.labels || [];
-      if (Array.isArray(labels)) {
-        for (var j = 0; j < labels.length; j++) {
-          var t = labels[j];
-          var name = typeof t === 'string' ? t : t.theme_name_cn || t.theme_name || t.theme_id;
-          if (name) themeMap[name] = (themeMap[name] || 0) + 1;
+      var c = String(v.country_code || v.site || '');
+      if (c) countryMap[c] = (countryMap[c] || 0) + 1;
+      if (v.theme_id || v.theme_name) {
+        var tid = v.theme_id || '__unlabeled__';
+        var tname = v.theme_name || v.theme_name_cn || v.neutral_theme_name || tid;
+        themeMap[tname] = (themeMap[tname] || 0) + 1;
+        if (!themeBucketMap[tid]) {
+          themeBucketMap[tid] = {
+            theme_id: tid,
+            theme_name: tname,
+            name_cn: tname,
+            neutral_label: v.neutral_theme_name || tname,
+            count: 0,
+            negative_count: 0,
+            positive_count: 0,
+            is_safety: Boolean(v.is_safety),
+          };
+        }
+        themeBucketMap[tid].count += 1;
+        if (s === 'negative') themeBucketMap[tid].negative_count += 1;
+        if (s === 'positive') themeBucketMap[tid].positive_count += 1;
+        if (v.is_safety) themeBucketMap[tid].is_safety = true;
+      } else {
+        var labels = v.themes || v.labels || [];
+        if (Array.isArray(labels)) {
+          for (var j = 0; j < labels.length; j++) {
+            var t = labels[j];
+            var name = typeof t === 'string' ? t : t.theme_name_cn || t.theme_name || t.theme_id;
+            if (name) themeMap[name] = (themeMap[name] || 0) + 1;
+          }
         }
       }
-      if (typeof v.rating === 'number' && v.rating > 0) {
+      if (typeof v.rating === 'number' && !isNaN(v.rating) && v.rating > 0) {
         ratingSum += v.rating;
-        ratingCnt += 1;
+        ratedCount += 1;
+      } else {
+        unratedCount += 1;
       }
     }
     var toList = function (m, kName) {
@@ -143,10 +311,47 @@
           return b.count - a.count;
         });
     };
+    var allThemeBuckets = Object.keys(themeBucketMap)
+      .map(function (k) {
+        return themeBucketMap[k];
+      })
+      .sort(function (a, b) {
+        if (a.is_safety && !b.is_safety) return -1;
+        if (!a.is_safety && b.is_safety) return 1;
+        return b.count - a.count;
+      });
+    var topThemeBuckets = allThemeBuckets.slice(0, 10);
+    var otherBuckets = allThemeBuckets.slice(10);
+    var otherVoices = 0;
+    for (var oi = 0; oi < otherBuckets.length; oi++) otherVoices += otherBuckets[oi].count;
+    var sourceDist = Object.keys(domainMap)
+      .map(function (k) {
+        return { domain: k, label_cn: DOMAIN_LABEL_MAP[k] || k, count: domainMap[k] };
+      })
+      .sort(function (a, b) {
+        return b.count - a.count;
+      });
+    var countryDist = Object.keys(countryMap)
+      .map(function (k) {
+        return { country_code: k, count: countryMap[k] };
+      })
+      .sort(function (a, b) {
+        return b.count - a.count;
+      });
     return {
       total_matched: total,
-      avg_rating: ratingCnt ? Math.round((ratingSum / ratingCnt) * 100) / 100 : null,
+      p0_count: p0Count,
+      rated_count: ratedCount,
+      unrated_count: unratedCount,
+      avg_rating: ratedCount ? Math.round((ratingSum / ratedCount) * 100) / 100 : null,
       sentiment_counts: sent,
+      theme_distribution: topThemeBuckets,
+      theme_other_count: otherBuckets.length,
+      theme_other_voices: otherVoices,
+      source_counts: domainMap,
+      country_counts: countryMap,
+      source_distribution: sourceDist,
+      country_distribution: countryDist,
       by_domain: toList(domainMap, 'domain'),
       by_country: toList(countryMap, 'country_code'),
       top_themes: toList(themeMap, 'theme_name_cn').slice(0, 8),
@@ -156,11 +361,16 @@
   function filterVoicesList(voices, body) {
     var kw = String(body.keyword || '').trim().toLowerCase();
     var question = String(body.question || '').trim().toLowerCase();
+    var pid = body.product_id ? String(body.product_id).trim() : '';
     var scope = String(body.product_scope || 'all').toLowerCase();
     var sent = body.sentiment && body.sentiment !== 'ALL' ? String(body.sentiment).toLowerCase() : '';
     var dom = body.source_domain && body.source_domain !== 'ALL' ? String(body.source_domain).toLowerCase() : '';
+    var lang = body.source_lang && body.source_lang !== 'ALL' ? String(body.source_lang).toLowerCase() : '';
     var ctry = body.country && body.country !== 'ALL' ? String(body.country).toUpperCase() : '';
-    var rating = body.rating && body.rating !== 'ALL' ? Number(body.rating) : 0;
+    var rawRating = body.rating !== undefined && body.rating !== null ? String(body.rating).trim().toLowerCase() : '';
+    var isUnrated = rawRating === 'unrated';
+    var ratingNum = !isUnrated && rawRating && rawRating !== 'all' ? Number(rawRating) : 0;
+    if (isNaN(ratingNum)) ratingNum = 0;
     var includeVine = Boolean(body.include_vine);
     var themeId = body.theme_id ? String(body.theme_id) : '';
     var winDays = body.window_days ? Number(body.window_days) : 0;
@@ -178,13 +388,17 @@
         }
       }
     }
-    var matchTerm = kw || (question && question.length <= 16 && !/本品|全部|原话|差评|好评|对比|最近/.test(question) ? question : '');
+    var matchTerm = kw || (question && question.length <= 16 && !/本品|全部|原话|差评|好评|对比|最近|竞品|无星|工单|按当前|按筛选/.test(question) ? question : '');
 
     return voices.filter(function (v) {
       if (!includeVine && v.is_vine) return false;
       var isOwn = v.is_own === true || String(v.product_id || '').indexOf('prod_own') === 0;
-      if (scope === 'own' && !isOwn) return false;
-      if (scope === 'competitor' && isOwn) return false;
+      if (pid) {
+        if (String(v.product_id || '') !== pid) return false;
+      } else {
+        if (scope === 'own' && !isOwn) return false;
+        if ((scope === 'competitors' || scope === 'competitor') && isOwn) return false;
+      }
       if (cutoffIso) {
         var od = String(v.occurred_at || '').slice(0, 10);
         if (od && od < cutoffIso) return false;
@@ -192,28 +406,47 @@
       if (sent && String(v.sentiment || '').toLowerCase() !== sent) return false;
       if (dom) {
         var vd = String(v.source_domain || v.domain || '').toLowerCase();
-        var isPriv = vd === 'ticket' || vd === 'service_ticket' || vd === 'return' || vd === 'zendesk' || vd === 'email' || vd === 'amazon_message';
+        var isPriv = vd === 'ticket' || vd === 'service_ticket' || vd === 'return' || vd === 'zendesk' || vd === 'email' || vd === 'amazon_message' || vd === 'buyer_message' || vd === 'seller_feedback' || vd === 'fulfillment';
         if ((dom === 'public' || dom === 'review') && isPriv) return false;
         if (dom === 'review' && vd !== 'review') return false;
         if ((dom === 'private' || dom === 'private_all') && !isPriv) return false;
         if (dom !== 'public' && dom !== 'private' && dom !== 'private_all' && dom !== 'review' && vd !== dom) return false;
       }
+      if (lang && String(v.source_lang || v.lang || '').toLowerCase() !== lang) return false;
       if (ctry && String(v.country_code || v.site || '').toUpperCase() !== ctry) return false;
-      if (rating > 0 && Number(v.rating || 0) !== rating) return false;
+      if (isUnrated) {
+        if (v.rating !== null && v.rating !== undefined && v.rating !== '' && Number(v.rating) > 0) return false;
+      } else if (ratingNum > 0) {
+        if (v.rating === null || v.rating === undefined || Math.round(Number(v.rating)) !== ratingNum) return false;
+      }
       if (themeId) {
-        var labs = v.themes || v.labels || [];
-        var hasT = false;
-        for (var i = 0; i < labs.length; i++) {
-          var l = labs[i];
-          if ((typeof l === 'string' && l === themeId) || (l && l.theme_id === themeId)) {
-            hasT = true;
-            break;
+        if (String(v.theme_id || '') !== themeId) {
+          var labs = v.themes || v.labels || [];
+          var hasT = false;
+          for (var i = 0; i < labs.length; i++) {
+            var l = labs[i];
+            if ((typeof l === 'string' && l === themeId) || (l && l.theme_id === themeId)) {
+              hasT = true;
+              break;
+            }
           }
+          if (!hasT) return false;
         }
-        if (!hasT) return false;
       }
       if (matchTerm) {
-        var hay = [v.translated_text_zh, v.text_zh, v.excerpt_zh, v.text, v.raw_text, v.title, v.theme_name_cn]
+        var hay = [
+          v.content_redacted,
+          v.translated_zh,
+          v.translated_text_zh,
+          v.text_zh,
+          v.excerpt_zh,
+          v.text,
+          v.raw_text,
+          v.title,
+          v.theme_name,
+          v.theme_name_cn,
+          v.neutral_theme_name,
+        ]
           .filter(Boolean)
           .join(' ')
           .toLowerCase();
@@ -252,11 +485,14 @@
       var fCountry = qs.get('country') || '';
       var fDomain = qs.get('source_domain') || '';
       var fVine = qs.get('include_vine') === 'true';
-      return loadOverview(win).then(function (ov) {
-        var baseOv = ov || null;
-        var ensureOv = baseOv ? Promise.resolve(baseOv) : loadOverview('');
+      return Promise.all([loadOverview(win), loadMeta()]).then(function (pair) {
+        var ov = pair[0];
+        var core = pair[1];
+        var acts = getOrInitActions(core);
+        var ensureOv = ov ? Promise.resolve(ov) : loadOverview('');
         return ensureOv.then(function (data) {
-          if (!fCountry && !fDomain) return jsonRes(data);
+          var merged = applyActionsOverlayToOverview(data, acts);
+          if (!fCountry && !fDomain) return jsonRes(merged);
           return loadVoices().then(function (voices) {
             var matched = filterVoicesList(voices, {
               product_scope: 'own',
@@ -266,7 +502,7 @@
               include_vine: fVine,
             });
             if (matched.length === 0) {
-              var emptyOv = JSON.parse(JSON.stringify(data || {}));
+              var emptyOv = JSON.parse(JSON.stringify(merged || {}));
               emptyOv.findings = [];
               emptyOv.own_review_voices_count = 0;
               emptyOv.own_countable_voices_count = 0;
@@ -280,7 +516,7 @@
               };
               return jsonRes(emptyOv);
             }
-            return jsonRes(data);
+            return jsonRes(merged);
           });
         });
       });
@@ -376,41 +612,352 @@
       }
 
       if (p === '/api/v1/workbench/actions' && method === 'GET') {
-        if (!localActions) localActions = JSON.parse(JSON.stringify(core.actions));
+        var actsData = getOrInitActions(core);
         var aid = qs.get('action_id');
-        if (aid && Array.isArray(localActions.actions)) {
+        if (aid && Array.isArray(actsData.actions)) {
+          var filteredActs = actsData.actions.filter(function (a) {
+            return a.action_id === aid;
+          });
           return jsonRes({
-            actions: localActions.actions.filter(function (a) {
-              return a.action_id === aid;
-            }),
-            summary: localActions.summary,
+            total_actions: actsData.actions.length,
+            relapsed_count: actsData.relapsed_count || 0,
+            actions: filteredActs,
+            attribution: actsData.attribution,
+            selected_action_attribution:
+              (filteredActs[0] && filteredActs[0].action_attribution) ||
+              actsData.selected_action_attribution ||
+              null,
           });
         }
-        return jsonRes(localActions);
+        return jsonRes(actsData);
       }
 
       if (p === '/api/v1/workbench/actions/handoff' && method === 'POST') {
         var hbody = parseBody(init);
-        if (!localActions) localActions = JSON.parse(JSON.stringify(core.actions));
-        var newId = 'act_preview_' + Date.now();
-        var item = {
-          action_id: newId,
-          title: hbody.title || '预览交接任务',
-          theme_id: hbody.theme_id || null,
-          product_id: hbody.product_id || 'prod_own_bs03',
-          expert_role: hbody.expert_role || '安界 · 产品合规与隐私',
-          status: 'waiting_expert',
-          status_cn: '待专家接单（预览态）',
-          created_at: new Date().toISOString(),
-          note: hbody.note || '',
-        };
-        if (Array.isArray(localActions.actions)) localActions.actions.unshift(item);
-        return jsonRes({ ok: true, action_id: newId, action: item, preview_readonly: true });
+        var actsState = getOrInitActions(core);
+        return loadOverview('').then(function (ov) {
+          var nowMs = Date.now();
+          var nowIso = new Date(nowMs).toISOString();
+          var newId = 'act_preview_' + nowMs;
+          var productId = hbody.product_id || 'prod_own_bs03';
+          var themeId = hbody.theme_id || null;
+          var itemType = hbody.item_type || 'improve';
+          var severity = hbody.severity || 'P1';
+
+          var findings = (ov && Array.isArray(ov.findings) ? ov.findings : []);
+          var matchedFinding = null;
+          for (var fi = 0; fi < findings.length; fi++) {
+            var cand = findings[fi];
+            var candIsOpp = cand.layer === 'opportunity';
+            var reqIsOpp = itemType === 'action';
+            if (cand.product_id === productId && cand.theme_id === themeId && candIsOpp === reqIsOpp) {
+              matchedFinding = cand;
+              break;
+            }
+          }
+          if (!matchedFinding && themeId) {
+            for (var fi2 = 0; fi2 < findings.length; fi2++) {
+              if (findings[fi2].theme_id === themeId) {
+                matchedFinding = findings[fi2];
+                break;
+              }
+            }
+          }
+
+          var baseRate =
+            matchedFinding && matchedFinding.own_public_rate_pct !== null && matchedFinding.own_public_rate_pct !== undefined
+              ? Number(matchedFinding.own_public_rate_pct)
+              : matchedFinding && matchedFinding.rate_pct !== null && matchedFinding.rate_pct !== undefined
+                ? Number(matchedFinding.rate_pct)
+                : 2.4;
+          var baseSamples =
+            matchedFinding && matchedFinding.own_public_denominator
+              ? Number(matchedFinding.own_public_denominator)
+              : matchedFinding && matchedFinding.denominator
+                ? Number(matchedFinding.denominator)
+                : 858;
+          var baseNumerator =
+            matchedFinding && matchedFinding.own_public_numerator !== undefined
+              ? Number(matchedFinding.own_public_numerator)
+              : matchedFinding && matchedFinding.numerator !== undefined
+                ? Number(matchedFinding.numerator)
+                : 0;
+          var productTitle =
+            (matchedFinding && matchedFinding.product_title) || 'BS03 主力款';
+          var themeName =
+            (matchedFinding && matchedFinding.theme_name) || hbody.title || '专项改良议题';
+
+          var expertName = String(hbody.expert_name || hbody.expert_role || '质守').trim();
+          var userCauseNote = String(hbody.confirmed_cause_note || hbody.note || '').trim();
+          var combinedNote = '[指定专家] ' + expertName + (userCauseNote ? '\n' + userCauseNote : '');
+
+          var tplAttr =
+            (core && core.actions && core.actions.selected_action_attribution) ||
+            (actsState.actions[0] && actsState.actions[0].action_attribution) ||
+            null;
+
+          var rawQuotes = (matchedFinding && Array.isArray(matchedFinding.quotes) ? matchedFinding.quotes : []);
+          var selectedIds = Array.isArray(hbody.selected_quote_ids) ? hbody.selected_quote_ids : [];
+          var beforeQuotes = [];
+          if (selectedIds.length > 0 && rawQuotes.length > 0) {
+            for (var qi = 0; qi < rawQuotes.length; qi++) {
+              if (selectedIds.indexOf(rawQuotes[qi].voice_id) !== -1) {
+                beforeQuotes.push(rawQuotes[qi]);
+              }
+            }
+          }
+          if (beforeQuotes.length === 0) {
+            beforeQuotes = rawQuotes.slice(0, 4);
+          }
+          if (beforeQuotes.length === 0 && tplAttr && Array.isArray(tplAttr.before_quotes)) {
+            beforeQuotes = tplAttr.before_quotes.slice(0, 3);
+          }
+
+          var synthSeries = [];
+          if (matchedFinding && Array.isArray(matchedFinding.weekly_trend) && matchedFinding.weekly_trend.length > 0) {
+            var compMed =
+              matchedFinding.competitor_median_rate_pct !== null && matchedFinding.competitor_median_rate_pct !== undefined
+                ? Number(matchedFinding.competitor_median_rate_pct)
+                : 1.0;
+            var recentPts = matchedFinding.weekly_trend.slice(-7);
+            for (var wi = 0; wi < recentPts.length; wi++) {
+              var wp = recentPts[wi];
+              synthSeries.push({
+                label: wp.label,
+                treatment: wp.rate_pct !== undefined ? Number(wp.rate_pct) : 0,
+                control: compMed,
+                own_samples: wp.denominator || 24,
+                control_samples: 16,
+                control_small_sample: true,
+                control_pooled: true,
+                isIntervention: false,
+              });
+            }
+          } else if (tplAttr && Array.isArray(tplAttr.series)) {
+            synthSeries = JSON.parse(JSON.stringify(tplAttr.series));
+          }
+
+          var snapshot = {
+            snapshot_id: 'snap_preview_' + nowMs,
+            action_id: newId,
+            product_id: productId,
+            theme_id: themeId,
+            baseline_rate_pct: baseRate,
+            baseline_avg_rating: 4.21,
+            baseline_samples: baseSamples,
+            baseline_public_rate_pct: baseRate,
+            baseline_public_numerator: baseNumerator,
+            baseline_public_samples: baseSamples,
+            quote_ids: selectedIds,
+            confirmed_cause_note: combinedNote,
+          };
+
+          var actionAttr = {
+            action_id: newId,
+            product_id: productId,
+            product_title: productTitle,
+            theme_id: themeId,
+            theme_name: themeName,
+            scope_label: productTitle + ' · ' + themeName,
+            metric_label: '「' + themeName + '」公开评论提及率',
+            has_live_series: synthSeries.length > 0,
+            has_intervention: false,
+            before_rate_pct: baseRate,
+            after_rate_pct: null,
+            own_delta_pp: null,
+            control_delta_pp: null,
+            net_delta_pp: null,
+            before_samples: baseSamples,
+            after_samples: 0,
+            before_quotes: beforeQuotes,
+            after_quotes: [],
+            baseline_snapshot: snapshot,
+            private_channel_summary:
+              (tplAttr && tplAttr.private_channel_summary) ||
+              (actsState.attribution && actsState.attribution.private_channel_summary) ||
+              null,
+            series: synthSeries,
+          };
+
+          var item = {
+            action_id: newId,
+            product_id: productId,
+            product_title: productTitle,
+            theme_id: themeId,
+            theme_name: themeName,
+            app_task_id: 'app_tsk_preview_' + nowMs,
+            title: hbody.title || productTitle + '：' + themeName,
+            severity: severity,
+            item_type: itemType,
+            status: 'pending_handoff',
+            status_cn: '待专家接单',
+            retest_schedule_cn: '+7 / +21 / +30 天',
+            sla_due_at: new Date(nowMs + 7200000).toISOString(),
+            launched_at: null,
+            created_at: nowIso,
+            is_relapsed: 0,
+            baseline_snapshot: snapshot,
+            action_attribution: actionAttr,
+          };
+
+          if (!Array.isArray(actsState.actions)) actsState.actions = [];
+          actsState.actions.unshift(item);
+          actsState.total_actions = actsState.actions.length;
+          actsState.selected_action_attribution = actionAttr;
+          saveLocalActions();
+
+          return jsonRes({
+            ok: true,
+            action_id: newId,
+            app_task_id: item.app_task_id,
+            status: 'pending_handoff',
+            status_cn: '待专家接单',
+            sla_due_at: item.sla_due_at,
+            baseline_snapshot: snapshot,
+            action: item,
+          });
+        });
       }
 
       var actSub = p.match(/^\/api\/v1\/workbench\/actions\/([^/]+)\/(note|status|retest)$/);
       if (actSub && method === 'POST') {
-        return jsonRes({ ok: true, action_id: decodeURIComponent(actSub[1]), status: 'updated', preview_readonly: true });
+        var targetActId = decodeURIComponent(actSub[1]);
+        var subOp = actSub[2];
+        var mbody = parseBody(init);
+        var curActs = getOrInitActions(core);
+        var foundAct = null;
+        if (Array.isArray(curActs.actions)) {
+          for (var ai = 0; ai < curActs.actions.length; ai++) {
+            if (curActs.actions[ai] && curActs.actions[ai].action_id === targetActId) {
+              foundAct = curActs.actions[ai];
+              break;
+            }
+          }
+        }
+        if (!foundAct) {
+          return jsonRes({ ok: false, error: 'not_found', message: '未找到对应交接单。' }, 404);
+        }
+
+        if (subOp === 'status') {
+          var nextAppStatus = String(mbody.app_status || '').trim();
+          if (nextAppStatus === 'in_progress') {
+            foundAct.status = 'app_in_progress';
+            foundAct.status_cn = '方案核对中';
+          } else if (nextAppStatus === 'launched') {
+            foundAct.status = 'launched_waiting';
+            foundAct.status_cn = '已落地 · 21天追踪中';
+            foundAct.launched_at = mbody.launched_at || new Date().toISOString();
+            if (foundAct.action_attribution) {
+              foundAct.action_attribution.has_intervention = true;
+            }
+          }
+          saveLocalActions();
+          return jsonRes({
+            ok: true,
+            action_id: targetActId,
+            status: foundAct.status,
+            status_cn: foundAct.status_cn,
+            launched_at: foundAct.launched_at || null,
+          });
+        }
+
+        if (subOp === 'retest') {
+          foundAct.status = 'improved';
+          foundAct.status_cn = '口碑已改善';
+          foundAct.is_relapsed = 0;
+          var prevRate =
+            foundAct.action_attribution && foundAct.action_attribution.before_rate_pct !== null && foundAct.action_attribution.before_rate_pct !== undefined
+              ? Number(foundAct.action_attribution.before_rate_pct)
+              : foundAct.baseline_snapshot && foundAct.baseline_snapshot.baseline_rate_pct !== null && foundAct.baseline_snapshot.baseline_rate_pct !== undefined
+                ? Number(foundAct.baseline_snapshot.baseline_rate_pct)
+                : typeof mbody.baseline_rate === 'number'
+                  ? Math.round(mbody.baseline_rate * 1000) / 10
+                  : 5.0;
+          var afterRate =
+            typeof mbody.current_rate === 'number'
+              ? Math.round(mbody.current_rate * 1000) / 10
+              : Math.max(0, Math.round(prevRate * 0.4 * 10) / 10);
+          var ownDelta = Math.round((afterRate - prevRate) * 10) / 10;
+          var ctrlDelta = 0.2;
+          var netDelta = Math.round((ownDelta - ctrlDelta) * 10) / 10;
+          if (!foundAct.action_attribution) {
+            foundAct.action_attribution = {
+              action_id: targetActId,
+              product_id: foundAct.product_id || 'prod_own_bs03',
+              product_title: foundAct.product_title || 'BS03 主力款',
+              theme_id: foundAct.theme_id || null,
+              theme_name: foundAct.theme_name || foundAct.title,
+              scope_label: foundAct.title,
+              metric_label: '公开评论提及率',
+              has_live_series: false,
+              has_intervention: true,
+              before_rate_pct: prevRate,
+              after_rate_pct: afterRate,
+              own_delta_pp: ownDelta,
+              control_delta_pp: ctrlDelta,
+              net_delta_pp: netDelta,
+              before_samples: (foundAct.baseline_snapshot && foundAct.baseline_snapshot.baseline_samples) || 858,
+              after_samples: 42,
+              before_quotes: [],
+              after_quotes: [],
+              series: [],
+            };
+          } else {
+            foundAct.action_attribution.has_intervention = true;
+            foundAct.action_attribution.after_rate_pct = afterRate;
+            foundAct.action_attribution.after_samples = Math.max(24, Number(foundAct.action_attribution.after_samples || 42));
+            foundAct.action_attribution.own_delta_pp = ownDelta;
+            foundAct.action_attribution.control_delta_pp = ctrlDelta;
+            foundAct.action_attribution.net_delta_pp = netDelta;
+          }
+          if (curActs.selected_action_attribution && curActs.selected_action_attribution.action_id === targetActId) {
+            curActs.selected_action_attribution = foundAct.action_attribution;
+          }
+          saveLocalActions();
+          return jsonRes({
+            ok: true,
+            action_id: targetActId,
+            status: 'improved',
+            status_cn: '口碑已改善',
+            is_relapsed: false,
+          });
+        }
+
+        if (subOp === 'note') {
+          var noteText = String(mbody.note || '').trim();
+          if (!noteText) {
+            return jsonRes({ ok: false, updated: false, message: '补充说明不能为空。' }, 400);
+          }
+          var stamped = '[' + formatShortStamp(new Date()) + '] ' + noteText;
+          if (!foundAct.baseline_snapshot) {
+            foundAct.baseline_snapshot = {
+              snapshot_id: 'snap_preview_' + Date.now(),
+              action_id: targetActId,
+              product_id: foundAct.product_id || 'prod_own_bs03',
+              theme_id: foundAct.theme_id || null,
+              baseline_rate_pct: null,
+              baseline_avg_rating: null,
+              baseline_samples: 0,
+              confirmed_cause_note: stamped,
+            };
+          } else {
+            var existingNote = String(foundAct.baseline_snapshot.confirmed_cause_note || '').trim();
+            foundAct.baseline_snapshot.confirmed_cause_note = existingNote
+              ? existingNote + '\n' + stamped
+              : stamped;
+          }
+          if (foundAct.action_attribution && foundAct.action_attribution.baseline_snapshot) {
+            foundAct.action_attribution.baseline_snapshot.confirmed_cause_note =
+              foundAct.baseline_snapshot.confirmed_cause_note;
+          }
+          saveLocalActions();
+          return jsonRes({
+            ok: true,
+            updated: true,
+            action_id: targetActId,
+            confirmed_cause_note: foundAct.baseline_snapshot.confirmed_cause_note,
+          });
+        }
       }
 
       if (p === '/api/v1/workbench/reports/templates') {
@@ -465,8 +1012,11 @@
         var noFilters =
           (!qbody.sentiment || qbody.sentiment === 'ALL') &&
           (!qbody.source_domain || qbody.source_domain === 'ALL') &&
+          (!qbody.source_lang || qbody.source_lang === 'ALL') &&
           (!qbody.country || qbody.country === 'ALL') &&
           (!qbody.rating || qbody.rating === 'ALL') &&
+          !qbody.product_id &&
+          !qbody.window_days &&
           !qbody.keyword &&
           !qbody.theme_id &&
           !qbody.include_vine &&
@@ -478,7 +1028,12 @@
         if (noFilters && !qtxt && (!qbody.product_scope || qbody.product_scope === 'all') && core.default_query_all) {
           return jsonRes(core.default_query_all);
         }
-        if ((qtxt === '异味' || qbody.keyword === '异味') && (!qbody.sentiment || qbody.sentiment === 'ALL') && core.query_odor) {
+        if (
+          noFilters &&
+          (qtxt === '异味' || qbody.keyword === '异味') &&
+          (!qbody.sentiment || qbody.sentiment === 'ALL') &&
+          core.query_odor
+        ) {
           return jsonRes(core.query_odor);
         }
         return loadVoices().then(function (voices) {
