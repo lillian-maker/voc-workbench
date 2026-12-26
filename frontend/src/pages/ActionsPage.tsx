@@ -978,7 +978,7 @@ export const ActionsPage: React.FC<Props> = ({
                         )}
                       </div>
                       {activeBeforeQuotes.length > 0 && (
-                        <div className="grid-12">
+                        <div className="grid-12 actions-quotes-pair">
                           {(showAllBeforeQuotes ? activeBeforeQuotes : activeBeforeQuotes.slice(0, 2)).map((q) => (
                             <div key={`pre-${q.voice_id}`} className="col-span-6 quote-card">
                               <div className="quote-meta">

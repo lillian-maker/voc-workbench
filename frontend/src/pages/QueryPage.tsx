@@ -1959,10 +1959,10 @@ export const QueryPage: React.FC<Props> = ({
                   );
                   return (
                   <div className="grid-12" data-testid="query-4part-answer">
-                    <div className="col-span-5 cockpit-card stack-sm" style={{ padding: '16px 20px' }}>
-                      <div className="row-between">
+                    <div className="col-span-5 cockpit-card query-summary-card" style={{ padding: '18px 20px' }}>
+                      <div className="query-summary-head">
                         <strong style={{ fontSize: 'var(--text-sm)' }}>结论摘要（{effectiveRole}视角）</strong>
-                        <InfoPopover label="查看当前查数统计口径" title="当前查数统计口径" align="right">
+                        <InfoPopover label="查看当前查数统计口径" title="当前查数统计口径" align="left">
                           <div>渠道构成：{liveDistribution.channelSummary}</div>
                           <div style={{ marginTop: 4 }}>
                             {includeVine ? '已纳入 Vine 评价' : '已排除 Vine 赠品评价'}
@@ -2026,7 +2026,7 @@ export const QueryPage: React.FC<Props> = ({
                           </div>
                         </div>
                       )}
-                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                      <div className="query-summary-caliber">
                         口径：{includeVine ? '含 Vine' : '已排除 Vine'}
                         {effectiveRole === '产品' && liveDistribution.dominantCi
                           ? ` · 95% 置信区间 ${liveDistribution.dominantCi[0].toFixed(1)}%–${liveDistribution.dominantCi[1].toFixed(1)}%`
@@ -2034,15 +2034,15 @@ export const QueryPage: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="col-span-7 cockpit-card query-dist-card" style={{ padding: '16px 20px' }}>
+                    <div className="col-span-7 cockpit-card query-dist-card" style={{ padding: '18px 20px' }}>
                       <HorizontalBarChart
                         compact={useCompactBars}
-                        scrollMaxHeight={useScrollList ? 206 : undefined}
+                        scrollMaxHeight={useScrollList ? 192 : undefined}
                         titleText="主题分布"
                         title={
                           <span className="query-dist-title-group">
                             <span>主题分布</span>
-                            <MetricHint id="theme_volume_dist" align="right" />
+                            <MetricHint id="theme_volume_dist" align="left" />
                           </span>
                         }
                         headerRight={

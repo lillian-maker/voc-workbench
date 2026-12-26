@@ -6251,9 +6251,11 @@ body,
 }
 
 .query-top10-list {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .query-top10-row {
@@ -8366,11 +8368,11 @@ body,
 }
 
 .os-reports-toc {
-  padding: 16px;
+  padding: 24px 16px;
 }
 
 .os-reports-reader {
-  padding: 28px 32px;
+  padding: 24px 28px;
 }
 
 .os-reports-reader > * {
@@ -10646,6 +10648,7 @@ body,
 .mindset-list {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: 10px;
   flex: 1 1 auto;
 }
@@ -14710,6 +14713,46 @@ h4 {
   flex-direction: column;
 }
 
+.query-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.query-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-height: 28px;
+}
+
+.query-summary-caliber {
+  margin-top: auto;
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
+.query-dist-card .chart-frame-head {
+  min-height: 28px;
+  margin-bottom: 10px;
+}
+
+.actions-quotes-pair {
+  align-items: stretch;
+}
+
+.actions-quotes-pair > .quote-card {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.actions-quotes-pair .quote-original {
+  margin-top: auto;
+}
+
 .query-dist-card .chart-frame {
   display: flex;
   flex-direction: column;
@@ -14781,8 +14824,9 @@ h4 {
   grid-template-columns: minmax(128px, 188px) minmax(0, 1fr) minmax(88px, 118px);
   align-items: center;
   gap: 10px;
+  height: 24px;
   min-height: 24px;
-  padding: 2px 6px;
+  padding: 0 6px;
   border-radius: 6px;
   border: none;
   background: transparent;
@@ -15112,8 +15156,8 @@ h4 {
   display: grid;
   grid-template-columns: 1.15fr 1fr;
   gap: 16px;
-  margin-top: 10px;
-  padding-top: 12px;
+  margin-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--hairline, #F0F2F5);
   flex: 1 1 auto;
   align-content: start;

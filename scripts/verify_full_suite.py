@@ -342,6 +342,108 @@ VOID_AUDIT_JS = """() => {
   return hits;
 }"""
 
+HINT_ATTACH_JS = r"""() => {
+  function isVis(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  }
+  const bad = [];
+  for (const btn of document.querySelectorAll('button.info-popover-btn')) {
+    if (!isVis(btn)) continue;
+    const wrap = btn.closest('.info-popover-wrap') || btn;
+    const parent = wrap.parentElement;
+    if (!parent) continue;
+    const br = btn.getBoundingClientRect();
+    let prevRight = null, prevText = '';
+    for (const ch of parent.childNodes) {
+      if (ch === wrap || (ch.nodeType === 1 && ch.contains(wrap))) break;
+      if (ch.nodeType === 1 && isVis(ch)) {
+        const cr = ch.getBoundingClientRect();
+        if (Math.abs((cr.top + cr.bottom)/2 - (br.top + br.bottom)/2) < 24) {
+          prevRight = cr.right;
+          prevText = (ch.innerText || '').trim().slice(0, 28);
+        }
+      } else if (ch.nodeType === 3 && ch.textContent && ch.textContent.trim()) {
+        const rng = document.createRange();
+        rng.selectNodeContents(ch);
+        const cr = rng.getBoundingClientRect();
+        if (cr.width > 1) {
+          prevRight = cr.right;
+          prevText = ch.textContent.trim().slice(0, 28);
+        }
+      }
+    }
+    const gap = prevRight !== null ? Math.round((br.left - prevRight) * 10) / 10 : null;
+    if (gap === null || gap > 16) {
+      bad.push({ label: btn.getAttribute('aria-label') || '', prevText, gapPx: gap, parentClass: parent.className || '' });
+    }
+  }
+  return bad;
+}"""
+
+INSET_SYMMETRY_JS = r"""(selector) => {
+  const row = document.querySelector(selector);
+  if (!row) return null;
+  function isVis(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || parseFloat(st.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 1 && r.height > 1;
+  }
+  const kids = Array.from(row.children).filter(isVis);
+  if (kids.length < 2) return null;
+  const metrics = kids.map(card => {
+    const cr = card.getBoundingClientRect();
+    let minTop = Infinity, maxBot = -Infinity;
+    const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeType === 3) {
+        if (!node.textContent || !node.textContent.trim()) continue;
+        const p = node.parentElement;
+        if (!p || !isVis(p)) continue;
+        const sc = p.closest('.hbar-scroll-list');
+        if (sc) {
+          const sr = sc.getBoundingClientRect();
+          minTop = Math.min(minTop, sr.top);
+          maxBot = Math.max(maxBot, sr.bottom);
+          continue;
+        }
+        const rng = document.createRange();
+        rng.selectNodeContents(node);
+        const r = rng.getBoundingClientRect();
+        if (r.width > 0.5 && r.height > 0.5 && r.top >= cr.top - 2 && r.bottom <= cr.bottom + 2) {
+          minTop = Math.min(minTop, r.top);
+          maxBot = Math.max(maxBot, r.bottom);
+        }
+      } else if (node.nodeType === 1 && isVis(node)) {
+        const tag = node.tagName.toLowerCase();
+        if (['svg', 'button', 'input'].includes(tag) && !node.closest('.hbar-scroll-list')) {
+          const r = node.getBoundingClientRect();
+          if (r.height < cr.height - 20 && r.top >= cr.top - 2 && r.bottom <= cr.bottom + 2) {
+            minTop = Math.min(minTop, r.top);
+            maxBot = Math.max(maxBot, r.bottom);
+          }
+        }
+      }
+    }
+    return {
+      h: Math.round(cr.height * 10) / 10,
+      topInset: isFinite(minTop) ? Math.round((minTop - cr.top) * 10) / 10 : null,
+      botInset: isFinite(maxBot) ? Math.round((cr.bottom - maxBot) * 10) / 10 : null,
+    };
+  });
+  const tops = metrics.map(m => m.topInset).filter(v => v !== null);
+  const bots = metrics.map(m => m.botInset).filter(v => v !== null);
+  const topDiff = tops.length >= 2 ? Math.round((Math.max(...tops) - Math.min(...tops)) * 10) / 10 : 0;
+  const botDiff = bots.length >= 2 ? Math.round((Math.max(...bots) - Math.min(...bots)) * 10) / 10 : 0;
+  return { topDiff, botDiff, metrics };
+}"""
+
 
 def verify_popover_in_viewport(page, trigger_locator, vw: int, vh: int) -> dict:
     trigger_locator.scroll_into_view_if_needed()
@@ -1081,12 +1183,22 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             vctx = browser.new_context(viewport={"width": vvw, "height": vvh})
             vpage = vctx.new_page()
             void_hits: list[dict] = []
+            hint_hits: list[dict] = []
+            inset_hits: list[dict] = []
 
             def collect_voids(view_label: str) -> None:
                 vpage.wait_for_timeout(280)
                 for hit in vpage.evaluate(VOID_AUDIT_JS):
                     hit["view"] = view_label
                     void_hits.append(hit)
+                for bh in vpage.evaluate(HINT_ATTACH_JS):
+                    bh["view"] = view_label
+                    hint_hits.append(bh)
+
+            def check_insets(view_label: str, sel: str, max_top: float = 4.0, max_bot: float = 8.0) -> None:
+                res = vpage.evaluate(INSET_SYMMETRY_JS, sel)
+                if res and (res["topDiff"] > max_top or res["botDiff"] > max_bot):
+                    inset_hits.append({"view": view_label, "sel": sel, **res})
 
             # 1. #/workbench (default + odor + opportunity)
             vpage.goto(f"{base_url}/#/workbench", wait_until="networkidle")
@@ -1119,6 +1231,10 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 tn = dtabs.nth(ti).inner_text().strip()
                 dtabs.nth(ti).click()
                 collect_voids(f"#/products/prod_own_bs03({tn})")
+                if tn == "用户心智":
+                    check_insets("#/products/prod_own_bs03(用户心智)", '[data-testid="mindset-three-cols"]')
+                elif tn == "口碑与履约":
+                    check_insets("#/products/prod_own_bs03(口碑与履约)", '[data-testid="product-nps-rating-row"]')
 
             # 3b. #/products/prod_comp_07 -> 口碑与履约 (RatingDistributionCard vs NPS trend)
             vpage.goto(f"{base_url}/#/products/prod_comp_07", wait_until="networkidle")
@@ -1146,6 +1262,7 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             vpage.goto(f"{base_url}/#/query", wait_until="networkidle")
             vpage.wait_for_selector('[data-testid="query-filter-section"]', timeout=15000)
             collect_voids("#/query(default)")
+            check_insets("#/query(default)", '[data-testid="query-default-insights"] > .grid-12')
             qpreset = vpage.locator('[data-testid="query-quick-presets"] button', has_text="1★")
             if qpreset.count() == 0:
                 qpreset = vpage.locator('[data-testid="query-quick-presets"] button').first
@@ -1176,6 +1293,7 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             if not exp_check.get("ok"):
                 void_hits.append({"view": "#/query(preset-1star)", **exp_check})
             collect_voids("#/query(preset-1star)")
+            check_insets("#/query(preset-1star)", '[data-testid="query-4part-answer"]')
             if vvw == 1440:
                 vpage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / "fix_fig1_query.png"))
 
@@ -1217,6 +1335,12 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 for hit in npage.evaluate(VOID_AUDIT_JS):
                     hit["view"] = f"#/query(narrow-{narrow_kw})"
                     void_hits.append(hit)
+                for bh in npage.evaluate(HINT_ATTACH_JS):
+                    bh["view"] = f"#/query(narrow-{narrow_kw})"
+                    hint_hits.append(bh)
+                n_inset = npage.evaluate(INSET_SYMMETRY_JS, '[data-testid="query-4part-answer"]')
+                if n_inset and (n_inset["topDiff"] > 4.0 or n_inset["botDiff"] > 8.0):
+                    inset_hits.append({"view": f"#/query(narrow-{narrow_kw})", "sel": '[data-testid="query-4part-answer"]', **n_inset})
                 if vvw == 1440:
                     shot_name = "fix_fig5_query_narrow.png" if narrow_kw == "烧焦" else "fix_fig6_query_4bars.png"
                     npage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / shot_name))
@@ -1266,6 +1390,13 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 "0 empty-void hits across all 8 routes & sub-views"
                 if not void_hits
                 else f"VOID HITS ({len(void_hits)}): {json.dumps(void_hits[:4], ensure_ascii=False)}",
+            )
+            runner.record(
+                f"[{vtag}] Site-Wide '!' Hint Attachment & Card Inset Symmetry Gate",
+                len(hint_hits) == 0 and len(inset_hits) == 0,
+                "0 detached '!' icons & 0 top/bottom inset mismatches"
+                if not hint_hits and not inset_hits
+                else f"HINT={json.dumps(hint_hits[:3], ensure_ascii=False)} INSET={json.dumps(inset_hits[:3], ensure_ascii=False)}",
             )
             vctx.close()
 

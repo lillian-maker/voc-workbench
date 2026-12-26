@@ -123,7 +123,7 @@ export const HorizontalBarChart: React.FC<{
 }) => {
   const [filterText, setFilterText] = useState('');
   const max = maxVal ?? Math.max(...data.map((d) => d.value), 1);
-  const rowH = compact ? 24 : 28;
+  const rowH = compact ? (data.length === 4 ? 22 : 24) : 28;
   const height = Math.max(36, data.length * rowH + 8);
   const label = titleText || (typeof title === 'string' ? title : '横向柱状图');
   const showFilter = Boolean(scrollMaxHeight && data.length >= 12);
