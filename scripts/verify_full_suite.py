@@ -1103,7 +1103,7 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 dtabs.nth(ti).click()
                 collect_voids(f"#/products/prod_own_bs03({tn})")
 
-            # 4. #/query (default + preset 本品 1★ 公开差评)
+            # 4. #/query (default + preset 本品 1★ 公开差评 + focused narrow keyword "异味")
             vpage.goto(f"{base_url}/#/query", wait_until="networkidle")
             vpage.wait_for_selector('[data-testid="query-filter-section"]', timeout=15000)
             collect_voids("#/query(default)")
@@ -1113,6 +1113,51 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             qpreset.first.click()
             vpage.wait_for_selector('[data-testid="query-sticky-summary-bar"]', timeout=15000)
             collect_voids("#/query(preset-1star)")
+            if vvw == 1440:
+                vpage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / "fix_fig1_query.png"))
+
+            # Focused narrow keyword queries in a clean page context (2-bar & 4-bar balance + single chart header)
+            for narrow_kw in ["烧焦", "破损"]:
+                npage = vctx.new_page()
+                npage.goto(f"{base_url}/#/query", wait_until="networkidle")
+                npage.wait_for_selector('input.query-input--spotlight', timeout=15000)
+                qinput = npage.locator('input.query-input--spotlight')
+                qinput.fill(narrow_kw)
+                qinput.press("Enter")
+                npage.wait_for_selector('[data-testid="query-4part-answer"]', timeout=15000)
+                npage.wait_for_selector('[data-testid="query-rating-site-breakdown"]', timeout=10000)
+                npage.wait_for_timeout(320)
+                narrow_check = npage.evaluate("""() => {
+                    const grid = document.querySelector('[data-testid="query-4part-answer"]');
+                    const leftCard = grid?.children[0];
+                    const rightCard = grid?.children[1];
+                    const titleEl = rightCard?.querySelector('.query-dist-title-group');
+                    const toggleEl = rightCard?.querySelector('.chart-toggle');
+                    const bd = rightCard?.querySelector('[data-testid="query-rating-site-breakdown"]');
+                    if (!leftCard || !rightCard || !titleEl || !toggleEl || !bd) return { ok: false, reason: 'missing element' };
+                    const lr = leftCard.getBoundingClientRect();
+                    const rr = rightCard.getBoundingClientRect();
+                    const tr = titleEl.getBoundingClientRect();
+                    const br = toggleEl.getBoundingClientRect();
+                    const heightDiff = Math.round(Math.abs(lr.height - rr.height) * 10) / 10;
+                    const headerTopDiff = Math.round(Math.abs(tr.top - br.top) * 10) / 10;
+                    return {
+                        ok: heightDiff <= 1 && headerTopDiff <= 12 && rr.height <= 300,
+                        leftH: Math.round(lr.height * 10) / 10,
+                        rightH: Math.round(rr.height * 10) / 10,
+                        heightDiff,
+                        headerTopDiff,
+                    };
+                }""")
+                if not narrow_check.get("ok"):
+                    void_hits.append({"view": f"#/query(narrow-{narrow_kw}-header/height)", **narrow_check})
+                for hit in npage.evaluate(VOID_AUDIT_JS):
+                    hit["view"] = f"#/query(narrow-{narrow_kw})"
+                    void_hits.append(hit)
+                if vvw == 1440:
+                    shot_name = "fix_fig5_query_narrow.png" if narrow_kw == "烧焦" else "fix_fig6_query_4bars.png"
+                    npage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / shot_name))
+                npage.close()
 
             # 5. #/actions (default + 追加补充说明 open + 1440 zero-void screenshot)
             vpage.goto(f"{base_url}/#/actions", wait_until="networkidle")

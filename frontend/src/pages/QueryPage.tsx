@@ -824,7 +824,67 @@ export const QueryPage: React.FC<Props> = ({
       .map(([label, cnt]) => `${label} ${cnt} 条`)
       .join(' · ');
     const topChannelName = channelEntries[0]?.[0] ?? '';
-    const siteList = Object.keys(bySite);
+    const siteEntries = Object.entries(bySite).sort((a, b) => b[1] - a[1]);
+    const siteList = siteEntries.map(([code]) => code);
+
+    const starCounts: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    let ratedInPage = 0;
+    let ratingSum = 0;
+    let unratedInPage = 0;
+    for (const q of liveQuotes) {
+      if (q.rating !== null && q.rating !== undefined && Number.isFinite(Number(q.rating))) {
+        const star = Math.min(5, Math.max(1, Math.round(Number(q.rating))));
+        starCounts[star] = (starCounts[star] ?? 0) + 1;
+        ratedInPage += 1;
+        ratingSum += Number(q.rating);
+      } else {
+        unratedInPage += 1;
+      }
+    }
+    const isPageSample = liveQuotes.length < total;
+    const ratingDenom = Math.max(1, ratedInPage);
+    const computedAvg = ratedInPage > 0 ? ratingSum / ratedInPage : null;
+    const avgRating = agg?.avg_rating !== undefined && agg?.avg_rating !== null ? agg.avg_rating : computedAvg;
+    const unratedCount = !isPageSample && agg ? agg.unrated_count : unratedInPage;
+    const ratingTotalCount = !isPageSample && agg ? agg.rated_count : ratedInPage;
+    const ratingBreakdown = {
+      rows: ([5, 4, 3, 2, 1] as const).map((star) => ({
+        star,
+        label: `${star}★`,
+        count: starCounts[star] ?? 0,
+        pct: ratedInPage > 0 ? Math.round(((starCounts[star] ?? 0) / ratingDenom) * 100) : 0,
+        tone: star >= 4 ? ('verified' as const) : star === 3 ? ('neutral' as const) : ('risk' as const),
+      })),
+      groupedRows: [
+        {
+          key: 'high',
+          label: '4–5★',
+          count: (starCounts[5] ?? 0) + (starCounts[4] ?? 0),
+          pct: ratedInPage > 0 ? Math.round((((starCounts[5] ?? 0) + (starCounts[4] ?? 0)) / ratingDenom) * 100) : 0,
+          tone: 'verified' as const,
+        },
+        {
+          key: 'mid',
+          label: '3★',
+          count: starCounts[3] ?? 0,
+          pct: ratedInPage > 0 ? Math.round(((starCounts[3] ?? 0) / ratingDenom) * 100) : 0,
+          tone: 'neutral' as const,
+        },
+        {
+          key: 'low',
+          label: '1–2★',
+          count: (starCounts[2] ?? 0) + (starCounts[1] ?? 0),
+          pct: ratedInPage > 0 ? Math.round((((starCounts[2] ?? 0) + (starCounts[1] ?? 0)) / ratingDenom) * 100) : 0,
+          tone: 'risk' as const,
+        },
+      ],
+      ratedSampleCount: ratedInPage,
+      ratedTotalCount: ratingTotalCount,
+      unratedCount,
+      avgRating,
+      isPageSample,
+    };
+
     const dominantSent = neg >= pos ? 'negative' : 'positive';
     const dominantCount = dominantSent === 'negative' ? neg : pos;
     const dominantCi = wilsonRangePct(dominantCount, total);
@@ -856,7 +916,9 @@ export const QueryPage: React.FC<Props> = ({
       channelEntries,
       channelSummary,
       topChannelName,
+      siteEntries,
       siteList,
+      ratingBreakdown,
       dominantSent,
       dominantCi,
       conclusionText,
@@ -1887,8 +1949,23 @@ export const QueryPage: React.FC<Props> = ({
             ) : (
               <>
                 {/* 2 Equal-Width Cards: 结论摘要 | 主题分布 (Wireframe 05) */}
-                {liveDistribution && (
-                  <div className="grid-12" data-testid="query-4part-answer">
+                {liveDistribution && (() => {
+                  const displayedBars = showAllQueryThemes
+                    ? liveDistribution.bars
+                    : liveDistribution.bars.slice(0, 6);
+                  const isThemesExpanded = showAllQueryThemes && liveDistribution.bars.length > 6;
+                  const useCompactBars = displayedBars.length !== 6 && displayedBars.length !== 5;
+                  const rb = liveDistribution.ratingBreakdown;
+                  const topSites = liveDistribution.siteEntries.slice(0, 4);
+                  const siteDenom = Math.max(
+                    1,
+                    liveDistribution.siteEntries.reduce((acc, [, cnt]) => acc + cnt, 0)
+                  );
+                  return (
+                  <div
+                    className={`grid-12${isThemesExpanded ? ' is-themes-expanded' : ''}`}
+                    data-testid="query-4part-answer"
+                  >
                     <div className="col-span-5 cockpit-card stack-sm" style={{ padding: '16px 20px' }}>
                       <div className="row-between">
                         <strong style={{ fontSize: 'var(--text-sm)' }}>结论摘要（{effectiveRole}视角）</strong>
@@ -1964,30 +2041,33 @@ export const QueryPage: React.FC<Props> = ({
                       </div>
                     </div>
 
-                    <div className="col-span-7 cockpit-card stack-xs" style={{ padding: '16px 20px' }}>
-                      <div className="row-between" style={{ alignItems: 'center', gap: 8 }}>
-                        <span className="row" style={{ gap: 6, alignItems: 'center' }}>
-                          <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>主题分布</strong>
-                          <MetricHint id="theme_volume_dist" align="right" />
-                          {liveDistribution.bars.length > 6 && (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              data-testid="query-themes-toggle"
-                              style={{ minHeight: 24, padding: '2px 8px', fontSize: 12, color: 'var(--brand-primary)' }}
-                              onClick={() => setShowAllQueryThemes((v) => !v)}
-                            >
-                              {showAllQueryThemes ? '收起至 Top 6' : `展开全部 ${liveDistribution.bars.length} 项 ›`}
-                            </button>
-                          )}
-                        </span>
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                          {liveDistribution.isSmallSample ? '样本不足 10 条，仅展示条数' : '点击单主题下钻'}
-                        </span>
-                      </div>
+                    <div className="col-span-7 cockpit-card query-dist-card" style={{ padding: '16px 20px' }}>
                       <HorizontalBarChart
-                        compact
-                        data={showAllQueryThemes ? liveDistribution.bars : liveDistribution.bars.slice(0, 6)}
+                        compact={useCompactBars}
+                        titleText="主题分布"
+                        title={
+                          <span className="query-dist-title-group">
+                            <span>主题分布</span>
+                            <MetricHint id="theme_volume_dist" align="right" />
+                            {liveDistribution.bars.length > 6 && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                data-testid="query-themes-toggle"
+                                style={{ minHeight: 24, padding: '2px 8px', fontSize: 12, color: 'var(--primary)' }}
+                                onClick={() => setShowAllQueryThemes((v) => !v)}
+                              >
+                                {showAllQueryThemes ? '收起至 Top 6' : `展开全部 ${liveDistribution.bars.length} 项 ›`}
+                              </button>
+                            )}
+                          </span>
+                        }
+                        headerRight={
+                          <span className="query-dist-hint">
+                            {liveDistribution.isSmallSample ? '样本不足 10 条，仅展示条数' : '点击单主题下钻'}
+                          </span>
+                        }
+                        data={displayedBars}
                         maxVal={liveDistribution.isSmallSample ? Math.max(liveDistribution.total, 1) : undefined}
                         onRowClick={(item) => {
                           const bar = liveDistribution.bars.find((b) => b.label === item.label);
@@ -2000,9 +2080,95 @@ export const QueryPage: React.FC<Props> = ({
                           }
                         }}
                       />
+
+                      {displayedBars.length <= 4 && (
+                        <div className="query-focus-breakdown" data-testid="query-rating-site-breakdown">
+                          <div className="query-focus-col">
+                            <div className="query-focus-col-head">
+                              <span className="query-focus-col-title">星级分布</span>
+                              <span className="query-focus-col-meta">
+                                {rb.avgRating !== null ? `均星 ${rb.avgRating.toFixed(2)}★` : '暂无星级'}
+                                {rb.isPageSample ? ` · 本页 ${rb.ratedSampleCount} 条` : ''}
+                              </span>
+                            </div>
+                            <div className="query-mini-rows">
+                              {(displayedBars.length === 4 ? rb.groupedRows : rb.rows).map((row) => (
+                                <div key={'star' in row ? row.star : row.key} className="query-mini-row">
+                                  <span className="query-mini-lbl">{row.label}</span>
+                                  <div className="query-mini-track" aria-hidden="true">
+                                    {row.count > 0 && (
+                                      <span
+                                        className={`query-mini-fill is-${row.tone}`}
+                                        style={{ width: `${Math.max(4, row.pct)}%` }}
+                                      />
+                                    )}
+                                  </div>
+                                  <span className={`query-mini-val${row.count === 0 ? ' is-zero' : ''}`}>
+                                    {row.count > 0 ? `${row.count} (${row.pct}%)` : '0'}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                            {rb.unratedCount > 0 && (
+                              <div className="query-focus-foot">另有 {rb.unratedCount} 条无星级样本</div>
+                            )}
+                          </div>
+
+                          <div className="query-focus-col">
+                            <div className="query-focus-col-head">
+                              <span className="query-focus-col-title">覆盖站点</span>
+                              <span className="query-focus-col-meta">
+                                共 {liveDistribution.siteEntries.length} 站
+                              </span>
+                            </div>
+                            {topSites.length > 0 ? (
+                              <div className="query-mini-rows">
+                                {(displayedBars.length === 4 ? topSites.slice(0, 3) : topSites).map(([code, cnt], idx) => {
+                                  const pct = Math.round((cnt / siteDenom) * 100);
+                                  return (
+                                    <div key={code} className="query-mini-row">
+                                      <span className="query-mini-lbl">{code}</span>
+                                      <div className="query-mini-track" aria-hidden="true">
+                                        <span
+                                          className={`query-mini-fill ${idx === 0 ? 'is-verified' : 'is-site-sub'}`}
+                                          style={{ width: `${Math.max(4, pct)}%` }}
+                                        />
+                                      </div>
+                                      <span className="query-mini-val">
+                                        {cnt} ({pct}%)
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div className="query-focus-foot">当前筛选未包含站点标签</div>
+                            )}
+                            <div className="query-focus-foot">
+                              {rb.ratedTotalCount > 0
+                                ? `含星样本 ${rb.ratedTotalCount} / ${liveDistribution.total} 条`
+                                : '命中站点占比按全量口径统计'}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {displayedBars.length === 5 && (
+                        <div className="query-focus-footer" data-testid="query-rating-site-footer">
+                          <span className="query-focus-footer-item">
+                            {rb.avgRating !== null ? `均星 ${rb.avgRating.toFixed(2)}★` : '无星级'}
+                          </span>
+                          {topSites.length > 0 && (
+                            <span className="query-focus-footer-item">
+                              站点：{topSites.map(([code, cnt]) => `${code} ${cnt}`).join(' · ')}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* 20/page Desensitized Quotes with actions inside card border (Wireframe 05) */}
                 <div className="stack-sm">

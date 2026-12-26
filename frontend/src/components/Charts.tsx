@@ -25,7 +25,7 @@ const VALUE_LABEL_HALO: React.CSSProperties = {
 
 /** Compact precision chart frame: title left, inline legend + data toggle right, optional footnote strip. */
 const ChartFrame: React.FC<{
-  title?: string;
+  title?: React.ReactNode;
   subtitle?: string;
   headerRight?: React.ReactNode;
   footnote?: React.ReactNode;
@@ -97,23 +97,26 @@ const ChartFrame: React.FC<{
 };
 
 export const HorizontalBarChart: React.FC<{
-  title?: string;
+  title?: React.ReactNode;
+  titleText?: string;
   subtitle?: string;
+  headerRight?: React.ReactNode;
   footnote?: React.ReactNode;
   data: BarDatum[];
   maxVal?: number;
   compact?: boolean;
   onRowClick?: (datum: BarDatum, idx: number) => void;
-}> = ({ title, subtitle, footnote, data, maxVal, compact = false, onRowClick }) => {
+}> = ({ title, titleText, subtitle, headerRight, footnote, data, maxVal, compact = false, onRowClick }) => {
   const max = maxVal ?? Math.max(...data.map((d) => d.value), 1);
   const rowH = compact ? 24 : 28;
-  const height = Math.max(120, data.length * rowH + 12);
-  const label = title || '横向柱状图';
+  const height = Math.max(36, data.length * rowH + 8);
+  const label = titleText || (typeof title === 'string' ? title : '横向柱状图');
 
   return (
     <ChartFrame
       title={title}
       subtitle={subtitle}
+      headerRight={headerRight}
       footnote={footnote}
       table={{
         caption: label,
