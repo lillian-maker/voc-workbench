@@ -1,5 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { BeforeAfterEffectChart, HorizontalBarChart } from '../components/Charts';
+import { BeforeAfterEffectChart, RatingDistributionCard } from '../components/Charts';
 const ProductComparePanel = React.lazy(() =>
   import('../components/ProductCompareDrawer').then((m) => ({ default: m.ProductComparePanel }))
 );
@@ -2291,7 +2291,7 @@ export const ProductsPage: React.FC<Props> = ({
                   </div>
 
                   {(Boolean(d.nps.weekly_trend?.length) || p.samples > 0) && (
-                    <div className="grid-12">
+                    <div className="grid-12 product-nps-rating-row" data-testid="product-nps-rating-row">
                       {d.nps.weekly_trend && d.nps.weekly_trend.length > 0 && (
                         <div className={`${p.samples > 0 ? 'col-span-6' : 'col-span-12'} cockpit-card`} style={{ padding: '14px 18px' }}>
                           <BeforeAfterEffectChart
@@ -2311,19 +2311,13 @@ export const ProductsPage: React.FC<Props> = ({
                       )}
                       {p.samples > 0 && (
                         <div className={`${d.nps.weekly_trend?.length ? 'col-span-6' : 'col-span-12'} cockpit-card`} style={{ padding: '14px 18px' }}>
-                          <HorizontalBarChart
-                            compact
+                          <RatingDistributionCard
                             title="星级分布"
+                            counts={d.rating_distribution}
+                            avgRating={p.avg_rating}
+                            totalSamples={p.samples}
                             footnote="点击任意星级条可直接跳转「原话明细库」查看对应原话。"
-                            data={['5', '4', '3', '2', '1'].map((k) => ({
-                              label: `${k} 星`,
-                              value: d.rating_distribution[k] ?? 0,
-                              displayValue: `${d.rating_distribution[k] ?? 0} 条`,
-                              highlight: k === '5',
-                            }))}
-                            onRowClick={(item) => {
-                              const star = item.label.replace(/\D/g, '');
-                              if (!star) return;
+                            onStarClick={(star) => {
                               setQuoteRatingFilter(star);
                               setQuoteThemeFilter('');
                               setQuoteSentFilter('');

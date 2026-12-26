@@ -1962,10 +1962,7 @@ export const QueryPage: React.FC<Props> = ({
                     liveDistribution.siteEntries.reduce((acc, [, cnt]) => acc + cnt, 0)
                   );
                   return (
-                  <div
-                    className={`grid-12${isThemesExpanded ? ' is-themes-expanded' : ''}`}
-                    data-testid="query-4part-answer"
-                  >
+                  <div className="grid-12" data-testid="query-4part-answer">
                     <div className="col-span-5 cockpit-card stack-sm" style={{ padding: '16px 20px' }}>
                       <div className="row-between">
                         <strong style={{ fontSize: 'var(--text-sm)' }}>结论摘要（{effectiveRole}视角）</strong>
@@ -2044,6 +2041,12 @@ export const QueryPage: React.FC<Props> = ({
                     <div className="col-span-7 cockpit-card query-dist-card" style={{ padding: '16px 20px' }}>
                       <HorizontalBarChart
                         compact={useCompactBars}
+                        scrollMaxHeight={isThemesExpanded ? 176 : undefined}
+                        footnote={
+                          isThemesExpanded
+                            ? `已展开全部 ${liveDistribution.bars.length} 项 · 卡片内可上下滚动，点击单主题下钻`
+                            : undefined
+                        }
                         titleText="主题分布"
                         title={
                           <span className="query-dist-title-group">

@@ -251,6 +251,23 @@ VOID_AUDIT_JS = """() => {
 
     const bottomVoidPx = Math.max(0, Math.round((innerBottom - lowestBottom) * 10) / 10);
 
+    // Also catch stretched empty floor inside .chart-frame-body above .chart-footnote
+    let chartBodyVoidPx = 0;
+    const cfBody = card.querySelector('.chart-frame-body');
+    if (cfBody && isVisible(cfBody)) {
+      const cbr = cfBody.getBoundingClientRect();
+      const cbBottom = cbr.bottom - (parseFloat(getComputedStyle(cfBody).paddingBottom) || 0);
+      let cbLowest = cbr.top;
+      for (const kid of cfBody.children) {
+        if (!isVisible(kid)) continue;
+        const kr = kid.getBoundingClientRect();
+        if (kr.bottom > cbLowest && kr.bottom <= cbr.bottom + 2) cbLowest = kr.bottom;
+      }
+      if (cbLowest > cbr.top + 8) {
+        chartBodyVoidPx = Math.max(0, Math.round((cbBottom - cbLowest) * 10) / 10);
+      }
+    }
+
     function maxFlowGap(container) {
       const cst = getComputedStyle(container);
       const isRow = (cst.display.includes('flex') && cst.flexDirection.startsWith('row')) ||
@@ -277,7 +294,7 @@ VOID_AUDIT_JS = """() => {
     }
 
     return {
-      bottomVoidPx,
+      bottomVoidPx: Math.max(bottomVoidPx, chartBodyVoidPx),
       maxInternalGapPx: maxFlowGap(card),
       boxHeight: Math.round(cr.height * 10) / 10,
       selector: descEl(card),
@@ -1103,7 +1120,29 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 dtabs.nth(ti).click()
                 collect_voids(f"#/products/prod_own_bs03({tn})")
 
-            # 4. #/query (default + preset 本品 1★ 公开差评 + focused narrow keyword "异味")
+            # 3b. #/products/prod_comp_07 -> 口碑与履约 (RatingDistributionCard vs NPS trend)
+            vpage.goto(f"{base_url}/#/products/prod_comp_07", wait_until="networkidle")
+            vpage.wait_for_selector('[data-testid="product-detail-page"]', timeout=15000)
+            rep_tab = vpage.locator('[role="tablist"][aria-label="单品分析维度"] [role="tab"]', has_text="口碑与履约")
+            if rep_tab.count() > 0:
+                rep_tab.first.click()
+                vpage.wait_for_selector('[data-testid="product-rating-dist-card"]', timeout=10000)
+                vpage.wait_for_timeout(320)
+                rating_check = vpage.evaluate("""() => {
+                    const row = document.querySelector('[data-testid="product-nps-rating-row"]');
+                    if (!row || row.children.length < 2) return { ok: false, reason: 'missing row' };
+                    const lr = row.children[0].getBoundingClientRect();
+                    const rr = row.children[1].getBoundingClientRect();
+                    const hDiff = Math.round(Math.abs(lr.height - rr.height) * 10) / 10;
+                    return { ok: hDiff <= 1, leftH: Math.round(lr.height * 10) / 10, rightH: Math.round(rr.height * 10) / 10, hDiff };
+                }""")
+                if not rating_check.get("ok"):
+                    void_hits.append({"view": "#/products/prod_comp_07(口碑与履约-height)", **rating_check})
+                collect_voids("#/products/prod_comp_07(口碑与履约)")
+                if vvw == 1440:
+                    vpage.locator('[data-testid="product-nps-rating-row"]').screenshot(path=str(shot_dir / "fix_fig7_rating_dist.png"))
+
+            # 4. #/query (default + preset 本品 1★ 公开差评 + expanded 11 themes scroll + focused narrow keywords)
             vpage.goto(f"{base_url}/#/query", wait_until="networkidle")
             vpage.wait_for_selector('[data-testid="query-filter-section"]', timeout=15000)
             collect_voids("#/query(default)")
@@ -1115,6 +1154,36 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             collect_voids("#/query(preset-1star)")
             if vvw == 1440:
                 vpage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / "fix_fig1_query.png"))
+
+            # Expand all themes -> must stay bounded equal-height with scrollable list (zero external void)
+            toggle_btn = vpage.locator('[data-testid="query-themes-toggle"]')
+            if toggle_btn.count() > 0:
+                toggle_btn.first.click()
+                vpage.wait_for_selector('[data-testid="hbar-scroll-list"]', timeout=10000)
+                vpage.wait_for_timeout(280)
+                exp_check = vpage.evaluate("""() => {
+                    const grid = document.querySelector('[data-testid="query-4part-answer"]');
+                    const list = document.querySelector('[data-testid="hbar-scroll-list"]');
+                    if (!grid || !list || grid.children.length < 2) return { ok: false, reason: 'missing grid/list' };
+                    const lr = grid.children[0].getBoundingClientRect();
+                    const rr = grid.children[1].getBoundingClientRect();
+                    const hDiff = Math.round(Math.abs(lr.height - rr.height) * 10) / 10;
+                    const scrollable = list.scrollHeight > list.clientHeight + 2;
+                    return {
+                        ok: hDiff <= 1 && rr.height <= 300 && scrollable,
+                        leftH: Math.round(lr.height * 10) / 10,
+                        rightH: Math.round(rr.height * 10) / 10,
+                        hDiff,
+                        scrollH: list.scrollHeight,
+                        clientH: list.clientHeight,
+                        scrollable,
+                    };
+                }""")
+                if not exp_check.get("ok"):
+                    void_hits.append({"view": "#/query(preset-1star-expanded)", **exp_check})
+                collect_voids("#/query(preset-1star-expanded)")
+                if vvw == 1440:
+                    vpage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / "fix_fig8_query_expanded.png"))
 
             # Focused narrow keyword queries in a clean page context (2-bar & 4-bar balance + single chart header)
             for narrow_kw in ["烧焦", "破损"]:

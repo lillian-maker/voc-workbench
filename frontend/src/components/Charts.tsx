@@ -105,12 +105,30 @@ export const HorizontalBarChart: React.FC<{
   data: BarDatum[];
   maxVal?: number;
   compact?: boolean;
+  scrollMaxHeight?: number;
+  filterPlaceholder?: string;
   onRowClick?: (datum: BarDatum, idx: number) => void;
-}> = ({ title, titleText, subtitle, headerRight, footnote, data, maxVal, compact = false, onRowClick }) => {
+}> = ({
+  title,
+  titleText,
+  subtitle,
+  headerRight,
+  footnote,
+  data,
+  maxVal,
+  compact = false,
+  scrollMaxHeight,
+  filterPlaceholder = '筛选主题名称…',
+  onRowClick,
+}) => {
+  const [filterText, setFilterText] = useState('');
   const max = maxVal ?? Math.max(...data.map((d) => d.value), 1);
   const rowH = compact ? 24 : 28;
   const height = Math.max(36, data.length * rowH + 8);
   const label = titleText || (typeof title === 'string' ? title : '横向柱状图');
+  const showFilter = Boolean(scrollMaxHeight && data.length >= 12);
+  const q = filterText.trim().toLowerCase();
+  const visibleData = showFilter && q ? data.filter((d) => String(d.label ?? '').toLowerCase().includes(q)) : data;
 
   return (
     <ChartFrame
@@ -124,70 +142,293 @@ export const HorizontalBarChart: React.FC<{
         rows: data.map((d) => [d.highlight ? `${d.label}（重点）` : d.label, d.displayValue ?? `${d.value}%`]),
       }}
     >
-      <svg
-        viewBox={`0 0 680 ${height}`}
-        style={{ width: '100%', height: 'auto', display: 'block', overflow: 'hidden' }}
-        role="img"
-        aria-label={`${label}：${data.map((d) => `${d.label} ${d.displayValue ?? `${d.value}%`}`).join('；')}`}
-      >
-        {data.map((d, idx) => {
-          const y = idx * rowH + 6;
-          const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 332);
-          const isDanger = d.tone === 'danger';
-          const fill = isDanger
-            ? 'var(--signal-risk)'
-            : d.highlight || d.tone === 'primary'
-              ? 'var(--primary)'
-              : 'var(--chart-secondary)';
-          const safeLabel = String(d.label ?? '');
-          return (
-            <g
-              key={d.key ?? safeLabel ?? idx}
-              transform={`translate(0, ${y})`}
-              style={onRowClick ? { cursor: 'pointer' } : undefined}
-              onClick={onRowClick ? () => onRowClick(d, idx) : undefined}
-            >
-              <title>
-                {onRowClick
-                  ? `${safeLabel}：${d.displayValue ?? `${d.value}%`}（点击筛选或下钻）`
-                  : `${safeLabel}：${d.displayValue ?? `${d.value}%`}`}
-              </title>
-              <text
-                x={0}
-                y={15}
-                fontSize={12}
-                fill={isDanger ? 'var(--signal-risk)' : onRowClick ? 'var(--primary)' : 'var(--ink-body)'}
-                fontWeight={d.highlight || isDanger ? 500 : 400}
+      {scrollMaxHeight ? (
+        <div className="hbar-scroll-shell">
+          {showFilter && (
+            <div className="hbar-filter-wrap">
+              <input
+                type="search"
+                className="hbar-filter-input"
+                aria-label={filterPlaceholder}
+                placeholder={filterPlaceholder}
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                data-testid="hbar-filter-input"
+              />
+            </div>
+          )}
+          <div
+            className="hbar-scroll-list"
+            style={{ maxHeight: showFilter ? Math.max(120, scrollMaxHeight - 36) : scrollMaxHeight }}
+            data-testid="hbar-scroll-list"
+          >
+            {visibleData.length === 0 ? (
+              <div className="hbar-empty">未匹配到包含“{filterText.trim()}”的项目</div>
+            ) : (
+              visibleData.map((d, idx) => {
+                const barPct = d.value <= 0 ? 0 : Math.min(100, Math.max(2, (d.value / max) * 100));
+                const toneClass =
+                  d.tone === 'danger' ? 'is-danger' : d.highlight || d.tone === 'primary' ? 'is-primary' : 'is-default';
+                const safeLabel = String(d.label ?? '');
+                const valText = d.displayValue ?? `${d.value}%`;
+                const inner = (
+                  <>
+                    <span className="hbar-label" title={safeLabel}>
+                      {safeLabel}
+                    </span>
+                    <span className="hbar-track" aria-hidden="true">
+                      {barPct > 0 && <span className={`hbar-fill ${toneClass}`} style={{ width: `${barPct}%` }} />}
+                    </span>
+                    <span className={`hbar-val ${toneClass}`}>{valText}</span>
+                  </>
+                );
+                return onRowClick ? (
+                  <button
+                    key={d.key ?? safeLabel ?? idx}
+                    type="button"
+                    className={`hbar-row hbar-row--clickable ${toneClass}`}
+                    title={`${safeLabel}：${valText}（点击筛选或下钻）`}
+                    onClick={() => onRowClick(d, idx)}
+                  >
+                    {inner}
+                  </button>
+                ) : (
+                  <div key={d.key ?? safeLabel ?? idx} className={`hbar-row ${toneClass}`} title={`${safeLabel}：${valText}`}>
+                    {inner}
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : (
+        <svg
+          viewBox={`0 0 680 ${height}`}
+          style={{ width: '100%', height: 'auto', display: 'block', overflow: 'hidden' }}
+          role="img"
+          aria-label={`${label}：${data.map((d) => `${d.label} ${d.displayValue ?? `${d.value}%`}`).join('；')}`}
+        >
+          {data.map((d, idx) => {
+            const y = idx * rowH + 6;
+            const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 332);
+            const isDanger = d.tone === 'danger';
+            const fill = isDanger
+              ? 'var(--signal-risk)'
+              : d.highlight || d.tone === 'primary'
+                ? 'var(--primary)'
+                : 'var(--chart-secondary)';
+            const safeLabel = String(d.label ?? '');
+            return (
+              <g
+                key={d.key ?? safeLabel ?? idx}
+                transform={`translate(0, ${y})`}
+                style={onRowClick ? { cursor: 'pointer' } : undefined}
+                onClick={onRowClick ? () => onRowClick(d, idx) : undefined}
               >
-                {safeLabel.length > 18 ? `${safeLabel.slice(0, 17)}…` : safeLabel}
-              </text>
-              <rect x={196} y={6} width={332} height={10} rx={5} fill="var(--surface-pill)" />
-              {barW > 0 && (
-                <rect
-                  x={196}
-                  y={6}
-                  width={barW}
-                  height={10}
-                  rx={Math.min(5, barW / 2)}
-                  fill={fill}
-                />
-              )}
-              <text
-                x={676}
-                y={15}
-                textAnchor="end"
-                fontSize={12}
-                fontWeight={500}
-                fill={isDanger ? 'var(--signal-risk)' : 'var(--ink-body)'}
-                style={{ fontVariantNumeric: 'tabular-nums' }}
-                data-chart-axis="true"
+                <title>
+                  {onRowClick
+                    ? `${safeLabel}：${d.displayValue ?? `${d.value}%`}（点击筛选或下钻）`
+                    : `${safeLabel}：${d.displayValue ?? `${d.value}%`}`}
+                </title>
+                <text
+                  x={0}
+                  y={15}
+                  fontSize={12}
+                  fill={isDanger ? 'var(--signal-risk)' : onRowClick ? 'var(--primary)' : 'var(--ink-body)'}
+                  fontWeight={d.highlight || isDanger ? 500 : 400}
+                >
+                  {safeLabel.length > 18 ? `${safeLabel.slice(0, 17)}…` : safeLabel}
+                </text>
+                <rect x={196} y={6} width={332} height={10} rx={5} fill="var(--surface-pill)" />
+                {barW > 0 && (
+                  <rect
+                    x={196}
+                    y={6}
+                    width={barW}
+                    height={10}
+                    rx={Math.min(5, barW / 2)}
+                    fill={fill}
+                  />
+                )}
+                <text
+                  x={676}
+                  y={15}
+                  textAnchor="end"
+                  fontSize={12}
+                  fontWeight={500}
+                  fill={isDanger ? 'var(--signal-risk)' : 'var(--ink-body)'}
+                  style={{ fontVariantNumeric: 'tabular-nums' }}
+                  data-chart-axis="true"
+                >
+                  {d.displayValue ?? `${d.value}%`}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      )}
+    </ChartFrame>
+  );
+};
+
+export interface RatingDistributionCardProps {
+  title?: string;
+  counts: Record<string, number>;
+  avgRating?: number | null;
+  totalSamples?: number;
+  footnote?: React.ReactNode;
+  onStarClick?: (star: string) => void;
+}
+
+export const RatingDistributionCard: React.FC<RatingDistributionCardProps> = ({
+  title = '星级分布',
+  counts,
+  avgRating,
+  totalSamples,
+  footnote = '点击任意星级条可直接跳转「原话明细库」查看对应原话。',
+  onStarClick,
+}) => {
+  const stars = ['5', '4', '3', '2', '1'] as const;
+  const starCounts: Record<string, number> = {};
+  let totalRated = 0;
+  let weightedSum = 0;
+  let maxBucket = 0;
+  for (const s of stars) {
+    const c = Math.max(0, Math.round(counts[s] ?? 0));
+    starCounts[s] = c;
+    totalRated += c;
+    weightedSum += c * Number(s);
+    if (c > maxBucket) maxBucket = c;
+  }
+  const unrated = Math.max(0, (totalSamples ?? totalRated) - totalRated);
+  const isSmallSample = totalRated > 0 && totalRated < 10;
+  const effectiveAvg = avgRating !== undefined && avgRating !== null ? avgRating : totalRated > 0 ? weightedSum / totalRated : null;
+
+  const promoters = starCounts['5'];
+  const passives = starCounts['4'];
+  const detractors = starCounts['3'] + starCounts['2'] + starCounts['1'];
+  const denom = Math.max(1, totalRated);
+  const promPct = Math.round((promoters / denom) * 100);
+  const passPct = Math.round((passives / denom) * 100);
+  const detrPct = totalRated > 0 ? Math.max(0, 100 - promPct - passPct) : 0;
+
+  const pos45 = starCounts['5'] + starCounts['4'];
+  const neg12 = starCounts['1'] + starCounts['2'];
+  const pos45Pct = (pos45 / denom) * 100;
+  const neg12Pct = (neg12 / denom) * 100;
+
+  const headerMeta =
+    totalRated === 0
+      ? '暂无含星级评价'
+      : isSmallSample
+        ? `小样本 ${totalRated} 条${effectiveAvg !== null ? ` · 均星 ${effectiveAvg.toFixed(2)}★` : ''}`
+        : `${effectiveAvg !== null ? `均星 ${effectiveAvg.toFixed(2)}★ · ` : ''}共 ${totalRated.toLocaleString('en-US')} 条含星`;
+
+  const npsBucketLabel = (s: string) => (s === '5' ? '推荐者' : s === '4' ? '中立者' : '贬损者');
+
+  return (
+    <ChartFrame
+      title={title}
+      headerRight={<span className="rating-dist-header-meta">{headerMeta}</span>}
+      footnote={footnote}
+      table={{
+        caption: `${title}数据表`,
+        columns: ['星级', '条数', '占比', 'NPS 归属'],
+        rows: stars.map((s) => {
+          const c = starCounts[s];
+          const pctStr = totalRated > 0 ? `${((c / denom) * 100).toFixed(1)}%` : '0.0%';
+          return [`${s} 星`, `${c.toLocaleString('en-US')} 条`, pctStr, npsBucketLabel(s)];
+        }),
+      }}
+    >
+      <div className="rating-dist-body" data-testid="product-rating-dist-card">
+        <div className="rating-dist-rows">
+          {stars.map((s) => {
+            const c = starCounts[s];
+            const pct = totalRated > 0 ? (c / denom) * 100 : 0;
+            const barWidth = c > 0 && maxBucket > 0 ? Math.max(3, (c / maxBucket) * 100) : 0;
+            const toneClass = s === '5' ? 'is-s5' : s === '4' ? 'is-s4' : s === '3' ? 'is-s3' : 'is-s12';
+            const valText =
+              c === 0
+                ? '0 条'
+                : isSmallSample
+                  ? `${c} 条`
+                  : `${c.toLocaleString('en-US')} 条 · ${pct.toFixed(1)}%`;
+            const inner = (
+              <>
+                <span className="rating-dist-star">{s}★</span>
+                <span className="rating-dist-track" aria-hidden="true">
+                  {barWidth > 0 && <span className={`rating-dist-fill ${toneClass}`} style={{ width: `${barWidth}%` }} />}
+                </span>
+                <span className={`rating-dist-val${c === 0 ? ' is-zero' : ''}`}>{valText}</span>
+              </>
+            );
+            return c > 0 && onStarClick ? (
+              <button
+                key={s}
+                type="button"
+                className="rating-dist-row rating-dist-row--clickable"
+                onClick={() => onStarClick(s)}
+                title={`点击筛选 ${s} 星原话（${c.toLocaleString('en-US')} 条）`}
               >
-                {d.displayValue ?? `${d.value}%`}
-              </text>
-            </g>
-          );
-        })}
-      </svg>
+                {inner}
+              </button>
+            ) : (
+              <div key={s} className="rating-dist-row is-disabled">
+                {inner}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="rating-dist-summary">
+          {totalRated > 0 ? (
+            <>
+              <div className="rating-dist-nps-head">
+                <span className="rating-dist-nps-lbl">NPS 构成</span>
+                <span className="rating-dist-nps-legend">
+                  {isSmallSample
+                    ? `推荐 ${promoters} · 中立 ${passives} · 贬损 ${detractors}`
+                    : `推荐 ${promPct}% · 中立 ${passPct}% · 贬损 ${detrPct}%`}
+                </span>
+              </div>
+              <div className="rating-dist-nps-bar" aria-hidden="true">
+                {promoters > 0 && (
+                  <span className="rating-dist-nps-seg is-prom" style={{ width: `${Math.max(2, (promoters / denom) * 100)}%` }} />
+                )}
+                {passives > 0 && (
+                  <span className="rating-dist-nps-seg is-pass" style={{ width: `${Math.max(2, (passives / denom) * 100)}%` }} />
+                )}
+                {detractors > 0 && (
+                  <span className="rating-dist-nps-seg is-detr" style={{ width: `${Math.max(2, (detractors / denom) * 100)}%` }} />
+                )}
+              </div>
+              <div className="rating-dist-kpis">
+                <div className="rating-dist-kpi">
+                  <span className="rating-dist-kpi-lbl">好评率 (4–5★)</span>
+                  <span className="rating-dist-kpi-val is-primary">
+                    {isSmallSample ? `${pos45} / ${totalRated} 条` : `${pos45Pct.toFixed(1)}%`}
+                  </span>
+                </div>
+                <div className="rating-dist-kpi">
+                  <span className="rating-dist-kpi-lbl">差评率 (1–2★)</span>
+                  <span className={`rating-dist-kpi-val${!isSmallSample && neg12Pct >= 10 ? ' is-risk' : ''}`}>
+                    {isSmallSample ? `${neg12} / ${totalRated} 条` : `${neg12Pct.toFixed(1)}%`}
+                  </span>
+                </div>
+                <div className="rating-dist-kpi">
+                  <span className="rating-dist-kpi-lbl">无星级样本</span>
+                  <span className="rating-dist-kpi-val">{unrated.toLocaleString('en-US')} 条</span>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="rating-dist-empty">
+              暂无含星级评价，当前样本来自无星级客服工单或社区讨论（共 {unrated.toLocaleString('en-US')} 条）。
+            </div>
+          )}
+        </div>
+      </div>
     </ChartFrame>
   );
 };
@@ -494,7 +735,10 @@ export const BeforeAfterEffectChart: React.FC<{
   for (let v = minV; v <= maxV; v += step) ticks.push(v);
   const span = Math.max(maxV - minV, 1);
 
-  const mapX = (idx: number) => plotXStart + (idx / Math.max(series.length - 1, 1)) * (plotXEnd - plotXStart);
+  const mapX = (idx: number) =>
+    series.length <= 1
+      ? (plotXStart + plotXEnd) / 2
+      : plotXStart + (idx / Math.max(series.length - 1, 1)) * (plotXEnd - plotXStart);
   const mapY = (val: number | null) =>
     val === null || val === undefined ? null : padT + (1 - (val - minV) / span) * plotH;
 
@@ -502,6 +746,16 @@ export const BeforeAfterEffectChart: React.FC<{
   const cPts = series.map((s, i) => ({ x: mapX(i), y: mapY(s.control), ...s }));
   const interventionIdx = series.findIndex((s) => s.isIntervention);
   const interventionX = interventionIdx >= 0 ? mapX(interventionIdx) : null;
+  const xTickStep = series.length > 9 ? Math.ceil(series.length / 7) : 1;
+  let minTIdx = -1;
+  let maxTIdx = -1;
+  if (series.length > 10) {
+    series.forEach((s, i) => {
+      if (s.treatment === null || s.treatment === undefined) return;
+      if (minTIdx === -1 || s.treatment < (series[minTIdx].treatment ?? Infinity)) minTIdx = i;
+      if (maxTIdx === -1 || s.treatment > (series[maxTIdx].treatment ?? -Infinity)) maxTIdx = i;
+    });
+  }
   const labelPositions = series.map((_, idx) => {
     const tPt = tPts[idx];
     const cPt = cPts[idx];
@@ -745,6 +999,14 @@ export const BeforeAfterEffectChart: React.FC<{
           {tPts.map((p, idx) => {
             const labelY = labelPositions[idx].ownLabelY;
             const isSmallOwn = p.ownSamples !== undefined && p.ownSamples > 0 && p.ownSamples < 5;
+            const showXTick =
+              series.length <= 9 ||
+              idx === 0 ||
+              idx === series.length - 1 ||
+              idx === interventionIdx ||
+              idx % xTickStep === 0;
+            const showOwnValueLabel =
+              series.length <= 10 || showXTick || idx === hoveredIdx || idx === minTIdx || idx === maxTIdx;
             const prevT = idx > 0 ? tPts[idx - 1].treatment : null;
             const nextT = idx < tPts.length - 1 ? tPts[idx + 1].treatment : null;
             const hideZeroOwnLabel =
@@ -786,7 +1048,7 @@ export const BeforeAfterEffectChart: React.FC<{
                     >
                       <title>{`${p.label} ${ownLabel}：${fmtCell(p.treatment, p.ownSamples)}${showControl ? `；${controlLabel}：${fmtCell(p.control, p.controlSamples)}` : ''}`}</title>
                     </circle>
-                    {!hideZeroOwnLabel && (
+                    {!hideZeroOwnLabel && showOwnValueLabel && (
                       <text
                         x={p.x + labelXOffset}
                         y={labelY}
@@ -810,18 +1072,20 @@ export const BeforeAfterEffectChart: React.FC<{
                     无样本
                   </text>
                 )}
-                <text
-                  x={p.x}
-                  y={hasSampleCounts ? plotBottom + 16 : plotBottom + 20}
-                  textAnchor="middle"
-                  fontSize={12}
-                  fill="#94A3B8"
-                  data-chart-axis="true"
-                  data-chart-xaxis="true"
-                >
-                  {p.label}
-                </text>
-                {hasSampleCounts && (
+                {showXTick && (
+                  <text
+                    x={p.x}
+                    y={hasSampleCounts ? plotBottom + 16 : plotBottom + 20}
+                    textAnchor="middle"
+                    fontSize={12}
+                    fill="#94A3B8"
+                    data-chart-axis="true"
+                    data-chart-xaxis="true"
+                  >
+                    {p.label}
+                  </text>
+                )}
+                {hasSampleCounts && showXTick && (
                   <text
                     x={p.x}
                     y={plotBottom + 32}
