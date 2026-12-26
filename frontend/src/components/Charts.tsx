@@ -1068,7 +1068,15 @@ export const BeforeAfterEffectChart: React.FC<{
                     )}
                   </>
                 ) : (
-                  <text x={p.x} y={plotBottom - 8} textAnchor="middle" fontSize={12} fill="#94A3B8" data-chart-axis="true">
+                  <text
+                    x={p.x}
+                    y={plotBottom - 8}
+                    textAnchor="middle"
+                    fontSize={12}
+                    fill="#94A3B8"
+                    style={VALUE_LABEL_HALO}
+                    data-chart-axis="true"
+                  >
                     无样本
                   </text>
                 )}

@@ -1306,7 +1306,10 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 qinput.fill(narrow_kw)
                 qinput.press("Enter")
                 npage.wait_for_selector('[data-testid="query-4part-answer"]', timeout=15000)
-                npage.wait_for_selector('[data-testid="query-rating-site-breakdown"]', timeout=10000)
+                npage.wait_for_selector(
+                    '[data-testid="query-rating-site-breakdown"], [data-testid="query-rating-site-footer"]',
+                    timeout=10000,
+                )
                 npage.wait_for_timeout(320)
                 narrow_check = npage.evaluate("""() => {
                     const grid = document.querySelector('[data-testid="query-4part-answer"]');
@@ -1314,7 +1317,7 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                     const rightCard = grid?.children[1];
                     const titleEl = rightCard?.querySelector('.query-dist-title-group');
                     const toggleEl = rightCard?.querySelector('.chart-toggle');
-                    const bd = rightCard?.querySelector('[data-testid="query-rating-site-breakdown"]');
+                    const bd = rightCard?.querySelector('[data-testid="query-rating-site-breakdown"], [data-testid="query-rating-site-footer"]');
                     if (!leftCard || !rightCard || !titleEl || !toggleEl || !bd) return { ok: false, reason: 'missing element' };
                     const lr = leftCard.getBoundingClientRect();
                     const rr = rightCard.getBoundingClientRect();
@@ -1346,12 +1349,56 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                     npage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / shot_name))
                 npage.close()
 
-            # 5. #/actions (default + 追加补充说明 open + 1440 zero-void screenshot)
+            # 5. #/actions (default + chart table mode + 追加补充说明 open + 1440 zero-void screenshot)
             vpage.goto(f"{base_url}/#/actions", wait_until="networkidle")
             vpage.wait_for_selector('[data-testid="actions-telemetry-strip"]', timeout=15000)
             collect_voids("#/actions(default)")
             if vvw == 1440:
                 vpage.screenshot(path=str(shot_dir / "sprint6_actions_zero_void.png"), full_page=False)
+
+            tbl_toggle = vpage.locator('[data-testid="actions-chart-2"] .chart-toggle')
+            if tbl_toggle.count() > 0:
+                tbl_toggle.first.click()
+                vpage.wait_for_selector('[data-testid="actions-chart-2"] .chart-table-scroll', timeout=5000)
+                vpage.wait_for_timeout(240)
+                tbl_check = vpage.evaluate("""() => {
+                    const c1 = document.querySelector('[data-testid="actions-chart-1"]');
+                    const c2 = document.querySelector('[data-testid="actions-chart-2"]');
+                    const wrap = c2?.querySelector('.table-wrap.chart-table-scroll');
+                    const rows = Array.from(c2?.querySelectorAll('.chart-table-scroll tbody tr') || []);
+                    if (!c1 || !c2 || !wrap || rows.length === 0) return { ok: false, reason: 'missing elements' };
+                    const sh = getComputedStyle(wrap).boxShadow;
+                    const maxRowH = Math.max(...rows.map(r => r.getBoundingClientRect().height));
+                    const hDiff = Math.round(Math.abs(c1.getBoundingClientRect().height - c2.getBoundingClientRect().height) * 10) / 10;
+                    const fitsAll = wrap.scrollHeight <= wrap.clientHeight + 4;
+                    return {
+                        ok: sh === 'none' && maxRowH <= 34 && hDiff <= 1 && fitsAll,
+                        boxShadow: sh,
+                        rowCount: rows.length,
+                        maxRowH: Math.round(maxRowH * 10) / 10,
+                        hDiff,
+                        scrollH: wrap.scrollHeight,
+                        clientH: wrap.clientHeight,
+                        fitsAll,
+                    };
+                }""")
+                if not tbl_check.get("ok"):
+                    void_hits.append({"view": "#/actions(chart2-table-mode)", **tbl_check})
+                collect_voids("#/actions(chart2-table-mode)")
+                if vvw == 1440:
+                    c1_box = vpage.locator('[data-testid="actions-chart-1"]').bounding_box()
+                    c2_box = vpage.locator('[data-testid="actions-chart-2"]').bounding_box()
+                    if c1_box and c2_box:
+                        clip = {
+                            "x": max(0, c1_box["x"] - 8),
+                            "y": max(0, min(c1_box["y"], c2_box["y"]) - 8),
+                            "width": (c2_box["x"] + c2_box["width"]) - c1_box["x"] + 16,
+                            "height": max(c1_box["height"], c2_box["height"]) + 16,
+                        }
+                        vpage.screenshot(path=str(shot_dir / "fix_fig9_actions_table_mode.png"), clip=clip)
+                tbl_toggle.first.click()
+                vpage.wait_for_timeout(160)
+
             nbtn = vpage.get_by_role("button", name="追加补充说明")
             if nbtn.count() > 0:
                 nbtn.first.click()

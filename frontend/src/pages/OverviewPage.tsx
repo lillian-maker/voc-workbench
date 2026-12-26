@@ -1282,18 +1282,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 onChange={(e) => setSignalSearch(e.target.value)}
                 placeholder={`筛选 ${expandedSignalList.length} 项信号…`}
               />
-              <button
-                type="button"
-                className="os-signal-collapse-btn"
-                data-testid="signal-collapse-top-btn"
-                onClick={() => {
-                  setRailMode('core');
-                  setShowAllSignalList(false);
-                  setSignalSearch('');
-                }}
-              >
-                收起 (返回核心 {coreCount} 项)
-              </button>
             </div>
           )}
 

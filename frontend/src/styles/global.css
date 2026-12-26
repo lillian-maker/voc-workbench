@@ -5565,8 +5565,62 @@ body,
 }
 
 .chart-table-scroll {
-  max-height: 200px;
+  max-height: 238px;
   overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.table-wrap.chart-table-scroll {
+  border: 1px solid #EEF2F6;
+  border-radius: 10px;
+  background: #FFFFFF;
+  box-shadow: none;
+}
+
+.query-dist-card .table-wrap.chart-table-scroll {
+  max-height: 192px;
+}
+
+.chart-table-scroll .data-table-compact thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #F8FAFC;
+  height: 30px;
+  min-height: 0;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  border-bottom: 1px solid #EEF2F6;
+  white-space: nowrap;
+}
+
+.chart-table-scroll .data-table-compact tbody th,
+.chart-table-scroll .data-table-compact tbody td {
+  height: 28px;
+  min-height: 28px;
+  padding: 4px 12px;
+  font-size: 12px;
+  line-height: 1.35;
+  border-bottom: 1px solid #F1F5F9;
+  white-space: nowrap;
+}
+
+.chart-table-scroll .data-table-compact tbody tr:last-child th,
+.chart-table-scroll .data-table-compact tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.chart-table-scroll .data-table-compact td.mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.actions-chart-card .chart-frame-body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
 
 .chart-footnote {
@@ -9240,14 +9294,15 @@ body,
 .os-signal-search-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  width: 100%;
   height: 32px;
   flex-shrink: 0;
-  padding: 0 4px 2px;
+  padding: 0;
 }
 
 .os-signal-search-input {
-  flex: 1;
+  width: 100%;
+  flex: 1 1 100%;
   min-width: 0;
   height: 30px;
   padding: 0 12px;
