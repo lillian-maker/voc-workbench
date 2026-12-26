@@ -1142,7 +1142,7 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 if vvw == 1440:
                     vpage.locator('[data-testid="product-nps-rating-row"]').screenshot(path=str(shot_dir / "fix_fig7_rating_dist.png"))
 
-            # 4. #/query (default + preset 本品 1★ 公开差评 + expanded 11 themes scroll + focused narrow keywords)
+            # 4. #/query (default + preset 本品 1★ 公开差评 default-all scrollable themes + focused narrow keywords)
             vpage.goto(f"{base_url}/#/query", wait_until="networkidle")
             vpage.wait_for_selector('[data-testid="query-filter-section"]', timeout=15000)
             collect_voids("#/query(default)")
@@ -1151,39 +1151,33 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 qpreset = vpage.locator('[data-testid="query-quick-presets"] button').first
             qpreset.first.click()
             vpage.wait_for_selector('[data-testid="query-sticky-summary-bar"]', timeout=15000)
+            vpage.wait_for_selector('[data-testid="hbar-scroll-list"]', timeout=10000)
+            vpage.wait_for_timeout(280)
+            exp_check = vpage.evaluate("""() => {
+                const grid = document.querySelector('[data-testid="query-4part-answer"]');
+                const list = document.querySelector('[data-testid="hbar-scroll-list"]');
+                const toggleCount = document.querySelectorAll('[data-testid="query-themes-toggle"]').length;
+                if (!grid || !list || grid.children.length < 2) return { ok: false, reason: 'missing grid/list' };
+                const lr = grid.children[0].getBoundingClientRect();
+                const rr = grid.children[1].getBoundingClientRect();
+                const hDiff = Math.round(Math.abs(lr.height - rr.height) * 10) / 10;
+                const scrollable = list.scrollHeight > list.clientHeight + 2;
+                return {
+                    ok: toggleCount === 0 && hDiff <= 1 && rr.height <= 300 && scrollable,
+                    toggleCount,
+                    leftH: Math.round(lr.height * 10) / 10,
+                    rightH: Math.round(rr.height * 10) / 10,
+                    hDiff,
+                    scrollH: list.scrollHeight,
+                    clientH: list.clientHeight,
+                    scrollable,
+                };
+            }""")
+            if not exp_check.get("ok"):
+                void_hits.append({"view": "#/query(preset-1star)", **exp_check})
             collect_voids("#/query(preset-1star)")
             if vvw == 1440:
                 vpage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / "fix_fig1_query.png"))
-
-            # Expand all themes -> must stay bounded equal-height with scrollable list (zero external void)
-            toggle_btn = vpage.locator('[data-testid="query-themes-toggle"]')
-            if toggle_btn.count() > 0:
-                toggle_btn.first.click()
-                vpage.wait_for_selector('[data-testid="hbar-scroll-list"]', timeout=10000)
-                vpage.wait_for_timeout(280)
-                exp_check = vpage.evaluate("""() => {
-                    const grid = document.querySelector('[data-testid="query-4part-answer"]');
-                    const list = document.querySelector('[data-testid="hbar-scroll-list"]');
-                    if (!grid || !list || grid.children.length < 2) return { ok: false, reason: 'missing grid/list' };
-                    const lr = grid.children[0].getBoundingClientRect();
-                    const rr = grid.children[1].getBoundingClientRect();
-                    const hDiff = Math.round(Math.abs(lr.height - rr.height) * 10) / 10;
-                    const scrollable = list.scrollHeight > list.clientHeight + 2;
-                    return {
-                        ok: hDiff <= 1 && rr.height <= 300 && scrollable,
-                        leftH: Math.round(lr.height * 10) / 10,
-                        rightH: Math.round(rr.height * 10) / 10,
-                        hDiff,
-                        scrollH: list.scrollHeight,
-                        clientH: list.clientHeight,
-                        scrollable,
-                    };
-                }""")
-                if not exp_check.get("ok"):
-                    void_hits.append({"view": "#/query(preset-1star-expanded)", **exp_check})
-                collect_voids("#/query(preset-1star-expanded)")
-                if vvw == 1440:
-                    vpage.locator('[data-testid="query-4part-answer"]').screenshot(path=str(shot_dir / "fix_fig8_query_expanded.png"))
 
             # Focused narrow keyword queries in a clean page context (2-bar & 4-bar balance + single chart header)
             for narrow_kw in ["烧焦", "破损"]:

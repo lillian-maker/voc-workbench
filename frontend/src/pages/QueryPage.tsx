@@ -275,7 +275,6 @@ export const QueryPage: React.FC<Props> = ({
   const [inheritedRole, setInheritedRole] = useState<string>(() => initialParams.get('role') || '');
   const [expandedQuoteIds, setExpandedQuoteIds] = useState<Record<string, boolean>>({});
   const [showAllGenericThemes, setShowAllGenericThemes] = useState(false);
-  const [showAllQueryThemes, setShowAllQueryThemes] = useState(false);
 
   // Structured multi-filter state — product defaults to OWN ('__own__') to avoid cross-pool contamination
   const [productSelection, setProductSelection] = useState<string>(SCOPE_OWN);
@@ -449,7 +448,6 @@ export const QueryPage: React.FC<Props> = ({
 
   const runLiveQuery = async (text: string, overrideFilters?: QueryFilters) => {
     const label = text.trim() || '按当前条件检索原话';
-    setShowAllQueryThemes(false);
     setQuerying(true);
     setQueryFailure(null);
     setActiveQueryTitle(label);
@@ -1950,10 +1948,8 @@ export const QueryPage: React.FC<Props> = ({
               <>
                 {/* 2 Equal-Width Cards: 结论摘要 | 主题分布 (Wireframe 05) */}
                 {liveDistribution && (() => {
-                  const displayedBars = showAllQueryThemes
-                    ? liveDistribution.bars
-                    : liveDistribution.bars.slice(0, 6);
-                  const isThemesExpanded = showAllQueryThemes && liveDistribution.bars.length > 6;
+                  const displayedBars = liveDistribution.bars;
+                  const useScrollList = displayedBars.length > 6;
                   const useCompactBars = displayedBars.length !== 6 && displayedBars.length !== 5;
                   const rb = liveDistribution.ratingBreakdown;
                   const topSites = liveDistribution.siteEntries.slice(0, 4);
@@ -2041,28 +2037,12 @@ export const QueryPage: React.FC<Props> = ({
                     <div className="col-span-7 cockpit-card query-dist-card" style={{ padding: '16px 20px' }}>
                       <HorizontalBarChart
                         compact={useCompactBars}
-                        scrollMaxHeight={isThemesExpanded ? 176 : undefined}
-                        footnote={
-                          isThemesExpanded
-                            ? `已展开全部 ${liveDistribution.bars.length} 项 · 卡片内可上下滚动，点击单主题下钻`
-                            : undefined
-                        }
+                        scrollMaxHeight={useScrollList ? 206 : undefined}
                         titleText="主题分布"
                         title={
                           <span className="query-dist-title-group">
                             <span>主题分布</span>
                             <MetricHint id="theme_volume_dist" align="right" />
-                            {liveDistribution.bars.length > 6 && (
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm"
-                                data-testid="query-themes-toggle"
-                                style={{ minHeight: 24, padding: '2px 8px', fontSize: 12, color: 'var(--primary)' }}
-                                onClick={() => setShowAllQueryThemes((v) => !v)}
-                              >
-                                {showAllQueryThemes ? '收起至 Top 6' : `展开全部 ${liveDistribution.bars.length} 项 ›`}
-                              </button>
-                            )}
                           </span>
                         }
                         headerRight={
