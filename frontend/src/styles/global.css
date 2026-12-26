@@ -5975,7 +5975,8 @@ body,
 .actions-priv-bars {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 14px;
+  padding: 6px 0;
 }
 
 .actions-priv-bar-row {
@@ -12810,10 +12811,10 @@ h4 {
   line-height: 1.5 !important;
 }
 
-/* ActionsPage private channel card: eliminate empty vertical gap */
+/* ActionsPage Row 2 footers: align to shared card bottom baseline */
 .actions-sync-bar,
 .actions-priv-note--compact {
-  margin-top: 8px !important;
+  margin-top: auto;
 }
 
 /* Responsive TopNav breakpoints: 0 horizontal overflow 390px -> 2560px */
@@ -14764,7 +14765,7 @@ h4 {
 .os-embossed-card--mist .actions-priv-kpi-grid .actions-mini-metric {
   background: #FFFFFF;
   border: 1px solid rgba(15, 23, 42, 0.06);
-  padding: 10px 12px;
+  padding: 14px 16px;
 }
 
 .actions-sync-note {
