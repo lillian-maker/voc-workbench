@@ -419,49 +419,31 @@ export const ProductComparePanel: React.FC<ProductComparePanelProps> = ({
   ) : null;
 
   if (embedded) {
-    const ownScoreVal = Math.max(0, ownProduct.health_score ?? 0);
-    const compScoreVal = Math.max(0, competitor.health_score ?? 0);
-    const tugTotal = ownScoreVal + compScoreVal > 0 ? ownScoreVal + compScoreVal : 1;
-    const ownTugPct = (ownScoreVal / tugTotal) * 100;
-    const compTugPct = 100 - ownTugPct;
-
     return (
       <div className="os-compare-embedded" data-testid="products-compare-panel">
         <div className="os-compare-vs-hero" data-testid="compare-vs-hero">
-          <div className="os-compare-side is-own">
-            <ProductBadgeAvatar title={ownProduct.title} isOwn rank={ownRank} size="md" />
-            <div className="os-compare-side-meta">
-              <div className="os-compare-side-name">
-                <span>{ownShort}</span>
-                <SageBadge variant="verified">本品</SageBadge>
-              </div>
-              <div className="os-compare-side-sub">
-                排名 {ownRank ? `#${ownRank}` : '—'} · {fmtRating(ownProduct.avg_rating)} · 健康分{' '}
-                {fmtHealth(ownProduct.health_score)}
+          <div className="os-compare-matchup-pair">
+            <div className="os-compare-fighter is-own">
+              <ProductBadgeAvatar title={ownProduct.title} isOwn rank={ownRank} size="md" />
+              <div className="os-compare-side-meta">
+                <div className="os-compare-side-name">
+                  <span>{ownShort}</span>
+                  <SageBadge variant="verified">本品</SageBadge>
+                </div>
+                <div className="os-compare-side-sub">
+                  排名 {ownRank ? `#${ownRank}` : '—'} · {fmtRating(ownProduct.avg_rating)} · 健康分{' '}
+                  {fmtHealth(ownProduct.health_score)}
+                </div>
               </div>
             </div>
-          </div>
 
-          <div className="os-compare-vs-center">
-            <span className="os-compare-vs-badge">VS</span>
-            <div
-              className="os-compare-score-tug"
-              aria-label={`健康分对比：本品 ${fmtHealth(ownProduct.health_score)} 对 竞品 ${fmtHealth(competitor.health_score)}`}
-            >
-              <span className="os-compare-tug-own" style={{ width: `${ownTugPct.toFixed(1)}%` }} />
-              <span className="os-compare-tug-comp" style={{ width: `${compTugPct.toFixed(1)}%` }} />
+            <div className="os-compare-vs-bridge" aria-hidden="true">
+              <span className="os-compare-vs-badge">VS</span>
             </div>
-            {healthDiff !== null && (
-              <span className={`os-compare-delta ${healthDiff < 0 ? 'is-risk' : 'is-lead'}`}>
-                {fmtSigned(healthDiff, ' 分')}
-              </span>
-            )}
-          </div>
 
-          <div className="os-compare-side is-comp">
-            <ProductBadgeAvatar title={competitor.title} rank={compRank} size="md" />
-            <div className="os-compare-side-meta" style={{ flex: 1, minWidth: 0 }}>
-              <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="os-compare-fighter is-comp">
+              <ProductBadgeAvatar title={competitor.title} rank={compRank} size="md" />
+              <div className="os-compare-side-meta">
                 <SageSelect
                   ariaLabel="选择对标竞品"
                   dataTestId="compare-competitor-select"
@@ -469,28 +451,33 @@ export const ProductComparePanel: React.FC<ProductComparePanelProps> = ({
                   options={competitorOptions}
                   onChange={onChangeCompetitor}
                 />
-                <div className="os-compare-embedded-actions">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    data-testid="compare-open-detail-btn"
-                    onClick={() => onOpenCompetitorDetail(competitor.product_id)}
-                  >
-                    查看竞品详情 →
-                  </button>
-                  {selectedItem && (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      data-testid="compare-handoff-btn"
-                      onClick={() => onOpenDimensionAction(selectedItem.dim, mode === 'lead')}
-                    >
-                      交给专家处理「{selectedShortLabel}」→
-                    </button>
-                  )}
+                <div className="os-compare-side-sub">
+                  排名 {compRank ? `#${compRank}` : '—'} · {fmtRating(competitor.avg_rating)} · 健康分{' '}
+                  {fmtHealth(competitor.health_score)}
                 </div>
               </div>
             </div>
+          </div>
+
+          <div className="os-compare-hero-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="compare-open-detail-btn"
+              onClick={() => onOpenCompetitorDetail(competitor.product_id)}
+            >
+              查看竞品详情 →
+            </button>
+            {selectedItem && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                data-testid="compare-handoff-btn"
+                onClick={() => onOpenDimensionAction(selectedItem.dim, mode === 'lead')}
+              >
+                交给专家处理「{selectedShortLabel}」→
+              </button>
+            )}
           </div>
         </div>
 

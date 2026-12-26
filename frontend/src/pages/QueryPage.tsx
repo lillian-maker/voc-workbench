@@ -275,6 +275,7 @@ export const QueryPage: React.FC<Props> = ({
   const [inheritedRole, setInheritedRole] = useState<string>(() => initialParams.get('role') || '');
   const [expandedQuoteIds, setExpandedQuoteIds] = useState<Record<string, boolean>>({});
   const [showAllGenericThemes, setShowAllGenericThemes] = useState(false);
+  const [showAllQueryThemes, setShowAllQueryThemes] = useState(false);
 
   // Structured multi-filter state — product defaults to OWN ('__own__') to avoid cross-pool contamination
   const [productSelection, setProductSelection] = useState<string>(SCOPE_OWN);
@@ -448,6 +449,7 @@ export const QueryPage: React.FC<Props> = ({
 
   const runLiveQuery = async (text: string, overrideFilters?: QueryFilters) => {
     const label = text.trim() || '按当前条件检索原话';
+    setShowAllQueryThemes(false);
     setQuerying(true);
     setQueryFailure(null);
     setActiveQueryTitle(label);
@@ -851,6 +853,7 @@ export const QueryPage: React.FC<Props> = ({
       bars,
       sortedBuckets,
       topBucket,
+      channelEntries,
       channelSummary,
       topChannelName,
       siteList,
@@ -1931,8 +1934,30 @@ export const QueryPage: React.FC<Props> = ({
                           <span className="tuple-value">{liveDistribution.total} 条</span>
                         </div>
                       </div>
+                      {liveDistribution.channelEntries.length > 0 && (
+                        <div className="query-channel-mix" data-testid="query-channel-mix">
+                          <div className="query-channel-mix-head">
+                            <span className="query-channel-mix-lbl">渠道构成</span>
+                            <span className="query-channel-mix-text">
+                              {liveDistribution.channelEntries
+                                .slice(0, 3)
+                                .map(([lbl, cnt]) => `${lbl} ${cnt} (${Math.round((cnt / Math.max(1, liveDistribution.total)) * 100)}%)`)
+                                .join(' · ')}
+                            </span>
+                          </div>
+                          <div className="query-channel-bar" aria-hidden="true">
+                            {liveDistribution.channelEntries.slice(0, 3).map(([lbl, cnt], idx) => (
+                              <span
+                                key={lbl}
+                                className={`query-channel-seg is-ch-${idx}`}
+                                style={{ width: `${Math.max(4, (cnt / Math.max(1, liveDistribution.total)) * 100)}%` }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                        口径：{liveDistribution.channelSummary} · {includeVine ? '含 Vine' : '已排除 Vine'}
+                        口径：{includeVine ? '含 Vine' : '已排除 Vine'}
                         {effectiveRole === '产品' && liveDistribution.dominantCi
                           ? ` · 95% 置信区间 ${liveDistribution.dominantCi[0].toFixed(1)}%–${liveDistribution.dominantCi[1].toFixed(1)}%`
                           : ''}
@@ -1944,6 +1969,17 @@ export const QueryPage: React.FC<Props> = ({
                         <span className="row" style={{ gap: 6, alignItems: 'center' }}>
                           <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>主题分布</strong>
                           <MetricHint id="theme_volume_dist" align="right" />
+                          {liveDistribution.bars.length > 6 && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              data-testid="query-themes-toggle"
+                              style={{ minHeight: 24, padding: '2px 8px', fontSize: 12, color: 'var(--brand-primary)' }}
+                              onClick={() => setShowAllQueryThemes((v) => !v)}
+                            >
+                              {showAllQueryThemes ? '收起至 Top 6' : `展开全部 ${liveDistribution.bars.length} 项 ›`}
+                            </button>
+                          )}
                         </span>
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
                           {liveDistribution.isSmallSample ? '样本不足 10 条，仅展示条数' : '点击单主题下钻'}
@@ -1951,7 +1987,7 @@ export const QueryPage: React.FC<Props> = ({
                       </div>
                       <HorizontalBarChart
                         compact
-                        data={liveDistribution.bars}
+                        data={showAllQueryThemes ? liveDistribution.bars : liveDistribution.bars.slice(0, 6)}
                         maxVal={liveDistribution.isSmallSample ? Math.max(liveDistribution.total, 1) : undefined}
                         onRowClick={(item) => {
                           const bar = liveDistribution.bars.find((b) => b.label === item.label);

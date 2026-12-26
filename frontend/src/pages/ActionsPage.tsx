@@ -518,10 +518,10 @@ export const ActionsPage: React.FC<Props> = ({
       ) : (
         <>
           {/* ROW 2: 7 : 5 Equal-Height Active Action Tracker + Private Channel Reference */}
-          <section className="grid-12" data-testid="actions-row-2" aria-label="进行中追踪与私有工单参考">
+          <section className={`grid-12 ${noteOpen ? 'is-note-open' : ''}`} data-testid="actions-row-2" aria-label="进行中追踪与私有工单参考">
             {/* Left col-span-7: Active Action Tracker */}
             <div className="col-span-7 os-embossed-card actions-panel-card">
-              {liveActions.length > 0 && (
+              {liveActions.length > 1 && (
                 <div
                   className="actions-task-switcher"
                   data-testid="actions-task-switcher"
@@ -571,7 +571,12 @@ export const ActionsPage: React.FC<Props> = ({
                 </div>
               )}
 
-              {activeAction ? (
+              {activeAction ? (() => {
+                const hasLifecycleAdvanceBtn =
+                  activeAction.status === 'pending_handoff' ||
+                  activeAction.status === 'app_in_progress' ||
+                  activeAction.status === 'launched_waiting';
+                return (
                 <>
                   <div className="actions-card-head">
                     <div className="actions-card-head-main">
@@ -662,39 +667,47 @@ export const ActionsPage: React.FC<Props> = ({
                     </div>
                   )}
 
-                  {/* Compact Status Sync Bar */}
+                  {/* Bottom Status Sync / Tracking Footer Bar (mirrors right card footer baseline) */}
                   <div className="actions-sync-bar" data-testid="action-lifecycle-controls">
-                    {activeAction.status === 'pending_handoff' && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        disabled={busyAction}
-                        onClick={() => void handleAdvanceStatus(activeAction, 'in_progress')}
-                      >
-                        登记：专家已确认方案
-                      </button>
-                    )}
-                    {(activeAction.status === 'pending_handoff' || activeAction.status === 'app_in_progress') && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        data-testid="action-mark-launched-btn"
-                        disabled={busyAction}
-                        onClick={() => void handleAdvanceStatus(activeAction, 'launched')}
-                      >
-                        标记方案已落地
-                      </button>
-                    )}
-                    {activeAction.status === 'launched_waiting' && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        data-testid="action-record-retest-btn"
-                        disabled={busyAction}
-                        onClick={() => void handleRecordRetest(activeAction)}
-                      >
-                        登记复检结果
-                      </button>
+                    {hasLifecycleAdvanceBtn ? (
+                      <>
+                        {activeAction.status === 'pending_handoff' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            disabled={busyAction}
+                            onClick={() => void handleAdvanceStatus(activeAction, 'in_progress')}
+                          >
+                            登记：专家已确认方案
+                          </button>
+                        )}
+                        {(activeAction.status === 'pending_handoff' || activeAction.status === 'app_in_progress') && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            data-testid="action-mark-launched-btn"
+                            disabled={busyAction}
+                            onClick={() => void handleAdvanceStatus(activeAction, 'launched')}
+                          >
+                            标记方案已落地
+                          </button>
+                        )}
+                        {activeAction.status === 'launched_waiting' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            data-testid="action-record-retest-btn"
+                            disabled={busyAction}
+                            onClick={() => void handleRecordRetest(activeAction)}
+                          >
+                            登记复检结果
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <span className="actions-sync-note">
+                        已纳入 21 天口碑归因追踪 · 可在下方台账查看复盘
+                      </span>
                     )}
                     <button
                       type="button"
@@ -728,7 +741,8 @@ export const ActionsPage: React.FC<Props> = ({
                     </div>
                   )}
                 </>
-              ) : (
+                );
+              })() : (
                 <div className="stack-xs" style={{ margin: 'auto 0', textAlign: 'center', padding: 16 }}>
                   <div style={{ fontSize: 14, fontWeight: 500, color: 'var(--ink-primary)' }}>尚未发起专家交接</div>
                   <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>可前往总览优先处置队列选择议题派单追踪。</div>
@@ -760,18 +774,19 @@ export const ActionsPage: React.FC<Props> = ({
                 </button>
               </div>
 
-              <div className="actions-priv-summary">
-                <span className="actions-priv-stat">
-                  <strong>{privTotal}</strong> 条工单
-                </span>
-                <span className="actions-priv-sep">·</span>
-                <span className="actions-priv-stat">
-                  已打标 <strong>{privDenom}</strong> 条
-                </span>
-                <span className="actions-priv-sep">·</span>
-                <span className="actions-priv-stat is-risk">
-                  负面 <strong>{privNeg} 条 / {privNegPct.toFixed(1)}%</strong>
-                </span>
+              <div className="actions-priv-kpi-grid" data-testid="actions-priv-kpi-grid">
+                <div className="actions-mini-metric">
+                  <span className="actions-mini-label">负面客诉占比</span>
+                  <span className="actions-mini-val" style={{ color: 'var(--signal-risk)' }}>
+                    {privNegPct.toFixed(1)}%
+                  </span>
+                  <span className="actions-mini-sub">{privNeg} / {privDenom} 已打标</span>
+                </div>
+                <div className="actions-mini-metric">
+                  <span className="actions-mini-label">入库客服工单</span>
+                  <span className="actions-mini-val">{privTotal} 条</span>
+                  <span className="actions-mini-sub">Zendesk 独立追踪</span>
+                </div>
               </div>
 
               <div className="actions-priv-bars">
@@ -801,9 +816,9 @@ export const ActionsPage: React.FC<Props> = ({
               <div className="actions-priv-note actions-priv-note--compact">
                 <span className="actions-priv-tag">独立追踪改前 / 改后</span>
                 <span className="actions-priv-sep">·</span>
-                <span>不混入公开评论竞品曲线</span>
+                <span>不混入公开竞品曲线</span>
                 <span className="actions-priv-sep">·</span>
-                <span>Zendesk 客服工单 {privTotal} 条入库</span>
+                <span>Zendesk {privTotal} 条</span>
               </div>
             </div>
           </section>

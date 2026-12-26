@@ -106,7 +106,7 @@ export const HorizontalBarChart: React.FC<{
   onRowClick?: (datum: BarDatum, idx: number) => void;
 }> = ({ title, subtitle, footnote, data, maxVal, compact = false, onRowClick }) => {
   const max = maxVal ?? Math.max(...data.map((d) => d.value), 1);
-  const rowH = compact ? 26 : 28;
+  const rowH = compact ? 24 : 28;
   const height = Math.max(120, data.length * rowH + 12);
   const label = title || '横向柱状图';
 
@@ -122,14 +122,14 @@ export const HorizontalBarChart: React.FC<{
       }}
     >
       <svg
-        viewBox={`0 0 560 ${height}`}
-        style={{ width: '100%', height: 'auto', maxHeight: '228px', display: 'block', overflow: 'hidden' }}
+        viewBox={`0 0 680 ${height}`}
+        style={{ width: '100%', height: 'auto', display: 'block', overflow: 'hidden' }}
         role="img"
         aria-label={`${label}：${data.map((d) => `${d.label} ${d.displayValue ?? `${d.value}%`}`).join('；')}`}
       >
         {data.map((d, idx) => {
           const y = idx * rowH + 6;
-          const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 246);
+          const barW = d.value <= 0 ? 0 : Math.max(4, (d.value / max) * 332);
           const isDanger = d.tone === 'danger';
           const fill = isDanger
             ? 'var(--signal-risk)'
@@ -158,10 +158,10 @@ export const HorizontalBarChart: React.FC<{
               >
                 {safeLabel.length > 18 ? `${safeLabel.slice(0, 17)}…` : safeLabel}
               </text>
-              <rect x={186} y={6} width={246} height={10} rx={5} fill="var(--surface-pill)" />
+              <rect x={196} y={6} width={332} height={10} rx={5} fill="var(--surface-pill)" />
               {barW > 0 && (
                 <rect
-                  x={186}
+                  x={196}
                   y={6}
                   width={barW}
                   height={10}
@@ -170,7 +170,7 @@ export const HorizontalBarChart: React.FC<{
                 />
               )}
               <text
-                x={556}
+                x={676}
                 y={15}
                 textAnchor="end"
                 fontSize={12}
@@ -654,30 +654,34 @@ export const BeforeAfterEffectChart: React.FC<{
               </g>
             );
           })}
-          {interventionX !== null && (
-            <g>
-              <line
-                x1={interventionX}
-                y1={padT}
-                x2={interventionX}
-                y2={plotBottom}
-                stroke="var(--signal-gate)"
-                strokeWidth={1.5}
-                strokeDasharray="4 3"
-              />
-              <text
-                x={interventionX + 4}
-                y={padT + 10}
-                fontSize={12}
-                fontWeight={500}
-                fill="var(--signal-gate)"
-                style={VALUE_LABEL_HALO}
-                data-chart-axis="true"
-              >
-                专家落地
-              </text>
-            </g>
-          )}
+          {interventionX !== null && (() => {
+            const flipInterventionLabel = interventionX > gridRight - 72;
+            return (
+              <g>
+                <line
+                  x1={interventionX}
+                  y1={padT}
+                  x2={interventionX}
+                  y2={plotBottom}
+                  stroke="var(--signal-gate)"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                />
+                <text
+                  x={flipInterventionLabel ? interventionX - 6 : interventionX + 5}
+                  textAnchor={flipInterventionLabel ? 'end' : 'start'}
+                  y={padT + 10}
+                  fontSize={12}
+                  fontWeight={500}
+                  fill="var(--signal-gate)"
+                  style={VALUE_LABEL_HALO}
+                  data-chart-axis="true"
+                >
+                  专家落地
+                </text>
+              </g>
+            );
+          })()}
           {showControl && cPath && (
             <>
               <path d={cPath} fill="none" stroke="#7396BB" strokeWidth={1.75} strokeDasharray="4 3" />

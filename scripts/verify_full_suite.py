@@ -489,15 +489,31 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             f"metrics='{slice_metrics_text[:40]}', hintOk={hint_res['ok']}, comp='{chosen_comp_label[:24]}', jumpHash='{query_jump_hash}'",
         )
 
-        # 2C. Sprint 4 Item 1: ActionsPage Closure Loop
+        # 2C. Sprint 4 Item 1: ActionsPage Closure Loop (switcher hidden when <=1 task)
         page.goto(f"{base_url}/#/actions", wait_until="networkidle")
-        page.wait_for_selector('[data-testid="actions-task-switcher"]', timeout=15000)
+        page.wait_for_selector('[data-testid="actions-row-2"]', timeout=15000)
         page.wait_for_timeout(350)
 
         switcher = page.locator('[data-testid="actions-task-switcher"]')
-        pills = switcher.locator(".actions-task-pill")
-        pill_count = pills.count()
-        active_pill_count = switcher.locator(".actions-task-pill.is-active").count()
+        switcher_present = switcher.count() > 0
+        pill_count = switcher.locator(".actions-task-pill").count() if switcher_present else 0
+        active_pill_count = switcher.locator(".actions-task-pill.is-active").count() if switcher_present else 0
+        ledger_rows = page.locator(".actions-ledger-table-wrap tbody tr").count()
+        switcher_ok = (not switcher_present) if ledger_rows <= 1 else (pill_count >= 2 and active_pill_count == 1)
+
+        # Verify equal-height alignment on actions-row-2
+        actions_row2_geom = page.evaluate(
+            """() => {
+                const row = document.querySelector('[data-testid="actions-row-2"]');
+                if (!row) return null;
+                const cards = Array.from(row.children).filter(el => el.getBoundingClientRect().width > 100);
+                if (cards.length < 2) return null;
+                const l = cards[0].getBoundingClientRect();
+                const r = cards[1].getBoundingClientRect();
+                return { leftH: Math.round(l.height * 10) / 10, rightH: Math.round(r.height * 10) / 10, diff: Math.round(Math.abs(l.height - r.height) * 10) / 10 };
+            }"""
+        )
+        actions_row2_equal = bool(actions_row2_geom and actions_row2_geom["diff"] <= 2)
 
         # Verify notes box renders cleanly (or open note composer and verify it's interactive)
         notes_visible = page.locator('[data-testid="actions-notes-box"]').count() > 0
@@ -516,17 +532,17 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             page.wait_for_timeout(150)
 
         if pill_count > 1:
-            pills.nth(1).click()
+            switcher.locator(".actions-task-pill").nth(1).click()
             page.wait_for_timeout(200)
-            pills.nth(0).click()
+            switcher.locator(".actions-task-pill").nth(0).click()
             page.wait_for_timeout(200)
 
         page.screenshot(path=str(shot_dir / "sprint4_actions_loop.png"), full_page=False)
 
         runner.record(
-            "Sprint 4 Item 1 — ActionsPage task switcher + notes + MetricHint",
-            pill_count >= 1 and active_pill_count == 1 and actions_hint_res["ok"] and (notes_visible or note_composer_ok),
-            f"pills={pill_count}, active={active_pill_count}, notesBox={notes_visible}, composer={note_composer_ok}, hintOk={actions_hint_res['ok']}",
+            "Sprint 4 Item 1 — ActionsPage closure loop + equal-height Row 2 + MetricHint",
+            switcher_ok and actions_row2_equal and actions_hint_res["ok"] and (notes_visible or note_composer_ok),
+            f"switcherPresent={switcher_present}, pills={pill_count}, ledger={ledger_rows}, row2={actions_row2_geom}, notesBox={notes_visible}, composer={note_composer_ok}, hintOk={actions_hint_res['ok']}",
         )
 
         # 2D. Sprint 3 Regression: 1v1 对比 tab on ProductsPage
@@ -701,7 +717,7 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
             f"{json.dumps(ov_s5, ensure_ascii=False)}, starHintOk={star_hint_res['ok']}",
         )
 
-        # 3B. Sprint 5 Products 1v1 对比: compare-vs-hero with avatars & VS tug bar
+        # 3B. Sprint 5 Products 1v1 对比: symmetric 2-zone compare-vs-hero
         page5.goto(f"{base_url}/#/products?section=compare", wait_until="networkidle")
         page5.wait_for_selector('[data-testid="compare-vs-hero"]', timeout=15000)
         page5.wait_for_timeout(350)
@@ -710,22 +726,23 @@ def run_suite(base_url: str, shot_dir: Path) -> int:
                 const hero = document.querySelector('[data-testid="compare-vs-hero"]');
                 if (!hero) return { ok: false };
                 const avatars = hero.querySelectorAll('.os-prod-avatar').length;
-                const tug = hero.querySelector('.os-compare-score-tug');
-                const tugOwn = hero.querySelector('.os-compare-tug-own');
-                const tugComp = hero.querySelector('.os-compare-tug-comp');
                 const vsBadge = hero.querySelector('.os-compare-vs-badge');
-                const tugRect = tug ? tug.getBoundingClientRect() : null;
+                const compSub = hero.querySelector('.os-compare-fighter.is-comp .os-compare-side-sub');
+                const actions = hero.querySelector('.os-compare-hero-actions');
+                const tug = hero.querySelector('.os-compare-score-tug');
                 return {
-                    ok: avatars >= 2 && !!tug && !!tugOwn && !!tugComp && !!vsBadge && tugRect.width >= 60,
+                    ok: avatars >= 2 && !!vsBadge && !!compSub && !!compSub.textContent.trim() && !!actions && !tug,
                     avatars,
                     vsText: vsBadge ? vsBadge.innerText.trim() : '',
-                    tugWidth: tugRect ? Math.round(tugRect.width) : 0,
+                    compSubText: compSub ? compSub.innerText.trim() : '',
+                    hasActions: !!actions,
+                    hasLegacyTug: !!tug,
                 };
             }"""
         )
         page5.screenshot(path=str(shot_dir / "sprint5_products_vs_hero.png"), full_page=False)
         runner.record(
-            "Sprint 5 — Products 1v1 compare-vs-hero (avatars + VS badge + score tug bar)",
+            "Sprint 5 — Products 1v1 compare-vs-hero (2 avatars + VS badge + mirrored comp sub + actions)",
             bool(vs_hero.get("ok")),
             json.dumps(vs_hero, ensure_ascii=False),
         )
